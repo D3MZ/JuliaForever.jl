@@ -296,8 +296,8 @@ def main():
                 "julia": output(["julia", "--version"]),
                 "trials": arguments.trials, "results": results,
             }, indent=2))
-        assert med(results[0].get("cold", []), "milliseconds") is not None, "Compiled app did not complete the version benchmark"
-        assert med(results[0].get("tui", []), "first_paint_ms") is not None, "Compiled app did not complete the interactive benchmark"
+        assert len(results[0].get("cold", [])) == arguments.trials and med(results[0]["cold"], "milliseconds") is not None, "Compiled app did not complete the version benchmark"
+        assert len(results[0].get("tui", [])) == arguments.trials and med(results[0]["tui"], "first_paint_ms") is not None, "Compiled app did not complete the interactive benchmark"
 
 if __name__ == "__main__":
     main()

@@ -32,13 +32,19 @@ mktempdir() do staging
     """)
     Pkg.activate(app)
     Pkg.instantiate()
-    Pkg.activate(joinpath(staging, "compiler"))
+    compiler = joinpath(staging, "compiler")
+    Pkg.activate(compiler)
     Pkg.add("PackageCompiler")
-    @eval using PackageCompiler
-    @info "App compiler" julia=VERSION compiler=Base.pkgversion(PackageCompiler)
-    Base.invokelatest(PackageCompiler.create_app, app, destination;
-        executables=["juliaforever" => "julia_main"],
-        incremental=false, cpu_target="native", compress_sysimage=true,
-        precompile_execution_file=joinpath(@__DIR__, "precompile.jl"),
-        force=true)
+    # Julia 1.13 global bindings obey world age. Import and invoke the
+    # compiler at top level in a fresh process, not inside the staging closure.
+    compile = """
+        using PackageCompiler
+        @info "App compiler" julia=VERSION compiler=Base.pkgversion(PackageCompiler)
+        PackageCompiler.create_app(ARGS[1], ARGS[2];
+            executables=["juliaforever" => "julia_main"],
+            incremental=false, cpu_target="native", compress_sysimage=true,
+            precompile_execution_file=ARGS[3], force=true)
+        """
+    precompile = joinpath(@__DIR__, "precompile.jl")
+    run(`$(Base.julia_cmd()) --startup-file=no --project=$compiler -e $compile $app $destination $precompile`)
 end

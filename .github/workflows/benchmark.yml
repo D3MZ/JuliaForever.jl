@@ -2,6 +2,8 @@ name: Harness benchmark
 
 on:
   workflow_dispatch:
+  schedule:
+    - cron: '23 8 * * *'
   push:
     branches: [main]
     paths:
@@ -16,7 +18,7 @@ permissions:
 
 concurrency:
   group: harness-benchmark
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   measure:
@@ -53,6 +55,7 @@ jobs:
           stat --format=%s "$RUNNER_TEMP/juliaforever.tar.gz" > benchmark-evidence/compressed-archive-bytes.txt
           rm "$RUNNER_TEMP/juliaforever.tar.gz"
       - name: Measure current harness releases
+        if: ${{ !cancelled() }}
         run: python scripts/benchmark/run.py build/juliaforever benchmark-evidence --trials 10
       - name: Display results
         if: always()
@@ -70,7 +73,7 @@ jobs:
 
   publish:
     needs: measure
-    if: needs.measure.result == 'success' && github.ref == 'refs/heads/main'
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -87,17 +90,19 @@ jobs:
           path: benchmark-results
       - name: Update measured comparison without overwriting concurrent changes
         run: |
-          if test "$(git rev-parse HEAD)" != "$GITHUB_SHA"; then
-            echo "Main changed since the benchmark; results retained in the workflow artifact."
-            exit 0
+          if ! test -s benchmark-results/results.json || ! test -s benchmark-results/table.md; then
+            echo "::error::No measured benchmark artifact to publish"
+            exit 1
           fi
-          python - <<'PY'
+          cat > "$RUNNER_TEMP/publish-benchmark.py" <<'PY'
           import json
           import os
           from pathlib import Path
 
           results = json.loads(Path("benchmark-results/results.json").read_text())
           assert results["source"] == os.environ["GITHUB_SHA"]
+          assert len(results["results"]) == 5
+          assert any(row.get("cold") for row in results["results"]), "No successful measurements"
           table = Path("benchmark-results/table.md").read_text()
           assert table.count("\n| ") == 5 and len(table) < 5000
           assert "<!--" not in table
@@ -110,12 +115,28 @@ jobs:
           repository = os.environ["GITHUB_REPOSITORY"]
           run = os.environ["GITHUB_RUN_ID"]
           evidence = f"\nMeasured source: [`{source[:12]}`](https://github.com/{repository}/commit/{source}). [Raw trials, setup logs and terminal screens](https://github.com/{repository}/actions/runs/{run}).\n"
+          incomplete = [row["name"] for row in results["results"] if len(row.get("cold", [])) != results["trials"] or len(row.get("tui", [])) != results["trials"] or any("error" in trial for trial in row.get("tui", []))]
+          if incomplete:
+              evidence += "\nUnavailable measurements (see logs): " + ", ".join(incomplete) + ".\n"
           readme.write_text(before + start + "\n" + table + evidence + end + suffix)
           PY
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add README.md
-          if ! git diff --cached --quiet; then
+          # Apply only the generated section to the latest main, even if
+          # unrelated work landed while the benchmark was compiling.
+          for attempt in 1 2 3 4 5; do
+            git fetch origin main
+            git reset --hard FETCH_HEAD
+            python "$RUNNER_TEMP/publish-benchmark.py"
+            git add README.md
+            if git diff --cached --quiet; then
+              exit 0
+            fi
             git commit -m "Publish harness benchmarks for $GITHUB_SHA"
-            git push origin HEAD:main
-          fi
+            if git push origin HEAD:main; then
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "::error::Could not publish after five non-force push attempts"
+          exit 1
