@@ -136,8 +136,8 @@ handles = swarm(agent, (
 Every root and child publishes the same `:started` notice containing its handle. A native `Base.Event` releases execution after registration. The host therefore owns the handle, selected initial history, and session queue before the first commit:
 
 ```math
-\operatorname{register}(r)\prec\operatorname{execute}(r),\qquad
-\operatorname{source}(r_{s,k+1})=\operatorname{result}(r_{s,k})
+\mathrm{register}(r)\prec\mathrm{execute}(r),\qquad
+\mathrm{source}(r_{s,k+1})=\mathrm{result}(r_{s,k})
 ```
 
 The ordering applies per session. Selecting a running child, submitting another turn, inspecting `/agents`, and cancelling it use the same host operations as a root agent.
@@ -206,7 +206,7 @@ Configuration is recursive, right-biased map composition:
 ```math
 \begin{aligned}
 (A\oplus B)[k]&=\begin{cases}
-A[k] & k\notin\operatorname{keys}(B)\\
+A[k] & k\notin\mathrm{keys}(B)\\
 A[k]\oplus B[k] & A[k],B[k]\text{ are maps}\\
 B[k] & \text{otherwise}
 \end{cases}\\
