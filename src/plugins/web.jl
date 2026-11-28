@@ -1,5 +1,28 @@
 const WEBASSETS = joinpath(@__DIR__, "web")
 const WEBTYPES = Dict("index.html" => "text/html; charset=utf-8", "style.css" => "text/css; charset=utf-8", "app.js" => "text/javascript; charset=utf-8")
+const WEBVIEWS = Base.Lockable(Ref(false))
+
+function loadwebviews!()
+    lock(WEBVIEWS) do loaded
+        loaded[] || Base.include(@__MODULE__, joinpath(@__DIR__, "webviews.jl"))
+        loaded[] = true
+    end
+end
+
+emptywebsession(id) = (; id, title=id, events=(), streaming="", status="Ready", run=nothing, pending=(), usage=merge(EMPTYUSAGE, (; cost=nothing)))
+webtitle(session, events) = get([first(split(event.content, '\n')) for event in events if event.type == "UserMessage"], 1, session.title)
+webprojection(previous, ::Val, event) = previous
+webprojection(previous, ::Val{:started}, event) = merge(previous, (; status="Running", run=something(previous.run, event.run), pending=Tuple(union(previous.pending, (event.run,)))))
+webprojection(previous, ::Val{:snapshot}, event) = merge(previous, (; events=event.value.events, title=webtitle(previous, event.value.events)))
+webprojection(previous, ::Val{:commit}, event) = merge(previous, (; events=event.value.events, title=webtitle(previous, event.value.events), streaming="", status="Running", run=event.run))
+function webprojection(previous, ::Val{:finished}, event)
+    pending = filter(!isequal(event.run), previous.pending)
+    merge(previous, (; events=event.value.events, title=webtitle(previous, event.value.events), streaming="", status=isempty(pending) ? "Complete" : "Queued", run=event.run, pending))
+end
+webprojection(previous, ::Val{:usage}, event) = merge(previous, (; usage=event.value))
+webprojection(previous, ::Val{:delta}, event) = webdelta(previous, Val(Symbol(event.value.kind)), event)
+webdelta(previous, ::Val, event) = previous
+webdelta(previous, ::Val{:text}, event) = merge(previous, (; streaming=previous.streaming * event.value.text, status="Streaming", run=event.run))
 
 struct WebInterface{F,E,S,C,U,T}
     submit::F
@@ -10,25 +33,37 @@ struct WebInterface{F,E,S,C,U,T}
     targeted::T
     runs::Base.Lockable{Dict{String,NamedTuple},ReentrantLock}
     feed::Vector{NamedTuple}
+    projections::Dict{String,NamedTuple}
     condition::Threads.Condition
 end
 
 function WebInterface(submit; events=nothing, snapshot=Returns((active="main", sessions=(), model=(id="", protocol=""), tools=())), catalogue=Returns((components=(), generation=0)), configure=(name, enabled) -> nothing, targeted=nothing)
     scoped = something(targeted, (; submit=(session, text) -> submit(text), snapshot=session -> snapshot()))
-    WebInterface(submit, events, snapshot, catalogue, configure, scoped, Base.Lockable(Dict{String,NamedTuple}()), NamedTuple[], Threads.Condition())
+    WebInterface(submit, events, snapshot, catalogue, configure, scoped, Base.Lockable(Dict{String,NamedTuple}()), NamedTuple[], Dict{String,NamedTuple}(), Threads.Condition())
 end
 
 function webappend(interface, event)
     lock(interface.condition) do
         push!(interface.feed, event)
+        webproject!(interface.projections, event, Val(haskey(event, :session)))
         notify(interface.condition; all=true)
     end
+end
+
+webproject!(projections, event, ::Val{false}) = projections
+function webproject!(projections, event, ::Val{true})
+    previous = get(projections, event.session, emptywebsession(event.session))
+    projections[event.session] = webprojection(previous, Val(Symbol(event.kind)), event)
 end
 
 function webregister(interface, handle::RunHandle)
     id = string(handle.id)
     lock(interface.runs) do runs
         get!(runs, id, (; events=(), done=false))
+    end
+    lock(interface.condition) do
+        initial = jsonview(handle.initial)
+        get!(interface.projections, string(handle.session), merge(emptywebsession(string(handle.session)), (; events=initial.events)))
     end
     id
 end
@@ -79,8 +114,11 @@ webmissing() = webjson(404, (; error="Not found."))
 
 function webasset(name)
     haskey(WEBTYPES, name) || return webmissing()
-    HTTP.Response(200, ["Content-Type" => WEBTYPES[name], "Cache-Control" => "no-cache", "X-Content-Type-Options" => "nosniff", "Content-Security-Policy" => "default-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'"], read(joinpath(WEBASSETS, name)))
+    HTTP.Response(200, ["Content-Type" => WEBTYPES[name], "Cache-Control" => "no-cache", "X-Content-Type-Options" => "nosniff", "Content-Security-Policy" => "default-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'"], webcontent(Val(Symbol(name)), name))
 end
+
+webcontent(::Val, name) = read(joinpath(WEBASSETS, name))
+webcontent(::Val{Symbol("index.html")}, name) = (loadwebviews!(); Base.invokelatest(webpage))
 
 webresponse(interface, ::Val, ::Val, request, path) = webmissing()
 webresponse(interface, ::Val{:GET}, ::Val{:index}, request, path) = webasset("index.html")
@@ -90,23 +128,34 @@ webresponse(interface, ::Val{:GET}, ::Val{Symbol("app.js")}, request, path) = we
 webresponse(interface, ::Val{:GET}, ::Val{:components}, request, path) = webjson(200, interface.catalogue())
 
 function webresponse(interface, ::Val{:GET}, ::Val{:state}, request, path)
-    state = lock(interface.condition) do
-        selected = HTTP.header(request, "X-JuliaForever-Session", "")
+    webjson(200, websnapshot(interface, HTTP.header(request, "X-JuliaForever-Session", "")))
+end
+
+function websnapshot(interface, selected="")
+    lock(interface.condition) do
         snapshot = isempty(selected) ? interface.snapshot() : webtarget(interface.targeted, Val(:state), Symbol(selected))
-        sessions = map(session -> merge(session, (; streaming=webstreaming(interface.feed, session))), snapshot.sessions)
-        merge(snapshot, (; sessions, cursor=length(interface.feed)))
+        sources = merge(interface.projections, Dict(session.id => session for session in snapshot.sessions))
+        sessions = map(sort(collect(values(sources)); by=session -> session.id)) do session
+            projected = get(interface.projections, session.id, emptywebsession(session.id))
+            merge(session, (; streaming=webstreaming(projected, session), status=webstatus(projected, session)))
+        end
+        names = getproperty.(sessions, :id)
+        active = get(Dict(name => name for name in names), isempty(selected) ? snapshot.active : selected, get(names, 1, snapshot.active))
+        merge(snapshot, interface.catalogue(), (; active, sessions, cursor=length(interface.feed)))
     end
-    webjson(200, merge(state, interface.catalogue()))
 end
 
 webtarget(targeted, ::Val{:state}, session) = targeted.snapshot(session)
 webtarget(targeted, ::Val{:submit}, session, text) = targeted.submit(session, text)
 
-function webstreaming(feed, session)
-    session.status == "Running" || return ""
-    notices = filter(event -> get(event, :run, nothing) == session.run, feed)
-    committed = something(findlast(event -> event.kind ∈ ("commit", "finished"), notices), 0)
-    join(event.value.text for event in @view(notices[committed + 1:end]) if event.kind == "delta" && event.value.kind == "text")
+webstreaming(projected, session) = session.status ∈ ("Running", "Streaming", "Stopping") && projected.run == session.run ? projected.streaming : ""
+webstatus(projected, session) = webstatus(Val(projected.run == session.run), Val(Symbol(projected.status)), projected, session)
+webstatus(::Val, ::Val, projected, session) = session.status
+
+function webstatus(::Val{true}, ::Union{Val{:Complete},Val{:Queued}}, projected, session)
+    pending = filter(!isequal(projected.run), get(session, :pending, get(projected, :pending, ())))
+    cancelled = session.status ∈ ("Stopping", "Stopped")
+    isempty(pending) ? (cancelled ? "Stopped" : "Complete") : (cancelled ? "Stopping" : "Queued")
 end
 
 function webresponse(interface, ::Val{:POST}, ::Val{:runs}, request, path)
@@ -159,6 +208,21 @@ function webresponse(interface, ::Val{:GET}, ::Val{:events}, request, path)
     webjson(200, state)
 end
 
+function webresponse(interface, ::Val{:GET}, ::Val{:view}, request, path)
+    loadwebviews!()
+    query = HTTP.URIs.queryparams(HTTP.URI(request.target))
+    offset = tryparse(Int, get(path, 2, string(lock(() -> length(interface.feed), interface.condition))))
+    offset === nothing && return webjson(400, (; error="Invalid event cursor."))
+    feed = webfeed(interface, offset, get(query, "wait", "false") == "true")
+    feed === nothing && return webjson(400, (; error="Invalid event cursor."))
+    snapshot = websnapshot(interface, HTTP.header(request, "X-JuliaForever-Session", ""))
+    notices = lock(interface.condition) do
+        [event.value for event in @view(interface.feed[offset + 1:snapshot.cursor]) if event.kind == "status"]
+    end
+    view = Base.invokelatest(webviews, snapshot; sessionquery=get(query, "sessions", ""), componentquery=get(query, "components", ""), componentfilter=get(query, "filter", "All"), commandquery=get(query, "commands", ""))
+    webjson(200, merge(view, (; snapshot.cursor, notices)))
+end
+
 function webresponse(interface, request)
     origin = HTTP.header(request, "Origin", "")
     authority = HTTP.header(request, "Host", "")
@@ -175,6 +239,7 @@ function webresponse(interface, request)
 end
 
 function serveweb(submit; host="127.0.0.1", port=8080, events=nothing, snapshot=Returns((active="main", sessions=(), model=(id="", protocol=""), tools=())), catalogue=Returns((components=(), generation=0)), configure=(name, enabled) -> nothing, targeted=nothing, options...)
+    loadwebviews!()
     interface = WebInterface(submit; events, snapshot, catalogue, configure, targeted)
     webobserve(interface, events)
     HTTP.serve!(request -> webresponse(interface, request), host, port; invokelatest=true, options...)

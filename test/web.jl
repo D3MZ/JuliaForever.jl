@@ -286,3 +286,178 @@ end
     close(server)
     close(host.events)
 end
+
+@testset "Julia renders views, filters, and new session names" begin
+    host = webfixture()
+    server = serveweb(host; port=0)
+    endpoint = "http://127.0.0.1:$(HTTP.port(server))"
+    page = String(HTTP.get(endpoint; proxy=nothing).body)
+    @test occursin("<svg", page)
+    @test !isfile(joinpath(@__DIR__, "..", "src", "plugins", "web", "index.html"))
+    view = JSON.parse(String(HTTP.get(endpoint * "/view"; proxy=nothing).body))
+    @test view["active"] == "main"
+    @test !view["running"]
+    @test view["empty"]
+    @test isempty(view["notices"])
+    @test haskey(view["patches"], "messages")
+    @test occursin("data-component='shell'", view["patches"]["component-list"])
+    filtered = JSON.parse(String(HTTP.get(endpoint * "/view?components=Julia+workspace&commands=model"; proxy=nothing).body))
+    @test occursin("Julia workspace", filtered["patches"]["component-list"])
+    @test !occursin("data-component='shell'", filtered["patches"]["component-list"])
+    @test occursin("/model", filtered["patches"]["command-list"])
+    @test !occursin("/fork", filtered["patches"]["command-list"])
+    @test HTTP.get(endpoint * "/view/not-a-cursor"; proxy=nothing, status_exception=false).status == 400
+    @test HTTP.get(endpoint * "/view/-1"; proxy=nothing, status_exception=false).status == 400
+    selected = ["X-JuliaForever-Session" => "main"]
+    firstcreated = JSON.parse(String(HTTP.post(endpoint * "/runs"; headers=selected, body="/new", proxy=nothing).body))
+    secondcreated = JSON.parse(String(HTTP.post(endpoint * "/runs"; headers=selected, body="/new", proxy=nothing).body))
+    @test firstcreated["session"] != secondcreated["session"]
+    @test haskey(hoststate(host).sessions, Symbol(firstcreated["session"]))
+    @test activesession(host).id === :main
+    cursor = JSON.parse(String(HTTP.get(endpoint * "/state"; proxy=nothing).body))["cursor"]
+    waiting = Threads.@spawn HTTP.get(endpoint * "/view/$cursor?wait=true"; proxy=nothing)
+    HTTP.post(endpoint * "/runs"; headers=selected, body="/help", proxy=nothing)
+    changed = JSON.parse(String(fetch(waiting).body))
+    @test changed["cursor"] > cursor
+    @test any(occursin("/new", notice) for notice in changed["notices"])
+    close(server)
+    close(host.events)
+end
+
+@testset "Julia projections render legacy callback streams" begin
+    interface = JuliaForever5.WebInterface(Returns("Accepted"))
+    server = HTTP.serve!(request -> JuliaForever5.webresponse(interface, request), "127.0.0.1", 0; invokelatest=true)
+    endpoint = "http://127.0.0.1:$(HTTP.port(server))"
+    initial = Session(:legacy, (UserMessage("Legacy question"),))
+    JuliaForever5.webappend(interface, (; session="legacy", run="legacyrun", kind="commit", value=jsonview(initial)))
+    JuliaForever5.webappend(interface, (; session="legacy", run="legacyrun", kind="delta", value=(kind="text", text="Legacy partial")))
+    JuliaForever5.webappend(interface, (; session="legacy", run="legacyrun", kind="usage", value=(input=17, output=3, cached=0, reasoning=0, cost=nothing)))
+    snapshot = JSON.parse(String(HTTP.get(endpoint * "/state"; proxy=nothing).body))
+    @test snapshot["active"] == "legacy"
+    @test only(snapshot["sessions"])["streaming"] == "Legacy partial"
+    @test only(snapshot["sessions"])["usage"]["input"] == 17
+    view = JSON.parse(String(HTTP.get(endpoint * "/view"; proxy=nothing).body))
+    @test view["running"]
+    @test occursin("Legacy question", view["patches"]["messages"])
+    @test occursin("Legacy partial", join(values(view["patches"])))
+    finished = appendhistory(initial, (FinalResponse("Legacy complete"),))
+    JuliaForever5.webappend(interface, (; session="legacy", run="legacyrun", kind="finished", value=jsonview(finished)))
+    completed = JSON.parse(String(HTTP.get(endpoint * "/view"; proxy=nothing).body))
+    @test !completed["running"]
+    @test occursin("Legacy complete", completed["patches"]["messages"])
+    @test !occursin("Legacy partial", join(values(completed["patches"])))
+    close(server)
+end
+
+@testset "Finished projections precede task return without losing queued work" begin
+    entered, providerrelease = Channel{Bool}(Inf), Channel{Bool}(Inf)
+    finished, taskrelease = Channel{Symbol}(Inf), Channel{Bool}(Inf)
+    provider = (request, emit) -> begin
+        put!(entered, true)
+        take!(providerrelease)
+        FinalResponse("Finished before the task returns")
+    end
+    host = webfixture(; provider)
+    controller = ComponentController(host)
+    interface = JuliaForever5.WebInterface(Returns(nothing); snapshot=() -> webstate(controller), catalogue=() -> componentcatalog(controller))
+    observe = notice -> begin
+        JuliaForever5.observehost(host, notice)
+        JuliaForever5.webrecord(interface, notice)
+        notice.kind === :finished && (put!(finished, notice.run); take!(taskrelease))
+    end
+    JuliaForever5.loadwebviews!()
+
+    completed = spawnrun(hoststate(host).agent, activesession(host), UserMessage("Complete"); observe)
+    take!(entered)
+    put!(providerrelease, true)
+    @test take!(finished) === completed.id
+    @test !istaskdone(completed.task)
+    @test only(webstate(controller).sessions).status == "Running"
+    snapshot = JuliaForever5.websnapshot(interface)
+    @test only(snapshot.sessions).status == "Complete"
+    @test !Base.invokelatest(JuliaForever5.webviews, snapshot).running
+    put!(taskrelease, true)
+    fetch(completed)
+
+    stopped = spawnrun(hoststate(host).agent, activesession(host), UserMessage("Stop"); observe)
+    take!(entered)
+    stop!(stopped)
+    put!(providerrelease, true)
+    @test take!(finished) === stopped.id
+    @test !istaskdone(stopped.task)
+    @test only(webstate(controller).sessions).status == "Stopping"
+    snapshot = JuliaForever5.websnapshot(interface)
+    @test only(snapshot.sessions).status == "Stopped"
+    @test !Base.invokelatest(JuliaForever5.webviews, snapshot).running
+    put!(taskrelease, true)
+    fetch(stopped)
+
+    current = spawnrun(hoststate(host).agent, activesession(host), UserMessage("Current"); observe)
+    take!(entered)
+    queued = spawnrun(hoststate(host).agent, current, UserMessage("Queued"); observe)
+    put!(providerrelease, true)
+    @test take!(finished) === current.id
+    @test !istaskdone(current.task)
+    @test !istaskdone(queued.task)
+    snapshot = JuliaForever5.websnapshot(interface)
+    @test only(snapshot.sessions).status == "Queued"
+    @test Base.invokelatest(JuliaForever5.webviews, snapshot).running
+    @test JuliaForever5.webstatus((run=string(current.id), status="Complete"), (run=string(queued.id), status="Running")) == "Running"
+    put!(taskrelease, true)
+    fetch(current)
+    take!(entered)
+    @test only(JuliaForever5.websnapshot(interface).sessions).status == "Running"
+    put!(providerrelease, true)
+    @test take!(finished) === queued.id
+    @test only(JuliaForever5.websnapshot(interface).sessions).status == "Complete"
+    put!(taskrelease, true)
+    fetch(queued)
+    close(host.events)
+end
+
+@testset "Late web attachment retains unseen queued runs" begin
+    entered, providerrelease = Channel{Bool}(Inf), Channel{Bool}(Inf)
+    finished, taskrelease = Channel{Symbol}(Inf), Channel{Bool}(Inf)
+    provider = (request, emit) -> begin
+        put!(entered, true)
+        take!(providerrelease)
+        FinalResponse("A response after web attachment")
+    end
+    host = webfixture(; provider)
+    controller = ComponentController(host)
+    attached = Ref{Any}(nothing)
+    observe = notice -> begin
+        JuliaForever5.observehost(host, notice)
+        attached[] === nothing || JuliaForever5.webrecord(attached[], notice)
+        notice.kind === :finished && (put!(finished, notice.run); take!(taskrelease))
+    end
+    current = spawnrun(hoststate(host).agent, activesession(host), UserMessage("Already running"); observe)
+    take!(entered)
+    queued = spawnrun(hoststate(host).agent, current, UserMessage("Already queued"); observe)
+    @test only(webstate(controller).sessions).pending == (string(current.id), string(queued.id))
+    interface = JuliaForever5.WebInterface(Returns(nothing); snapshot=() -> webstate(controller), catalogue=() -> componentcatalog(controller))
+    attached[] = interface
+    @test isempty(interface.feed)
+    put!(providerrelease, true)
+    @test take!(finished) === current.id
+    @test !istaskdone(current.task)
+    @test !istaskdone(queued.task)
+    @test interface.projections["main"].pending === ()
+    snapshot = JuliaForever5.websnapshot(interface)
+    @test only(snapshot.sessions).status == "Queued"
+    @test Base.invokelatest(JuliaForever5.webviews, snapshot).running
+    put!(taskrelease, true)
+    fetch(current)
+    take!(entered)
+    @test only(JuliaForever5.websnapshot(interface).sessions).status == "Running"
+    stop!(queued)
+    put!(providerrelease, true)
+    @test take!(finished) === queued.id
+    @test !istaskdone(queued.task)
+    snapshot = JuliaForever5.websnapshot(interface)
+    @test only(snapshot.sessions).status == "Stopped"
+    @test !Base.invokelatest(JuliaForever5.webviews, snapshot).running
+    put!(taskrelease, true)
+    fetch(queued)
+    close(host.events)
+end

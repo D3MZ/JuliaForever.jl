@@ -1,0 +1,264 @@
+using HypertextLiteral: @htl
+import Markdown
+
+const WEBICONS = (
+    plus="M9 3v12M3 9h12", close="m4 4 10 10M14 4 4 14", search="M13 8a5 5 0 1 1-10 0 5 5 0 0 1 10 0Zm-1 4 4 4",
+    components="M2.5 2.5h5v5h-5zM10.5 2.5h5v5h-5zM2.5 10.5h5v5h-5zM10.5 10.5h5v5h-5z", sidebar="M2 3h14v12H2zM7 3v12",
+    command="M6 6V4a2 2 0 1 0-2 2h8a2 2 0 1 0-2-2v8a2 2 0 1 0 2-2H4a2 2 0 1 0 2 2V6", chevron="m5 7 4 4 4-4",
+    up="M9 14V4m-5 5 5-5 5 5", down="M9 4v10m-5-5 5 5 5-5", stop="M4 4h10v10H4z", chat="M3 3h12v9H7l-4 3V3Z",
+    copy="M6 6h9v9H6zM12 6V3H3v9h3", tool="m6 5-4 4 4 4m6-8 4 4-4 4M10 3 8 15", check="m4 9 3 3 7-7",
+)
+const WEBCATEGORIES = ("Tools", "Extensions", "Interfaces", "Observability", "Core")
+const WEBCOMMANDS = (
+    (name="/new", description="Start a new session", value="/new "), (name="/switch", description="Switch to a session", value="/switch "),
+    (name="/fork", description="Branch the current history", value="/fork "), (name="/resume", description="Restore saved history", value="/resume "),
+    (name="/model", description="Choose a model", value="/model "), (name="/skills", description="Select instruction resources", value="/skills "),
+    (name="/agents", description="Inspect running agents", value="/agents"), (name="/cancel", description="Stop the selected run", value="/cancel"),
+    (name="/compact", description="Append a context summary", value="/compact "), (name="/settings", description="Inspect model configuration", value="/settings"),
+    (name="/help", description="Show available commands", value="/help"),
+)
+
+webhtml(value) = sprint(show, MIME"text/html"(), @htl("$value"))
+webicon(name::Symbol) = @htl("<svg viewBox='0 0 18 18' aria-hidden='true'><path d=$(getproperty(WEBICONS, name))></path></svg>")
+webisrunning(status) = status ∈ ("Running", "Streaming", "Scheduled", "Queued", "Stopping")
+webmatches(query, values...) = occursin(lowercase(query), lowercase(join(string.(values), " ")))
+
+function webcopy(text, style, label; caption="")
+    @htl("<button class=$style aria-label=$label data-action='copy' data-copy=$(string(text))>$(webicon(:copy))$caption</button>")
+end
+
+webmarkdown(text::AbstractString) = webblock(Markdown.parse(text))
+webblock(value::Markdown.MD) = webblock.(value.content)
+webblock(values::AbstractVector) = webblock.(values)
+webblock(value::Markdown.Paragraph) = @htl("<p>$(webinline(value.content))</p>")
+webblock(value::Markdown.BlockQuote) = @htl("<blockquote>$(webblock(value.content))</blockquote>")
+webblock(::Markdown.HorizontalRule) = @htl("<hr>")
+
+function webblock(value::Markdown.Header{level}) where level
+    tag = Symbol("h", min(level + 1, 6))
+    @htl("<$tag>$(webinline(value.text))</$tag>")
+end
+
+function webblock(value::Markdown.Code)
+    language = isempty(value.language) ? "code" : value.language
+    @htl("<div class='code-block'><div class='code-heading'>$language$(webcopy(value.code, "copy-code", "Copy code"; caption="Copy"))</div><pre><code>$(value.code)</code></pre></div>")
+end
+
+function webblock(value::Markdown.List)
+    tag = Markdown.isordered(value) ? :ol : :ul
+    @htl("<$tag>$([@htl("<li>$(webblock(item))</li>") for item in value.items])</$tag>")
+end
+
+function webblock(value::Markdown.Table)
+    headings = [@htl("<th>$(webinline(cell))</th>") for cell in first(value.rows)]
+    rows = [@htl("<tr>$([@htl("<td>$(webinline(cell))</td>") for cell in row])</tr>") for row in Iterators.drop(value.rows, 1)]
+    @htl("<div class='table-scroll'><table><thead><tr>$headings</tr></thead><tbody>$rows</tbody></table></div>")
+end
+
+function webblock(value::Markdown.Admonition)
+    @htl("<aside class='markdown-note'><strong>$(value.title)</strong>$(webblock(value.content))</aside>")
+end
+
+function webblock(value::Markdown.Footnote)
+    @htl("<aside class='markdown-note'><strong>[$(value.id)]</strong>$(webblock(value.text))</aside>")
+end
+
+webblock(value) = @htl("<p>$(string(value))</p>")
+webinline(values::AbstractVector) = webinline.(values)
+webinline(value::Union{AbstractString,Symbol,Number}) = string(value)
+webinline(value::Markdown.Bold) = @htl("<strong>$(webinline(value.text))</strong>")
+webinline(value::Markdown.Italic) = @htl("<em>$(webinline(value.text))</em>")
+webinline(value::Markdown.Code) = @htl("<code>$(value.code)</code>")
+webinline(::Markdown.LineBreak) = @htl("<br>")
+webinline(value::Markdown.LaTeX) = @htl("<code>$(value.formula)</code>")
+webinline(value::Markdown.Footnote) = @htl("<sup>[$(value.id)]</sup>")
+webinline(value) = string(value)
+
+function webinline(value::Markdown.Link)
+    url = occursin(r"^https?://"i, value.url) ? value.url : nothing
+    @htl("<a href=$url target='_blank' rel='noopener noreferrer'>$(webinline(value.text))</a>")
+end
+
+function webinline(value::Markdown.Image)
+    url = occursin(r"^https?://"i, value.url) ? value.url : nothing
+    @htl("<a href=$url target='_blank' rel='noopener noreferrer'>$(value.alt)</a>")
+end
+
+function webtitle(session)
+    fallback = startswith(session.id, "session-") ? "New session" : get(session, :title, session.id)
+    prompt = get(Tuple(event.content for event in session.events if event.type == "UserMessage"), 1, fallback)
+    first(split(string(prompt), '\n'))
+end
+
+function websession(session, active)
+    title = webtitle(session)
+    preview = startswith(session.id, "session-") ? session.status : "$(session.id) · $(session.status)"
+    indicator = webisrunning(session.status) ? @htl("<span class='session-live' aria-label='Running'></span>") : nothing
+    @htl("<button class='session-button' aria-current=$(string(session.id == active)) data-action='session' data-session=$(session.id) title=$title>$(webicon(:chat))<span class='session-name'>$title<span class='session-preview'>$preview</span></span>$indicator</button>")
+end
+
+function websessions(sessions, active, query)
+    visible = filter(session -> webmatches(query, webtitle(session), session.id), sessions)
+    isempty(visible) ? @htl("<p class='no-sessions'>No sessions found.</p>") : [websession(session, active) for session in visible]
+end
+
+function webmessage(event, model; streaming=false)
+    isuser = event.type == "UserMessage"
+    name, avatar = isuser ? ("You", "Y") : ("Julia Forever", @htl("<span>jf</span>"))
+    style = isuser ? "message user" : "message assistant"
+    label = isuser ? "Copy your message" : "Copy response"
+    metadata = isuser || isempty(model.id) ? nothing : @htl("<span class='message-meta'>$(model.id)</span>")
+    cursor = streaming ? @htl("<span class='streaming-cursor' aria-label='Streaming'></span>") : nothing
+    id = streaming ? "streaming-message" : nothing
+    @htl("<article id=$id class=$style data-message-type=$(event.type)><div class='message-avatar' aria-hidden='true'>$avatar</div><div class='message-main'><div class='message-heading'>$name$metadata$(webcopy(event.content, "message-copy", label))</div><div class='content-body'>$(webmarkdown(string(event.content)))$cursor</div></div></article>")
+end
+
+webmessage(::Val{:UserMessage}, event, model, index) = webmessage(event, model)
+webmessage(::Val{:FinalResponse}, event, model, index) = webmessage(event, model)
+
+function webmessage(::Val, event, model, index)
+    label = get((ToolRequests="Tool activity", ToolsCompleted="Tool results", ContextChanged="Context updated"), Symbol(event.type), event.type)
+    @htl("<details class='tool-message' data-event-index=$index><summary>$(webicon(:tool))$label<span class='tool-count'>View details</span></summary><pre>$(string(event.content))</pre></details>")
+end
+
+webmessages(session, model) = [webmessage(Val(Symbol(event.type)), event, model, index) for (index, event) in enumerate(session.events)]
+webstream(session, model) = isempty(get(session, :streaming, "")) ? nothing : webmessage((type="FinalResponse", content=session.streaming), model; streaming=true)
+
+webcomponentfilter(::Val, component) = true
+webcomponentfilter(::Val{:Enabled}, component) = component.enabled
+webcomponentfilter(::Val{:Disabled}, component) = !component.enabled
+
+function webcomponent(component)
+    required = component.required ? @htl("<span class='required-label'>Required</span>") : nothing
+    title = component.required ? component.reason : "$(component.enabled ? "Disable" : "Enable") $(component.name)"
+    emblem = first(component.id, 2)
+    @htl("""<div class="component-row" data-component=$(component.id) data-enabled=$(string(component.enabled))>
+      <div class="component-emblem" aria-hidden="true">$emblem</div>
+      <div class="component-info"><h3 class="component-name">$(component.name)<span class="component-id">$(component.id)</span></h3><p class="component-description">$(component.description)</p><details class="component-details"><summary>Details</summary><p>Role: $(component.id)</p><p>$(component.reason)</p></details></div>
+      <div class="component-control">$required<button class="component-switch" role="switch" aria-checked=$(string(component.enabled)) aria-label=$(component.name) title=$title disabled=$(component.required) data-action="component"></button></div>
+    </div>""")
+end
+
+function webcomponents(components, query, choice)
+    visible = filter(component -> webmatches(query, component.name, component.id, component.description, component.category) && webcomponentfilter(Val(Symbol(choice)), component), components)
+    categories = sort(unique(component.category for component in visible); by=category -> (something(findfirst(==(category), WEBCATEGORIES), length(WEBCATEGORIES) + 1), category))
+    groups = map(categories) do category
+        entries = filter(component -> component.category == category, visible)
+        @htl("<div class='component-group'>$category<span>$(length(entries))</span></div>$(webcomponent.(entries))")
+    end
+    empty = isempty(query) ? "No $(lowercase(choice)) components." : "No components match “$(query)”."
+    isempty(groups) ? @htl("<div class='catalogue-empty'>$empty</div>") : groups
+end
+
+webfilters(choice) = [@htl("<button aria-pressed=$(string(name == choice)) data-action='filter' data-filter=$name>$name</button>") for name in ("All", "Enabled", "Disabled")]
+
+function webcommands(query)
+    commands = filter(command -> webmatches(query, command.name, command.description), WEBCOMMANDS)
+    buttons = [@htl("<button class='command-option' data-action='command' data-command=$(command.value)><code>$(command.name)</code><span>$(command.description)</span></button>") for command in commands]
+    isempty(buttons) ? @htl("<p class='catalogue-empty'>No commands found.</p>") : buttons
+end
+
+webusage(::Nothing) = ""
+function webusage(usage)
+    cached = usage.cached > 0 ? " · $(usage.cached) cached" : ""
+    usage.input + usage.output > 0 ? "$(usage.input) in · $(usage.output) out$cached" : ""
+end
+
+function webrunline(session)
+    @htl("<span class='run-state'><span class='status-dot' id='run-dot' data-status=$(session.status)></span><span id='run-status'>$(session.status)</span></span><span id='usage' class='usage'>$(webusage(get(session, :usage, nothing)))</span>")
+end
+
+function webviews(snapshot; sessionquery="", componentquery="", componentfilter="All", commandquery="")
+    sessions = Dict(session.id => session for session in snapshot.sessions)
+    selected = get(sessions, snapshot.active, (id=snapshot.active, events=(), status="Ready", streaming="", usage=nothing))
+    title = webtitle(selected)
+    subtitle = title == selected.id || startswith(selected.id, "session-") ? "" : selected.id
+    modelname = isempty(snapshot.model.id) ? "Choose model" : snapshot.model.id
+    patches = (
+        "sessions" => websessions(snapshot.sessions, selected.id, sessionquery), "messages" => webmessages(selected, snapshot.model), "streaming" => webstream(selected, snapshot.model),
+        "component-list" => webcomponents(snapshot.components, componentquery, componentfilter), "component-filters" => webfilters(componentfilter), "command-list" => webcommands(commandquery),
+        "session-title" => title, "session-id" => subtitle, "model-name" => modelname, "run-line" => webrunline(selected),
+        "composer-context" => (webisrunning(selected.status) ? "Run in progress" : "Julia Forever"),
+        "model-protocol" => (isempty(snapshot.model.protocol) ? "" : "Protocol: $(snapshot.model.protocol)"),
+        "component-count" => length(snapshot.components), "session-count" => length(snapshot.sessions), "catalogue-total" => length(snapshot.components),
+        "enabled-count" => "$(count(component -> component.enabled, snapshot.components)) enabled",
+    )
+    (; active=selected.id, running=webisrunning(selected.status), title, model=snapshot.model, empty=isempty(selected.events) && isempty(get(selected, :streaming, "")), patches=Dict(id => webhtml(content) for (id, content) in patches))
+end
+
+function webpage()
+    "<!doctype html>\n" * webhtml(@htl("""
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0b0b14">
+  <title>Julia Forever</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='10' fill='%23191627'/%3E%3Ctext x='7' y='28' font-family='monospace' font-size='25' fill='%23ff5fd2'%3Ejf%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#message">Skip to message</a>
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar" aria-label="Sessions">
+      <div class="brand"><span class="brand-mark" aria-hidden="true">jf<span>_</span></span><span>Julia Forever</span><button class="icon-button mobile-only" id="close-sidebar" aria-label="Close sessions">$(webicon(:close))</button></div>
+      <button class="new-session" id="new-session" aria-label="New session"><span>$(webicon(:plus))</span><span>New session</span><kbd>⌘ N</kbd></button>
+      <label class="session-search"><span>$(webicon(:search))</span><input id="session-search" type="search" placeholder="Search sessions" aria-label="Search sessions" autocomplete="off"></label>
+      <div class="section-label"><span>Sessions</span><span id="session-count">0</span></div>
+      <nav class="session-list" id="sessions" aria-label="Conversations"></nav>
+      <div class="sidebar-bottom">
+        <button class="navigation-button" id="components-button" aria-label="Components"><span>$(webicon(:components))</span><span>Components</span><span class="count-badge" id="component-count">—</span></button>
+        <button class="navigation-button" id="commands-button"><span>$(webicon(:command))</span><span>Commands</span><kbd>⌘ K</kbd></button>
+        <div class="connection"><span class="status-dot" id="connection-dot"></span><span id="connection-label">Connecting</span><span class="connection-kind">local</span></div>
+      </div>
+    </aside>
+    <button id="sidebar-scrim" class="sidebar-scrim" aria-label="Close sessions" hidden></button>
+    <main class="workspace" id="main">
+      <header class="topbar">
+        <button class="icon-button mobile-only" id="open-sidebar" aria-label="Open sessions">$(webicon(:sidebar))</button>
+        <div class="session-heading"><h1 id="session-title">New session</h1><span class="session-id" id="session-id"></span></div>
+        <div class="topbar-actions"><button id="model-button" class="model-button" aria-label="Model settings"><span class="model-dot"></span><span id="model-name">Model</span><span>$(webicon(:chevron))</span></button><button class="icon-button mobile-only" id="mobile-components" aria-label="Components">$(webicon(:components))</button></div>
+      </header>
+      <div class="notice-bar" id="notice-bar" role="status" hidden></div>
+      <section class="transcript" id="transcript" aria-label="Conversation" tabindex="0">
+        <div class="messages" id="conversation-content"><div id="messages"></div><div id="streaming"></div></div>
+        <div class="empty-state" id="empty-state">
+          <div class="empty-mark" aria-hidden="true">jf<span>_</span></div>
+          <h2>What are we working on?</h2>
+          <p>Start a conversation or choose a command.</p>
+          <div class="empty-actions"><button id="empty-components"><span>$(webicon(:components))</span>Browse components</button><button id="empty-commands"><span>$(webicon(:command))</span>Commands</button></div>
+        </div>
+      </section>
+      <button class="jump-bottom" id="jump-bottom" aria-label="Jump to latest message" hidden><span>$(webicon(:down))</span>Latest</button>
+      <footer class="composer-area">
+        <div class="run-line" id="run-line"><span class="run-state"><span class="status-dot" id="run-dot"></span><span id="run-status">Ready</span></span><span id="usage" class="usage"></span></div>
+        <form class="composer" id="composer">
+          <label class="visually-hidden" for="message">Message</label>
+          <textarea id="message" name="prompt" rows="1" placeholder="Message or /command" spellcheck="false" autocomplete="off"></textarea>
+          <div class="composer-toolbar"><button class="composer-command" id="composer-commands" type="button" aria-label="Open commands"><span>$(webicon(:command))</span><span>Commands</span></button><span class="input-hint">Enter to send <span>·</span> Shift + Enter for a new line</span><button class="send-button" id="send-button" type="submit" aria-label="Send message" disabled><span>$(webicon(:up))</span></button><button class="stop-button" id="stop-button" type="button" aria-label="Stop run" hidden><span>$(webicon(:stop))</span></button></div>
+        </form>
+        <div class="composer-caption"><span id="composer-context">Julia Forever</span><span class="shortcut-hint">/ commands</span></div>
+      </footer>
+    </main>
+  </div>
+  <dialog class="component-dialog" id="components-dialog" aria-labelledby="components-title">
+    <header class="dialog-header"><div><div class="eyebrow">Workspace</div><h2 id="components-title">Components <span id="catalogue-total"></span></h2></div><button class="icon-button" id="close-components" aria-label="Close components">$(webicon(:close))</button></header>
+    <div class="catalogue-controls"><label class="catalogue-search"><span>$(webicon(:search))</span><input id="component-search" type="search" placeholder="Search components" aria-label="Search components" autocomplete="off"></label><div class="catalogue-filters" id="component-filters" aria-label="Filter components"></div></div>
+    <div class="catalogue-list" id="component-list" aria-live="polite"></div>
+    <footer class="catalogue-footer"><span class="status-dot"></span><span>Changes apply to new runs.</span><span id="enabled-count"></span></footer>
+  </dialog>
+  <dialog class="command-dialog" id="commands-dialog" aria-labelledby="commands-title">
+    <header class="palette-search"><span>$(webicon(:search))</span><label class="visually-hidden" for="command-search" id="commands-title">Commands</label><input id="command-search" placeholder="Find a command…" aria-label="Search commands" autocomplete="off"><button class="escape-button" id="close-commands" aria-label="Close commands">esc</button></header>
+    <div class="command-list" id="command-list"></div><footer class="palette-footer">Select a command to edit its arguments.</footer>
+  </dialog>
+  <dialog class="settings-dialog" id="model-dialog" aria-labelledby="model-title">
+    <form id="model-form"><header class="dialog-header"><div><div class="eyebrow">Configuration</div><h2 id="model-title">Model</h2></div><button class="icon-button" id="close-model" type="button" aria-label="Close model settings">$(webicon(:close))</button></header><div class="settings-body"><label for="model-input">Model ID</label><input id="model-input" name="model" placeholder="Enter a model ID" autocomplete="off" required><p id="model-protocol"></p><p>Applies to new runs. Running agents keep their current model.</p></div><footer class="settings-footer"><button class="primary-button" type="submit">Save model</button></footer></form>
+  </dialog>
+  <div class="toast" id="toast" role="status" hidden></div>
+  <div class="visually-hidden" id="announcements" role="status" aria-live="polite"></div>
+</body>
+</html>
+    """))
+end

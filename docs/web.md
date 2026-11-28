@@ -1,6 +1,6 @@
 # Web component
 
-The web interface is the existing `web` slot. Its implementation and assets live under `src/plugins/web.jl` and `src/plugins/web/`; it does not own the agent loop, credentials, model protocols, component registry, or terminal presentation.
+The web interface is the existing `web` slot. Its HTTP adapter lives in `src/plugins/web.jl`, Julia presentation in `src/plugins/webviews.jl`, and browser bridge and CSS in `src/plugins/web/`. It does not own the agent loop, credentials, model protocols, component registry, or terminal presentation.
 
 ## Launch and composition
 
@@ -14,6 +14,16 @@ server = serveweb(host; port=8080)
 `serveweb(host)` composes the host with its `web` implementation. The lower-level adapter retains the existing callable contract and accepts host-owned snapshot, catalogue, and control callbacks. A standalone adapter can still be launched with `serveweb(text -> submit(host, text); events=host.events)`; the host composition is what adds the live catalogue and independent subscription.
 
 The production web assets have no JavaScript package dependencies, build step, external fonts, or external requests. The Julia server serves the HTML, CSS, and module directly.
+
+## Julia presentation
+
+`webpage()` renders the application shell and SVG icons in Julia. `webviews(snapshot; sessionquery, componentquery, componentfilter, commandquery)` renders named HTML fragments from the selected host snapshot. Julia owns session titles, transcript and Markdown rendering, component discovery and filtering, command search, usage, and run status. The response includes only the selected session and model metadata needed by native browser controls, plus the HTML patches.
+
+[HypertextLiteral](https://juliapluto.github.io/HypertextLiteral.jl/stable/) provides contextual HTML and attribute escaping. The [Julia Markdown parser](https://docs.julialang.org/en/v1/stdlib/Markdown/) supplies the syntax tree; explicit Julia methods render its blocks and inline nodes through HypertextLiteral. User and model HTML stays text. Links accept HTTP and HTTPS; other schemes receive no navigable `href`. Markdown image references become labelled links. Code blocks retain their original text for copying.
+
+The renderer loads at the web boundary. Loading the harness or launching a replacement `web` component does not load HypertextLiteral or its dependency Tricks. The existing HTTP adapter, host subscriptions, and session journals remain the source of state; no additional reactive runtime or frontend state store is introduced.
+
+The small browser module sends actions and query values, applies trusted server-rendered fragments, and handles browser-specific behavior: drafts, focus, native dialogs, clipboard access, responsive navigation, scroll following, and per-tab session selection. It does not parse Markdown, maintain conversation histories, discover components, or reduce agent events. Identical patches are skipped. Committed messages and streamed partial text use separate fragments, preserving the committed transcript DOM while tokens arrive.
 
 ## Component catalogue
 
@@ -60,7 +70,9 @@ New tests go beyond callback identity: two observers receive the same complete p
 
 | Method and path | Result |
 |---|---|
-| `GET /` | Browser application. |
+| `GET /` | Julia-rendered browser application shell. |
+| `GET /view` | Current Julia HTML fragments, selected-session metadata, and event cursor. |
+| `GET /view/<cursor>?wait=true` | Wait for notices or a bounded heartbeat, then render an authoritative snapshot. |
 | `GET /state` | Sessions, histories, streamed partial text, model, usage, components, generation, and event cursor. |
 | `GET /components` | Current live catalogue and generation. |
 | `POST /components/<id>` | Apply JSON `{"enabled": false}` or `{"enabled": true}` and return confirmed state. |
@@ -69,9 +81,11 @@ New tests go beyond callback identity: two observers receive the same complete p
 | `GET /events/<cursor>` | Recorded notices after the supplied cursor. |
 | `GET /events/<cursor>?wait=true` | Wait on a native condition for new notices or a bounded heartbeat. |
 
-`X-JuliaForever-Session` selects the browser's session for state/submission requests. Existing text-only callers remain supported. Invalid boundary input produces an HTTP error without creating or selecting a nonexistent session. The default server binds loopback. The browser renders model and user text through DOM text nodes and a small safe Markdown subset; it does not execute response HTML.
+`X-JuliaForever-Session` selects the browser's session for view, state, and submission requests. The view query parameters `sessions`, `components`, `filter`, and `commands` control search and catalogue filtering in Julia. Existing text-only callers and event APIs remain supported. Invalid boundary input produces an HTTP error without creating or selecting a nonexistent session. The default server binds loopback.
 
-The event cursor and streamed snapshot must be consistent. After refreshing a snapshot, the browser discards already-observed event positions from any older in-flight long-poll response. The server's feed is in-process observation history; it is separate from committed session journals.
+The server captures the event cursor with its streamed snapshot. The browser rejects outdated responses after a query or selection changes and does not apply views older than its current cursor. The server's feed is in-process observation history; it is separate from committed session journals.
+
+Refreshes replay status notices from the last applied cursor, so command output survives a simultaneous view update. A successful submission acknowledgement remains accepted if its follow-up view request fails; the browser clears that submitted draft and retries the view. Finished notices determine completion before the emitting task returns, while queued work retains its own running state.
 
 ## Visual design
 
@@ -87,6 +101,8 @@ Primary-source references:
 | [assistant-ui architecture](https://www.assistant-ui.com/docs/architecture) | Presentation dispatches actions to the owning runtime/backend. |
 | [assistant-ui primitives](https://github.com/assistant-ui/assistant-ui/blob/main/apps/docs/content/docs/primitives/index.mdx) | Separate ordinary keyboard, focus, and streaming behavior from appearance. |
 | [Open WebUI tools](https://docs.openwebui.com/features/extensibility/plugin/tools/) | Discoverable tool rows with real enable/disable semantics. |
+| [HypertextLiteral](https://juliapluto.github.io/HypertextLiteral.jl/stable/) | Julia HTML composition with contextual escaping and no frontend build. |
+| [Julia Markdown](https://docs.julialang.org/en/v1/stdlib/Markdown/) | Parse conversation formatting once in Julia and render its syntax tree explicitly. |
 | [Playwright screenshot assertions](https://playwright.dev/docs/test-snapshots) | Screenshot baselines depend on browser/platform/font environment; capture alone is not a pixel regression comparison. |
 
 These are references for interaction and architecture. Their implementations are not copied into the application.

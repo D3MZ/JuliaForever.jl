@@ -11,11 +11,15 @@ Versions are resolved at each benchmark run; measurements come from the same mac
 <!-- harness-benchmark:start -->
 | Agent | Version | On-disk payload | Cold start | Cold-start RSS | First TUI paint | Session RSS |
 |---|---|---:|---:|---:|---:|---:|
-| **Julia Forever** | 0.1.0 (compiled app) | — | — | — | — | — |
-| [Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) | 1.7.0 | — | — | — | — | — |
-| [DSH](https://www.npmjs.com/package/@deepseek-ai/dsh) | 0.2.2-rc.5 / TUI 0.20.2¹ | — | — | — | — | — |
-| [Claude Code](https://www.npmjs.com/package/@anthropic-ai/claude-code) | 2.1.332 | — | — | — | — | — |
-| [Codex](https://www.npmjs.com/package/@openai/codex) | 0.172.0 | — | — | — | — | — |
+| **Julia Forever** | 0.1.0 | 457.72 MiB | 590.03 ms | 443.11 MiB | 2,383.67 ms | 481.49 MiB |
+| [Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) | 1.7.0 | 239.46 MiB | 193.98 ms | 104.73 MiB | 405.11 ms | 137.24 MiB |
+| [DSH](https://www.npmjs.com/package/@deepseek-ai/dsh) | 0.2.2-rc.5 / TUI 0.20.2 | 1,146.62 MiB | 91.01 ms | 67.02 MiB | — | — |
+| [Claude Code](https://www.npmjs.com/package/@anthropic-ai/claude-code) | 2.1.332 | 383.69 MiB | 11.82 ms | 31.73 MiB | — | — |
+| [Codex](https://www.npmjs.com/package/@openai/codex) | 0.172.0 | 503.25 MiB | 7.66 ms | 31.73 MiB | — | — |
+
+Measured source: [`a5badebbbbce`](https://github.com/D3MZ/julia-forever-5/commit/a5badebbbbce671d87ad345c10ed7a72e3c773e2). [Raw trials, setup logs and terminal screens](https://github.com/D3MZ/julia-forever-5/actions/runs/46168620922).
+
+Unavailable measurements (see logs): DSH, Claude Code, Codex.
 <!-- harness-benchmark:end -->
 
 — = not yet measured. ¹ DSH's official distribution has no bundled TUI. Benchmark the separately versioned [DSH TUI](https://github.com/ccch1mneyyy/dsh-TUI) when compatible; otherwise report unavailable TUI measurements.
@@ -219,7 +223,7 @@ At CLI input completion, the output task waits for the lifecycle relation below,
 (\mathrm{submitted}\cup\mathrm{started})\subseteq\mathrm{finished}.
 ```
 
-The web interface exposes `/events/<cursor>` for host-wide observation and `/runs/<id>` for a single run. The browser uses condition-based long polling, with a replay cursor for reconnects. Its selected session uses the same `/switch` and `/cancel` commands, with an explicit session target so another interface cannot redirect its submission.
+The web interface exposes `/events/<cursor>` for host-wide observation and `/runs/<id>` for a single run. The browser receives Julia-rendered fragments from `/view` and condition-based long polling at `/view/<cursor>`, with a replay cursor for reconnects. Its selected session uses the same `/switch` and `/cancel` commands, with an explicit session target so another interface cannot redirect its submission.
 
 ### Web component
 
@@ -228,6 +232,8 @@ julia --project --threads=auto,1 examples/web.jl
 ```
 
 Open `http://127.0.0.1:8080`. The web component uses the terminal's dark plum, pink, cyan, and violet palette, with a conversation rail, streaming transcript, code blocks, anchored composer, command palette, and mobile navigation. Enter submits; Shift+Enter inserts a newline; Ctrl/Cmd+K opens commands. Tool details expand on demand.
+
+Julia owns the page, conversation rendering, Markdown, session projections, component discovery, search, and command presentation. [HypertextLiteral.jl](https://github.com/JuliaPluto/HypertextLiteral.jl) provides escaped HTML composition; Julia's `Markdown` standard library parses messages. The renderer loads when the default web component starts. A small JavaScript bridge handles browser input, focus, clipboard access, and applying the rendered fragments; there is no frontend build or JavaScript application framework.
 
 **Components** reads the running Components registry. Search matches names, roles, descriptions, and categories. Optional components can be disabled and restored; required contracts show a disabled switch and its reason. Changes apply to new runs and future interface launches. Existing runs retain the profile captured at submission. A browser reload reads the confirmed host state; this does not imply persistence across Julia process restarts.
 
@@ -341,7 +347,7 @@ CI publishes logs, raw measurements, the replacement matrix, a native Tachikoma 
 | `src/plugins/storage.jl` | Journals, logging, skills, configuration |
 | `src/plugins/providers.jl` | Four protocol codecs, credentials, SSE transport |
 | `src/plugins/interfaces.jl` | Shared projections and commands; Tachikoma and CLI adapters |
-| `src/plugins/web.jl`, `src/plugins/web/` | Independent HTTP adapter and browser assets |
+| `src/plugins/web.jl`, `src/plugins/webviews.jl`, `src/plugins/web/` | Independent HTTP adapter, Julia views, and browser bridge/styles |
 | `src/webhost.jl` | Host-owned component discovery, reversible controls, and web composition |
 | `src/observers.jl` | Independent host notice subscriptions |
 | `src/defaults.jl` | Complete base profile |

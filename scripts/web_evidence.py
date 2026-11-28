@@ -264,7 +264,10 @@ class Evidence:
         self.capture(desktop, "child-session", "The selected child session continues after its parent response completes.")
         self.release(desktop, "child")
         expect(desktop.get_by_text("The child review completed independently.", exact=False)).to_be_visible()
-        self.check("Child session observation", "The web feed discovered a late child, selected its real host session, displayed its live delta, and received its completion after the parent finished.")
+        desktop.reload(wait_until="domcontentloaded")
+        expect(desktop.get_by_text("The child review completed independently.", exact=False)).to_be_visible()
+        assert self.state(desktop)["active"] == "component-review"
+        self.check("Child session observation", "The web feed discovered a late child, displayed its live delta and completion after the parent finished, and retained the selected child across a browser reload.")
 
         composer.focus()
         desktop.keyboard.press("Control+k")
@@ -273,6 +276,10 @@ class Evidence:
         self.closeoverlay(desktop)
         expect(composer).to_be_focused()
         self.check("Keyboard overlay focus", "Control+K opened the command palette; Escape closed it and restored focus to the composer.")
+
+        self.send(desktop, "/help")
+        expect(desktop.locator("#toast")).to_contain_text("/switch NAME")
+        self.check("Command results survive view refresh", "The acknowledged /help command's status notice remained visible when the browser refreshed its Julia-rendered view.")
 
         mobile = self.page({"width": 390, "height": 844}, is_mobile=True, has_touch=True)
         assert self.state(mobile)["active"] == "main"
@@ -314,6 +321,29 @@ class Evidence:
         assert desktop.evaluate("window.webEvidenceXss === undefined")
         assert desktop.locator('img[src="x"]').count() == 0
         self.check("Conversation content remains text", "HTML-looking user input remained text and did not execute an image error handler.")
+
+        failedviews = []
+
+        def interruptview(route):
+            waiting = "wait=true" in route.request.url
+            if not waiting and not failedviews:
+                failedviews.append(route.request.url)
+                route.fulfill(status=200, content_type="application/json", body="interrupted view response")
+            else:
+                route.continue_()
+
+        desktop.route("**/view/**", interruptview)
+        acknowledged = "Keep this acknowledged prompt only once."
+        self.send(desktop, acknowledged)
+        expect(composer).to_have_value("")
+        expect(desktop.get_by_text(acknowledged, exact=True)).to_be_visible()
+        expect(desktop.locator("#connection-label")).to_have_text("Connected")
+        desktop.unroute("**/view/**", interruptview)
+        assert len(failedviews) == 1
+        history = next(session["events"] for session in self.state(desktop)["sessions"] if session["id"] == current["active"])
+        assert sum(event.get("type") == "UserMessage" and event.get("content") == acknowledged for event in history) == 1
+        self.check("Accepted submission survives view failure", "An intentionally malformed follow-up view response did not turn an acknowledged submission into a retry: the composer cleared, the view recovered, and the prompt appeared once in committed history.")
+
         assert not self.pageerrors, f"Browser exceptions: {self.pageerrors}"
         assert not self.consoleerrors, f"Browser console errors: {self.consoleerrors}"
         assert all(response["status"] < 400 for response in self.responses), "An application request failed"
@@ -326,7 +356,8 @@ def provenance():
     assert commit == expected, f"Checked-out source {commit} does not match GITHUB_SHA {expected}"
     changed = subprocess.check_output(["git", "status", "--porcelain"], cwd=REPOSITORY, text=True).splitlines()
     sources = sorted((REPOSITORY / "src/plugins/web").glob("*"))
-    sources += [REPOSITORY / "src/plugins/web.jl", REPOSITORY / "examples/webevidence.jl", pathlib.Path(__file__).resolve()]
+    sources += [REPOSITORY / path for path in ("Project.toml", "src/plugins/web.jl", "src/plugins/webviews.jl", "src/webhost.jl", "src/observers.jl", "examples/webevidence.jl")]
+    sources.append(pathlib.Path(__file__).resolve())
     return {"commit": commit, "working_tree_dirty": bool(changed), "changed_paths": changed, "files": {str(path.relative_to(REPOSITORY)): hashlib.sha256(path.read_bytes()).hexdigest() for path in sources if path.is_file()}}
 
 

@@ -137,7 +137,7 @@ end
 sessionhandle(state, id) = get(filter(handle -> !istaskdone(handle.task), get(state.pending, id, ())), 1, get(state.runs, id, nothing))
 sessionstatus(state, session) = sessionstatus(sessionhandle(state, session.id))
 sessionstatus(::Nothing) = "Ready"
-sessionstatus(handle::RunHandle) = istaskdone(handle.task) ? (all(signal[] for signal in handle.control) ? "Complete" : "Stopped") : "Running"
+sessionstatus(handle::RunHandle) = all(signal[] for signal in handle.control) ? (istaskdone(handle.task) ? "Complete" : "Running") : (istaskdone(handle.task) ? "Stopped" : "Stopping")
 sessionrun(::Nothing) = nothing
 sessionrun(handle::RunHandle) = string(handle.id)
 sessiontitle(session) = get([first(split(string(event.content), '\n')) for event in session.history if event isa UserMessage], 1, string(session.id))
@@ -146,7 +146,8 @@ function webstate(controller::ComponentController)
     synccomponents!(controller)
     state = hoststate(controller.host)
     sessions = map(sort(collect(values(state.sessions)); by=session -> string(session.id))) do session
-        (; id=string(session.id), title=sessiontitle(session), events=jsonview(session).events, status=sessionstatus(state, session), run=sessionrun(sessionhandle(state, session.id)), usage=state.agent.plugins.usage((; history=session.history, prices=state.agent.settings.prices)))
+        pending = Tuple(string(handle.id) for handle in get(state.pending, session.id, ()) if !istaskdone(handle.task))
+        (; id=string(session.id), title=sessiontitle(session), events=jsonview(session).events, status=sessionstatus(state, session), run=sessionrun(sessionhandle(state, session.id)), pending, usage=state.agent.plugins.usage((; history=session.history, prices=state.agent.settings.prices)))
     end
     model = state.agent.settings.model
     (; active=string(state.active), sessions, model=(id=model.model, protocol=string(model.protocol)), tools=toolcatalog(state.agent.settings.tools))
@@ -188,10 +189,14 @@ end
 function websubmit(host, text)
     lock(host.state) do value
         parsed = Base.invokelatest(value[].agent.plugins.commands, text)
-        validatewebcommand(value[], Val(parsed.name), parsed.argument)
-        Base.invokelatest(dispatchcommand, host, Val(parsed.name), parsed.argument)
+        argument = webargument(Val(parsed.name), parsed.argument)
+        validatewebcommand(value[], Val(parsed.name), argument)
+        Base.invokelatest(dispatchcommand, host, Val(parsed.name), argument)
     end
 end
+
+webargument(::Val, argument) = argument
+webargument(::Val{:new}, argument) = isempty(strip(argument)) ? string("session-", gensym(:web)) : argument
 
 websubmit(host, selected::Symbol, text) = withsession(() -> websubmit(host, text), host, selected)
 
