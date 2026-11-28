@@ -1,0 +1,90 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      JULIA_NUM_THREADS: '2'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: julia-actions/setup-julia@da908477b5db94c10ffce8cfea9f2b3b9d5db687 # v3.0.3
+        with:
+          version: '1.13'
+      - name: Test package
+        run: |
+          mkdir -p evidence
+          julia --project --color=no -e 'using Pkg; Pkg.instantiate(); Pkg.test()' 2>&1 | tee evidence/tests.txt
+      - name: Run composition evidence
+        run: julia --project --color=no examples/evidence.jl evidence/results.toml 2>&1 | tee evidence/demo.txt
+      - name: Install screenshot browser
+        run: |
+          python -m pip install playwright==1.65.2
+          python -m playwright install --with-deps chromium
+      - name: Render execution evidence
+        run: python scripts/render_evidence.py evidence/results.toml
+      - name: Upload logs and screenshots
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: evidence-${{ github.sha }}
+          path: evidence/
+          if-no-files-found: error
+          retention-days: 30
+
+  publish:
+    needs: validate
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: evidence-${{ github.sha }}
+          path: ${{ runner.temp }}/execution-evidence
+      - name: Publish verified evidence
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          if git ls-remote --exit-code --heads origin evidence; then
+            git fetch origin evidence
+            git switch --force-create evidence FETCH_HEAD
+          else
+            git switch --orphan evidence
+          fi
+          git rm -rf --ignore-unmatch .
+          cp -a "$RUNNER_TEMP/execution-evidence/." .
+          git add .
+          git diff --cached --quiet || git commit -m "Execution evidence for $GITHUB_SHA"
+          git push origin HEAD:evidence
+          cat >> "$GITHUB_STEP_SUMMARY" <<EOF
+          ## Execution evidence
+
+          [Source commit](https://github.com/$GITHUB_REPOSITORY/commit/$GITHUB_SHA) · [Results and logs](https://github.com/$GITHUB_REPOSITORY/tree/evidence)
+
+          ![Plugin composition checks and recorded event trace](https://raw.githubusercontent.com/$GITHUB_REPOSITORY/evidence/composition.png)
+          EOF

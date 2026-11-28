@@ -2,11 +2,19 @@ name = "JuliaForever5"
 uuid = "62de21a2-21b0-4377-90e1-12e9ec916e6d"
 version = "0.1.0"
 
+[deps]
+Components = "1f1b981e-f481-4bd5-8327-070221be6613"
+
+[sources]
+Components = {url = "https://github.com/D3MZ/Components.jl", rev = "022290d74adf752b66a9d96e4397bf4ea10af156"}
+
 [compat]
-julia = "1"
+Components = "0.1"
+julia = "1.13"
 
 [extras]
+Serialization = "9e88b42a-f829-5b0c-bbe9-9e923198166b"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 
 [targets]
-test = ["Test"]
+test = ["Serialization", "Test"]
