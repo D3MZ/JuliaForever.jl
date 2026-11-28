@@ -1,0 +1,121 @@
+name: Harness benchmark
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/benchmark/**'
+      - '.github/workflows/benchmark.yml'
+      - 'src/**'
+      - 'bin/**'
+      - 'Project.toml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: harness-benchmark
+  cancel-in-progress: true
+
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      JULIA_NUM_THREADS: '4,1'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: julia-actions/setup-julia@da908477b5db94c10ffce8cfea9f2b3b9d5db687 # v3.0.3
+        with:
+          version: '1.13'
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Install measurement dependencies
+        run: |
+          mkdir -p benchmark-evidence
+          python -m pip install psutil pyte==0.8.2
+          npm install --global pnpm
+          pnpm --version | tee benchmark-evidence/pnpm-version.txt
+          python -m pip freeze | tee benchmark-evidence/python-packages.txt
+      - name: Build compiled compressed Julia app
+        run: |
+          set -o pipefail
+          julia --project --threads=4,1 scripts/benchmark/build.jl build/juliaforever 2>&1 | tee benchmark-evidence/build.log
+          tar -C build -czf "$RUNNER_TEMP/juliaforever.tar.gz" juliaforever
+          stat --format=%s "$RUNNER_TEMP/juliaforever.tar.gz" > benchmark-evidence/compressed-archive-bytes.txt
+          rm "$RUNNER_TEMP/juliaforever.tar.gz"
+      - name: Measure current harness releases
+        run: python scripts/benchmark/run.py build/juliaforever benchmark-evidence --trials 10
+      - name: Display results
+        if: always()
+        run: |
+          if test -f benchmark-evidence/table.md; then
+            cat benchmark-evidence/table.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Upload benchmark evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: harness-benchmarks
+          path: benchmark-evidence/
+          retention-days: 30
+
+  publish:
+    needs: measure
+    if: needs.measure.result == 'success' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: harness-benchmarks
+          path: benchmark-results
+      - name: Update measured comparison without overwriting concurrent changes
+        run: |
+          if test "$(git rev-parse HEAD)" != "$GITHUB_SHA"; then
+            echo "Main changed since the benchmark; results retained in the workflow artifact."
+            exit 0
+          fi
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          results = json.loads(Path("benchmark-results/results.json").read_text())
+          assert results["source"] == os.environ["GITHUB_SHA"]
+          table = Path("benchmark-results/table.md").read_text()
+          assert table.count("\n| ") == 5 and len(table) < 5000
+          assert "<!--" not in table
+          readme = Path("README.md")
+          start = "<!-- harness-benchmark:start -->"
+          end = "<!-- harness-benchmark:end -->"
+          before, after = readme.read_text().split(start, 1)
+          _, suffix = after.split(end, 1)
+          source = os.environ["GITHUB_SHA"]
+          repository = os.environ["GITHUB_REPOSITORY"]
+          run = os.environ["GITHUB_RUN_ID"]
+          evidence = f"\nMeasured source: [`{source[:12]}`](https://github.com/{repository}/commit/{source}). [Raw trials, setup logs and terminal screens](https://github.com/{repository}/actions/runs/{run}).\n"
+          readme.write_text(before + start + "\n" + table + evidence + end + suffix)
+          PY
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add README.md
+          if ! git diff --cached --quiet; then
+            git commit -m "Publish harness benchmarks for $GITHUB_SHA"
+            git push origin HEAD:main
+          fi
