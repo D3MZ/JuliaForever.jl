@@ -66,19 +66,21 @@ wiremessages(::Val{:chat}, event::ToolsCompleted, history) = map(result -> (role
 
 responsecall(call) = (type="function_call", call_id=string(call.id), name=string(call.name), arguments=JSON.json(call.arguments))
 synthesized(::Val{:responses}, event::FinalResponse) = ((role="assistant", content=event.content),)
-synthesized(::Val{:responses}, event::ToolRequests) = ((role="assistant", content=event.content), responsecall.(event.calls)...)
+synthesized(::Val{:responses}, event::ToolRequests) = (((role="assistant", content=text) for text in (event.content,) if text ≠ "")..., responsecall.(event.calls)...)
 wiremessages(::Val{:responses}, event::ToolsCompleted, history) = map(result -> (type="function_call_output", call_id=string(result.id), output=tooloutput(result.value)), event.results)
 
 claudecall(call) = (type="tool_use", id=string(call.id), name=string(call.name), input=call.arguments)
 synthesized(::Val{:anthropic}, event::FinalResponse) = ((role="assistant", content=event.content),)
-synthesized(::Val{:anthropic}, event::ToolRequests) = ((role="assistant", content=((type="text", text=event.content), claudecall.(event.calls)...)),)
+synthesized(::Val{:anthropic}, event::ToolRequests) = ((role="assistant", content=(((type="text", text=text) for text in (event.content,) if text ≠ "")..., claudecall.(event.calls)...)),)
 wiremessages(::Val{:anthropic}, event::ToolsCompleted, history) = ((role="user", content=map(result -> (type="tool_result", tool_use_id=string(result.id), content=tooloutput(result.value)), event.results)),)
 
 geminiparts(content::AbstractString) = ((text=content,),)
 geminiparts(content::Tuple) = content
 wiremessages(::Val{:gemini}, event::UserMessage, history) = ((role="user", parts=geminiparts(event.content)),)
 synthesized(::Val{:gemini}, event::FinalResponse) = ((role="model", parts=((text=event.content,),)),)
-synthesized(::Val{:gemini}, event::ToolRequests) = ((role="model", parts=((text=event.content,), map(call -> (functionCall=(id=string(call.id), name=string(call.name), args=call.arguments),), event.calls)...)),)
+# Imported tool history has no native signature: https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/thinking/thought-signatures
+geminicall(call) = (functionCall=(id=string(call.id), name=string(call.name), args=call.arguments), thoughtSignature="skip_thought_signature_validator")
+synthesized(::Val{:gemini}, event::ToolRequests) = ((role="model", parts=(((text=text,) for text in (event.content,) if text ≠ "")..., geminicall.(event.calls)...)),)
 eventcalls(::Event) = ()
 eventcalls(event::ToolRequests) = event.calls
 callname(history, id) = last(Tuple(call.name for event in history for call in eventcalls(event) if call.id == id))
@@ -100,8 +102,8 @@ requesturl(::Val{:gemini}, model) = model.endpoint * "/models/$(model.model):str
 usagevalues(input, output, cached=0, reasoning=0) = (; input, output, cached, reasoning)
 normalizedusage(::Val{:chat}, usage) = usagevalues(get(usage, :prompt_tokens, 0), get(usage, :completion_tokens, 0), get(asobject(get(usage, :prompt_tokens_details, (;))), :cached_tokens, 0), get(asobject(get(usage, :completion_tokens_details, (;))), :reasoning_tokens, 0))
 normalizedusage(::Val{:responses}, usage) = usagevalues(get(usage, :input_tokens, 0), get(usage, :output_tokens, 0), get(get(usage, :input_tokens_details, (;)), :cached_tokens, 0), get(get(usage, :output_tokens_details, (;)), :reasoning_tokens, 0))
-normalizedusage(::Val{:anthropic}, usage) = usagevalues(get(usage, :input_tokens, 0) + get(usage, :cache_read_input_tokens, 0) + get(usage, :cache_creation_input_tokens, 0), get(usage, :output_tokens, 0), get(usage, :cache_read_input_tokens, 0))
-normalizedusage(::Val{:gemini}, usage) = usagevalues(get(usage, :promptTokenCount, 0), get(usage, :candidatesTokenCount, 0), get(usage, :cachedContentTokenCount, 0), get(usage, :thoughtsTokenCount, 0))
+normalizedusage(::Val{:anthropic}, usage) = usagevalues(get(usage, :input_tokens, 0) + get(usage, :cache_read_input_tokens, 0) + get(usage, :cache_creation_input_tokens, 0), get(usage, :output_tokens, 0), get(usage, :cache_read_input_tokens, 0), get(asobject(get(usage, :output_tokens_details, (;))), :thinking_tokens, 0))
+normalizedusage(::Val{:gemini}, usage) = usagevalues(get(usage, :promptTokenCount, 0) + get(usage, :toolUsePromptTokenCount, 0), get(usage, :candidatesTokenCount, 0) + get(usage, :thoughtsTokenCount, 0), get(usage, :cachedContentTokenCount, 0), get(usage, :thoughtsTokenCount, 0))
 
 function responseevent(protocol::Val{:chat}, response)
     message = first(response.choices).message
@@ -123,7 +125,7 @@ end
 
 function responseevent(protocol::Val{:gemini}, response)
     content = first(response.candidates).content
-    calls = Tuple(ToolCall(Symbol(get(part.functionCall, :id, "call_$index")), Symbol(part.functionCall.name), part.functionCall.args) for (index, part) in enumerate(content.parts) if haskey(part, :functionCall))
+    calls = Tuple(ToolCall(Symbol(get(part.functionCall, :id, "call_$index")), Symbol(part.functionCall.name), get(part.functionCall, :args, (;))) for (index, part) in enumerate(content.parts) if haskey(part, :functionCall))
     text = join(get(part, :text, "") for part in content.parts if !get(part, :thought, false))
     modelreply(text, calls, normalizedusage(protocol, get(response, :usageMetadata, (;))), (protocol=:gemini, blocks=(content,)))
 end

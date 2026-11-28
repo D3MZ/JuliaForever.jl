@@ -51,6 +51,7 @@ runurl = f"https://github.com/{repository}/actions/runs/{run}"
 sourceurl = f"https://github.com/{repository}/commit/{source}"
 output = path.parent
 assert (output / "terminal.svg").is_file(), "Julia's native Tachikoma render is missing"
+assert (output / "swarm.svg").is_file(), "Julia's native swarm session render is missing"
 (output / "axiomatic.svg").write_text(replacement_svg(results["matrix"], source, sourceurl))
 
 checkrows = "".join(f'<tr><td class="pass">PASS</td><td><strong>{escape(check["name"])}</strong><p>{escape(check["detail"])}</p></td></tr>' for check in checks)
@@ -69,6 +70,7 @@ document = f'''<!doctype html>
 <header><div class="label">JULIA FOREVER</div><h1>Execution evidence</h1><p>Deterministic provider fixture, actual plugin execution, recorded assertions and events.</p><div class="meta"><span>Julia {escape(results["julia"])}</span><a href="{escape(sourceurl)}">Commit <code>{escape(source[:12])}</code></a><a href="{escape(runurl)}">CI run {escape(run)} · attempt {escape(attempt)}</a><span class="count">{len(checks)} / {len(checks)} scenarios passed</span></div></header>
 <section id="replacement"><h2>Measured component replacement influence</h2><p>Rows observe registered implementation identity after each replacement. The shared kernel's runtime dataflow is a separate relationship.</p><img src="axiomatic.svg" alt="Measured replacement matrix from Julia component registrations">{provenance}</section>
 <section id="terminal"><h2>Actual Tachikoma terminal output</h2><img src="terminal.svg" alt="Native Tachikoma widget rendering of the executed tool scenario"><p>Rendered by Julia from the completed scenario's session. The provider response is a deterministic fixture.</p>{provenance}</section>
+<section id="swarm"><h2>Executed parent and child sessions</h2><img src="swarm.svg" alt="Native Tachikoma rendering of the actual parent and child sessions"><p>Each tab represents a session produced by the execution scenarios. The selected parent explicitly starts, inspects, and retrieves its child's result.</p>{provenance}</section>
 <section><h2>Composition checks</h2><table><tbody>{checkrows}</tbody></table></section>
 <section id="eventtrace"><h2>Recorded event trace</h2><table class="trace"><thead><tr><th>#</th><th>Session</th><th>Event</th><th>Content</th></tr></thead><tbody>{tracerows}</tbody></table>{provenance}</section>
 {components}
@@ -82,12 +84,14 @@ with sync_playwright() as playwright:
     page = browser.new_page(viewport={"width": 1440, "height": 1000}, device_scale_factor=1)
     page.goto(pagefile.as_uri())
     page.locator("#terminal img").evaluate("image => image.decode()")
+    page.locator("#swarm img").evaluate("image => image.decode()")
     page.locator("#replacement img").evaluate("image => image.decode()")
     assert page.locator(".pass").count() == len(checks)
     assert page.locator(".trace tbody tr").count() == len(trace)
     page.screenshot(path=str(output / "composition.png"), full_page=True)
     page.locator("#eventtrace").screenshot(path=str(output / "event-trace.png"))
     page.locator("#terminal").screenshot(path=str(output / "terminal.png"))
+    page.locator("#swarm").screenshot(path=str(output / "swarm.png"))
     browser.close()
 
 print(f"Rendered {len(checks)} observed scenarios, {len(trace)} events, measured replacement matrix and native Tachikoma output for {source}")

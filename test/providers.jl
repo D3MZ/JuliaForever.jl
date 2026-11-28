@@ -36,7 +36,7 @@ const anthropicstream = (
     (type="content_block_start", index=2, content_block=(type="text", text="")),
     (type="content_block_delta", index=2, delta=(type="text_delta", text="The answer.")),
     (type="content_block_stop", index=2),
-    (type="message_delta", usage=(output_tokens=4,)),
+    (type="message_delta", usage=(output_tokens=4, output_tokens_details=(thinking_tokens=1,))),
     (type="message_stop",)
 )
 
@@ -47,13 +47,13 @@ const geministream = (
 )
 
 @testset "Provider protocols preserve tool and native history" begin
-    for (protocol, chunks) in ((:chat, chatstream), (:responses, responsesstream), (:anthropic, anthropicstream), (:gemini, geministream))
+    for (protocol, chunks, output) in ((:chat, chatstream, 4), (:responses, responsesstream, 4), (:anthropic, anthropicstream, 4), (:gemini, geministream, 5))
         @testset "$protocol" begin
             reply = responseevent(Val(protocol), streamresponse(Val(protocol), chunks))
             @test reply isa ToolRequests
             @test only(reply.calls).name === :double
             @test only(reply.calls).arguments == (x=7,)
-            @test reply.usage.output == 4
+            @test reply.usage.output == output
             @test reply.native.protocol === protocol
             history = (UserMessage("Double 7"), reply, ToolsCompleted((ToolResult(only(reply.calls).id, 14),)))
             request = providerrequest(protocol; history)
@@ -99,6 +99,38 @@ const geministream = (
     candidates = ((candidates=((index=0, content=(parts=((text="first",),),)), (index=1, content=(parts=((text="second",),),))),),)
     @test responseevent(Val(:gemini), streamresponse(Val(:gemini), candidates)).content == "first"
     @test only(streamdeltas(Val(:gemini), only(candidates))).text == "first"
+end
+
+@testset "Protocol changes preserve portable tool history" begin
+    reply = responseevent(Val(:responses), streamresponse(Val(:responses), responsesstream))
+    history = (UserMessage("Double 7"), reply, ToolsCompleted((ToolResult(:call_one, 14),)))
+    anthropic = requestbody(providerrequest(:anthropic; history))
+    @test only(anthropic.messages[2].content) == (type="tool_use", id="call_one", name="double", input=(x=7,))
+    @test only(anthropic.messages[3].content).tool_use_id == "call_one"
+    gemini = requestbody(providerrequest(:gemini; history))
+    @test only(gemini.contents[2].parts).thoughtSignature == "skip_thought_signature_validator"
+    @test only(gemini.contents[2].parts).functionCall == (id="call_one", name="double", args=(x=7,))
+    @test only(gemini.contents[3].parts).functionResponse.id == "call_one"
+    @test !occursin("opaque-reasoning", JSON.json(gemini))
+    @test requestbody(providerrequest(:responses; history)).input[2] === first(reply.native.blocks)
+
+    imported = ToolRequests(reply.calls; native=(protocol=:anthropic, blocks=()))
+    responses = requestbody(providerrequest(:responses; history=(imported,)))
+    @test only(responses.input).type == "function_call"
+    parameterless = responseevent(Val(:gemini), (candidates=((content=(role="model", parts=((functionCall=(id="status", name="agents"), thoughtSignature="native-signature"),)),),),))
+    @test only(parameterless.calls).arguments == (;)
+    @test only(requestbody(providerrequest(:gemini; history=(parameterless,))).contents) === only(parameterless.native.blocks)
+end
+
+@testset "Usage includes provider reasoning and tool prompts" begin
+    gemini = JuliaForever5.normalizedusage(Val(:gemini), (promptTokenCount=10, toolUsePromptTokenCount=3, candidatesTokenCount=2, thoughtsTokenCount=8, cachedContentTokenCount=4, totalTokenCount=23))
+    @test gemini == (input=13, output=10, cached=4, reasoning=8)
+    history = (FinalResponse("Answer"; usage=gemini),)
+    @test usage((; history, prices=(input=2, cached=0.5, output=4))).cost == 60 / 1_000_000
+    @test !limits((; history, turns=Inf, tokens=22))
+    anthropic = responseevent(Val(:anthropic), streamresponse(Val(:anthropic), anthropicstream))
+    @test anthropic.usage.reasoning == 1
+    @test anthropic.usage.output == 4
 end
 
 @testset "Independent authentication" begin

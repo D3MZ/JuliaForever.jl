@@ -1,3 +1,25 @@
+@testset "A started notice publishes the handle before execution" begin
+    mktempdir() do directory
+        notices = Channel{Notice}(Inf)
+        snapshots = Channel{Session}(Inf)
+        agent = Scenarios.fixture(directory)
+        host = Host(agent)
+        initial = Session(:lifecycle, (UserMessage("Retained prefix"), FinalResponse("Retained answer")))
+        observe = notice -> (JuliaForever5.observehost(host, notice); put!(notices, notice); put!(snapshots, hoststate(host).sessions.lifecycle))
+        handle = spawnrun(agent, initial, UserMessage("Inspect registration"); id=:lifecycle_run, observe)
+        started = take!(notices)
+        registered = take!(snapshots)
+        completed = fetch(handle)
+        @test started.kind === :started
+        @test started.value === handle
+        @test (handle.session, handle.id) == (:lifecycle, :lifecycle_run)
+        @test first(handle.events) === started
+        @test handle.initial === initial
+        @test registered.history === initial.history
+        @test completed.history[begin:2] === initial.history
+    end
+end
+
 @testset "One waiting provider does not block another agent" begin
     mktempdir() do directory
         started, release = Channel{Bool}(1), Channel{Bool}(1)

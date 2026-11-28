@@ -13,10 +13,24 @@ function updatehost(host::Host, change)
     end
 end
 
+function install!(host::Host, agent::AgentSpec)
+    updatehost(host, state -> merge(state, (; agent)))
+    agent
+end
+
 remember(host::Host, notice::Notice) = remember(host, Val(notice.kind), notice.value)
 remember(host::Host, ::Val, value) = value
 remember(host::Host, ::Val{:commit}, commit::Commit) = remembersession(host, restore(commit))
+remember(host::Host, ::Val{:finished}, session::Session) = remembersession(host, session)
 remembersession(host::Host, session::Session) = updatehost(host, state -> merge(state, (; sessions=merge(state.sessions, NamedTuple{(session.id,)}((session,))))))
+
+function remember(host::Host, ::Val{:started}, handle::RunHandle)
+    updatehost(host, state -> begin
+        pending = filter(handle -> !istaskdone(handle.task), get(state.pending, handle.session, ()))
+        session = get(state.sessions, handle.session, handle.initial)
+        merge(state, (; sessions=merge(state.sessions, NamedTuple{(handle.session,)}((session,))), runs=merge(state.runs, NamedTuple{(handle.session,)}((handle,))), pending=merge(state.pending, NamedTuple{(handle.session,)}(((pending..., handle),)))))
+    end)
+end
 
 function observehost(host::Host, notice::Notice)
     remember(host, notice)
@@ -24,18 +38,15 @@ function observehost(host::Host, notice::Notice)
 end
 
 function submit(host::Host, text::AbstractString)
-    parsed = hoststate(host).agent.plugins.commands(text)
-    dispatchcommand(host, Val(parsed.name), parsed.argument)
+    parsed = Base.invokelatest(hoststate(host).agent.plugins.commands, text)
+    Base.invokelatest(dispatchcommand, host, Val(parsed.name), parsed.argument)
 end
 
 function submit(host::Host, event::Event)
     lock(host.state) do value
         state = value[]
         source = get(state.runs, state.active, getproperty(state.sessions, state.active))
-        pending = filter(handle -> !istaskdone(handle.task), get(state.pending, state.active, ()))
-        handle = spawnrun(state.agent, source, event; observe=notice -> observehost(host, notice))
-        value[] = merge(state, (; runs=merge(state.runs, NamedTuple{(state.active,)}((handle,))), pending=merge(state.pending, NamedTuple{(state.active,)}(((pending..., handle),)))))
-        handle
+        spawnrun(state.agent, source, event; observe=notice -> observehost(host, notice))
     end
 end
 
@@ -67,11 +78,11 @@ end
 function dispatchcommand(host::Host, ::Val{:resume}, name)
     lock(host.state) do value
         state = value[]
-        session = restore(state.agent.plugins.journal(:load, Symbol(name)))
-        # Restore the committed snapshot; an unfinished tail retains its continuation.
-        runs = (; filter(pair -> first(pair) !== session.id || !istaskdone(last(pair).task), Tuple(pairs(state.runs)))...)
-        value[] = merge(state, (; active=session.id, sessions=merge(state.sessions, NamedTuple{(session.id,)}((session,))), runs))
-        session
+        id = Symbol(name)
+        source = get(state.runs, id, get(state.sessions, id, Session(id)))
+        value[] = merge(state, (; active=id))
+        agent = AgentSpec(merge(state.agent.plugins, (; policy=Returns(()))), state.agent.settings)
+        spawnrun(agent, Restoration(source, state.agent.plugins.journal); observe=notice -> observehost(host, notice))
     end
 end
 

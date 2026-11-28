@@ -143,7 +143,7 @@ function spawnscenario(directory)
         (; name="Spawn, status, and explicit result retrieval", passed=first(results).value == (session="worker", response="Child result") && only(last(results).value).run == "worker" && last(observed.session.history).content == "Child result" && length(observed.session.history) == 6 && map(describe, childsession.history) == ("parent", "child", "Child result"), detail="An agent starts a child with an explicit one-event prefix, lists its task, and retrieves its final value through the public tool API; child events stay in the child's history."),
         (; name="Child context is explicitly selected", passed=map(describe, freshsession.history) == ("child", "Child result") && last(fresh.session.history).content == "Child result", detail="Omitting through starts an independent conversation; the child does not inherit the parent's in-progress tool call.")
     )
-    (; checks, trace=eventtrace((observed.notices..., Tuple(child.events)..., fresh.notices..., Tuple(freshchild.events)...)))
+    (; checks, trace=eventtrace((observed.notices..., Tuple(child.events)..., fresh.notices..., Tuple(freshchild.events)...)), sessions=(observed.session, childsession, fresh.session, freshsession))
 end
 
 function hostscenario(directory)
@@ -157,7 +157,7 @@ function hostscenario(directory)
     selected = submit(host, "/skills precise")
     model = submit(host, "/model replacement-model")
     submit(host, "/new separate")
-    resumed = submit(host, "/resume host")
+    resumed = fetch(submit(host, "/resume host"))
     compacted = fetch(submit(host, "/compact Retained summary"))
     checks = (
         (; name="Profiles, commands, and history selection", passed=configured.settings.system == "Explicit override" && configured.settings.model.model == "configured-model" && child.id === :review && child.history === original.history && selected == "precise" && occursin("replacement-model", model) && resumed.id === :host && compacted.history[begin:2] === original.history && hoststate(host).agent.settings.skills.selected == ("precise",), detail="A TOML profile and explicit override configure a live host; slash commands fork, select skills/model, switch, restore, and compact sessions."),
@@ -180,7 +180,7 @@ function evidence()
     scenarios = map(Function[toolscenario, storagescenario, slotscenario, extensionscenario, spawnscenario, hostscenario, limitscenario]) do scenario
         mktempdir(scenario)
     end
-    (; checks=collect(Iterators.flatten(scenario.checks for scenario in scenarios)), trace=collect(Iterators.flatten(scenario.trace for scenario in scenarios)), components=scenarios[3].components, matrix=scenarios[3].matrix, session=first(scenarios).session)
+    (; checks=collect(Iterators.flatten(scenario.checks for scenario in scenarios)), trace=collect(Iterators.flatten(scenario.trace for scenario in scenarios)), components=scenarios[3].components, matrix=scenarios[3].matrix, session=first(scenarios).session, sessions=(first(scenarios).session, scenarios[5].sessions...))
 end
 
 end

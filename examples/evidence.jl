@@ -13,6 +13,9 @@ output = get(ARGS, 1, joinpath(@__DIR__, "..", "evidence", "results.toml"))
 mkpath(dirname(output))
 open(stream -> TOML.print(stream, results; sorted=true), output, "w")
 renderterminal(joinpath(dirname(output), "terminal.svg"), terminalview(observed.session; status="Complete"); width=120, height=36)
+model = TerminalModel(Returns(nothing), terminalview(observed.sessions[2]; status="Complete"))
+merge!(model.views, Dict(session.id => terminalview(session; status="Complete") for session in observed.sessions))
+renderterminal(joinpath(dirname(output), "swarm.svg"), model; width=120, height=36)
 
 for check in observed.checks
     println("PASS  $(check.name): $(check.detail)")

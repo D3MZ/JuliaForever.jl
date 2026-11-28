@@ -34,6 +34,95 @@ import Tachikoma, HTTP, JSON
     end
 end
 
+adapterresponse(event::UserMessage, entered, release) = adapterresponse(Val(Symbol(event.content)), entered, release)
+adapterresponse(::Val{:parent}, entered, release) = ToolRequests((ToolCall(:child, :spawn, (name="worker", prompt="child")),))
+adapterresponse(::Val{:tree}, entered, release) = ToolRequests((ToolCall(:child, :spawn, (name="worker", prompt="branch")),))
+adapterresponse(::Val{:child}, entered, release) = (put!(entered, :child); take!(release); FinalResponse("Child completed later"))
+adapterresponse(::Val{:branch}, entered, release) = (put!(entered, :branch); take!(release); ToolRequests((ToolCall(:grandchild, :spawn, (name="grandworker", prompt="grandchild")),)))
+adapterresponse(::Val{:grandchild}, entered, release) = (put!(entered, :grandchild); take!(release); FinalResponse("Grandchild completed later"))
+adapterresponse(event::ToolsCompleted, entered, release) = FinalResponse("Spawn acknowledged")
+
+function adapterhost()
+    entered, release = Channel{Symbol}(Inf), Channel{Bool}(Inf)
+    inference = (request, emit) -> adapterresponse(last(request.history), entered, release)
+    agent = AgentSpec(; plugins=merge(baseplugins(), (; provider=inference, journal=MemoryJournal(), logging=Returns(nothing))), settings=merge(defaultsettings(), (; authentication=Authentication(protocol=:none))))
+    (; host=Host(agent), entered, release)
+end
+
+@testset "CLI EOF drains children and grandchildren through the shared source" begin
+    fixture = adapterhost()
+    output = IOBuffer()
+    task = launchcli(text -> submit(fixture.host, text); input=IOBuffer("tree\n"), output, events=fixture.host.events)
+    @test take!(fixture.entered) === :branch
+    parent = hoststate(fixture.host).runs.main
+    fetch(parent)
+    @test !istaskdone(task)
+    put!(fixture.release, true)
+    @test take!(fixture.entered) === :grandchild
+    fetch(hoststate(fixture.host).runs.worker)
+    @test !istaskdone(task)
+    put!(fixture.release, true)
+    wait(task)
+    records = JSON.parse.(split(String(take!(output)), '\n'; keepempty=false))
+    @test Set(record["session"] for record in records if record["kind"] == "finished") == Set(["main", "worker", "grandworker"])
+    @test length(filter(record -> record["kind"] == "started", records)) == 3
+    @test all(Set(keys(record["value"])) == Set(["session", "run"]) for record in records if record["kind"] == "started")
+    @test occursin("Grandchild completed later", JSON.json(records))
+    @test !isempty(collect(parent.events))
+    close(fixture.host.events)
+end
+
+@testset "CLI retains the individual RunHandle source" begin
+    agent = AgentSpec(; plugins=merge(baseplugins(), (; provider=(request, emit) -> FinalResponse("Individual stream"), journal=MemoryJournal(), logging=Returns(nothing))), settings=merge(defaultsettings(), (; authentication=Authentication(protocol=:none))))
+    host, output = Host(agent), IOBuffer()
+    wait(launchcli(text -> submit(host, text); input=IOBuffer("hello\n"), output))
+    records = JSON.parse.(split(String(take!(output)), '\n'; keepempty=false))
+    @test last(records)["kind"] == "finished"
+    @test occursin("Individual stream", JSON.json(records))
+    close(host.events)
+end
+
+@testset "Web feed observes late children and controls the selected run" begin
+    fixture = adapterhost()
+    interface = JuliaForever5.WebInterface(text -> submit(fixture.host, text); events=fixture.host.events)
+    reader = JuliaForever5.webobserve(interface, fixture.host.events)
+    server = HTTP.serve!(request -> JuliaForever5.webresponse(interface, request), "127.0.0.1", 0)
+    endpoint = "http://127.0.0.1:$(HTTP.port(server))"
+    accepted = JSON.parse(String(HTTP.post(endpoint * "/runs"; body="parent", proxy=nothing).body))
+    @test take!(fixture.entered) === :child
+    parent = hoststate(fixture.host).runs.main
+    fetch(parent)
+    child = hoststate(fixture.host).runs.worker
+    @test !istaskdone(child.task)
+    HTTP.post(endpoint * "/runs"; body="/switch worker", proxy=nothing)
+    @test activesession(fixture.host).id === :worker
+    resumed = JSON.parse(String(HTTP.post(endpoint * "/runs"; body="/resume worker", proxy=nothing).body))
+    @test resumed["session"] == "worker"
+    restoration = hoststate(fixture.host).runs.worker
+    HTTP.post(endpoint * "/runs"; body="/cancel", proxy=nothing)
+    @test !last(child.control)[]
+    put!(fixture.release, true)
+    fetch(child)
+    fetch(restoration)
+    close(fixture.host.events)
+    wait(reader)
+
+    feed = JSON.parse(String(HTTP.get(endpoint * "/events/0"; proxy=nothing).body))
+    @test Set(event["session"] for event in feed["events"] if event["kind"] == "finished") == Set(["main", "worker"])
+    @test occursin("Child completed later", JSON.json(feed))
+    @test only(filter(event -> event["kind"] == "snapshot", feed["events"]))["session"] == "worker"
+    @test all(Set(keys(event["value"])) == Set(["session", "run"]) for event in feed["events"] if event["kind"] == "started")
+    tail = JSON.parse(String(HTTP.get(endpoint * "/events/$(feed["next"])"; proxy=nothing).body))
+    @test isempty(tail["events"])
+    @test tail["next"] == feed["next"]
+    parentrecord = JSON.parse(String(HTTP.get(endpoint * "/runs/$(HTTP.escapeuri(accepted["run"]))"; proxy=nothing).body))
+    childrecord = JSON.parse(String(HTTP.get(endpoint * "/runs/$(HTTP.escapeuri(string(child.id)))"; proxy=nothing).body))
+    @test parentrecord["done"] && childrecord["done"]
+    @test last(childrecord["events"])["kind"] == "finished"
+    @test !isempty(collect(parent.events))
+    close(server)
+end
+
 @testset "Tachikoma owns its view mutations" begin
     submitted = String[]
     initial = Session(:interface)
@@ -118,9 +207,12 @@ end
     @test occursin("Child completed later", join(model.views[:child].lines))
     close(host.events)
 
-    localmodel = TerminalModel(Returns(nothing), Session(:local))
-    localrun = spawnrun(agent, Session(:local), UserMessage("Local stream"))
+    localmodel = TerminalModel(Returns(nothing), Session(:previous))
+    initial = Session(:local, (UserMessage("Retained context"), FinalResponse("Earlier result")))
+    localrun = spawnrun(agent, initial, UserMessage("Local stream"))
     reader = JuliaForever5.attach!(localmodel, localrun)
+    @test localmodel.selected === :local
+    @test localmodel.views[:local].lines == terminalview(initial).lines
     take!(entered)
     put!(release, true)
     wait(reader)
@@ -139,7 +231,7 @@ end
     @test accepted.status == 202
     @test take!(requests) == "Run a job"
     id = JSON.parse(String(accepted.body))["run"]
-    status = JSON.parse(String(HTTP.get(endpoint * "/runs/$id"; proxy=nothing).body))
+    status = JSON.parse(String(HTTP.get(endpoint * "/runs/$(HTTP.escapeuri(id))"; proxy=nothing).body))
     @test last(status["events"])["value"] == "Accepted: Run a job"
     close(server)
 end

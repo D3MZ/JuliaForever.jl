@@ -90,5 +90,5 @@ jobs:
 
           ![Actual Tachikoma output from the executed scenario](https://raw.githubusercontent.com/$GITHUB_REPOSITORY/evidence/terminal.png)
 
-          [Composition checks](https://github.com/$GITHUB_REPOSITORY/blob/evidence/composition.png) · [Recorded event trace](https://github.com/$GITHUB_REPOSITORY/blob/evidence/event-trace.png)
+          [Swarm sessions](https://github.com/$GITHUB_REPOSITORY/blob/evidence/swarm.png) · [Composition checks](https://github.com/$GITHUB_REPOSITORY/blob/evidence/composition.png) · [Recorded event trace](https://github.com/$GITHUB_REPOSITORY/blob/evidence/event-trace.png)
           EOF

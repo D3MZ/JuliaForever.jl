@@ -34,12 +34,12 @@ The FRs below describe independently replaceable implementation choices with the
 | 12 | Specify independent child work | `spawn` | Explicit history selection, child requests, explicit result retrieval |
 | 13 | Project model usage | `usage` | Reported input/output/cache/reasoning tokens; supplied-price cost calculation |
 | 14 | Restrict further execution | `limits` | Configured turn and reported-token limits |
-| 15 | Resolve configuration | `configuration` | Defaults, TOML profiles, explicit overrides |
+| 15 | Resolve configuration | `configuration` | Recursive defaults/profile/override composition; final protocol defaults |
 | 16 | Resolve key mappings | `keybindings` | Finite-map overrides into semantic input actions |
 | 17 | Parse user commands | `commands` | Session, model, skills, compaction, cancellation, and settings commands |
 | 18 | Present an interactive terminal | `terminal` | Tachikoma, streaming, scrollback, session switching, command completion |
-| 19 | Present a web/JSON interface | `web` | Local HTTP UI, immediate submission, streamed-event polling |
-| 20 | Present a line-oriented interface | `cli` | Input iteration and threaded output consumers |
+| 19 | Present a web/JSON interface | `web` | Local HTTP UI, immediate submission, host event feed including children |
+| 20 | Present a line-oriented interface | `cli` | Input iteration and threaded observation through child completion |
 
 ### Measured replacement influence
 
@@ -69,7 +69,21 @@ resolved = pluginvalues(runtime, keys(plugins))
 agent = AgentSpec(resolved, settings)
 ```
 
-`Service{:provider}`, `Service{:journal}`, and the other role types only identify callable slots. A run captures a profile value. Replacing a slot changes future runs; existing runs retain their profile.
+`Service{:provider}`, `Service{:journal}`, and the other role types identify callable slots. After replacing components, install the resolved profile in the running host:
+
+```julia
+updated = AgentSpec(pluginvalues(runtime, keys(plugins)), settings)
+install!(host, updated)
+```
+
+Installation replaces the host's profile atomically. Subsequent host submissions capture the installed profile; running and already-queued runs retain theirs. Children inherit their spawning run's profile. No registry lookup occurs inside a plugin.
+
+```math
+P_r=P_{\mathrm{caller}}(t_{\mathrm{submit}}),\qquad
+\mathrm{install}(\mathrm{host},P'):\ P_{\mathrm{host}}\gets P'
+```
+
+New method definitions enter at Julia's native `invokelatest` boundaries for run startup and host commands. The rest of the run uses ordinary calls within that world age.
 
 ## Pure state
 
@@ -119,6 +133,17 @@ handles = swarm(agent, (
 
 `spawnrun` and `swarm` return handles immediately. Each handle owns a `Task`, a `Channel{Notice}(Inf)`, and a cancellation signal. Every run and tool task is created with `Threads.@spawn`; the harness has no `@async` calls.
 
+Every root and child publishes the same `:started` notice containing its handle. A native `Base.Event` releases execution after registration. The host therefore owns the handle, selected initial history, and session queue before the first commit:
+
+```math
+\operatorname{register}(r)\prec\operatorname{execute}(r),\qquad
+\operatorname{source}(r_{s,k+1})=\operatorname{result}(r_{s,k})
+```
+
+The ordering applies per session. Selecting a running child, submitting another turn, inspecting `/agents`, and cancelling it use the same host operations as a root agent.
+
+Session IDs and explicitly supplied run IDs identify unique work in a host. The `spawn` tool's `name` supplies both IDs; ordinary host submissions generate fresh run IDs.
+
 ```julia
 tasks = map(action.calls) do call
     Threads.@spawn ToolResult(call.id, perform(run, session, run.agent.plugins.tools((; catalog=run.agent.settings.tools, call))))
@@ -128,7 +153,7 @@ ToolsCompleted(fetch.(tasks))
 
 Tool execution can overlap; results retain request order. Actions that need previous results belong in subsequent rounds. `fetch(handle)` explicitly waits for that result in the calling task. Waiting for one run does not stop other runs or the UI. Submissions to the same session queue through its previous handle so both turns append to one history.
 
-The shared kernel schedules child requests returned by the `spawn` plugin. Children start with empty history by default; `through` explicitly selects an inherited prefix. Child results enter a parent only through an explicit `agentresult` call. Parent and child use the same API. Their notices can share a UI observer without sharing conversations.
+The shared kernel schedules child requests returned by the `spawn` plugin. Children start with empty history by default; `through` explicitly selects an inherited prefix. Child results enter a parent only through an explicit `agentresult` call, including a later turn in the same parent session. Same-session continuations retain the child handle registry. Their notices can share a UI observer without sharing conversations.
 
 ```julia
 handle = spawnrun(agent, session, UserMessage("Work on this."))
@@ -160,18 +185,48 @@ agent.plugins.terminal(text -> submit(host, text), activesession(host); bindings
 Other entry points:
 
 ```julia
-agent.plugins.cli(text -> submit(host, text))
-server = agent.plugins.web(text -> submit(host, text); host="127.0.0.1", port=8080)
+agent.plugins.cli(text -> submit(host, text); events=host.events)
+server = agent.plugins.web(text -> submit(host, text); events=host.events, host="127.0.0.1", port=8080)
 ```
 
-The CLI task and HTTP server return without waiting for an agent response. The terminal can display child sessions after their parent has completed.
+The CLI task and HTTP server return without waiting for an agent response. Each adapter can observe the host stream, including children that finish after their parent. A supplied channel has one consumer; each interface can also operate with its submitted handles' local streams.
+
+At CLI input completion, the output task waits for the lifecycle relation below, after printing each finished notice. A native condition suspends the waiting task:
+
+```math
+(\mathrm{submitted}\cup\mathrm{started})\subseteq\mathrm{finished}.
+```
+
+The web interface exposes `/events/<cursor>` for host-wide observation and `/runs/<id>` for a single run. Its selected session uses the same `/switch` and `/cancel` commands.
+
+### Configuration composition
+
+Configuration is recursive, right-biased map composition:
+
+```math
+\begin{aligned}
+(A\oplus B)[k]&=\begin{cases}
+A[k] & k\notin\operatorname{keys}(B)\\
+A[k]\oplus B[k] & A[k],B[k]\text{ are maps}\\
+B[k] & \text{otherwise}
+\end{cases}\\
+C&=(\mathrm{defaults}\oplus\mathrm{profile})\oplus\mathrm{overrides}
+\end{aligned}
+```
+
+```julia
+configuration(previous, proposed) = proposed
+configuration(previous::NamedTuple, proposed::NamedTuple) = merge(previous, (; (name => configuration(get(previous, name, nothing), value) for (name, value) in pairs(proposed))...))
+```
+
+Overriding `limits.turns` preserves `limits.tokens`; overriding the model name preserves its configured endpoint and options. Protocol-derived defaults are materialized after composition. An omitted authentication profile follows the selected model protocol; explicitly supplied credentials and endpoints retain precedence.
 
 | Command | Operation |
 |---|---|
 | `/new NAME` | Start a separate session |
 | `/switch NAME` | Select an existing session |
 | `/fork NAME [THROUGH]` | Select an explicit prefix into a new session |
-| `/resume NAME` | Restore currently committed history; an active run continues |
+| `/resume NAME` | Queue a restoration after earlier work; return a handle immediately |
 | `/model ID` | Set the model for subsequent runs |
 | `/skills NAMES` | Select discovered instruction resources |
 | `/agents` | Show task completion states |
@@ -201,7 +256,17 @@ The kernel routes `Invocation{:arithmetic}` to that slot. Neither tool resolutio
 
 `Journal(directory)` appends serialized `Commit` checkpoints to one file per session. `MemoryJournal()` uses the same callable contract. Checkpoints include the prior prefix and new events, keeping restoration to the pure append formula. Native provider blocks remain in the history, including opaque reasoning and continuation data.
 
-Logging consumes notices independently. Skills are instruction resources loaded from selected `SKILL.md` files. Usage uses provider-reported counts; cost is computed only when prices are supplied. No price or token estimates are invented.
+Restoration uses the same threaded run API with an empty action policy. The worker awaits the preceding session run, reads the journal, and publishes the restored session without re-executing actions. The host lock covers scheduling only. Disk journal locks are scoped to individual sessions.
+
+Logging consumes notices independently. Skills are instruction resources loaded from selected `SKILL.md` files. Usage projects provider-reported counts from history, with thinking included in total output and exposed separately as reasoning. Imported protocol histories are encoded for the destination; native continuation blocks and signatures remain unchanged.
+
+With supplied per-million rates, the cost estimate is:
+
+```math
+\widehat C=10^{-6}\left((n_{\mathrm{in}}-n_{\mathrm{cached}})p_{\mathrm{in}}+n_{\mathrm{cached}}p_{\mathrm{cached}}+n_{\mathrm{out}}p_{\mathrm{out}}\right).
+```
+
+Provider-specific billing categories, such as cache-write duration, can be represented by replacing the usage plugin.
 
 Functions assume valid inputs. There is no custom error-handling, retry, or rollback layer.
 
@@ -219,7 +284,7 @@ CI publishes logs, raw measurements, the replacement matrix, a native Tachikoma 
 
 ![Actual Tachikoma rendering from the executed tool scenario](https://raw.githubusercontent.com/D3MZ/julia-forever-5/evidence/terminal.png)
 
-[Composition report](https://github.com/D3MZ/julia-forever-5/blob/evidence/composition.png) · [Raw measurements](https://github.com/D3MZ/julia-forever-5/blob/evidence/results.toml) · [Test log](https://github.com/D3MZ/julia-forever-5/blob/evidence/tests.txt)
+[Composition report](https://github.com/D3MZ/julia-forever-5/blob/evidence/composition.png) · [Swarm session render](https://github.com/D3MZ/julia-forever-5/blob/evidence/swarm.png) · [Raw measurements](https://github.com/D3MZ/julia-forever-5/blob/evidence/results.toml) · [Test log](https://github.com/D3MZ/julia-forever-5/blob/evidence/tests.txt)
 
 ## Source layout
 
@@ -236,4 +301,4 @@ CI publishes logs, raw measurements, the replacement matrix, a native Tachikoma 
 | `src/defaults.jl` | Complete base profile |
 | `src/host.jl` | Session selection and command dispatch |
 
-References: [MIT Axiomatic Design](https://web.mit.edu/axiom/www/introduction.shtml), [Julia thread pools and task migration](https://docs.julialang.org/en/v1/manual/multi-threading/), [Threads.@spawn](https://docs.julialang.org/en/v1/base/multi-threading/#Base.Threads.@spawn), [Channels and binding](https://docs.julialang.org/en/v1/base/parallel/#Base.Channel), [Tachikoma](https://github.com/kahliburke/Tachikoma.jl), [HTTP client/SSE](https://juliaweb.github.io/HTTP.jl/stable/api/client/).
+References: [MIT Axiomatic Design](https://web.mit.edu/axiom/www/introduction.shtml), [Julia thread pools and task migration](https://docs.julialang.org/en/v1/manual/multi-threading/), [Threads.@spawn](https://docs.julialang.org/en/v1/base/multi-threading/#Base.Threads.@spawn), [Events and ordering](https://docs.julialang.org/en/v1/base/parallel/#Base.Event), [World-age boundaries](https://docs.julialang.org/en/v1/base/base/#Base.invokelatest), [Tachikoma](https://github.com/kahliburke/Tachikoma.jl), [HTTP client/SSE](https://juliaweb.github.io/HTTP.jl/stable/api/client/), [Gemini token accounting](https://aistudio.google.com/api-reference/generate-content), [Gemini imported histories](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/thinking/thought-signatures), [Claude reasoning accounting](https://platform.claude.com/docs/en/build-with-claude/thinking-steering-and-cost).

@@ -1,13 +1,14 @@
 struct Journal
     directory::String
-    guard::ReentrantLock
+    guards::Base.Lockable{Dict{Symbol,ReentrantLock},ReentrantLock}
 end
 
-Journal(directory::AbstractString) = Journal(mkpath(directory), ReentrantLock())
+Journal(directory::AbstractString) = Journal(mkpath(directory), Base.Lockable(Dict{Symbol,ReentrantLock}()))
 (journal::Journal)(operation::Symbol, value) = journaloperation(journal, Val(operation), value)
+journalguard(journal::Journal, id::Symbol) = lock(guards -> get!(ReentrantLock, guards, id), journal.guards)
 
 function journaloperation(journal::Journal, ::Val{:append}, commit::Commit)
-    lock(journal.guard) do
+    lock(journalguard(journal, commit.previous.id)) do
         open(joinpath(journal.directory, string(commit.previous.id) * ".jls"), "a") do stream
             serialize(stream, commit)
         end
@@ -15,7 +16,7 @@ function journaloperation(journal::Journal, ::Val{:append}, commit::Commit)
 end
 
 function journaloperation(journal::Journal, ::Val{:load}, id::Symbol)
-    lock(journal.guard) do
+    lock(journalguard(journal, id)) do
         open(joinpath(journal.directory, string(id) * ".jls")) do stream
             last(map(deserialize, Iterators.takewhile(stream -> !eof(stream), Iterators.repeated(stream))))
         end
@@ -59,4 +60,6 @@ symbolkeys(value::AbstractDict) = (; (Symbol(key) => symbolkeys(entry) for (key,
 symbolkeys(value::AbstractVector) = Tuple(symbolkeys.(value))
 symbolkeys(value) = value
 readconfig(path::AbstractString) = symbolkeys(TOML.parsefile(path))
-configuration(request) = merge(request.defaults, request.profile, request.overrides)
+configuration(request) = configuration(configuration(request.defaults, request.profile), request.overrides)
+configuration(previous, proposed) = proposed
+configuration(previous::NamedTuple, proposed::NamedTuple) = merge(previous, (; (name => configuration(get(previous, name, nothing), value) for (name, value) in pairs(proposed))...))

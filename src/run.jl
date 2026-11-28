@@ -16,10 +16,18 @@ struct Run{A,I,E,O,C,K,J}
 end
 
 struct RunHandle{C,J}
+    session::Symbol
+    id::Symbol
+    initial::Session
     task::Task
     events::Channel{Notice}
     control::C
     children::J
+end
+
+struct Restoration{S,J}
+    source::S
+    journal::J
 end
 
 Base.fetch(handle::RunHandle) = fetch(handle.task)
@@ -96,7 +104,8 @@ end
 
 realize(run::Run, ::StatusIntent) = lock(children -> Tuple((; run=string(id), done=istaskdone(handle.task)) for (id, handle) in children), run.children)
 
-function drive(agent, source, input, id, emit, observe, control, children)
+function drive(agent, source, input, id, emit, observe, control, children, started)
+    agent.plugins.logging(started)
     session = initialsession(source)
     run = Run(agent, session, input, id, emit, observe, control, agent.plugins.skills(agent.settings.skills), children)
     current = session
@@ -109,15 +118,35 @@ end
 
 initialsession(session::Session) = session
 initialsession(handle::RunHandle) = fetch(handle)
+function initialsession(restoration::Restoration)
+    session = initialsession(restoration.source)
+    restore(restoration.journal(:load, session.id))
+end
 
-function spawnrun(agent::AgentSpec, session::Union{Session,RunHandle}, input::Union{Event,Nothing}=nothing; id::Symbol=gensym(:run), control=(), observe=Returns(nothing))
+initialsnapshot(session::Session) = session
+initialsnapshot(handle::RunHandle) = handle.initial
+initialsnapshot(restoration::Restoration) = initialsnapshot(restoration.source)
+childruns(::Session) = Base.Lockable(Dict{Symbol,RunHandle}())
+childruns(handle::RunHandle) = handle.children
+childruns(restoration::Restoration) = childruns(restoration.source)
+
+function spawnrun(agent::AgentSpec, source, input::Union{Event,Nothing}=nothing; id::Symbol=gensym(:run), control=(), observe=Returns(nothing))
     events = Channel{Notice}(Inf)
     signals = (control..., Threads.Atomic{Bool}(true))
-    children = Base.Lockable(Dict{Symbol,RunHandle}())
+    children = childruns(source)
     emit = notice -> (observe(notice); put!(events, notice))
-    task = Threads.@spawn drive(agent, session, input, id, emit, observe, signals, children)
+    ready = Base.Event()
+    task = Threads.@spawn begin
+        wait(ready)
+        Base.invokelatest(drive, agent, source, input, id, emit, observe, signals, children, notice)
+    end
     bind(events, task)
-    RunHandle(task, events, signals, children)
+    initial = initialsnapshot(source)
+    handle = RunHandle(initial.id, id, initial, task, events, signals, children)
+    notice = Notice(handle.session, id, :started, handle)
+    emit(notice)
+    notify(ready)
+    handle
 end
 
 swarm(agent, requests::NamedTuple) = map(request -> spawnrun(agent, request.session, request.input; id=request.id), requests)
