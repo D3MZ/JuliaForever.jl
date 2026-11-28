@@ -176,11 +176,14 @@ function limitscenario(directory)
     (; checks, trace=eventtrace(observed.notices))
 end
 
+include("contracts.jl")
+
 function evidence()
     scenarios = map(Function[toolscenario, storagescenario, slotscenario, extensionscenario, spawnscenario, hostscenario, limitscenario]) do scenario
         mktempdir(scenario)
     end
-    (; checks=collect(Iterators.flatten(scenario.checks for scenario in scenarios)), trace=collect(Iterators.flatten(scenario.trace for scenario in scenarios)), components=scenarios[3].components, matrix=scenarios[3].matrix, session=first(scenarios).session, sessions=(first(scenarios).session, scenarios[5].sessions...))
+    checks = collect(Iterators.flatten(scenario.checks for scenario in scenarios))
+    (; checks, contracts=contractevidence(checks), trace=collect(Iterators.flatten(scenario.trace for scenario in scenarios)), components=scenarios[3].components, matrix=scenarios[3].matrix, session=first(scenarios).session, sessions=(first(scenarios).session, scenarios[5].sessions...))
 end
 
 end

@@ -9,4 +9,4 @@ components(plugins::NamedTuple; scope=()) = Tuple(Component(name; scope, provide
     Service{name}(callback), Returns(nothing)
 end for (name, callback) in pairs(plugins))
 
-pluginvalues(runtime, names::Tuple; scope=()) = NamedTuple{names}(Tuple(runtime[Service{name}, scope].call for name in names))
+pluginvalues(runtime, names::Tuple; scope=()) = NamedTuple{names}(map(service -> service.call, runtime[map(name -> Service{name}, names), scope]))

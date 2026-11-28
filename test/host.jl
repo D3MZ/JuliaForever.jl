@@ -200,6 +200,46 @@ end
     end
 end
 
+@testset "A stopped child remains retrievable after its tool completes" begin
+    mktempdir() do directory
+        entered, release = Channel{Bool}(1), Channel{Bool}(1)
+        gate = ToolSpec(:gate, "Wait for release", (type="object", properties=(;), required=()), arguments -> Invocation{:gate}(:wait, arguments))
+        callback = request -> (put!(entered, true); take!(release); "tool complete")
+        responses = (parent=ToolRequests((ToolCall(:spawned, :spawn, (name="worker", prompt="child")),)), child=ToolRequests((ToolCall(:gated, :gate, (;)),)), retrieve=ToolRequests((ToolCall(:retrieved, :agentresult, (name="worker",)),)))
+        reply(event::UserMessage) = responses[Symbol(event.content)]
+        reply(::ToolsCompleted) = FinalResponse("parent complete")
+        agent = Scenarios.fixture(directory; provider=(request, emit) -> reply(last(request.history)), plugins=(gate=callback,), settings=(tools=merge(basetools(), (; gate)),))
+        host = Host(agent; session=Session(:parent))
+        parent = submit(host, "parent")
+        fetch(parent)
+        child = lock(children -> children[:worker], parent.children)
+        bind(entered, child.task)
+        take!(entered)
+        stop!(child)
+        put!(release, true)
+        stopped = fetch(child)
+        @test last(stopped.history) isa ToolsCompleted
+        @test !istaskfailed(child.task)
+        continued = submit(host, "retrieve")
+        completed = fetch(continued)
+        outcome = only(completed.history[end - 1].results).value
+        @test outcome == (; session="worker", response=nothing, status=:stopped, history=stopped.history)
+        @test outcome.history === stopped.history
+        @test only(last(outcome.history).results).value == "tool complete"
+        @test last(completed.history).content == "parent complete"
+        @test !istaskfailed(continued.task)
+    end
+end
+
+@testset "Run results identify stopped histories without a final response" begin
+    histories = ((), (UserMessage("input"),), (ToolRequests((); content="pending tool request"),), (ContextChanged("summary"),))
+    for history in histories
+        session = Session(:stopped, history)
+        @test JuliaForever5.runresult(session) == (; session="stopped", response=nothing, status=:stopped, history)
+    end
+    @test JuliaForever5.runresult(Session(:complete, (FinalResponse("answer"),))) == (; session="complete", response="answer")
+end
+
 @testset "Installing a registry snapshot pins each submitted run" begin
     mktempdir() do directory
         started, release = Channel{Bool}(2), Channel{Bool}(2)

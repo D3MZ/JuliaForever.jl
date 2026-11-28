@@ -34,6 +34,21 @@ import Tachikoma, HTTP, JSON
     end
 end
 
+@testset "Displayed shortcuts follow effective key bindings" begin
+    bindings = keybindings(((:ctrl, 'x') => :edit, (:ctrl, 'z') => :cancel))
+    submitted = String[]
+    model = TerminalModel(text -> (push!(submitted, text); "Accepted"), Session(:bindings); bindings)
+    backend = terminalbuffer(model; width=120, height=20)
+    @test Tachikoma.find_text(backend, "Ctrl+Z stop") !== nothing
+    @test Tachikoma.find_text(backend, "Ctrl+X stop") === nothing
+    Tachikoma.update!(model, Tachikoma.KeyEvent(:ctrl, 'x'))
+    @test isempty(submitted)
+    Tachikoma.update!(model, Tachikoma.KeyEvent(:ctrl, 'z'))
+    @test submitted == ["/cancel"]
+    @test JuliaForever5.bindinghints(Dict(reverse(collect(bindings))...)) == JuliaForever5.bindinghints(bindings)
+    @test !occursin("stop", JuliaForever5.bindinghints(keybindings(((:ctrl, 'x') => :edit,))))
+end
+
 adapterresponse(event::UserMessage, entered, release) = adapterresponse(Val(Symbol(event.content)), entered, release)
 adapterresponse(::Val{:parent}, entered, release) = ToolRequests((ToolCall(:child, :spawn, (name="worker", prompt="child")),))
 adapterresponse(::Val{:tree}, entered, release) = ToolRequests((ToolCall(:child, :spawn, (name="worker", prompt="branch")),))

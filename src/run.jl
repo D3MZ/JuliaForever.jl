@@ -98,9 +98,12 @@ end
 
 function realize(run::Run, intent::ResultIntent)
     child = lock(children -> children[intent.id], run.children)
-    session = fetch(child)
-    (; session=string(session.id), response=last(session.history).content)
+    runresult(fetch(child))
 end
+
+runresult(session::Session) = runresult(session, get(session.history, lastindex(session.history), nothing))
+runresult(session::Session, ::Union{Event,Nothing}) = (; session=string(session.id), response=nothing, status=:stopped, history=session.history)
+runresult(session::Session, event::FinalResponse) = (; session=string(session.id), response=event.content)
 
 realize(run::Run, ::StatusIntent) = lock(children -> Tuple((; run=string(id), done=istaskdone(handle.task)) for (id, handle) in children), run.children)
 

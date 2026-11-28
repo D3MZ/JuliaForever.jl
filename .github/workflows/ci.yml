@@ -88,7 +88,9 @@ jobs:
 
           ![Measured component replacement influence](https://raw.githubusercontent.com/$GITHUB_REPOSITORY/evidence/axiomatic.svg)
 
+          ![Behavioral contracts, known gaps and limits](https://raw.githubusercontent.com/$GITHUB_REPOSITORY/evidence/contracts.svg)
+
           ![Actual Tachikoma output from the executed scenario](https://raw.githubusercontent.com/$GITHUB_REPOSITORY/evidence/terminal.png)
 
-          [Swarm sessions](https://github.com/$GITHUB_REPOSITORY/blob/evidence/swarm.png) · [Composition checks](https://github.com/$GITHUB_REPOSITORY/blob/evidence/composition.png) · [Recorded event trace](https://github.com/$GITHUB_REPOSITORY/blob/evidence/event-trace.png)
+          [Behavioral audit](https://github.com/$GITHUB_REPOSITORY/blob/evidence/contracts.png) · [Swarm sessions](https://github.com/$GITHUB_REPOSITORY/blob/evidence/swarm.png) · [Composition checks](https://github.com/$GITHUB_REPOSITORY/blob/evidence/composition.png) · [Recorded event trace](https://github.com/$GITHUB_REPOSITORY/blob/evidence/event-trace.png)
           EOF
