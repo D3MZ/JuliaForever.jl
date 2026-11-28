@@ -34,7 +34,7 @@ end
 
 function observehost(host::Host, notice::Notice)
     remember(host, notice)
-    put!(host.events, notice)
+    publishhost(host, notice)
 end
 
 function submit(host::Host, text::AbstractString)
