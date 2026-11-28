@@ -30,15 +30,14 @@ Cold start measures a fresh process executing `--version` (warm filesystem cache
 
 [Benchmark implementation and build instructions](scripts/benchmark/README.md) · [Benchmark workflow and raw results](https://github.com/D3MZ/julia-forever-5/actions/workflows/benchmark.yml).
 
-## Axiomatic design
+## Plugin contracts and replacement isolation
 
 A plugin is a function over its own input values. The profile is their product:
 
 ```math
 \begin{aligned}
 P &= \prod_{i=1}^{20} P_i, & f_i &: X_i \to Y_i \\
-\mathrm{replace}_j(P,g)_i &= \begin{cases}g&i=j\\P_i&i\ne j\end{cases} \\
-D_{ij} &= [\mathrm{owner}(FR_i)=P_j], & D &= I_{20}
+\mathrm{replace}_j(P,g)_i &= \begin{cases}g&i=j\\P_i&i\ne j\end{cases}
 \end{aligned}
 ```
 
@@ -77,7 +76,27 @@ R_{ij}=[P_i^{\mathrm{after\ replace}_j}\ne P_i^{\mathrm{before\ replace}_j}]
 
 ![Measured component replacement influence](https://raw.githubusercontent.com/D3MZ/julia-forever-5/evidence/axiomatic.svg)
 
-The image is generated from the replacement measurements in `results.toml`. Off-diagonal cells must be zero. The tests also inspect every declaration's empty dependency set and exercise unrelated operations after replacement. This measures replacement isolation. Answer content still depends on the supplied context, model, and tool results; that dataflow is implemented by the shared kernel.
+The image is generated from the replacement measurements in `results.toml`. Off-diagonal cells must be zero. This test installs a marker callback in each slot, records callback identity, restores the original, and then executes the restored profile. It measures registration and replacement isolation; it does not test arbitrary replacements' behavior. Answer content still depends on context, model, and tool results through the shared kernel.
+
+An Axiomatic Design matrix describes which design parameters affect functional requirements. Assigning one owner to each requirement does not measure that influence. The replacement matrix above is a narrower implementation measurement; neither a diagonal identity matrix nor an empty `requires` tuple proves information hiding, behavioral substitution, or resource isolation.
+
+### Behavioral contract audit
+
+![Behavioral contract audit](https://raw.githubusercontent.com/D3MZ/julia-forever-5/evidence/contracts.svg)
+
+Rows describe specific contract probes or reviewed limits; columns identify the participating plugin roles, kernel, and Components runtime. A row's result applies to that interaction, not to each column as a separate cause. There is no diagonal target: intended dataflow can cross several roles while preserving their contracts.
+
+| Cell | Meaning |
+|---|---|
+| **P — passed probe** | The named executed scenario preserved its asserted contract. |
+| **F — reproduced gap** | The named executed scenario exposed a known missing behavior. |
+| **L — documented limit** | The row identifies an explicitly scoped limitation, with execution or source-review evidence. |
+| **? — not verified** | No verification of this claim is provided. |
+| **· — not assessed** | This row makes no contract assertion for this role; the cell is not proof of isolation. |
+
+Each record in `results.toml` includes its observed status, independent expected status, participants, evidence method, source, and detail. CI rejects a regression in a promised contract and requires the audit to be updated when a known gap changes. A successful workflow can therefore contain explicitly red known-gap rows and amber limitations; they are never relabeled as passed behavior. Passing probes cover their stated cases, not all implementations, schedules, or inputs.
+
+The audit covers coherent profile acquisition, active/queued/future run replacement, stopped-child result retrieval, effective shortcut presentation, command discovery, and the existing execution scenarios. Resource ownership and unverified combinations remain visible. [Probe implementations](test/contracts.jl) · [Detailed report](https://github.com/D3MZ/julia-forever-5/blob/evidence/contracts.md) · [Raw observations](https://github.com/D3MZ/julia-forever-5/blob/evidence/results.toml).
 
 Pure profile replacement uses Julia directly:
 
@@ -102,7 +121,9 @@ updated = AgentSpec(pluginvalues(runtime, keys(plugins)), settings)
 install!(host, updated)
 ```
 
-Installation replaces the host's profile atomically. Subsequent host submissions capture the installed profile; running and already-queued runs retain theirs. Children inherit their spawning run's profile. No registry lookup occurs inside a plugin.
+`pluginvalues` resolves all requested services with Components' atomic tuple lookup before extracting their callbacks, so concurrent registry reconfiguration cannot mix generations within one acquired profile. Installation then replaces the host's profile atomically. Subsequent host submissions capture the installed profile; running and already-queued runs retain theirs. Children inherit their spawning run's profile. No registry lookup occurs inside a plugin.
+
+The base adapter registers already constructed callbacks with no-op shutdown. These captured references are not resource leases. Installing or removing a slot does not stop an already running terminal/server, drain its readers, or migrate its private state. Components can order real start/stop callbacks when supplied; ownership and draining of active users must be explicit before such cleanup is connected to retained run profiles.
 
 ```math
 P_r=P_{\mathrm{caller}}(t_{\mathrm{submit}}),\qquad
@@ -180,6 +201,8 @@ ToolsCompleted(fetch.(tasks))
 Tool execution can overlap; results retain request order. Actions that need previous results belong in subsequent rounds. `fetch(handle)` explicitly waits for that result in the calling task. Waiting for one run does not stop other runs or the UI. Submissions to the same session queue through its previous handle so both turns append to one history.
 
 The shared kernel schedules child requests returned by the `spawn` plugin. Children start with empty history by default; `through` explicitly selects an inherited prefix. Child results enter a parent only through an explicit `agentresult` call, including a later turn in the same parent session. Same-session continuations retain the child handle registry. Their notices can share a UI observer without sharing conversations.
+
+For a child ending in `FinalResponse`, `agentresult` returns `(; session, response)`. A child ending without a final response returns `(; session, response=nothing, status=:stopped, history)`, retaining its complete committed history. This covers cooperative cancellation during tool execution, limits, empty histories, and custom policies without treating a tool result or user message as an assistant response.
 
 ```julia
 handle = spawnrun(agent, session, UserMessage("Work on this."))
@@ -302,7 +325,7 @@ The kernel routes `Invocation{:arithmetic}` to that slot. Neither tool resolutio
 
 Restoration uses the same threaded run API with an empty action policy. The worker awaits the preceding session run, reads the journal, and publishes the restored session without re-executing actions. The host lock covers scheduling only. Disk journal locks are scoped to individual sessions.
 
-Logging consumes notices independently. Skills are instruction resources loaded from selected `SKILL.md` files. Usage projects provider-reported counts from history, with thinking included in total output and exposed separately as reasoning. Imported protocol histories are encoded for the destination; native continuation blocks and signatures remain unchanged.
+Logging receives diagnostic notices separately from journal storage; callbacks run synchronously in the publishing task. Skills are instruction resources loaded from selected `SKILL.md` files. Usage projects provider-reported counts from history, with thinking included in total output and exposed separately as reasoning. Imported protocol histories are encoded for the destination; native continuation blocks and signatures remain unchanged.
 
 With supplied per-million rates, the cost estimate is:
 
@@ -322,6 +345,7 @@ julia --project --threads=4,1 examples/demo.jl
 julia --project --threads=4,1 examples/evidence.jl evidence/results.toml
 python -m pip install playwright==1.65.2
 python -m playwright install chromium
+python scripts/render_evidence.py evidence/results.toml
 python scripts/web_evidence.py --output evidence/web
 ```
 
@@ -329,7 +353,7 @@ Tests exercise real plugin execution, file/shell/Julia tools, disk restoration, 
 
 Web checks run a real Julia HTTP server and deterministic provider. They verify registry discovery, reversible component toggles, unchanged unrelated slots, profile pinning, independent event subscriptions, targeted session submission, streaming, child sessions, keyboard controls, and viewport bounds. CI captures desktop/mobile conversations, component search and toggles, live registration, streaming, a child session, and the command palette. Each PNG includes a separate recorded backend state and source hashes. Screenshots are execution evidence; functional and layout assertions detect regressions. Pixel-baseline comparison is not claimed.
 
-CI publishes logs, raw measurements, the replacement matrix, a native Tachikoma render, and screenshots to the [evidence branch](https://github.com/D3MZ/julia-forever-5/tree/evidence). The source commit and workflow run are recorded with each result.
+CI publishes logs, raw measurements, the replacement matrix, behavioral contract audit, a native Tachikoma render, and screenshots to the [evidence branch](https://github.com/D3MZ/julia-forever-5/tree/evidence). The source commit and workflow run are recorded with each result.
 
 ![Actual Tachikoma rendering from the executed tool scenario](https://raw.githubusercontent.com/D3MZ/julia-forever-5/evidence/terminal.png)
 

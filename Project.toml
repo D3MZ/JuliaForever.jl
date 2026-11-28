@@ -14,7 +14,7 @@ TOML = "fa267f1f-6049-4f14-aa54-33bafae1ed76"
 Tachikoma = "468859d6-42d8-48b7-8ad9-1d312e0e3b0a"
 
 [sources]
-Components = {rev = "022290d74adf752b66a9d96e4397bf4ea10af156", url = "https://github.com/D3MZ/Components.jl"}
+Components = {rev = "a5b243134bb0176bcbb7ebd37eab3226c491db9e", url = "https://github.com/D3MZ/Components.jl"}
 
 [compat]
 Components = "0.1"

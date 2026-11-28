@@ -12,6 +12,19 @@ keybinding(binding::NamedTuple) = (Symbol(binding.key), only(binding.character))
 keybindings(overrides=()) = merge(Dict(KEYCOMMANDS), Dict(keybinding.(collect(overrides))))
 keycommand(key::Tuple, bindings=KEYCOMMANDS) = get(Dict(bindings), key, :edit)
 keycommand(event::Tachikoma.KeyEvent, bindings=KEYCOMMANDS) = keycommand((event.key, event.char), bindings)
+keylabel(key::Tuple) = keylabel(Val(first(key)), last(key))
+keylabel(::Val{Key}, character) where Key = get((enter="Enter", escape="Esc", tab="Tab", backtab="Shift+Tab", pageup="PgUp", pagedown="PgDn", home="Home", end_key="End"), Key, join(uppercasefirst.(split(string(Key), '_')), "+"))
+keylabel(::Val{:char}, character) = string(character)
+keylabel(::Val{:ctrl}, character) = "Ctrl+$(uppercase(character))"
+
+function bindinghints(bindings)
+    mapping = Dict(bindings)
+    preferred = first.(KEYCOMMANDS)
+    ordered = (preferred..., sort!(setdiff(collect(keys(mapping)), preferred); by=string)...)
+    groups = ((:submit, "send", 1), (:next, "session", 1), (:scroll, "scroll", 2), (:cancel, "stop", 1), (:quit, "quit", 1))
+    hints = (join(Iterators.take((keylabel(key) for key in ordered if get(mapping, key, :edit) === action), count), "/") => label for (action, label, count) in groups)
+    join(("$chords $label" for (chords, label) in hints if !isempty(chords)), "  ")
+end
 
 eventtext(event::UserMessage) = string(event.content)
 eventtext(event::FinalResponse) = string(event.content)
@@ -136,7 +149,7 @@ function Tachikoma.view(model::TerminalModel, frame::Tachikoma.Frame)
     inputarea = Tachikoma.render(Tachikoma.Block(title="Message"), rows[3], frame.buffer)
     Tachikoma.render(model.input, inputarea, frame.buffer)
     hints = join(commandcompletions(Tachikoma.text(model.input)), "  ")
-    Tachikoma.render(Tachikoma.StatusBar(left=[Tachikoma.Span(" $(snapshot.status)   $(snapshot.usage)   $hints")], right=[Tachikoma.Span("Enter send  Tab session  PgUp/PgDn scroll  Ctrl+X stop  Esc quit ")]), rows[4], frame.buffer)
+    Tachikoma.render(Tachikoma.StatusBar(left=[Tachikoma.Span(" $(snapshot.status)   $(snapshot.usage)   $hints")], right=[Tachikoma.Span(bindinghints(model.bindings) * " ")]), rows[4], frame.buffer)
 end
 
 launchterminal(submit, initial=Session(:main); bindings=KEYCOMMANDS, events=nothing, options...) = Tachikoma.app(TerminalModel(submit, initial; bindings, events); options...)

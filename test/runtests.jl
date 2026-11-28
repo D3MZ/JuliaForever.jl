@@ -9,6 +9,14 @@ include("scenarios.jl")
             @test check.passed
         end
     end
+    @testset "Behavioral contract audit" begin
+        @test allunique(contract.id for contract in observed.contracts)
+        for contract in observed.contracts
+            @testset "$(contract.name) [$(contract.status)]" begin
+                @test contract.status == contract.expected
+            end
+        end
+    end
 end
 flush(stdout)
 
