@@ -11,13 +11,13 @@ Versions are resolved at each benchmark run; measurements come from the same mac
 <!-- harness-benchmark:start -->
 | Agent | Version | On-disk payload | Cold start | Cold-start RSS | First TUI paint | Session RSS |
 |---|---|---:|---:|---:|---:|---:|
-| **Julia Forever** | 0.1.0 | 457.72 MiB | 590.03 ms | 443.11 MiB | 2,383.67 ms | 481.49 MiB |
-| [Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) | 1.7.0 | 239.46 MiB | 193.98 ms | 104.73 MiB | 405.11 ms | 137.24 MiB |
-| [DSH](https://www.npmjs.com/package/@deepseek-ai/dsh) | 0.2.2-rc.5 / TUI 0.20.2 | 1,146.62 MiB | 91.01 ms | 67.02 MiB | — | — |
-| [Claude Code](https://www.npmjs.com/package/@anthropic-ai/claude-code) | 2.1.332 | 383.69 MiB | 11.82 ms | 31.73 MiB | — | — |
-| [Codex](https://www.npmjs.com/package/@openai/codex) | 0.172.0 | 503.25 MiB | 7.66 ms | 31.73 MiB | — | — |
+| **Julia Forever** | 0.1.0 | 457.80 MiB | 467.84 ms | 443.33 MiB | 2,344.92 ms | 474.48 MiB |
+| [Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) | 1.7.0 | 239.46 MiB | 161.38 ms | 101.75 MiB | 341.32 ms | 134.88 MiB |
+| [DSH](https://www.npmjs.com/package/@deepseek-ai/dsh) | 0.2.2-rc.5 / TUI 0.20.2 | 1,146.62 MiB | 52.83 ms | 67.11 MiB | — | — |
+| [Claude Code](https://www.npmjs.com/package/@anthropic-ai/claude-code) | 2.1.332 | 383.69 MiB | 7.68 ms | 32.81 MiB | — | — |
+| [Codex](https://www.npmjs.com/package/@openai/codex) | 0.172.0 | 503.25 MiB | 4.49 ms | 31.60 MiB | — | — |
 
-Measured source: [`a5badebbbbce`](https://github.com/D3MZ/julia-forever-5/commit/a5badebbbbce671d87ad345c10ed7a72e3c773e2). [Raw trials, setup logs and terminal screens](https://github.com/D3MZ/julia-forever-5/actions/runs/46168620922).
+Measured source: [`fea30276d6a5`](https://github.com/D3MZ/julia-forever-5/commit/fea30276d6a55f6f5cf0ec07f7ae91df8f6a908e). [Raw trials, setup logs and terminal screens](https://github.com/D3MZ/julia-forever-5/actions/runs/46172071466).
 
 Unavailable measurements (see logs): DSH, Claude Code, Codex.
 <!-- harness-benchmark:end -->
