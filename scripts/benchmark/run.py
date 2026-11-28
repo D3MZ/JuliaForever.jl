@@ -193,7 +193,7 @@ def terminal(name, command, environment, workspace, screenpath):
                 stream.feed(data)
             display = "\n".join(screen.display)
             elapsed = (time.perf_counter_ns() - start) / 1e6
-            if first is None and display.strip():
+            if first is None and re.search(READY[name], display) and not ONBOARDING.search(display):
                 first = elapsed
             if not sent and re.search(READY[name], display) and not ONBOARDING.search(display):
                 # A PTY's kernel echo alone must not satisfy the readiness test.
