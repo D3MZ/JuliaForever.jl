@@ -35,12 +35,30 @@ jobs:
           julia --project --threads=4,1 --color=no -e 'using Pkg; Pkg.instantiate(); Pkg.test()' 2>&1 | tee evidence/tests.txt
       - name: Run composition evidence
         run: julia --project --threads=4,1 --color=no examples/evidence.jl evidence/results.toml 2>&1 | tee evidence/demo.txt
+      - name: Run full harness demo
+        run: julia --project --threads=4,1 --color=no examples/demo.jl 2>&1 | tee evidence/harness-demo.txt
       - name: Install screenshot browser
         run: |
           python -m pip install playwright==1.65.2
           python -m playwright install --with-deps chromium
       - name: Render execution evidence
         run: python scripts/render_evidence.py evidence/results.toml
+      - name: Exercise and capture the web component
+        run: python scripts/web_evidence.py --output evidence/web
+      - name: Summarize web validation
+        if: always()
+        run: |
+          python - <<'PY'
+          import json, os, pathlib
+          results = pathlib.Path('evidence/web/results.json')
+          if results.exists():
+              evidence = json.loads(results.read_text())
+              passed = sum(check['passed'] for check in evidence['checks'])
+              with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
+                  summary.write(f"## Web component\n\n{passed}/{len(evidence['checks'])} browser checks passed; {len(evidence['screenshots'])} actual UI screenshots captured.\n\n")
+                  summary.write("The run artifact contains desktop/mobile conversations, component discovery and toggles, streaming, a child session, command palette, source hashes, and recorded backend states.\n\n")
+                  summary.write("Screenshots are execution evidence; functionality and viewport bounds are asserted. Pixel-baseline comparison is not claimed.\n")
+          PY
       - name: Upload logs and screenshots
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -91,4 +109,12 @@ jobs:
           ![Actual Tachikoma output from the executed scenario](https://raw.githubusercontent.com/$GITHUB_REPOSITORY/evidence/terminal.png)
 
           [Swarm sessions](https://github.com/$GITHUB_REPOSITORY/blob/evidence/swarm.png) · [Composition checks](https://github.com/$GITHUB_REPOSITORY/blob/evidence/composition.png) · [Recorded event trace](https://github.com/$GITHUB_REPOSITORY/blob/evidence/event-trace.png)
+
+          ## Web component
+
+          ![Web conversation](https://raw.githubusercontent.com/$GITHUB_REPOSITORY/evidence/web/desktop-chat.png)
+
+          ![Live component catalogue](https://raw.githubusercontent.com/$GITHUB_REPOSITORY/evidence/web/components.png)
+
+          [Mobile conversation](https://github.com/$GITHUB_REPOSITORY/blob/evidence/web/mobile-chat.png) · [Streaming](https://github.com/$GITHUB_REPOSITORY/blob/evidence/web/streaming.png) · [Child session](https://github.com/$GITHUB_REPOSITORY/blob/evidence/web/child-session.png) · [All screenshots and checks](https://github.com/$GITHUB_REPOSITORY/tree/evidence/web)
           EOF

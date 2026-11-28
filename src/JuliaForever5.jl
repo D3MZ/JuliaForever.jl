@@ -11,6 +11,9 @@ export context, contexthistory, spawnplan, usage, limits, toolplan, toolcatalog,
 export Journal, MemoryJournal, Skill, discoverskills, loadskills, configuration, readconfig, baseplugins, defaultsettings, configuredagent
 export Host, hoststate, activesession, install!, submit, command, commandcompletions, keybindings, keycommand, terminalview, plainview, jsonview, TerminalModel, launchterminal, launchcli, serveweb, terminalbuffer, renderterminal
 
+export ComponentController, componentcatalog, setcomponent!, webstate
+export subscribe, unsubscribe!
+
 include("core.jl")
 include("run.jl")
 include("components.jl")
@@ -21,5 +24,7 @@ include("plugins/providers.jl")
 include("plugins/interfaces.jl")
 include("defaults.jl")
 include("host.jl")
+include("observers.jl")
+include("webhost.jl")
 
 end

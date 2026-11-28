@@ -1,0 +1,288 @@
+using Test, Components
+import HTTP, JSON
+
+function webfixture(; provider=(request, emit) -> FinalResponse("Web response"))
+    plugins = merge(baseplugins(), (; provider, journal=MemoryJournal(), logging=Returns(nothing)))
+    Host(AgentSpec(; plugins, settings=merge(defaultsettings(), (; authentication=Authentication(protocol=:none)))))
+end
+
+@testset "Component discovery and functional enable state" begin
+    host = webfixture()
+    controller = ComponentController(host)
+    before = hoststate(host).agent.plugins
+    originaltools = hoststate(host).agent.settings.tools
+    catalogue = componentcatalog(controller)
+    @test Set(Symbol(entry.id) for entry in catalogue.components) == Set(keys(before))
+    @test length(catalogue.components) == 20
+    @test webstate(controller).active == "main"
+    @test only(webstate(controller).sessions).title == "main"
+
+    setcomponent!(controller, :shell, false)
+    disabled = hoststate(host).agent
+    @test disabled.plugins.shell((;)) == (unavailable=true, component="shell", message="shell is disabled for this run.")
+    @test :shell ∉ keys(disabled.settings.tools)
+    @test !only(filter(entry -> entry.id == "shell", componentcatalog(controller).components)).enabled
+    @test all(disabled.plugins[name] === before[name] for name in keys(before) if name !== :shell)
+    @test controller.runtime[Service{:shell}].call === disabled.plugins.shell
+    @test webstate(controller).tools == toolcatalog(disabled.settings.tools)
+
+    setcomponent!(controller, :shell, true)
+    @test hoststate(host).agent.plugins.shell === before.shell
+    @test hoststate(host).agent.settings.tools.shell === originaltools.shell
+    @test :shell ∈ keys(hoststate(host).agent.settings.tools)
+    @test all(entry.enabled for entry in componentcatalog(controller).components)
+    @test_throws ArgumentError setcomponent!(controller, :provider, false)
+    @test hoststate(host).agent.plugins.provider === before.provider
+
+    inspector = request -> 42
+    Components.register!(controller.runtime, components((; inspector))...)
+    @test "inspector" ∈ getproperty.(componentcatalog(controller).components, :id)
+    @test hoststate(host).agent.plugins.inspector === inspector
+    setcomponent!(controller, :inspector, false)
+    @test hoststate(host).agent.plugins.inspector((;)).unavailable
+    setcomponent!(controller, :inspector, true)
+    @test hoststate(host).agent.plugins.inspector((;)) == 42
+    @test all(isempty(declaration.requires) for declaration in components(hoststate(host).agent.plugins))
+    close(host.events)
+end
+
+@testset "Registry and host replacements preserve independent changes" begin
+    host = webfixture()
+    controller = ComponentController(host)
+    componentcatalog(controller)
+    previous = hoststate(host).agent
+    replacement = (request, emit) -> FinalResponse("Installed outside web")
+    install!(host, AgentSpec(merge(previous.plugins, (; provider=replacement)), previous.settings))
+    Components.register!(controller.runtime, components((; inspector=Returns(42)))...)
+    componentcatalog(controller)
+    @test hoststate(host).agent.plugins.provider === replacement
+    @test controller.runtime[Service{:provider}].call === replacement
+    @test hoststate(host).agent.plugins.inspector((;)) == 42
+    stable = Components.snapshot(controller.runtime).generation
+    componentcatalog(controller)
+    @test Components.snapshot(controller.runtime).generation == stable
+
+    setcomponent!(controller, :shell, false)
+    shell = Returns("Registered replacement")
+    Components.replace!(controller.runtime, only(components((; shell))))
+    @test only(filter(entry -> entry.id == "shell", componentcatalog(controller).components)).enabled
+    @test hoststate(host).agent.plugins.shell === shell
+    @test :shell ∈ keys(hoststate(host).agent.settings.tools)
+
+    state = hoststate(host)
+    tools = (; (name => tool for (name, tool) in pairs(state.agent.settings.tools) if name !== :read)...)
+    install!(host, AgentSpec(state.agent.plugins, merge(state.agent.settings, (; tools))))
+    componentcatalog(controller)
+    @test :read ∉ keys(hoststate(host).agent.settings.tools)
+    close(host.events)
+end
+
+@testset "Component changes preserve captured run profiles" begin
+    entered, release = Channel{Bool}(Inf), Channel{Bool}(Inf)
+    provider = (request, emit) -> begin
+        put!(entered, true)
+        take!(release)
+        FinalResponse(join(string.(getproperty.(request.tools, :name)), ","))
+    end
+    host = webfixture(; provider)
+    controller = ComponentController(host)
+    original = submit(host, "Before disabling shell")
+    take!(entered)
+    setcomponent!(controller, :shell, false)
+    subsequent = submit(host, "After disabling shell")
+    put!(release, true)
+    @test occursin("shell", last(fetch(original).history).content)
+    take!(entered)
+    put!(release, true)
+    @test !occursin("shell", last(fetch(subsequent).history).content)
+    close(host.events)
+end
+
+@testset "Web state, mutations, and HTTP boundaries" begin
+    host = webfixture()
+    controller = ComponentController(host)
+    server = serveweb(host; controller, port=0)
+    endpoint = "http://127.0.0.1:$(HTTP.port(server))"
+    state = JSON.parse(String(HTTP.get(endpoint * "/state"; proxy=nothing).body))
+    @test state["active"] == "main"
+    @test length(state["components"]) == 20
+    @test state["cursor"] == 0
+    @test !occursin("authentication", JSON.json(state["model"]))
+    response = HTTP.post(endpoint * "/components/shell"; body="{\"enabled\":false}", proxy=nothing)
+    @test response.status == 200
+    @test :shell ∉ keys(hoststate(host).agent.settings.tools)
+    @test !only(filter(entry -> entry["id"] == "shell", JSON.parse(String(response.body))["components"]))["enabled"]
+    @test HTTP.post(endpoint * "/components/provider"; body="{\"enabled\":false}", proxy=nothing, status_exception=false).status == 409
+    @test HTTP.post(endpoint * "/components/missing"; body="{\"enabled\":true}", proxy=nothing, status_exception=false).status == 404
+    @test HTTP.post(endpoint * "/components/shell"; body="{\"enabled\":\"yes\"}", proxy=nothing, status_exception=false).status == 400
+    @test HTTP.post(endpoint * "/components/shell"; body="{invalid", proxy=nothing, status_exception=false).status == 400
+    @test HTTP.post(endpoint * "/runs"; body=" ", proxy=nothing, status_exception=false).status == 400
+    @test HTTP.post(endpoint * "/runs"; body="/switch missing", proxy=nothing, status_exception=false).status == 400
+    @test HTTP.post(endpoint * "/runs"; body="/new main", proxy=nothing, status_exception=false).status == 400
+    @test activesession(host).id === :main
+    @test HTTP.post(endpoint * "/runs"; headers=["Origin" => "https://example.com"], body="Must not submit", proxy=nothing, status_exception=false).status == 403
+    @test HTTP.get(endpoint * "/events/-1"; proxy=nothing, status_exception=false).status == 400
+    @test HTTP.get(endpoint * "/events/not-a-number"; proxy=nothing, status_exception=false).status == 400
+    @test HTTP.get(endpoint * "/runs/missing"; proxy=nothing, status_exception=false).status == 404
+    @test HTTP.get(endpoint * "/not-a-route"; proxy=nothing, status_exception=false).status == 404
+
+    submitted = HTTP.post(endpoint * "/runs"; body="Hello from the browser", proxy=nothing)
+    @test submitted.status == 202
+    fetch(hoststate(host).runs.main)
+    snapshot = JSON.parse(String(HTTP.get(endpoint * "/state"; proxy=nothing).body))
+    @test only(snapshot["sessions"])["title"] == "Hello from the browser"
+    @test last(only(snapshot["sessions"])["events"])["content"] == "Web response"
+    @test isready(host.events)
+    @test length(hoststate(host).observers) == 1
+    close(server)
+    @test Base.timedwait(() -> isempty(hoststate(host).observers), 5) == :ok
+    close(host.events)
+end
+
+@testset "Web reload retains live text and accepts newly defined callbacks" begin
+    entered, release = Channel{Bool}(1), Channel{Bool}(1)
+    provider = (request, emit) -> begin
+        emit(StreamDelta(:text, "Visible before reload"))
+        put!(entered, true)
+        take!(release)
+        FinalResponse("Visible before reload and after completion")
+    end
+    host = webfixture(; provider)
+    controller = ComponentController(host)
+    server = serveweb(host; controller, port=0)
+    endpoint = "http://127.0.0.1:$(HTTP.port(server))"
+    HTTP.post(endpoint * "/runs"; body="Stream a reply", proxy=nothing)
+    take!(entered)
+    feed = JSON.parse(String(HTTP.get(endpoint * "/events/0"; proxy=nothing).body))
+    while !any(event["kind"] == "delta" for event in feed["events"])
+        next = JSON.parse(String(HTTP.get(endpoint * "/events/$(feed["next"])?wait=true"; proxy=nothing).body))
+        append!(feed["events"], next["events"])
+        feed["next"] = next["next"]
+    end
+    @test any(event["kind"] == "usage" && event["value"] isa AbstractDict for event in feed["events"])
+    @test any(event["kind"] == "delta" for event in feed["events"])
+    state = JSON.parse(String(HTTP.get(endpoint * "/state"; proxy=nothing).body))
+    @test only(state["sessions"])["streaming"] == "Visible before reload"
+    @test state["cursor"] == feed["next"]
+    @test isempty(JSON.parse(String(HTTP.get(endpoint * "/events/$(state["cursor"])"; proxy=nothing).body))["events"])
+    HTTP.post(endpoint * "/runs"; headers=["X-JuliaForever-Session" => "main"], body="/switch main", proxy=nothing)
+    selected = JSON.parse(String(HTTP.get(endpoint * "/state"; proxy=nothing).body))
+    @test only(selected["sessions"])["streaming"] == "Visible before reload"
+    replacement = Core.eval(Main, :(request -> (input=17, output=1, cached=0, reasoning=0, cost=nothing)))
+    agent = hoststate(host).agent
+    install!(host, AgentSpec(merge(agent.plugins, (; usage=replacement)), agent.settings))
+    refreshed = JSON.parse(String(HTTP.get(endpoint * "/state"; proxy=nothing).body))
+    @test only(refreshed["sessions"])["usage"]["input"] == 17
+    put!(release, true)
+    fetch(hoststate(host).runs.main)
+    completed = JSON.parse(String(HTTP.get(endpoint * "/state"; proxy=nothing).body))
+    @test only(completed["sessions"])["streaming"] == ""
+    @test last(only(completed["sessions"])["events"])["content"] == "Visible before reload and after completion"
+    close(server)
+    close(host.events)
+end
+
+@testset "Web cursor waiting and independent browser readers" begin
+    interface = JuliaForever5.WebInterface(Returns("Accepted"))
+    server = HTTP.serve!(request -> JuliaForever5.webresponse(interface, request), "127.0.0.1", 0)
+    endpoint = "http://127.0.0.1:$(HTTP.port(server))"
+    waiting = Threads.@spawn HTTP.get(endpoint * "/events/0?wait=true"; proxy=nothing)
+    JuliaForever5.webappend(interface, (; kind="status", value="Changed"))
+    firstfeed = JSON.parse(String(fetch(waiting).body))
+    secondfeed = JSON.parse(String(HTTP.get(endpoint * "/events/0"; proxy=nothing).body))
+    @test firstfeed == secondfeed
+    @test firstfeed["next"] == 1
+    @test only(firstfeed["events"])["value"] == "Changed"
+    legacy = HTTP.post(endpoint * "/runs"; headers=["X-JuliaForever-Session" => "main"], body="Legacy callback", proxy=nothing)
+    @test legacy.status == 202
+    @test HTTP.get(endpoint * "/state"; headers=["X-JuliaForever-Session" => "main"], proxy=nothing).status == 200
+    close(server)
+end
+
+@testset "The host entry point executes the installed web component" begin
+    called = Channel{Bool}(1)
+    replacement = (submit; options...) -> begin
+        put!(called, true)
+        serveweb(submit; options...)
+    end
+    host = webfixture()
+    original = hoststate(host).agent
+    install!(host, AgentSpec(merge(original.plugins, (; web=replacement)), original.settings))
+    server = serveweb(host; port=0)
+    @test take!(called)
+    @test hoststate(host).agent.plugins.terminal === original.plugins.terminal
+    @test hoststate(host).agent.plugins.cli === original.plugins.cli
+    @test HTTP.get("http://127.0.0.1:$(HTTP.port(server))/state"; proxy=nothing).status == 200
+    close(server)
+    close(host.events)
+end
+
+@testset "Browser selection is independent from terminal and other tabs" begin
+    host = webfixture()
+    submit(host, "/new browser")
+    submit(host, "/new second")
+    submit(host, "/switch main")
+    server = serveweb(host; port=0)
+    endpoint = "http://127.0.0.1:$(HTTP.port(server))"
+    browser = ["X-JuliaForever-Session" => "browser"]
+    second = ["X-JuliaForever-Session" => "second"]
+    firstrequest = JSON.parse(String(HTTP.post(endpoint * "/runs"; headers=browser, body="First tab", proxy=nothing).body))
+    secondrequest = JSON.parse(String(HTTP.post(endpoint * "/runs"; headers=second, body="Second tab", proxy=nothing).body))
+    @test firstrequest["session"] == "browser"
+    @test secondrequest["session"] == "second"
+    @test activesession(host).id === :main
+    fetch(hoststate(host).runs.browser)
+    fetch(hoststate(host).runs.second)
+    @test first(hoststate(host).sessions.browser.history).content == "First tab"
+    @test first(hoststate(host).sessions.second.history).content == "Second tab"
+    @test JSON.parse(String(HTTP.get(endpoint * "/state"; headers=browser, proxy=nothing).body))["active"] == "browser"
+    @test JSON.parse(String(HTTP.get(endpoint * "/state"; headers=second, proxy=nothing).body))["active"] == "second"
+    switched = JSON.parse(String(HTTP.post(endpoint * "/runs"; headers=browser, body="/switch second", proxy=nothing).body))
+    @test switched["session"] == "second"
+    @test activesession(host).id === :main
+    created = JSON.parse(String(HTTP.post(endpoint * "/runs"; headers=browser, body="/new third", proxy=nothing).body))
+    @test created["session"] == "third"
+    @test activesession(host).id === :main
+    @test HTTP.post(endpoint * "/runs"; headers=["X-JuliaForever-Session" => "missing"], body="No session", proxy=nothing, status_exception=false).status == 400
+    @test HTTP.post(endpoint * "/runs"; headers=browser, body="/switch missing", proxy=nothing, status_exception=false).status == 400
+    @test activesession(host).id === :main
+    direct = submit(host, :browser, "Targeted host submission")
+    @test direct.session === :browser
+    @test activesession(host).id === :main
+    fetch(direct)
+    close(server)
+    close(host.events)
+end
+
+@testset "Queued turns retain the currently executing stream on reload" begin
+    entered, release = Channel{Bool}(Inf), Channel{Bool}(Inf)
+    provider = (request, emit) -> begin
+        emit(StreamDelta(:text, "Partial current response"))
+        put!(entered, true)
+        take!(release)
+        FinalResponse("Completed response")
+    end
+    host = webfixture(; provider)
+    server = serveweb(host; port=0)
+    endpoint = "http://127.0.0.1:$(HTTP.port(server))"
+    current = submit(host, "First turn")
+    take!(entered)
+    queued = submit(host, "Queued turn")
+    feed = JSON.parse(String(HTTP.get(endpoint * "/events/0"; proxy=nothing).body))
+    while !any(event["kind"] == "delta" for event in feed["events"])
+        next = JSON.parse(String(HTTP.get(endpoint * "/events/$(feed["next"])?wait=true"; proxy=nothing).body))
+        append!(feed["events"], next["events"])
+        feed["next"] = next["next"]
+    end
+    state = JSON.parse(String(HTTP.get(endpoint * "/state"; proxy=nothing).body))
+    @test hoststate(host).runs.main === queued
+    @test only(state["sessions"])["run"] == string(current.id)
+    @test only(state["sessions"])["streaming"] == "Partial current response"
+    put!(release, true)
+    fetch(current)
+    take!(entered)
+    put!(release, true)
+    fetch(queued)
+    close(server)
+    close(host.events)
+end

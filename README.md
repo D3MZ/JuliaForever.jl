@@ -208,10 +208,10 @@ Other entry points:
 
 ```julia
 agent.plugins.cli(text -> submit(host, text); events=host.events)
-server = agent.plugins.web(text -> submit(host, text); events=host.events, host="127.0.0.1", port=8080)
+server = serveweb(host; host="127.0.0.1", port=8080)
 ```
 
-The CLI task and HTTP server return without waiting for an agent response. Each adapter can observe the host stream, including children that finish after their parent. A supplied channel has one consumer; each interface can also operate with its submitted handles' local streams.
+The CLI task and HTTP server return without waiting for an agent response. Each adapter can observe the host stream, including children that finish after their parent. `serveweb(host)` owns an independent host subscription. Other simultaneous adapters can use `events=subscribe(host)`; `unsubscribe!(host, events)` detaches a reader. The legacy `host.events` channel remains available to its original consumer, and each interface can also operate with its submitted handles' local streams.
 
 At CLI input completion, the output task waits for the lifecycle relation below, after printing each finished notice. A native condition suspends the waiting task:
 
@@ -219,7 +219,23 @@ At CLI input completion, the output task waits for the lifecycle relation below,
 (\mathrm{submitted}\cup\mathrm{started})\subseteq\mathrm{finished}.
 ```
 
-The web interface exposes `/events/<cursor>` for host-wide observation and `/runs/<id>` for a single run. Its selected session uses the same `/switch` and `/cancel` commands.
+The web interface exposes `/events/<cursor>` for host-wide observation and `/runs/<id>` for a single run. The browser uses condition-based long polling, with a replay cursor for reconnects. Its selected session uses the same `/switch` and `/cancel` commands, with an explicit session target so another interface cannot redirect its submission.
+
+### Web component
+
+```sh
+julia --project --threads=auto,1 examples/web.jl
+```
+
+Open `http://127.0.0.1:8080`. The web component uses the terminal's dark plum, pink, cyan, and violet palette, with a conversation rail, streaming transcript, code blocks, anchored composer, command palette, and mobile navigation. Enter submits; Shift+Enter inserts a newline; Ctrl/Cmd+K opens commands. Tool details expand on demand.
+
+**Components** reads the running Components registry. Search matches names, roles, descriptions, and categories. Optional components can be disabled and restored; required contracts show a disabled switch and its reason. Changes apply to new runs and future interface launches. Existing runs retain the profile captured at submission. A browser reload reads the confirmed host state; this does not imply persistence across Julia process restarts.
+
+The host owns `ComponentController`; the web adapter receives snapshot, catalogue, and control callbacks. The adapter never receives the registry or invokes a peer plugin. A new registered `Service{:name}` appears without editing or rebuilding the frontend. Optional metadata supplies its display name, description, category, and advertised tool names. [API, component contracts, and design references](docs/web.md).
+
+![Web conversation from the actual Julia host](https://raw.githubusercontent.com/D3MZ/julia-forever-5/evidence/web/desktop-chat.png)
+
+[Component catalogue](https://github.com/D3MZ/julia-forever-5/blob/evidence/web/components.png) · [Disabled component](https://github.com/D3MZ/julia-forever-5/blob/evidence/web/components-filtered.png) · [Live registration](https://github.com/D3MZ/julia-forever-5/blob/evidence/web/components-discovered.png) · [Mobile conversation](https://github.com/D3MZ/julia-forever-5/blob/evidence/web/mobile-chat.png) · [All web evidence](https://github.com/D3MZ/julia-forever-5/tree/evidence/web)
 
 ### Configuration composition
 
@@ -290,7 +306,7 @@ With supplied per-million rates, the cost estimate is:
 
 Provider-specific billing categories, such as cache-write duration, can be represented by replacing the usage plugin.
 
-Functions assume valid inputs. There is no custom error-handling, retry, or rollback layer.
+Core functions assume valid inputs. The HTTP boundary validates browser requests; the execution kernel has no custom retry or rollback layer.
 
 ## Validation and screenshots
 
@@ -298,9 +314,14 @@ Functions assume valid inputs. There is no custom error-handling, retry, or roll
 julia --project --threads=4,1 -e 'using Pkg; Pkg.test()'
 julia --project --threads=4,1 examples/demo.jl
 julia --project --threads=4,1 examples/evidence.jl evidence/results.toml
+python -m pip install playwright==1.65.2
+python -m playwright install chromium
+python scripts/web_evidence.py --output evidence/web
 ```
 
 Tests exercise real plugin execution, file/shell/Julia tools, disk restoration, skill loading, protocol continuation, local HTTP/SSE streaming, actual Tachikoma rendering, web requests, and gated concurrent runs. The gates demonstrate that a fast peer finishes while another provider remains suspended, without timing thresholds. Provider fixtures and localhost servers make CI independent of paid credentials.
+
+Web checks run a real Julia HTTP server and deterministic provider. They verify registry discovery, reversible component toggles, unchanged unrelated slots, profile pinning, independent event subscriptions, targeted session submission, streaming, child sessions, keyboard controls, and viewport bounds. CI captures desktop/mobile conversations, component search and toggles, live registration, streaming, a child session, and the command palette. Each PNG includes a separate recorded backend state and source hashes. Screenshots are execution evidence; functional and layout assertions detect regressions. Pixel-baseline comparison is not claimed.
 
 CI publishes logs, raw measurements, the replacement matrix, a native Tachikoma render, and screenshots to the [evidence branch](https://github.com/D3MZ/julia-forever-5/tree/evidence). The source commit and workflow run are recorded with each result.
 
@@ -319,7 +340,10 @@ CI publishes logs, raw measurements, the replacement matrix, a native Tachikoma 
 | `src/plugins/tools.jl` | Catalog, filesystem, shell, Julia workspaces |
 | `src/plugins/storage.jl` | Journals, logging, skills, configuration |
 | `src/plugins/providers.jl` | Four protocol codecs, credentials, SSE transport |
-| `src/plugins/interfaces.jl` | Pure views and commands; Tachikoma, CLI, HTTP adapters |
+| `src/plugins/interfaces.jl` | Shared projections and commands; Tachikoma and CLI adapters |
+| `src/plugins/web.jl`, `src/plugins/web/` | Independent HTTP adapter and browser assets |
+| `src/webhost.jl` | Host-owned component discovery, reversible controls, and web composition |
+| `src/observers.jl` | Independent host notice subscriptions |
 | `src/defaults.jl` | Complete base profile |
 | `src/host.jl` | Session selection and command dispatch |
 
