@@ -1,35 +1,123 @@
-struct AgentSpec{P,E,C}
-    policy::P
-    execute::E
-    commit::C
+struct AgentSpec{P,S}
+    plugins::P
+    settings::S
 end
 
-struct Run{A,I}
+struct Run{A,I,E,O,C,K,J}
     agent::A
     initial::Session
     input::I
     id::Symbol
+    emit::E
+    observe::O
+    control::C
+    skills::K
+    children::J
 end
 
-Run(agent::AgentSpec, session::Session, input::Union{Event,Nothing}=nothing; id::Symbol=session.id) = Run(agent, session, input, id)
+struct RunHandle{C,J}
+    task::Task
+    events::Channel{Notice}
+    control::C
+    children::J
+end
+
+Base.fetch(handle::RunHandle) = fetch(handle.task)
+Base.wait(handle::RunHandle) = wait(handle.task)
+stop!(handle::RunHandle) = (last(handle.control)[] = false)
 
 Base.IteratorSize(::Type{<:Run}) = Base.SizeUnknown()
 Base.IteratorEltype(::Type{<:Run}) = Base.HasEltype()
 Base.eltype(::Type{<:Run}) = Session
 Base.isdone(::Run) = false
-Base.isdone(run::Run, session::Session) = run.agent.policy(session) === ()
+Base.isdone(run::Run, session::Session) = planned(run, session) === ()
 Base.iterate(run::Run) = beginrun(run, run.input)
-Base.iterate(run::Run, session::Session) = advance(run, session, run.agent.policy(session))
+Base.iterate(run::Run, session::Session) = advance(run, session, planned(run, session))
+
+function planned(run::Run, session::Session)
+    allowed = all(signal[] for signal in run.control) && run.agent.plugins.limits((; history=session.history, run.agent.settings.limits...))
+    filter(Returns(allowed), run.agent.plugins.policy(session))
+end
 
 beginrun(run::Run, input::Event) = commitstep(run, run.initial, (input,))
 beginrun(run::Run, ::Nothing) = (run.initial, run.initial)
-
 advance(::Run, ::Session, ::Tuple{}) = nothing
-advance(run::Run, session::Session, actions::Tuple{Action,Vararg{Action}}) = commitstep(run, session, run.agent.execute(session, actions))
+advance(run::Run, session::Session, actions::Tuple{Action,Vararg{Action}}) = commitstep(run, session, map(action -> execute(run, session, action), actions))
+
+function publish(run::Run, session::Session, kind::Symbol, value)
+    notice = Notice(session.id, run.id, kind, value)
+    run.agent.plugins.logging(notice)
+    run.emit(notice)
+end
 
 function commitstep(run::Run, session::Session, events::Tuple{Event,Vararg{Event}})
     commit = Commit(run.id, session, events)
     next = restore(commit)
-    run.agent.commit(commit)
+    run.agent.plugins.journal(:append, commit)
+    publish(run, next, :commit, commit)
+    publish(run, next, :usage, run.agent.plugins.usage((; history=next.history, prices=run.agent.settings.prices)))
     (next, next)
 end
+
+function execute(run::Run, session::Session, ::Infer)
+    settings, plugins = run.agent.settings, run.agent.plugins
+    headers = plugins.authentication(settings.authentication)
+    request = plugins.context((; history=session.history, model=settings.model, system=settings.system, tools=toolcatalog(settings.tools), skills=run.skills, headers, options=settings.options))
+    plugins.provider(request, delta -> publish(run, session, :delta, delta))
+end
+
+function execute(run::Run, session::Session, action::ExecuteTools)
+    tasks = map(action.calls) do call
+        Threads.@spawn ToolResult(call.id, perform(run, session, run.agent.plugins.tools((; catalog=run.agent.settings.tools, call))))
+    end
+    ToolsCompleted(fetch.(tasks))
+end
+
+function perform(run::Run, session::Session, invocation::Invocation{Role}) where Role
+    request = (; session, invocation.operation, invocation.arguments)
+    realize(run, getproperty(run.agent.plugins, Role)(request))
+end
+
+realize(::Run, value) = value
+
+function realize(run::Run, intent::SpawnIntent)
+    child = spawnrun(run.agent, intent.session, intent.input; id=intent.id, control=run.control, observe=run.observe)
+    lock(run.children) do children
+        children[intent.id] = child
+    end
+    (; run=string(intent.id), session=string(intent.session.id))
+end
+
+function realize(run::Run, intent::ResultIntent)
+    child = lock(children -> children[intent.id], run.children)
+    session = fetch(child)
+    (; session=string(session.id), response=last(session.history).content)
+end
+
+realize(run::Run, ::StatusIntent) = lock(children -> Tuple((; run=string(id), done=istaskdone(handle.task)) for (id, handle) in children), run.children)
+
+function drive(agent, source, input, id, emit, observe, control, children)
+    session = initialsession(source)
+    run = Run(agent, session, input, id, emit, observe, control, agent.plugins.skills(agent.settings.skills), children)
+    current = session
+    for next in run
+        current = next
+    end
+    publish(run, current, :finished, current)
+    current
+end
+
+initialsession(session::Session) = session
+initialsession(handle::RunHandle) = fetch(handle)
+
+function spawnrun(agent::AgentSpec, session::Union{Session,RunHandle}, input::Union{Event,Nothing}=nothing; id::Symbol=gensym(:run), control=(), observe=Returns(nothing))
+    events = Channel{Notice}(Inf)
+    signals = (control..., Threads.Atomic{Bool}(true))
+    children = Base.Lockable(Dict{Symbol,RunHandle}())
+    emit = notice -> (observe(notice); put!(events, notice))
+    task = Threads.@spawn drive(agent, session, input, id, emit, observe, signals, children)
+    bind(events, task)
+    RunHandle(task, events, signals, children)
+end
+
+swarm(agent, requests::NamedTuple) = map(request -> spawnrun(agent, request.session, request.input; id=request.id), requests)

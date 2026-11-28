@@ -1,197 +1,239 @@
-# JuliaForever5
+# Julia Forever
 
 [![CI](https://github.com/D3MZ/julia-forever-5/actions/workflows/ci.yml/badge.svg)](https://github.com/D3MZ/julia-forever-5/actions/workflows/ci.yml)
 
-A pure history algebra, an effectful Julia iterator, and replaceable components. Julia 1.13+. [Components.jl](https://github.com/D3MZ/Components.jl) owns registration, dependency ordering, scoped resolution, replacement, and shutdown.
+A Julia agent harness with a pure history algebra, native threaded runs, and twenty independent base plugin slots. Terminal, CLI, and web entry points use the same sessions, tools, providers, and spawning API. Julia 1.13+.
 
-## History and actions
+## Axiomatic design
 
-Let `H` be a tuple of committed events, `E` an ordered tuple of new events, and `A` an ordered tuple of actions.
+A plugin is a function over its own input values. The profile is their product:
 
 ```math
 \begin{aligned}
-\mathrm{appendhistory}(H,E) &= H \mathbin{\Vert} E \\
-\pi &: H \longrightarrow A^* \\
-\pi(H) = () &\implies \mathrm{done}
+P &= \prod_{i=1}^{20} P_i, & f_i &: X_i \to Y_i \\
+\mathrm{replace}_j(P,g)_i &= \begin{cases}g&i=j\\P_i&i\ne j\end{cases} \\
+D_{ij} &= [\mathrm{owner}(FR_i)=P_j], & D &= I_{20}
 \end{aligned}
 ```
 
-The implementation keeps these operations pure:
+The FRs below describe independently replaceable implementation choices with the shared kernel and event contracts fixed. Every base Components declaration has `requires=()`. Plugins receive ordinary values; none receives the registry or calls another plugin.
+
+| # | Functional requirement | Plugin / design parameter | Implemented behavior |
+|---:|---|---|---|
+| 1 | Choose the next action sequence | `policy` | Event dispatch to an ordered action tuple |
+| 2 | Choose the model's context | `context` | Stable history prefix, instruction assembly, explicit compaction |
+| 3 | Encode and stream the selected model protocol | `provider` | OpenAI Chat, Responses, Anthropic Messages, Gemini; native continuation |
+| 4 | Supply credentials | `authentication` | Environment variables or injected tokens; protocol-specific headers |
+| 5 | Resolve a named tool to an operation | `tools` | Tool schemas and pure invocation plans; extensible catalog |
+| 6 | Evaluate Julia in a session workspace | `code` | Persistent modules with a separate lock per session |
+| 7 | Operate on workspace files | `files` | Read, write, list, and text search |
+| 8 | Execute a workspace command | `shell` | Native `Cmd` execution and captured output |
+| 9 | Store and recover committed state | `journal` | Append-only disk checkpoints or memory records |
+| 10 | Project diagnostic events | `logging` | Julia logging, separate from conversation storage |
+| 11 | Discover instruction resources | `skills` | `SKILL.md` discovery and explicit selection |
+| 12 | Specify independent child work | `spawn` | Explicit history selection, child requests, explicit result retrieval |
+| 13 | Project model usage | `usage` | Reported input/output/cache/reasoning tokens; supplied-price cost calculation |
+| 14 | Restrict further execution | `limits` | Configured turn and reported-token limits |
+| 15 | Resolve configuration | `configuration` | Defaults, TOML profiles, explicit overrides |
+| 16 | Resolve key mappings | `keybindings` | Finite-map overrides into semantic input actions |
+| 17 | Parse user commands | `commands` | Session, model, skills, compaction, cancellation, and settings commands |
+| 18 | Present an interactive terminal | `terminal` | Tachikoma, streaming, scrollback, session switching, command completion |
+| 19 | Present a web/JSON interface | `web` | Local HTTP UI, immediate submission, streamed-event polling |
+| 20 | Present a line-oriented interface | `cli` | Input iteration and threaded output consumers |
+
+### Measured replacement influence
+
+CI registers the actual components, replaces each one, and records which registered callback values changed:
+
+```math
+R_{ij}=[P_i^{\mathrm{after\ replace}_j}\ne P_i^{\mathrm{before\ replace}_j}]
+```
+
+![Measured component replacement influence](https://raw.githubusercontent.com/D3MZ/julia-forever-5/evidence/axiomatic.svg)
+
+The image is generated from the replacement measurements in `results.toml`. Off-diagonal cells must be zero. The tests also inspect every declaration's empty dependency set and exercise unrelated operations after replacement. This measures replacement isolation. Answer content still depends on the supplied context, model, and tool results; that dataflow is implemented by the shared kernel.
+
+Pure profile replacement uses Julia directly:
+
+```julia
+updated = merge(plugins, (; provider=myprovider))
+agent = AgentSpec(updated, settings)
+```
+
+Dynamic registration uses the existing Components API, with no derived interpreter/committer/agent components:
+
+```julia
+runtime = Components.Runtime()
+Components.register!(runtime, components(plugins)...)
+resolved = pluginvalues(runtime, keys(plugins))
+agent = AgentSpec(resolved, settings)
+```
+
+`Service{:provider}`, `Service{:journal}`, and the other role types only identify callable slots. A run captures a profile value. Replacing a slot changes future runs; existing runs retain their profile.
+
+## Pure state
+
+```math
+\begin{aligned}
+H' &= H\mathbin{\Vert}E \\
+\pi &: H\to A^* \\
+\pi(\mathrm{UserMessage}) &= (\mathrm{Infer},) \\
+\pi(\mathrm{ToolRequests}(C)) &= (\mathrm{ExecuteTools}(C),) \\
+\pi(\mathrm{ToolsCompleted}) &= (\mathrm{Infer},) \\
+\pi(\mathrm{FinalResponse}) &= ()
+\end{aligned}
+```
+
+The corresponding core functions are:
 
 ```julia
 appendhistory(session::Session, events::Tuple{Vararg{Event}}) = Session(session.id, (session.history..., events...))
-
-nextactions(session::Session) = nextactions(session.history)
-nextactions(::Tuple{}) = ()
-nextactions(history::Tuple) = nextactions(last(history))
-nextactions(::UserMessage) = (Infer(),)
-nextactions(event::ToolRequests) = (ExecuteTools(event.calls),)
-nextactions(::ToolsCompleted) = (Infer(),)
-nextactions(::FinalResponse) = ()
+fork(session::Session, id::Symbol; select=identity) = Session(id, select(session.history))
+compact(session::Session, summary) = appendhistory(session, (ContextChanged(summary),))
+restore(commit::Commit) = appendhistory(commit.previous, commit.events)
 ```
 
-The empty tuple is the terminal action sequence. Each model response is an event; a tool batch produces one `ToolsCompleted` event containing results in request order. Custom policies may produce multiple actions, and the interpreter executes every action in tuple order.
+Sessions and event tuples are immutable values. Payloads are immutable snapshots by contract. Forking selects context explicitly; it does not mutate the parent. Compaction appends a context event while retaining the complete original journal.
 
-`Session(id, history)` is immutable. Appending constructs a new tuple and preserves the existing prefix. Event payloads must be immutable values or snapshots owned by the plugin; Julia does not recursively freeze objects stored in a tuple.
-
-## Execution
-
-```math
-\begin{aligned}
-A_n &= \pi(H_n) \\
-E_n &= \varepsilon(H_n,A_n) \\
-H_{n+1} &= H_n \mathbin{\Vert} E_n \\
-\mathrm{journal}(H_n,E_n) &\prec \mathrm{observe}(H_n,E_n) \prec \mathrm{yield}(H_{n+1})
-\end{aligned}
-```
-
-`π` is pure. `ε` interprets effects. An interpreter maps a nonempty action tuple to a nonempty event tuple. An empty action tuple terminates by dispatch. The input event is committed before the first model request. Each subsequent batch is committed before the next policy decision. Actions within one batch receive the same input session; actions requiring earlier results belong in successive rounds.
+The context projection is ordinary function composition:
 
 ```julia
-struct AgentSpec{P,E,C}
-    policy::P
-    execute::E
-    commit::C
+contextmap(event::Event) = history -> (history..., event)
+contextmap(event::ContextChanged) = Returns((UserMessage(event.content),))
+contexthistory(history::Tuple) = ∘(reverse(map(contextmap, history))..., identity)(())
+```
+
+The runtime interprets actions, appends returned events, writes the journal, and publishes notices. Provider deltas are transient notices; complete responses and tool results are committed events. `restore` never re-executes a model or tool.
+
+## Native swarm execution
+
+```julia
+parent = Session(:parent)
+child = fork(parent, :child; select=identity)
+
+handles = swarm(agent, (
+    first=(session=parent, input=UserMessage("Inspect the implementation."), id=:inspect),
+    second=(session=child, input=UserMessage("Review the mathematical contracts."), id=:review),
+))
+```
+
+`spawnrun` and `swarm` return handles immediately. Each handle owns a `Task`, a `Channel{Notice}(Inf)`, and a cancellation signal. Every run and tool task is created with `Threads.@spawn`; the harness has no `@async` calls.
+
+```julia
+tasks = map(action.calls) do call
+    Threads.@spawn ToolResult(call.id, perform(run, session, run.agent.plugins.tools((; catalog=run.agent.settings.tools, call))))
 end
-
-advance(::Run, ::Session, ::Tuple{}) = nothing
-advance(run::Run, session::Session, actions::Tuple{Action,Vararg{Action}}) = commitstep(run, session, run.agent.execute(session, actions))
-
-function commitstep(run::Run, session::Session, events::Tuple{Event,Vararg{Event}})
-    commit = Commit(run.id, session, events)
-    next = restore(commit)
-    run.agent.commit(commit)
-    (next, next)
-end
+ToolsCompleted(fetch.(tasks))
 ```
 
-`Run` implements Julia's native iteration protocol. Both forms commit the same events:
+Tool execution can overlap; results retain request order. Actions that need previous results belong in subsequent rounds. `fetch(handle)` explicitly waits for that result in the calling task. Waiting for one run does not stop other runs or the UI. Submissions to the same session queue through its previous handle so both turns append to one history.
+
+The shared kernel schedules child requests returned by the `spawn` plugin. Child results enter a parent only through an explicit `agentresult` call. Parent and child use the same API. Their notices can share a UI observer without sharing conversations.
 
 ```julia
-for session in Run(agent, Session(:parent), UserMessage("Compute 20 + 22."))
-    display(last(session.history))
-end
-
-completed = last(collect(Run(agent, Session(:another), UserMessage("Compute 6 × 7."))))
+handle = spawnrun(agent, session, UserMessage("Work on this."))
+stop!(handle)
 ```
 
-A `Run` is an execution recipe. Iterating it again executes it again. Stored `Commit` values are the replay source; `restore(commit)` only applies the pure append operation. `Run(agent, restored)` explicitly continues an existing history without appending an input.
+Cancellation is cooperative at action boundaries. Child controls include the parent's signal. UI event channels do not impose finite-buffer backpressure on inference. The terminal stays in the interactive thread pool; start Julia with `--threads=auto,1`.
 
-## Components
-
-The core has no provider selection, logging, storage, UI, queues, or plugin registry. The component adapter supplies three functions to `AgentSpec`:
-
-```math
-\mathrm{AgentSpec}(\pi,\varepsilon,\kappa)
-```
-
-| Contract | Callable | Dependencies |
-|---|---|---|
-| `Policy` | `session → actions` | None; pure |
-| `Request` | `session → provider request` | None; pure |
-| `Provider` | `request → event` | Plugin owned |
-| `Tools` | `ToolCall → value` | Plugin owned |
-| `Journal` | `Commit → result` | Plugin owned |
-| `Observer` | `Commit → result` | Plugin owned |
-| `Interpreter` | `(session, actions) → events` | Provider, Tools, Request |
-| `Committer` | `Commit → result` | Journal, Observer |
-| `AgentSpec` | Policy, execution, commit functions | Policy, Interpreter, Committer |
-
-Contracts are aliases of one callable type, `Service{Role,F}`. A plugin can provide a function, a callable struct, or a native composition such as `respond ∘ last`. `components(...)` declares a default graph; all declarations use the same public `Components.Component` API. There is no separate lifecycle for built-in plugins.
-
-```julia
-using Components, JuliaForever5
-
-records = Commit[]
-runtime = Runtime()
-register!(runtime, components(provider=history -> FinalResponse("Done."), tools=call -> error("Unknown tool: $(call.name)"), journal=commit -> push!(records, commit))...)
-
-completed = last(collect(Run(runtime[AgentSpec], Session(:parent), UserMessage("Begin."))))
-
-replacement = Component(:provider; provides=(Provider,)) do
-    Provider(history -> FinalResponse("New provider.")), Returns(nothing)
-end
-replace!(runtime, replacement)
-
-continued = last(collect(Run(runtime[AgentSpec], completed, UserMessage("Continue."))))
-```
-
-Replacing `Provider` rebuilds its dependent `Interpreter` and `AgentSpec`. Replacing `Observer` rebuilds `Committer` and `AgentSpec`. Neither operation replaces the journal or rewrites history. Resource-owning plugins return their own shutdown function instead of `Returns(nothing)`.
-
-Resolve `runtime[AgentSpec]` after reconfiguration. Existing runs retain their injected services; replacement happens between runs. Component owners manage the lifetime of shared resources. Components.jl scopes allow independent profiles; `components(; scope=(:reviewer,), ...)` declares a complete scoped profile.
-
-Load plugin types and methods at Julia's top level, then register their values. Registration supports value replacement; it is not a module reloader.
-
-### Extension
-
-A new action implements the existing interpretation function. A new event implements the existing policy function. The interpreter and iterator need no central switch.
-
-```julia
-struct Inspect <: Action end
-struct Inspected <: Event end
-
-JuliaForever5.execute(provider, tools, request, session::Session, ::Inspect) = Inspected()
-JuliaForever5.nextactions(::Inspected) = (Infer(),)
-
-inspectionpolicy(session) = inspectionpolicy(last(session.history))
-inspectionpolicy(::UserMessage) = (Inspect(),)
-inspectionpolicy(event::Event) = nextactions(event)
-```
-
-Supply `policy=inspectionpolicy`, or replace the `Policy` component. Request transforms compose with `∘`; action tuples specify execution order. Independent components may share dependencies. Independence in the dependency graph makes no claim about commutativity of external writes.
-
-## Forks and replay
-
-```math
-\begin{aligned}
-\mathrm{fork}((s,H),s',q) &= (s',q(H)),\quad s' \ne s \\
-\mathrm{restore}(r,H,E) &= H \mathbin{\Vert} E
-\end{aligned}
-```
-
-```julia
-child = fork(completed, :child; select=identity)
-task = Threads.@spawn last(collect(Run(runtime[AgentSpec], child, UserMessage("Review this context."); id=:review)))
-result = fetch(task)
-
-restored = restore(last(records))
-close(runtime)
-```
-
-Agents and subagents use the same `Run` interface. A fork receives only its explicit selection; the parent history stays unchanged. Results are returned through Julia tasks and are never silently appended to another session. `select` must return a tuple preserving complete tool request/result groups and any provider continuation data needed by the chosen adapter.
-
-Each `Commit` records the run ID, prior session including its ID and prefix, and the new event tuple. This intentionally small checkpoint journal format repeats prior prefixes. A journal plugin can instead persist an initial checkpoint and subsequent deltas; the core does not prescribe a file format. Journal and observer are separate services, so changing logging cannot change recorded conversation state.
-
-Effects and storage failures propagate naturally. There is no implicit tool retry or rollback. A journal failure prevents observation and further execution; an observer failure occurs after the journal write. Reconstruct from the journal before explicitly deciding whether to continue. A side effect without a recorded result needs recovery semantics from its tool plugin.
-
-## Run and validate
+## Run the harness
 
 ```sh
-julia --project -e 'using Pkg; Pkg.instantiate(); Pkg.test()'
-julia --project --threads=2 examples/demo.jl
-julia --project --threads=2 examples/evidence.jl evidence/results.toml
+julia --project -e 'using Pkg; Pkg.instantiate()'
+export OPENAI_API_KEY='YOUR_API_KEY'
+export JULIAFOREVER_MODEL='YOUR_MODEL_ID'
+julia --project --threads=auto,1 bin/juliaforever.jl
 ```
 
-The demo uses a deterministic provider that requests two tools, then replaces that provider and forks a separate run. This isolates harness behavior from credentials, network availability, and model variability. Protocol/network adapters plug into `Provider`; this repository does not yet bundle an authenticated model client or Tachikoma UI.
+Select `JULIAFOREVER_PROTOCOL=chat`, `responses`, `anthropic`, or `gemini`. Endpoints are API roots, such as `https://api.openai.com/v1`. OpenAI-compatible services use the `chat` protocol with a different endpoint and credential source.
 
-CI runs the integration suite and the same scenarios used for the evidence report. Chromium screenshots are generated from the actual recorded assertions and events, with source commit and CI run provenance. Passing runs on `main` publish logs, raw results, HTML, and screenshots to the [evidence branch](https://github.com/D3MZ/julia-forever-5/tree/evidence); failed runs retain diagnostic artifacts without replacing successful evidence.
+A TOML profile is provided in [`examples/profile.toml`](examples/profile.toml):
 
-[![Plugin composition execution evidence](https://raw.githubusercontent.com/D3MZ/julia-forever-5/evidence/composition.png)](https://github.com/D3MZ/julia-forever-5/tree/evidence)
+```julia
+agent = configuredagent("examples/profile.toml")
+host = Host(agent)
+bindings = agent.plugins.keybindings(agent.settings.keys)
+agent.plugins.terminal(text -> submit(host, text), activesession(host); bindings, events=host.events)
+```
 
-The checks establish the documented composition contracts for the exercised implementations. Arbitrary plugin functions must still honor their type, purity, ordering, and resource contracts.
+Other entry points:
 
-## Files
+```julia
+agent.plugins.cli(text -> submit(host, text))
+server = agent.plugins.web(text -> submit(host, text); host="127.0.0.1", port=8080)
+```
+
+The CLI task and HTTP server return without waiting for an agent response. The terminal can display child sessions after their parent has completed.
+
+| Command | Operation |
+|---|---|
+| `/new NAME` | Start a separate session |
+| `/switch NAME` | Select an existing session |
+| `/fork NAME [THROUGH]` | Select an explicit prefix into a new session |
+| `/resume NAME` | Restore currently committed history; an active run continues |
+| `/model ID` | Set the model for subsequent runs |
+| `/skills NAMES` | Select discovered instruction resources |
+| `/agents` | Show task completion states |
+| `/cancel` | Stop further actions in the selected session's active and queued runs, including their children |
+| `/compact SUMMARY` | Append an explicit context summary; retain the original journal |
+| `/settings` | Show model configuration |
+| `/help`, `/quit` | Commands and application exit |
+
+Enter submits. Tab switches sessions. Page Up/Down and Home/End navigate scrollback. Ctrl+X requests cancellation. Key mappings are ordinary data overrides.
+
+The supplied tools are `read`, `write`, `list`, `search`, `shell`, `julia`, `spawn`, `agentresult`, and `agents`. Code workspaces are session-local and live in the current Julia process. Julia's native world-age and parallel top-level-definition rules still apply to evaluated definitions.
+
+## Add or replace a capability
+
+A tool declares a pure invocation plan; the corresponding plugin interprets its own arguments:
+
+```julia
+double = ToolSpec(:double, "Double a number.", (type="object", properties=(value=(type="number",),), required=("value",)), arguments -> Invocation{:arithmetic}(:double, arguments))
+plugins = merge(baseplugins(), (; arithmetic=request -> 2 * request.arguments.value))
+settings = merge(defaultsettings(), (; tools=merge(basetools(), (; double))))
+agent = AgentSpec(plugins, settings)
+```
+
+The kernel routes `Invocation{:arithmetic}` to that slot. Neither tool resolution nor the arithmetic plugin receives a peer service. Existing plugins need no edits. Providers follow the same pattern: `(request, emit) → completed event`, with `emit(StreamDelta(...))` for incremental output.
+
+## Persistence and observation
+
+`Journal(directory)` appends serialized `Commit` checkpoints to one file per session. `MemoryJournal()` uses the same callable contract. Checkpoints include the prior prefix and new events, keeping restoration to the pure append formula. Native provider blocks remain in the history, including opaque reasoning and continuation data.
+
+Logging consumes notices independently. Skills are instruction resources loaded from selected `SKILL.md` files. Usage uses provider-reported counts; cost is computed only when prices are supplied. No price or token estimates are invented.
+
+Functions assume valid inputs. There is no custom error-handling, retry, or rollback layer.
+
+## Validation and screenshots
+
+```sh
+julia --project --threads=4,1 -e 'using Pkg; Pkg.test()'
+julia --project --threads=4,1 examples/demo.jl
+julia --project --threads=4,1 examples/evidence.jl evidence/results.toml
+```
+
+Tests exercise real plugin execution, file/shell/Julia tools, disk restoration, skill loading, protocol continuation, local HTTP/SSE streaming, actual Tachikoma rendering, web requests, and gated concurrent runs. The gates demonstrate that a fast peer finishes while another provider remains suspended, without timing thresholds. Provider fixtures and localhost servers make CI independent of paid credentials.
+
+CI publishes logs, raw measurements, the replacement matrix, a native Tachikoma render, and screenshots to the [evidence branch](https://github.com/D3MZ/julia-forever-5/tree/evidence). The source commit and workflow run are recorded with each result.
+
+![Actual Tachikoma rendering from the executed tool scenario](https://raw.githubusercontent.com/D3MZ/julia-forever-5/evidence/terminal.png)
+
+[Composition report](https://github.com/D3MZ/julia-forever-5/blob/evidence/composition.png) · [Raw measurements](https://github.com/D3MZ/julia-forever-5/blob/evidence/results.toml) · [Test log](https://github.com/D3MZ/julia-forever-5/blob/evidence/tests.txt)
+
+## Source layout
 
 | File | Responsibility |
 |---|---|
-| `src/core.jl` | Immutable values, history append, policy, fork, restoration |
-| `src/run.jl` | Native iterator and effect/commit boundary |
-| `src/components.jl` | Service contracts and dependency declarations |
-| `test/scenarios.jl` | Executable integration scenarios and evidence |
-| `test/runtests.jl` | Contract and failure checks |
-| `examples/demo.jl` | Provider/tool execution, replacement, and fork |
-| `examples/evidence.jl` | Records observed scenario results |
-| `scripts/render_evidence.py` | Browser screenshots of recorded results |
-| `.github/workflows/ci.yml` | Validation and evidence publication |
+| `src/core.jl` | Shared immutable protocol and pure history functions |
+| `src/run.jl` | Native task scheduling and effect interpretation |
+| `src/components.jl` | Independent callable slot registration |
+| `src/plugins/context.jl` | Context, spawn plans, usage, limits |
+| `src/plugins/tools.jl` | Catalog, filesystem, shell, Julia workspaces |
+| `src/plugins/storage.jl` | Journals, logging, skills, configuration |
+| `src/plugins/providers.jl` | Four protocol codecs, credentials, SSE transport |
+| `src/plugins/interfaces.jl` | Pure views and commands; Tachikoma, CLI, HTTP adapters |
+| `src/defaults.jl` | Complete base profile |
+| `src/host.jl` | Session selection and command dispatch |
 
-References: [Julia iteration interface](https://docs.julialang.org/en/v1/manual/interfaces/#Iteration), [function composition](https://docs.julialang.org/en/v1/manual/functions/#Function-composition-and-piping), [Components.jl source](https://github.com/D3MZ/Components.jl/blob/022290d74adf752b66a9d96e4397bf4ea10af156/src/Components.jl).
+References: [MIT Axiomatic Design](https://web.mit.edu/axiom/www/introduction.shtml), [Julia thread pools and task migration](https://docs.julialang.org/en/v1/manual/multi-threading/), [Threads.@spawn](https://docs.julialang.org/en/v1/base/multi-threading/#Base.Threads.@spawn), [Channels and binding](https://docs.julialang.org/en/v1/base/parallel/#Base.Channel), [Tachikoma](https://github.com/kahliburke/Tachikoma.jl), [HTTP client/SSE](https://juliaweb.github.io/HTTP.jl/stable/api/client/).

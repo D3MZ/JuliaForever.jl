@@ -1,0 +1,14 @@
+system = "You are Julia Forever. Use tools for external work; spawn independent agents with explicit history when useful."
+
+[model]
+protocol = "responses"
+endpoint = "https://api.openai.com/v1"
+model = "YOUR_MODEL_ID"
+
+[authentication]
+protocol = "responses"
+environment = "OPENAI_API_KEY"
+
+[skills]
+roots = ["skills"]
+selected = ["workspace"]

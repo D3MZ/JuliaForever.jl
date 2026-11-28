@@ -4,17 +4,28 @@ version = "0.1.0"
 
 [deps]
 Components = "1f1b981e-f481-4bd5-8327-070221be6613"
+HTTP = "cd3eb016-35fb-5094-929b-558a96fad6f3"
+JSON = "682c06a0-de6a-54ab-a142-c8b1cf79cde6"
+Logging = "56ddb016-857b-54e1-b83d-db4d58db5568"
+Serialization = "9e88b42a-f829-5b0c-bbe9-9e923198166b"
+TOML = "fa267f1f-6049-4f14-aa54-33bafae1ed76"
+Tachikoma = "468859d6-42d8-48b7-8ad9-1d312e0e3b0a"
 
 [sources]
-Components = {url = "https://github.com/D3MZ/Components.jl", rev = "022290d74adf752b66a9d96e4397bf4ea10af156"}
+Components = {rev = "022290d74adf752b66a9d96e4397bf4ea10af156", url = "https://github.com/D3MZ/Components.jl"}
 
 [compat]
 Components = "0.1"
+HTTP = "2.16.0"
+JSON = "1.13.4"
+Logging = "1.11.0"
+Serialization = "1.11.0"
+TOML = "1.0.3"
+Tachikoma = "2.8.1"
 julia = "1.13"
 
 [extras]
-Serialization = "9e88b42a-f829-5b0c-bbe9-9e923198166b"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 
 [targets]
-test = ["Serialization", "Test"]
+test = ["Test"]
