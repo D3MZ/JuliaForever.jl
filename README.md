@@ -11,13 +11,13 @@ Versions are resolved at each benchmark run; measurements come from the same mac
 <!-- harness-benchmark:start -->
 | Agent | Version | On-disk payload | Cold start | Cold-start RSS | First TUI paint | Session RSS |
 |---|---|---:|---:|---:|---:|---:|
-| **Julia Forever** | 0.1.0 | 458.25 MiB | 737.96 ms | 445.06 MiB | 2,975.65 ms | 476.27 MiB |
-| [Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) | 1.7.0 | 239.46 MiB | 255.57 ms | 103.62 MiB | 501.08 ms | 135.85 MiB |
-| [DSH](https://www.npmjs.com/package/@deepseek-ai/dsh) | 0.2.2-rc.5 / TUI 0.20.2 | 1,146.63 MiB | 92.83 ms | 67.08 MiB | — | — |
-| [Claude Code](https://www.npmjs.com/package/@anthropic-ai/claude-code) | 2.1.332 | 383.69 MiB | 11.06 ms | 31.73 MiB | — | — |
-| [Codex](https://www.npmjs.com/package/@openai/codex) | 0.172.0 | 503.25 MiB | 6.92 ms | 31.73 MiB | — | — |
+| **Julia Forever** | 0.1.0 | 458.41 MiB | 715.64 ms | 445.16 MiB | 2,929.05 ms | 476.23 MiB |
+| [Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) | 1.7.0 | 239.46 MiB | 240.77 ms | 101.68 MiB | 486.05 ms | 134.14 MiB |
+| [DSH](https://www.npmjs.com/package/@deepseek-ai/dsh) | 0.2.2-rc.5 / TUI 0.20.2 | 1,146.63 MiB | 85.50 ms | 67.25 MiB | — | — |
+| [Claude Code](https://www.npmjs.com/package/@anthropic-ai/claude-code) | 2.1.332 | 383.69 MiB | 10.33 ms | 31.69 MiB | — | — |
+| [Codex](https://www.npmjs.com/package/@openai/codex) | 0.172.0 | 503.25 MiB | 6.11 ms | 31.82 MiB | — | — |
 
-Measured source: [`fb5db7a456f8`](https://github.com/D3MZ/julia-forever-5/commit/fb5db7a456f8c70b4324c82cd4823da6983ad4b1). [Raw trials, setup logs and terminal screens](https://github.com/D3MZ/julia-forever-5/actions/runs/46173573329).
+Measured source: [`2c7920f39d45`](https://github.com/D3MZ/julia-forever-5/commit/2c7920f39d454d4632ddcf13b43cb4d96e04f232). [Raw trials, setup logs and terminal screens](https://github.com/D3MZ/julia-forever-5/actions/runs/46183072330).
 
 Unavailable measurements (see logs): DSH, Claude Code, Codex.
 <!-- harness-benchmark:end -->
