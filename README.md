@@ -6,23 +6,25 @@ A Julia agent harness with a pure history algebra, native threaded runs, and twe
 
 ## Harness performance
 
-Latest published releases checked 2026-11-28; measurements must come from the same machine and protocol. The Julia Forever entry is the compiled application, not a Julia source invocation or the launcher executable alone.
+Versions are resolved at each benchmark run; measurements come from the same machine and protocol. Initial release check: 2026-11-28. The Julia Forever entry is the compiled application, not a Julia source invocation or the launcher executable alone.
 
 <!-- harness-benchmark:start -->
 | Agent | Version | On-disk payload | Cold start | Cold-start RSS | First TUI paint | Session RSS |
 |---|---|---:|---:|---:|---:|---:|
 | **Julia Forever** | 0.1.0 (compiled app) | — | — | — | — | — |
 | [Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) | 1.7.0 | — | — | — | — | — |
-| [DSH](https://www.npmjs.com/package/@deepseek-ai/dsh) | 0.2.2-rc.5 | — | — | — | N/A¹ | N/A¹ |
+| [DSH](https://www.npmjs.com/package/@deepseek-ai/dsh) | 0.2.2-rc.5 / TUI 0.20.2¹ | — | — | — | — | — |
 | [Claude Code](https://www.npmjs.com/package/@anthropic-ai/claude-code) | 2.1.332 | — | — | — | — | — |
 | [Codex](https://www.npmjs.com/package/@openai/codex) | 0.172.0 | — | — | — | — | — |
 <!-- harness-benchmark:end -->
 
-— = not yet measured. ¹ DSH's official distribution has no bundled TUI; an out-of-tree TUI must be separately identified and versioned before benchmarking its terminal session.
+— = not yet measured. ¹ DSH's official distribution has no bundled TUI. Benchmark the separately versioned [DSH TUI](https://github.com/ccch1mneyyy/dsh-TUI) when compatible; otherwise report unavailable TUI measurements.
 
 Build the full application using [PackageCompiler's application API](https://julialang.github.io/PackageCompiler.jl/stable/apps.html), a non-incremental app sysimage, native CPU targeting for the benchmark host, and [Julia 1.13 sysimage compression](https://julialang.github.io/PackageCompiler.jl/stable/refs.html). Include the complete installed runtime and support libraries in the payload. Report compressed archive size separately; neither a compressed archive nor the small launcher is the installed application.
 
-Cold start measures a fresh process executing `--version` (warm filesystem cache), including maximum RSS. First TUI paint is measured from process launch to the first visible interactive screen in a 120×36 PTY. Session RSS is the idle process-tree RSS after the screen is ready, not an onboarding screen or a model request. Record raw trials, exact installed versions, OS, CPU, runtime versions, and source commit; report medians. No cross-machine or inferred timings.
+Cold start measures a fresh process executing `--version` (warm filesystem cache), including maximum RSS. First TUI paint is measured from process launch to the first visible ready screen in a 120×36 PTY. Session RSS is the idle process-tree RSS after the screen is ready, not an onboarding screen or a model request. Record raw trials, exact installed versions, OS, CPU, runtime versions, and source commit; report medians. No cross-machine or inferred timings.
+
+[Benchmark implementation and build instructions](scripts/benchmark/README.md) · [Benchmark workflow and raw results](https://github.com/D3MZ/julia-forever-5/actions/workflows/benchmark.yml).
 
 ## Axiomatic design
 
