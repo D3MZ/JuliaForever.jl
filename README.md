@@ -128,7 +128,7 @@ ToolsCompleted(fetch.(tasks))
 
 Tool execution can overlap; results retain request order. Actions that need previous results belong in subsequent rounds. `fetch(handle)` explicitly waits for that result in the calling task. Waiting for one run does not stop other runs or the UI. Submissions to the same session queue through its previous handle so both turns append to one history.
 
-The shared kernel schedules child requests returned by the `spawn` plugin. Child results enter a parent only through an explicit `agentresult` call. Parent and child use the same API. Their notices can share a UI observer without sharing conversations.
+The shared kernel schedules child requests returned by the `spawn` plugin. Children start with empty history by default; `through` explicitly selects an inherited prefix. Child results enter a parent only through an explicit `agentresult` call. Parent and child use the same API. Their notices can share a UI observer without sharing conversations.
 
 ```julia
 handle = spawnrun(agent, session, UserMessage("Work on this."))

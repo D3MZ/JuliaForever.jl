@@ -124,9 +124,10 @@ end
 
 spawnresponse(event::UserMessage) = spawnresponse(Val(Symbol(event.content)))
 spawnresponse(::Val{:parent}) = ToolRequests((ToolCall(:spawned, :spawn, (name="worker", prompt="child", through=1)),))
+spawnresponse(::Val{:freshparent}) = ToolRequests((ToolCall(:spawned, :spawn, (name="freshworker", prompt="child")),))
 spawnresponse(::Val{:child}) = FinalResponse("Child result")
 spawnresponse(event::ToolsCompleted) = spawnresponse(Val(first(event.results).id), event)
-spawnresponse(::Val{:spawned}, event) = ToolRequests((ToolCall(:retrieved, :agentresult, (name="worker",)), ToolCall(:listed, :agents, (;))))
+spawnresponse(::Val{:spawned}, event) = ToolRequests((ToolCall(:retrieved, :agentresult, (name=only(event.results).value.run,)), ToolCall(:listed, :agents, (;))))
 spawnresponse(::Val{:retrieved}, event) = FinalResponse(first(event.results).value.response)
 
 function spawnscenario(directory)
@@ -135,8 +136,14 @@ function spawnscenario(directory)
     child = lock(children -> children[:worker], observed.handle.children)
     childsession = fetch(child)
     results = only(filter(event -> event isa ToolsCompleted && first(event.results).id === :retrieved, observed.session.history)).results
-    checks = ((; name="Spawn, status, and explicit result retrieval", passed=first(results).value == (session="worker", response="Child result") && only(last(results).value).run == "worker" && last(observed.session.history).content == "Child result" && length(observed.session.history) == 6 && map(describe, childsession.history) == ("parent", "child", "Child result"), detail="An agent starts a child with an explicit one-event prefix, lists its task, and retrieves its final value through the public tool API; child events stay in the child's history."),)
-    (; checks, trace=eventtrace((observed.notices..., Tuple(child.events)...)))
+    fresh = recordedrun(agent, Session(:freshparent), UserMessage("freshparent"))
+    freshchild = lock(children -> children[:freshworker], fresh.handle.children)
+    freshsession = fetch(freshchild)
+    checks = (
+        (; name="Spawn, status, and explicit result retrieval", passed=first(results).value == (session="worker", response="Child result") && only(last(results).value).run == "worker" && last(observed.session.history).content == "Child result" && length(observed.session.history) == 6 && map(describe, childsession.history) == ("parent", "child", "Child result"), detail="An agent starts a child with an explicit one-event prefix, lists its task, and retrieves its final value through the public tool API; child events stay in the child's history."),
+        (; name="Child context is explicitly selected", passed=map(describe, freshsession.history) == ("child", "Child result") && last(fresh.session.history).content == "Child result", detail="Omitting through starts an independent conversation; the child does not inherit the parent's in-progress tool call.")
+    )
+    (; checks, trace=eventtrace((observed.notices..., Tuple(child.events)..., fresh.notices..., Tuple(freshchild.events)...)))
 end
 
 function hostscenario(directory)
