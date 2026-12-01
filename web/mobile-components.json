@@ -2,7 +2,7 @@
   "capture": {
     "file": "mobile-components.png",
     "description": "Live component catalogue at a 390-pixel mobile viewport.",
-    "url": "http://127.0.0.1:46267/",
+    "url": "http://127.0.0.1:46565/",
     "title": "Inspect component boundaries",
     "viewport": {
       "width": 390,
