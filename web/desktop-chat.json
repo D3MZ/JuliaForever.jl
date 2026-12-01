@@ -1,0 +1,415 @@
+{
+  "capture": {
+    "file": "desktop-chat.png",
+    "description": "Desktop conversation produced by the deterministic provider through the real host.",
+    "url": "http://127.0.0.1:46267/",
+    "title": "Review the web component.",
+    "viewport": {
+      "width": 1440,
+      "height": 960
+    },
+    "layout": {
+      "viewport": {
+        "width": 1440,
+        "height": 960
+      },
+      "document": {
+        "width": 1440,
+        "height": 960
+      },
+      "body": {
+        "width": 1440,
+        "height": 960
+      }
+    },
+    "browser": "159.0.8154.6",
+    "active_session": "main",
+    "generation": 21,
+    "component_count": 21,
+    "enabled_count": 21,
+    "state_sha256": "c71dbc9effa190697aca78188879b575eca7700b6e53dfb3dc492f599e3f5d4d",
+    "image_sha256": "0714402df70c5f85a348de3662e512ce52c9661939258e68f74067580c5e16dc"
+  },
+  "state": {
+    "active": "main",
+    "sessions": [
+      {
+        "id": "main",
+        "title": "Review the web component.",
+        "events": [
+          {
+            "type": "UserMessage",
+            "content": "Review the web component.\nKeep the terminal independent."
+          },
+          {
+            "type": "FinalResponse",
+            "content": "Interface state stays in the host.\n\nThe web component presents the same sessions, tools, and child runs as the terminal.\n\n- Sessions keep their committed history.\n- Each interface observes its own event subscription.\n- Components are discovered from the running registry.\n\n```julia\nserver = serveweb(host; port=8080)\n```\n\nOpen Components to search the catalogue or change what is enabled."
+          }
+        ],
+        "status": "Complete",
+        "run": "##run#142",
+        "pending": [],
+        "usage": {
+          "input": 48,
+          "output": 32,
+          "cached": 0,
+          "reasoning": 0,
+          "cost": null
+        },
+        "streaming": ""
+      }
+    ],
+    "model": {
+      "id": "fixture-local",
+      "protocol": "chat"
+    },
+    "tools": [
+      {
+        "name": "read",
+        "description": "Read a UTF-8 file.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "path"
+          ]
+        }
+      },
+      {
+        "name": "write",
+        "description": "Write a UTF-8 file.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "content": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "path",
+            "content"
+          ]
+        }
+      },
+      {
+        "name": "list",
+        "description": "List files in a directory.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "path"
+          ]
+        }
+      },
+      {
+        "name": "search",
+        "description": "Find text in UTF-8 files under a directory.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "path",
+            "text"
+          ]
+        }
+      },
+      {
+        "name": "shell",
+        "description": "Run a shell command in the workspace.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "command": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "command"
+          ]
+        }
+      },
+      {
+        "name": "julia",
+        "description": "Evaluate Julia in this session's persistent workspace; return the last value.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "code"
+          ]
+        }
+      },
+      {
+        "name": "spawn",
+        "description": "Start an independent agent with a unique name identifying its session and run; inherit only the first through events when explicitly supplied, otherwise start with empty history. Return its handle ID immediately.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "prompt": {
+              "type": "string"
+            },
+            "through": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "name",
+            "prompt"
+          ]
+        }
+      },
+      {
+        "name": "agentresult",
+        "description": "Read a spawned agent's result explicitly.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name"
+          ]
+        }
+      },
+      {
+        "name": "agents",
+        "description": "List this run's child task states.",
+        "parameters": {
+          "type": "object",
+          "properties": {},
+          "required": []
+        }
+      },
+      {
+        "name": "registercomponent",
+        "description": "Register the inspection component in the evidence fixture.",
+        "parameters": {
+          "type": "object",
+          "properties": {},
+          "required": []
+        }
+      }
+    ],
+    "components": [
+      {
+        "id": "authentication",
+        "name": "Authentication",
+        "description": "Supply credentials to the selected provider.",
+        "category": "Core",
+        "enabled": true,
+        "required": true,
+        "reason": "Required by the active harness."
+      },
+      {
+        "id": "commands",
+        "name": "Commands",
+        "description": "Parse session, model, and control commands.",
+        "category": "Core",
+        "enabled": true,
+        "required": true,
+        "reason": "Required by the active harness."
+      },
+      {
+        "id": "configuration",
+        "name": "Configuration",
+        "description": "Compose defaults, profiles, and overrides.",
+        "category": "Core",
+        "enabled": true,
+        "required": true,
+        "reason": "Required by the active harness."
+      },
+      {
+        "id": "context",
+        "name": "Context",
+        "description": "Build model context from session history.",
+        "category": "Core",
+        "enabled": true,
+        "required": true,
+        "reason": "Required by the active harness."
+      },
+      {
+        "id": "limits",
+        "name": "Execution limits",
+        "description": "Enforce configured turn and token limits.",
+        "category": "Core",
+        "enabled": true,
+        "required": true,
+        "reason": "Required by the active harness."
+      },
+      {
+        "id": "keybindings",
+        "name": "Key bindings",
+        "description": "Map input keys to semantic actions.",
+        "category": "Core",
+        "enabled": true,
+        "required": true,
+        "reason": "Required by the active harness."
+      },
+      {
+        "id": "provider",
+        "name": "Model provider",
+        "description": "Encode requests and stream model responses.",
+        "category": "Core",
+        "enabled": true,
+        "required": true,
+        "reason": "Required by the active harness."
+      },
+      {
+        "id": "policy",
+        "name": "Run policy",
+        "description": "Choose the next actions for an agent.",
+        "category": "Core",
+        "enabled": true,
+        "required": true,
+        "reason": "Required by the active harness."
+      },
+      {
+        "id": "journal",
+        "name": "Session history",
+        "description": "Commit and restore conversation history.",
+        "category": "Core",
+        "enabled": true,
+        "required": true,
+        "reason": "Required by the active harness."
+      },
+      {
+        "id": "tools",
+        "name": "Tool routing",
+        "description": "Resolve tool calls to component operations.",
+        "category": "Core",
+        "enabled": true,
+        "required": true,
+        "reason": "Required by the active harness."
+      },
+      {
+        "id": "cli",
+        "name": "Command line",
+        "description": "Launch line-oriented input and output.",
+        "category": "Interfaces",
+        "enabled": true,
+        "required": false,
+        "reason": "Changes apply to subsequent runs and interface launches."
+      },
+      {
+        "id": "terminal",
+        "name": "Terminal",
+        "description": "Launch the interactive terminal interface.",
+        "category": "Interfaces",
+        "enabled": true,
+        "required": false,
+        "reason": "Changes apply to subsequent runs and interface launches."
+      },
+      {
+        "id": "web",
+        "name": "Web",
+        "description": "Present this browser interface and HTTP API.",
+        "category": "Interfaces",
+        "enabled": true,
+        "required": true,
+        "reason": "Required by the active harness."
+      },
+      {
+        "id": "logging",
+        "name": "Event logging",
+        "description": "Write diagnostic events to the Julia logger.",
+        "category": "Observability",
+        "enabled": true,
+        "required": false,
+        "reason": "Changes apply to subsequent runs and interface launches."
+      },
+      {
+        "id": "usage",
+        "name": "Usage",
+        "description": "Project provider-reported tokens and configured costs.",
+        "category": "Observability",
+        "enabled": true,
+        "required": false,
+        "reason": "Changes apply to subsequent runs and interface launches."
+      },
+      {
+        "id": "spawn",
+        "name": "Agents",
+        "description": "Start independent agents and retrieve their results.",
+        "category": "Tools",
+        "enabled": true,
+        "required": false,
+        "reason": "Changes apply to subsequent runs and interface launches."
+      },
+      {
+        "id": "evidence",
+        "name": "Evidence fixture",
+        "description": "Deterministic registration tool used by browser checks.",
+        "category": "Tools",
+        "enabled": true,
+        "required": false,
+        "reason": "Changes apply to subsequent runs and interface launches."
+      },
+      {
+        "id": "files",
+        "name": "Files",
+        "description": "Read, write, list, and search workspace files.",
+        "category": "Tools",
+        "enabled": true,
+        "required": false,
+        "reason": "Changes apply to subsequent runs and interface launches."
+      },
+      {
+        "id": "code",
+        "name": "Julia workspace",
+        "description": "Evaluate Julia in a persistent session workspace.",
+        "category": "Tools",
+        "enabled": true,
+        "required": false,
+        "reason": "Changes apply to subsequent runs and interface launches."
+      },
+      {
+        "id": "shell",
+        "name": "Shell",
+        "description": "Run commands in the workspace.",
+        "category": "Tools",
+        "enabled": true,
+        "required": false,
+        "reason": "Changes apply to subsequent runs and interface launches."
+      },
+      {
+        "id": "skills",
+        "name": "Skills",
+        "description": "Load selected instruction resources.",
+        "category": "Tools",
+        "enabled": true,
+        "required": false,
+        "reason": "Changes apply to subsequent runs and interface launches."
+      }
+    ],
+    "generation": 21,
+    "cursor": 6
+  }
+}

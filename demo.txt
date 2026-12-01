@@ -1,0 +1,38 @@
+PASS  Filesystem and shell tools: The real tools write and read a file, list its directory, find its second line, and execute a shell command.
+PASS  Persistent session code mode: Successive Julia tool calls share one session workspace; another session cannot see its bindings.
+PASS  Skills and streamed inference: A discovered SKILL.md becomes system context; streamed deltas and committed tool results reach the next provider request.
+PASS  Provider usage and explicit prices: Usage accumulates all four model replies; cost remains unspecified until explicit input, cached, and output prices are supplied.
+PASS  Disk journal and restoration: An independently opened journal restores the complete session; later commits preserve the existing file bytes.
+PASS  Compaction preserves original history: Compaction appends a context marker. Request projection uses the summary while the original journal events remain intact.
+PASS  Independent plugin replacement: All 20 base Components have no service dependencies; replacing each implementation changes exactly its own slot.
+PASS  Independent plugin removal: Unregistering logging preserves every unrelated plugin instance; no derived agent or interpreter component is rebuilt.
+PASS  Additional capability without core edits: A new ToolSpec routes an Invocation to an added plugin slot; the unchanged core commits its result and completes the run.
+PASS  Spawn, status, and explicit result retrieval: An agent starts a child with an explicit one-event prefix, lists its task, and retrieves its final value through the public tool API; child events stay in the child's history.
+PASS  Child context is explicitly selected: Omitting through starts an independent conversation; the child does not inherit the parent's in-progress tool call.
+PASS  Profiles, commands, and history selection: A TOML profile and explicit override configure a live host; slash commands fork, select skills/model, switch, restore, and compact sessions.
+PASS  Independent presentation projections: Terminal, plain text, and JSON views project the same committed history; command completion and key mapping remain separate policies.
+PASS  Limits stop at action boundaries: The pure limit policy stops after one model reply, before executing its requested external tool.
+PASS  Filesystem and shell tools: The real tools write and read a file, list its directory, find its second line, and execute a shell command.
+PASS  Persistent session code mode: Successive Julia tool calls share one session workspace; another session cannot see its bindings.
+PASS  Skills and streamed inference: A discovered SKILL.md becomes system context; streamed deltas and committed tool results reach the next provider request.
+PASS  Provider usage and explicit prices: Usage accumulates all four model replies; cost remains unspecified until explicit input, cached, and output prices are supplied.
+PASS  Disk journal and restoration: An independently opened journal restores the complete session; later commits preserve the existing file bytes.
+PASS  Compaction preserves original history: Compaction appends a context marker. Request projection uses the summary while the original journal events remain intact.
+PASS  Additional capability without core edits: A new ToolSpec routes an Invocation to an added plugin slot; the unchanged core commits its result and completes the run.
+PASS  Spawn, status, and explicit result retrieval: An agent starts a child with an explicit one-event prefix, lists its task, and retrieves its final value through the public tool API; child events stay in the child's history.
+PASS  Child context is explicitly selected: Omitting through starts an independent conversation; the child does not inherit the parent's in-progress tool call.
+PASS  Profiles, commands, and history selection: A TOML profile and explicit override configure a live host; slash commands fork, select skills/model, switch, restore, and compact sessions.
+PASS  Independent presentation projections: Terminal, plain text, and JSON views project the same committed history; command completion and key mapping remain separate policies.
+PASS  Limits stop at action boundaries: The pure limit policy stops after one model reply, before executing its requested external tool.
+PASS  Concurrent profile capture preserves a complete registry generation: 512 coordinated reader/writer rounds produced 0 mixed-generation captures. Concurrency coverage is limited to this scheduling sample.
+PASS  Active and queued runs retain their submitted profile: Gated active, queued, and subsequent runs returned original, original, replacement respectively; the same-session history contains 6 events.
+PASS  A stopped child exposes its outcome without requiring a final response: A child stopped during a gated tool finished with ToolsCompleted; a later parent retrieved status=stopped, response=nothing, and 3 history events through agentresult. The outcome also passed through the provider JSON encoder.
+FAIL  Terminal completion discovers accepted replacement commands: The replacement parser accepted /assist=true; terminal completion discovered it=false. Completion still reads the fixed built-in command vocabulary.
+PASS  Displayed shortcuts and dispatch use the same effective bindings: The rendered terminal showed the remapped shortcut correctly=true; hint text contains Ctrl+Z stop=true. Ctrl+X produced 0 submissions and Ctrl+Z submitted /cancel.
+BOUNDARY  Callback wrappers leave resource ownership with the caller: After unregistering the wrapper, its captured IOBuffer remained open=true. The probe closed it explicitly; components(plugins) installs a no-op shutdown callback.
+BOUNDARY  Notice logging executes synchronously: publish calls the logging callback before emitting each notice. The contract does not isolate runs from a slow or failing logger.
+BOUNDARY  Captured profiles do not lease external resources: A run retains callable references. No ownership count postpones a separately managed service's teardown; resource acquisition, cleanup, and quiescence remain explicit responsibilities.
+BOUNDARY  A supplied event channel has one consuming interface: Each adapter consumes its supplied Channel. Independent observers of one host require an explicit fan-out; sharing one queue does not provide broadcast delivery.
+UNTESTED  Adversarial shared-state isolation is unverified: Payloads must obey the immutable-snapshot contract. These checks do not establish isolation from plugins that mutate captured objects, globals, or external resources.
+UNTESTED  Exhaustive functional influence and substitution coverage is unverified: The executed scenarios cover specific contracts and combinations. Neither this report nor the callback replacement matrix proves every functional requirement independent under every valid implementation.
+Recorded 40 events in evidence/results.toml

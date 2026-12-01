@@ -1,0 +1,293 @@
+  Installing known registries into `~/.julia`
+       Added `General` registry to ~/.julia/registries
+     Cloning git-repo `https://github.com/D3MZ/Components.jl`
+   Installed Tricks ───────────── v0.1.13
+   Installed StructUtils ──────── v2.12.1
+   Installed CodecZlib ────────── v0.7.9
+   Installed TranscodingStreams ─ v0.11.3
+   Installed CodecZstd ────────── v0.8.7
+   Installed URIs ─────────────── v1.7.3
+   Installed PrecompileTools ──── v1.4.0
+   Installed EnumX ────────────── v1.0.7
+   Installed Parsers ──────────── v3.0.6
+   Installed Preferences ──────── v1.6.1
+   Installed JSON ─────────────── v1.13.4
+   Installed Reseau ───────────── v1.7.1
+   Installed HTTP ─────────────── v2.16.0
+   Installed Tachikoma ────────── v2.8.1
+   Installed HypertextLiteral ─── v1.0.0
+    Updating `~/work/JuliaForever.jl/JuliaForever.jl/Project.toml`
+  [1f1b981e] + Components v0.1.0 `https://github.com/D3MZ/Components.jl#a5b2431`
+  [cd3eb016] + HTTP v2.16.0
+  [ac1192a8] + HypertextLiteral v1.0.0
+  [682c06a0] + JSON v1.13.4
+  [468859d6] + Tachikoma v2.8.1
+  [56ddb016] ~ Logging ⇒ v1.11.0
+  [d6f4376e] ~ Markdown ⇒ v1.11.0
+  [9e88b42a] ~ Serialization ⇒ v1.11.0
+  [fa267f1f] ~ TOML ⇒ v1.0.3
+    Updating `~/work/JuliaForever.jl/JuliaForever.jl/Manifest.toml`
+  [944b1d66] + CodecZlib v0.7.9
+  [6b39b394] + CodecZstd v0.8.7
+  [1f1b981e] + Components v0.1.0 `https://github.com/D3MZ/Components.jl#a5b2431`
+  [4e289a0a] + EnumX v1.0.7
+  [cd3eb016] + HTTP v2.16.0
+  [ac1192a8] + HypertextLiteral v1.0.0
+  [682c06a0] + JSON v1.13.4
+  [69de0a69] + Parsers v3.0.6
+  [aea7be01] + PrecompileTools v1.4.0
+  [21216c6a] + Preferences v1.6.1
+  [802f3686] + Reseau v1.7.1
+  [ec057cc2] + StructUtils v2.12.1
+  [468859d6] + Tachikoma v2.8.1
+  [3bb67fe8] + TranscodingStreams v0.11.3
+  [410a4b4d] + Tricks v0.1.13
+  [5c2747f8] + URIs v1.7.3
+  [0dad84c5] + ArgTools v1.1.2
+  [56f22d72] + Artifacts v1.11.0
+  [2a0f44e3] + Base64 v1.11.0
+  [ade2ca70] + Dates v1.11.0
+  [f43a241f] + Downloads v1.7.0
+  [7b1f6079] + FileWatching v1.11.0
+  [b77e0a4c] + InteractiveUtils v1.11.0
+  [ac6e5ff7] + JuliaSyntaxHighlighting v1.12.0
+  [b27032c2] + LibCURL v1.0.0
+  [76f85450] + LibGit2 v1.11.0
+  [8f399da3] + Libdl v1.11.0
+  [56ddb016] ~ Logging ⇒ v1.11.0
+  [d6f4376e] ~ Markdown ⇒ v1.11.0
+  [ca575930] + NetworkOptions v1.3.0
+  [44cfe95a] + Pkg v1.13.0
+  [de0858da] + Printf v1.11.0
+  [3fa0cd96] + REPL v1.11.0
+  [9a3f8284] + Random v1.11.0
+  [ea8e919c] + SHA v1.0.0
+  [9e88b42a] ~ Serialization ⇒ v1.11.0
+  [6462fe0b] + Sockets v1.11.0
+  [f489334b] + StyledStrings v1.11.0
+  [fa267f1f] ~ TOML ⇒ v1.0.3
+  [a4e569a6] + Tar v1.10.0
+  [cf7118a7] + UUIDs v1.11.0
+  [4ec0a83e] + Unicode v1.11.0
+  [e66e0078] + CompilerSupportLibraries_jll v1.5.5+2
+  [deac9b47] + LibCURL_jll v8.22.0+0
+  [e37daf67] + LibGit2_jll v1.9.7+0
+  [29816b5a] + LibSSH2_jll v1.11.104+0
+  [14a3606d] + MozillaCACerts_jll v2026.11.5
+  [458c3c95] + OpenSSL_jll v3.5.8+0
+  [efcefdf7] + PCRE2_jll v10.47.0+0
+  [83775a58] + Zlib_jll v1.3.2+0
+  [3161d3a3] + Zstd_jll v1.5.7+1
+  [8e850ede] + nghttp2_jll v1.70.0+0
+  [3f19e933] + p7zip_jll v17.8.5+0
+Precompiling packages...
+   0.7 s  ✓ Components
+   0.7 s  ✓ Tricks
+   0.8 s  ✓ EnumX
+   0.9 s  ✓ URIs
+   1.1 s  ✓ TranscodingStreams
+   0.9 s  ✓ HypertextLiteral
+   0.8 s  ✓ CodecZlib
+   1.3 s  ✓ Preferences
+   1.3 s  ✓ CodecZstd
+   0.6 s  ✓ PrecompileTools
+   2.2 s  ✓ StructUtils
+   7.2 s  ✓ Tachikoma
+  28.1 s  ✓ Parsers
+  43.6 s  ✓ Reseau
+  18.6 s  ✓ JSON
+   0.5 s  ✓ JSON → JSONSerializationExt
+  63.2 s  ✓ HTTP
+   2.3 s  ✓ JuliaForever5
+  18 dependencies successfully precompiled in 112 seconds. 32 already precompiled.
+     Testing JuliaForever5
+      Status `/tmp/jl_VoxjVS/Project.toml`
+  [1f1b981e] Components v0.1.0 `https://github.com/D3MZ/Components.jl#a5b2431`
+  [cd3eb016] HTTP v2.16.0
+  [ac1192a8] HypertextLiteral v1.0.0
+  [682c06a0] JSON v1.13.4
+  [62de21a2] JuliaForever5 v0.1.0 `~/work/JuliaForever.jl/JuliaForever.jl`
+  [468859d6] Tachikoma v2.8.1
+  [56ddb016] Logging v1.11.0
+  [d6f4376e] Markdown v1.11.0
+  [9e88b42a] Serialization v1.11.0
+  [fa267f1f] TOML v1.0.3
+  [8dfed614] Test v1.11.0
+      Status `/tmp/jl_VoxjVS/Manifest.toml`
+  [944b1d66] CodecZlib v0.7.9
+  [6b39b394] CodecZstd v0.8.7
+  [1f1b981e] Components v0.1.0 `https://github.com/D3MZ/Components.jl#a5b2431`
+  [4e289a0a] EnumX v1.0.7
+  [cd3eb016] HTTP v2.16.0
+  [ac1192a8] HypertextLiteral v1.0.0
+  [682c06a0] JSON v1.13.4
+  [62de21a2] JuliaForever5 v0.1.0 `~/work/JuliaForever.jl/JuliaForever.jl`
+  [69de0a69] Parsers v3.0.6
+  [aea7be01] PrecompileTools v1.4.0
+  [21216c6a] Preferences v1.6.1
+  [802f3686] Reseau v1.7.1
+  [ec057cc2] StructUtils v2.12.1
+  [468859d6] Tachikoma v2.8.1
+  [3bb67fe8] TranscodingStreams v0.11.3
+  [410a4b4d] Tricks v0.1.13
+  [5c2747f8] URIs v1.7.3
+  [0dad84c5] ArgTools v1.1.2
+  [56f22d72] Artifacts v1.11.0
+  [2a0f44e3] Base64 v1.11.0
+  [ade2ca70] Dates v1.11.0
+  [f43a241f] Downloads v1.7.0
+  [7b1f6079] FileWatching v1.11.0
+  [b77e0a4c] InteractiveUtils v1.11.0
+  [ac6e5ff7] JuliaSyntaxHighlighting v1.12.0
+  [b27032c2] LibCURL v1.0.0
+  [76f85450] LibGit2 v1.11.0
+  [8f399da3] Libdl v1.11.0
+  [56ddb016] Logging v1.11.0
+  [d6f4376e] Markdown v1.11.0
+  [ca575930] NetworkOptions v1.3.0
+  [44cfe95a] Pkg v1.13.0
+  [de0858da] Printf v1.11.0
+  [3fa0cd96] REPL v1.11.0
+  [9a3f8284] Random v1.11.0
+  [ea8e919c] SHA v1.0.0
+  [9e88b42a] Serialization v1.11.0
+  [6462fe0b] Sockets v1.11.0
+  [f489334b] StyledStrings v1.11.0
+  [fa267f1f] TOML v1.0.3
+  [a4e569a6] Tar v1.10.0
+  [8dfed614] Test v1.11.0
+  [cf7118a7] UUIDs v1.11.0
+  [4ec0a83e] Unicode v1.11.0
+  [e66e0078] CompilerSupportLibraries_jll v1.5.5+2
+  [deac9b47] LibCURL_jll v8.22.0+0
+  [e37daf67] LibGit2_jll v1.9.7+0
+  [29816b5a] LibSSH2_jll v1.11.104+0
+  [14a3606d] MozillaCACerts_jll v2026.11.5
+  [458c3c95] OpenSSL_jll v3.5.8+0
+  [efcefdf7] PCRE2_jll v10.47.0+0
+  [83775a58] Zlib_jll v1.3.2+0
+  [3161d3a3] Zstd_jll v1.5.7+1
+  [8e850ede] nghttp2_jll v1.70.0+0
+  [3f19e933] p7zip_jll v17.8.5+0
+     Testing Running tests...
+Test Summary:          | Pass  Total     Time
+Full harness scenarios |   38     38  1m13.3s
+Test Summary:                                       | Pass  Total   Time
+Provider protocols preserve tool and native history |   57     57  13.9s
+Test Summary:                                   | Pass  Total  Time
+Protocol changes preserve portable tool history |   10     10  2.2s
+Test Summary:                                      | Pass  Total  Time
+Usage includes provider reasoning and tool prompts |    5      5  0.1s
+Test Summary:              | Pass  Total  Time
+Independent authentication |    5      5  0.1s
+Test Summary:             | Pass  Total  Time
+Actual HTTP SSE transport |    5      5  6.2s
+Test Summary:                                      | Pass  Total  Time
+Partial TOML profiles preserve executable defaults |    9      9  1.2s
+Test Summary:                                                  | Pass  Total  Time
+Final model protocol supplies endpoint and credential defaults |    8      8  0.8s
+Test Summary:                                                  | Pass  Total  Time
+Explicit environment and profile settings remain authoritative |    8      8  0.6s
+Test Summary:                                       | Pass  Total  Time
+Context reduction preserves chronological semantics |   10     10  0.1s
+Test Summary:                                                  | Pass  Total  Time
+Context projection preserves mixed events and original history |    7      7  0.1s
+Test Summary:                                                   | Pass  Total  Time
+Long histories retain the suffix after the final context change |   20     20  0.5s
+Test Summary:                             | Pass  Total  Time
+A journal load holds only its own session |    4      4  0.4s
+Test Summary:                  | Pass  Total  Time
+Input and presentation plugins |   20     20  1.2s
+Test Summary:                                     | Pass  Total  Time
+Displayed shortcuts follow effective key bindings |    6      6  0.3s
+Test Summary:                                                       | Pass  Total  Time
+CLI EOF drains children and grandchildren through the shared source |    9      9  9.7s
+Test Summary:                               | Pass  Total  Time
+CLI retains the individual RunHandle source |    2      2  0.9s
+Test Summary:                                                 | Pass  Total  Time
+Web feed observes late children and controls the selected run |   14     14  6.8s
+Test Summary:                     | Pass  Total  Time
+Tachikoma owns its view mutations |   13     13  0.5s
+Test Summary:                                           | Pass  Total  Time
+Transcript follows output and supports native scrolling |    5      5  0.5s
+Test Summary:                                   | Pass  Total  Time
+UI remains responsive while a native task waits |   11     11  1.9s
+Test Summary:                  | Pass  Total  Time
+HTTP command and run endpoints |    5      5  4.0s
+Test Summary:                                        | Pass  Total  Time
+Independent interfaces receive complete host streams |    6      6  0.9s
+Test Summary:                             | Pass  Total  Time
+Detached observers cannot interrupt a run |    3      3  0.9s
+Test Summary:                                   | Pass  Total   Time
+Component discovery and functional enable state |   21     21  10.4s
+Test Summary:                                               | Pass  Total  Time
+Registry and host replacements preserve independent changes |    8      8  4.7s
+Test Summary:                                    | Pass  Total  Time
+Component changes preserve captured run profiles |    2      2  3.8s
+Test Summary:                             | Pass  Total   Time
+Web state, mutations, and HTTP boundaries |   26     26  15.3s
+Test Summary:                                                    | Pass  Total  Time
+Web reload retains live text and accepts newly defined callbacks |    9      9  6.2s
+Test Summary:                                      | Pass  Total  Time
+Web cursor waiting and independent browser readers |    5      5  3.3s
+Test Summary:                                             | Pass  Total  Time
+The host entry point executes the installed web component |    4      4  1.9s
+Test Summary:                                                 | Pass  Total  Time
+Browser selection is independent from terminal and other tabs |   16     16  3.0s
+Test Summary:                                                | Pass  Total  Time
+Queued turns retain the currently executing stream on reload |    3      3  3.9s
+Test Summary:                                       | Pass  Total  Time
+Julia renders views, filters, and new session names |   19     19  3.5s
+Test Summary:                                    | Pass  Total  Time
+Julia projections render legacy callback streams |    9      9  4.9s
+Test Summary:                                                       | Pass  Total   Time
+Finished projections precede task return without losing queued work |   19     19  16.4s
+Test Summary:                                  | Pass  Total  Time
+Late web attachment retains unseen queued runs |   13     13  6.7s
+Test Summary:                                       | Pass  Total  Time
+Julia renders untrusted conversation content safely |   21     21  0.2s
+Test Summary:                              | Pass  Total  Time
+Julia renders the page shell and its icons |    5      5  0.0s
+Test Summary:                                               | Pass  Total  Time
+Julia projects the selected child and presentation controls |   29     29  1.5s
+Test Summary:                                        | Pass  Total  Time
+Julia owns dynamic catalogue discovery and filtering |   16     16  0.4s
+Test Summary:                                          | Pass  Total   Time
+Web rendering packages remain outside terminal startup |    1      1  15.8s
+Test Summary:                                                       | Pass  Total  Time
+The browser transports Julia views without duplicating presentation |    5      5  0.0s
+Test Summary:                                          | Pass  Total  Time
+A started notice publishes the handle before execution |    7      7  0.9s
+Test Summary:                                     | Pass  Total  Time
+One waiting provider does not block another agent |    3      3  0.9s
+Test Summary:                                        | Pass  Total  Time
+Tool batch starts all tasks and preserves call order |    3      3  1.3s
+Test Summary:                                                        | Pass  Total  Time
+Spawning returns before child completion and cancellation propagates |    8      8  1.4s
+Test Summary:                                           | Pass  Total  Time
+Same-session host submissions queue inside worker tasks |    6      6  1.4s
+Test Summary:                            | Pass  Total  Time
+Compaction queues between complete turns |    8      8  1.8s
+Test Summary:                          | Pass  Total  Time
+Resume replaces a completed stale tail |    4      4  0.8s
+Test Summary:                               | Pass  Total  Time
+Resume retains an unfinished session writer |    6      6  1.6s
+Test Summary:                                                    | Pass  Total  Time
+Journal restoration leaves the host and other sessions available |   11     11  1.7s
+Test Summary:                                          | Pass  Total  Time
+Cancellation stops the executing run and queued inputs |    6      6  1.9s
+Test Summary:                                         | Pass  Total  Time
+Child sessions use the same host tail and input queue |    9      9  2.4s
+Test Summary:                                        | Pass  Total  Time
+A child is independently cancelable through the host |    5      5  1.8s
+Test Summary:                                                 | Pass  Total  Time
+A later parent turn can explicitly retrieve its earlier child |    6      6  3.1s
+Test Summary:                                                | Pass  Total  Time
+A stopped child remains retrievable after its tool completes |    7      7  2.8s
+Test Summary:                                                   | Pass  Total  Time
+Run results identify stopped histories without a final response |    5      5  0.1s
+Test Summary:                                          | Pass  Total  Time
+Installing a registry snapshot pins each submitted run |    7      7  3.1s
+Test Summary:                                      | Pass  Total  Time
+A running input task accepts newly defined plugins |    5      5  1.3s
+     Testing JuliaForever5 tests passed 

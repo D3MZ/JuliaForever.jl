@@ -1,0 +1,179 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="720" viewBox="0 0 1200 720" style="background:#11131e;color-scheme:dark">
+<defs>
+<pattern id="stip1" width="4" height="2" patternUnits="userSpaceOnUse"><rect x="0" y="0" width="1" height="1" fill="white"/><rect x="2" y="1" width="1" height="1" fill="white"/></pattern>
+<pattern id="stip2" width="2" height="2" patternUnits="userSpaceOnUse"><rect x="0" y="0" width="1" height="1" fill="white"/><rect x="1" y="1" width="1" height="1" fill="white"/></pattern>
+<pattern id="stip3" width="4" height="2" patternUnits="userSpaceOnUse"><rect width="4" height="2" fill="white"/><rect x="0" y="0" width="1" height="1" fill="black"/><rect x="2" y="1" width="1" height="1" fill="black"/></pattern>
+<mask id="m1"><rect width="1200" height="720" fill="url(#stip1)"/></mask>
+<mask id="m2"><rect width="1200" height="720" fill="url(#stip2)"/></mask>
+<mask id="m3"><rect width="1200" height="720" fill="url(#stip3)"/></mask>
+</defs>
+<style>
+text{font-family:'MesloLGS NF','MesloLGM NF','JetBrains Mono','Menlo','DejaVu Sans Mono','Consolas',monospace;font-size:18px;white-space:pre;}
+</style>
+<rect width="1200" height="720" fill="#11131e"/>
+<g visibility="hidden">
+  <animate attributeName="visibility" dur="1.0s" repeatCount="indefinite" calcMode="discrete" values="visible;hidden" keyTimes="0;1.0"/>
+  <rect x="30" y="660" width="10" height="20" fill="#87d7ff"/>
+  <text y="17">
+    <tspan x="0" textLength="20" lengthAdjust="spacingAndGlyphs" fill="#5f8787">╭─</tspan>
+    <tspan x="20" textLength="150" lengthAdjust="spacingAndGlyphs" fill="#5fd7ff" font-weight="bold" stroke="#5fd7ff" stroke-width="0.4"> Julia Forever </tspan>
+    <tspan x="170" textLength="1030" lengthAdjust="spacingAndGlyphs" fill="#5f8787">──────────────────────────────────────────────────────────────────────────────────────────────────────╮</tspan>
+  </text>
+  <text y="37">
+    <tspan x="0" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
+    <tspan x="10" textLength="640" lengthAdjust="spacingAndGlyphs" fill="#d0d0d0">parent   ·   freshparent   freshworker   parent   tools   worker</tspan>
+    <tspan x="1190" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
+  </text>
+  <text y="57">
+    <tspan x="0" textLength="1200" lengthAdjust="spacingAndGlyphs" fill="#5f8787">╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯</tspan>
+  </text>
+  <text y="77">
+    <tspan x="0" textLength="20" lengthAdjust="spacingAndGlyphs" fill="#5f8787">╭─</tspan>
+    <tspan x="20" textLength="140" lengthAdjust="spacingAndGlyphs" fill="#5fd7ff" font-weight="bold" stroke="#5fd7ff" stroke-width="0.4"> Conversation </tspan>
+    <tspan x="160" textLength="1040" lengthAdjust="spacingAndGlyphs" fill="#5f8787">───────────────────────────────────────────────────────────────────────────────────────────────────────╮</tspan>
+  </text>
+  <text y="97">
+    <tspan x="0" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
+    <tspan x="10" textLength="30" lengthAdjust="spacingAndGlyphs" fill="#d0d0d0">You</tspan>
+    <tspan x="1190" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
+  </text>
+  <text y="117">
+    <tspan x="0" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
+    <tspan x="10" textLength="60" lengthAdjust="spacingAndGlyphs" fill="#d0d0d0">parent</tspan>
+    <tspan x="1190" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
+  </text>
+  <text y="137">
+    <tspan x="0" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
+    <tspan x="1190" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
+  </text>
+  <text y="157">
+    <tspan x="0" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
+    <tspan x="10" textLength="130" lengthAdjust="spacingAndGlyphs" fill="#d0d0d0">Tool requests</tspan>
+    <tspan x="1190" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
+  </text>
+  <text y="177">
+    <tspan x="0" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
+    <tspan x="1190" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
+  </text>
+  <text y="197">
+    <tspan x="0" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
+    <tspan x="10" textLength="550" lengthAdjust="spacingAndGlyphs" fill="#d0d0d0">spawn((name = "worker", prompt = "child", through = 1))</tspan>
+    <tspan x="1190" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
+  </text>
+  <text y="217">
+    <tspan x="0" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
+    <tspan x="1190" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
+  </text>
+  <text y="237">
+    <tspan x="0" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
+    <tspan x="10" textLength="120" lengthAdjust="spacingAndGlyphs" fill="#d0d0d0">Tool results</tspan>
+    <tspan x="1190" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
+  </text>
+  <text y="257">
+    <tspan x="0" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
+    <tspan x="10" textLength="460" lengthAdjust="spacingAndGlyphs" fill="#d0d0d0">spawned = (run = "worker", session = "worker")</tspan>
+    <tspan x="1190" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
+  </text>
+  <text y="277">
+    <tspan x="0" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
+    <tspan x="1190" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
+  </text>
+  <text y="297">
+    <tspan x="0" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
+    <tspan x="10" textLength="130" lengthAdjust="spacingAndGlyphs" fill="#d0d0d0">Tool requests</tspan>
+    <tspan x="1190" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
+  </text>
+  <text y="317">
+    <tspan x="0" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
+    <tspan x="1190" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
+  </text>
+  <text y="337">
+    <tspan x="0" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
+    <tspan x="10" textLength="310" lengthAdjust="spacingAndGlyphs" fill="#d0d0d0">agentresult((name = "worker",))</tspan>
+    <tspan x="1190" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
+  </text>
+  <text y="357">
+    <tspan x="0" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
+    <tspan x="10" textLength="200" lengthAdjust="spacingAndGlyphs" fill="#d0d0d0">agents(NamedTuple())</tspan>
+    <tspan x="1190" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
+  </text>
+  <text y="377">
+    <tspan x="0" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
+    <tspan x="1190" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
+  </text>
+  <text y="397">
+    <tspan x="0" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
+    <tspan x="10" textLength="120" lengthAdjust="spacingAndGlyphs" fill="#d0d0d0">Tool results</tspan>
+    <tspan x="1190" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
+  </text>
+  <text y="417">
+    <tspan x="0" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
+    <tspan x="10" textLength="590" lengthAdjust="spacingAndGlyphs" fill="#d0d0d0">retrieved = (session = "worker", response = "Child result")</tspan>
+    <tspan x="1190" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
+  </text>
+  <text y="437">
+    <tspan x="0" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
+    <tspan x="10" textLength="410" lengthAdjust="spacingAndGlyphs" fill="#d0d0d0">listed = ((run = "worker", done = true),)</tspan>
+    <tspan x="1190" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
+  </text>
+  <text y="457">
+    <tspan x="0" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
+    <tspan x="1190" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
+  </text>
+  <text y="477">
+    <tspan x="0" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
+    <tspan x="10" textLength="90" lengthAdjust="spacingAndGlyphs" fill="#d0d0d0">Assistant</tspan>
+    <tspan x="1190" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
+  </text>
+  <text y="497">
+    <tspan x="0" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
+    <tspan x="10" textLength="120" lengthAdjust="spacingAndGlyphs" fill="#d0d0d0">Child result</tspan>
+    <tspan x="1190" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
+  </text>
+  <text y="517">
+    <tspan x="0" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
+    <tspan x="1190" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
+  </text>
+  <text y="537">
+    <tspan x="0" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
+    <tspan x="1190" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
+  </text>
+  <text y="557">
+    <tspan x="0" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
+    <tspan x="1190" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
+  </text>
+  <text y="577">
+    <tspan x="0" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
+    <tspan x="1190" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
+  </text>
+  <text y="597">
+    <tspan x="0" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
+    <tspan x="1190" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
+  </text>
+  <text y="617">
+    <tspan x="0" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
+    <tspan x="1190" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
+  </text>
+  <text y="637">
+    <tspan x="0" textLength="1200" lengthAdjust="spacingAndGlyphs" fill="#5f8787">╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯</tspan>
+  </text>
+  <text y="657">
+    <tspan x="0" textLength="20" lengthAdjust="spacingAndGlyphs" fill="#5f8787">╭─</tspan>
+    <tspan x="20" textLength="90" lengthAdjust="spacingAndGlyphs" fill="#5fd7ff" font-weight="bold" stroke="#5fd7ff" stroke-width="0.4"> Message </tspan>
+    <tspan x="110" textLength="1090" lengthAdjust="spacingAndGlyphs" fill="#5f8787">────────────────────────────────────────────────────────────────────────────────────────────────────────────╮</tspan>
+  </text>
+  <text y="677">
+    <tspan x="0" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
+    <tspan x="10" textLength="20" lengthAdjust="spacingAndGlyphs" fill="#6c6c6c">&gt; </tspan>
+    <tspan x="1190" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
+  </text>
+  <text y="697">
+    <tspan x="0" textLength="1200" lengthAdjust="spacingAndGlyphs" fill="#5f8787">╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯</tspan>
+  </text>
+  <text y="717">
+    <tspan x="0" textLength="150" lengthAdjust="spacingAndGlyphs" fill="#d0d0d0"> Complete      </tspan>
+    <tspan x="550" textLength="650" lengthAdjust="spacingAndGlyphs" fill="#d0d0d0">Enter send  Tab session  PgUp/PgDn scroll  Ctrl+X stop  Esc quit </tspan>
+  </text>
+</g>
+</svg>

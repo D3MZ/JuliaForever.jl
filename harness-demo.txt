@@ -1,0 +1,52 @@
+You
+Evaluate Julia and run the shell tool.
+
+Tool requests
+
+julia((code = "20 + 22",))
+shell((command = "printf shell-ready",))
+
+Tool results
+calculation = 42
+command = shell-ready
+
+Assistant
+calculation = 42; command = shell-ready
+
+You
+Run independently with the same interface.
+
+Tool requests
+
+julia((code = "20 + 22",))
+shell((command = "printf shell-ready",))
+
+Tool results
+calculation = 42
+command = shell-ready
+
+Assistant
+calculation = 42; command = shell-ready
+
+You
+Evaluate Julia and run the shell tool.
+
+Tool requests
+
+julia((code = "20 + 22",))
+shell((command = "printf shell-ready",))
+
+Tool results
+calculation = 42
+command = shell-ready
+
+Assistant
+calculation = 42; command = shell-ready
+
+You
+Continue from the selected prefix.
+
+Assistant
+Replacement received 5 committed events.
+
+Restored 6 events. Default worker threads: 4.
