@@ -1,8 +1,10 @@
 # Julia Forever
 
-[![CI](https://github.com/D3MZ/julia-forever-5/actions/workflows/ci.yml/badge.svg)](https://github.com/D3MZ/julia-forever-5/actions/workflows/ci.yml)
+[![CI](https://github.com/D3MZ/JuliaForever.jl/actions/workflows/ci.yml/badge.svg)](https://github.com/D3MZ/JuliaForever.jl/actions/workflows/ci.yml)
 
 A Julia agent harness with a pure history algebra, native threaded runs, and twenty independent base plugin slots. Terminal, CLI, and web entry points use the same sessions, tools, providers, and spawning API. Julia 1.13+.
+
+[![Tracked Julia lines, including tests, colored by when they were last edited](https://raw.githubusercontent.com/D3MZ/JuliaForever.jl/refs/heads/generated/julia-history/charts/default.svg)](https://github.com/D3MZ/JuliaForever.jl/actions/workflows/julia-history.yml)
 
 ## Harness performance
 

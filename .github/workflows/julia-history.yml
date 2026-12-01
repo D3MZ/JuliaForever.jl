@@ -1,0 +1,83 @@
+name: Julia line history
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GOMAXPROCS: '4'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install chart dependencies
+        run: |
+          python -m pip install 'matplotlib==3.11.2' 'numpy==2.5.4' 'PyYAML==6.0.3'
+          archive="$RUNNER_TEMP/hercules.gz"
+          curl -fsSL --retry 3 https://github.com/src-d/hercules/releases/download/v10.7.2/hercules.linux_amd64.gz -o "$archive"
+          printf '%s  %s\n' 'ead7afbe72deb87cfd9a5481ef43c74e17f18259c417de6fd1272ef997ad0c44' "$archive" | sha256sum --check
+          gzip -dc "$archive" > "$RUNNER_TEMP/hercules"
+          chmod +x "$RUNNER_TEMP/hercules"
+      - name: Render Julia line history
+        run: python scripts/render_julia_history.py --hercules "$RUNNER_TEMP/hercules" --output "$RUNNER_TEMP/julia-history.svg"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: julia-line-history
+          path: ${{ runner.temp }}/julia-history.svg
+          if-no-files-found: error
+
+  publish:
+    needs: render
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    concurrency:
+      group: publish-julia-line-history
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: julia-line-history
+          path: ${{ runner.temp }}
+      - name: Publish chart to the generated branch
+        shell: bash
+        run: |
+          main=$(git ls-remote origin refs/heads/main)
+          if [[ ${main%%$'\t'*} != "$GITHUB_SHA" ]]; then
+            echo "Main advanced; keeping this chart in the run artifact." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          ref=refs/heads/generated/julia-history
+          published=$(git ls-remote origin "$ref")
+          if [[ -n "$published" ]]; then
+            git fetch --no-tags --depth=1 origin "$ref"
+            git switch --detach FETCH_HEAD
+          else
+            git switch --orphan generated/julia-history
+          fi
+          chart=charts/default.svg
+          mkdir -p charts
+          cp "$RUNNER_TEMP/julia-history.svg" "$chart"
+          git add "$chart"
+          if ! git diff --cached --quiet; then
+            git -c user.name='github-actions[bot]' \
+              -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+              commit -m 'Update Julia line history'
+            git push origin "HEAD:$ref"
+          fi
+          published=$(git rev-parse HEAD)
+          printf '![Julia line history](https://raw.githubusercontent.com/%s/%s/%s)\n' \
+            "$GITHUB_REPOSITORY" "$published" "$chart" >> "$GITHUB_STEP_SUMMARY"
