@@ -209,15 +209,29 @@ Cancellation is cooperative at action boundaries. Child controls include the par
 
 ## Run the harness
 
+Install the compiled terminal app from a committed checkout with Julia 1.14.0-beta2 and a C compiler:
+
+```sh
+scripts/install-jf    # tests HEAD, compiles, then installs ~/.local/bin/jf
+jf --settings
+jf
+```
+
+Install the optional local Git hooks with `git config --local core.hooksPath scripts/git-hooks`. Commits and merges on `main` then run the same install command. It builds the committed tree, not uncommitted edits, and only switches `jf` after its tests, compilation, and smoke checks pass. A failure leaves the commit and the last installed app intact; the hook prints the build log path. The installer does not overwrite an unrelated launcher. Set `git config --local jf.binDir /path/on/PATH` to choose a different bin directory. Builds and logs are kept under `${XDG_DATA_HOME:-$HOME/.local/share}/jf`; keep or delete unused releases as needed.
+
+The terminal app defaults to **(openai) gpt-6.2-sol • max**. It uses ChatGPT subscription OAuth through the local Pi SDK and never falls back to an API key in subscription mode. Install Node.js and Pi, then use `/login` in Pi to sign in to OpenAI if needed. With a non-managed Pi install, set `JF_PI_SDK` to its `dist/index.js`. `jf` itself can start without Node, Pi, or a login.
+
+From the terminal, use `/model ID`, `/thinking LEVEL`, `/skills NAMES`, or `/settings`. Model and thinking choices are remembered per protocol; skill selection is shared. Preferences live in `${XDG_CONFIG_HOME:-$HOME/.config}/jf/preferences.toml` (override with `JF_CONFIG`), separate from builds, sessions, and credentials. Environment overrides apply to the current launch and are not saved automatically. This app has one selected model, not separate Regular and Fast slots.
+
+To run from source instead:
+
 ```sh
 juliaup add 1.14.0-beta2
 julia +1.14.0-beta2 --project -e 'using Pkg; Pkg.instantiate()'
-export OPENAI_API_KEY='YOUR_API_KEY'
-export JULIAFOREVER_MODEL='YOUR_MODEL_ID'
 julia +1.14.0-beta2 --project --threads=auto,1 bin/juliaforever.jl
 ```
 
-Select `JULIAFOREVER_PROTOCOL=chat`, `responses`, `anthropic`, or `gemini`. Endpoints are API roots, such as `https://api.openai.com/v1`. OpenAI-compatible services use the `chat` protocol with a different endpoint and credential source.
+For API access instead of the subscription, explicitly set `JULIAFOREVER_PROTOCOL=chat`, `responses`, `anthropic`, or `gemini`, set `JULIAFOREVER_MODEL`, and provide that protocol's API key. Endpoints are API roots, such as `https://api.openai.com/v1`. OpenAI-compatible services use the `chat` protocol with a different endpoint and credential source.
 
 A TOML profile is provided in [`examples/profile.toml`](examples/profile.toml):
 

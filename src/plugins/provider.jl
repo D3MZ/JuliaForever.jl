@@ -9,13 +9,18 @@ defaultendpoint(::Val{:chat}) = "https://api.openai.com/v1"
 defaultendpoint(::Val{:responses}) = "https://api.openai.com/v1"
 defaultendpoint(::Val{:anthropic}) = "https://api.anthropic.com/v1"
 defaultendpoint(::Val{:gemini}) = "https://generativelanguage.googleapis.com/v1beta"
+defaultendpoint(::Val{:chatgpt}) = ""
 
 Base.@kwdef struct Model
     protocol::Symbol = :chat
     model::String = ""
     endpoint::String = defaultendpoint(Val(protocol))
     options::NamedTuple = (;)
+    thinking::String = "off"
 end
+
+Model(protocol, model, endpoint, options) = Model(protocol, model, endpoint, options, "off")
+modelvalues(model::Model) = (; model.protocol, model.model, model.endpoint, model.options, model.thinking)
 
 jsonsnapshot(value::AbstractDict) = (; (Symbol(key) => jsonsnapshot(entry) for (key, entry) in pairs(value))...)
 jsonsnapshot(value::AbstractVector) = Tuple(jsonsnapshot.(value))
@@ -167,8 +172,10 @@ function streamresponse(::Val{:gemini}, chunks)
     (candidates=((content=(role="model", parts=parts),),), usageMetadata=usageMetadata)
 end
 
-function provider(request, emit)
-    protocol, chunks = Val(request.model.protocol), Any[]
+provider(request, emit) = provider(Val(request.model.protocol), request, emit)
+
+function provider(protocol, request, emit)
+    chunks = Any[]
     function receive(event)
         for data in filter(data -> data ∉ ("", "[DONE]"), (event.data,))
             chunk = jsoninput(data)

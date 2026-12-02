@@ -1,0 +1,4 @@
+#!/bin/sh
+set -eu
+[ "$(git symbolic-ref --quiet --short HEAD || :)" = main ] || exit 0
+exec scripts/install-jf

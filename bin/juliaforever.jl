@@ -1,6 +1,3 @@
 using JuliaForever5
 
-agent = AgentSpec()
-host = Host(agent)
-bindings = agent.plugins.keybindings(agent.settings.keys)
-agent.plugins.terminal(Base.Fix1(submit, host), activesession(host); bindings, events=host.events)
+exit(JuliaForever5.julia_main())

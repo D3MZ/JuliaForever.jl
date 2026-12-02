@@ -2,11 +2,15 @@ function baseplugins(; root=pwd(), directory=joinpath(root, ".juliaforever"))
     (; policy=nextactions, context, provider, authentication=authheaders, tools=toolplan, code=CodeMode(), files=FileTools(root), shell=ShellTools(root), journal=Journal(directory), logging=lognotice, skills=loadskills, spawn=spawnplan, usage, limits, configuration, keybindings, commands=command, terminal=launchterminal, web=serveweb, cli=launchcli)
 end
 
-function defaultconfiguration()
-    protocol = Symbol(get(ENV, "JULIAFOREVER_PROTOCOL", "chat"))
-    model = (; protocol, model=get(ENV, "JULIAFOREVER_MODEL", ""), (name => ENV[variable] for (name, variable) in (:endpoint => "JULIAFOREVER_ENDPOINT",) if haskey(ENV, variable))...)
-    authentication = (; (name => ENV[variable] for (name, variable) in (:environment => "JULIAFOREVER_CREDENTIAL",) if haskey(ENV, variable))...)
-    (; model, authentication, system="You are Julia Forever. Use tools for external work. Spawn independent agents with explicit context when useful.", tools=basetools(), skills=(roots=(), selected=()), prices=nothing, limits=(turns=Inf, tokens=Inf), options=(;), keys=())
+function environmentconfiguration(env)
+    model = (; (name => env[variable] for (name, variable) in (:protocol => "JULIAFOREVER_PROTOCOL", :model => "JULIAFOREVER_MODEL", :endpoint => "JULIAFOREVER_ENDPOINT", :thinking => "JULIAFOREVER_THINKING") if haskey(env, variable))...)
+    authentication = haskey(env, "JULIAFOREVER_CREDENTIAL") ? (environment=env["JULIAFOREVER_CREDENTIAL"],) : (;)
+    (; model, authentication)
+end
+
+function defaultconfiguration(env=ENV)
+    defaults = (; model=(protocol=:chat, model=""), authentication=(;), system="You are Julia Forever. Use tools for external work. Spawn independent agents with explicit context when useful.", tools=basetools(), skills=(roots=(), selected=()), prices=nothing, limits=(turns=Inf, tokens=Inf), options=(;), keys=())
+    configuration(defaults, environmentconfiguration(env))
 end
 
 defaultsettings() = settingsconfiguration(defaultconfiguration())

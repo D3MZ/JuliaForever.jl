@@ -12,8 +12,8 @@ export subscribe, unsubscribe!
 for plugin in (
     :protocol, :policy, :registry, :runner, :context, :spawn, :usage, :limits,
     :tools, :files, :shell, :code, :journal, :logging, :skills, :configuration,
-    :provider, :authentication, :commands, :keybindings, :presentation,
-    :terminal, :cli, :web, :profile, :host, :observers, :catalogue,
+    :provider, :authentication, :commands, :keybindings, :presentation, :chatgpt,
+    :terminal, :cli, :web, :profile, :host, :observers, :catalogue, :application,
 )
     include("$plugin.jl")
 end

@@ -1,0 +1,73 @@
+const APP_VERSION = Base.pkgversion(@__MODULE__)
+const THINKING_LEVELS = ("off", "minimal", "low", "medium", "high", "xhigh", "max")
+
+apppreferences(env=ENV) = get(env, "JF_CONFIG", joinpath(get(env, "XDG_CONFIG_HOME", joinpath(homedir(), ".config")), "jf", "preferences.toml"))
+loadpreferences(::Nothing) = (;)
+loadpreferences(path) = isfile(path) ? readconfig(path) : (;)
+
+tomlvalues(value) = value
+tomlvalues(value::NamedTuple) = Dict(string(key) => tomlvalues(entry) for (key, entry) in pairs(value))
+tomlvalues(value::Tuple) = [tomlvalues(entry) for entry in value]
+
+function saveapppreferences(path, protocol, patch)
+    model = haskey(patch, :model) ? (models=(; protocol => patch.model),) : (;)
+    skills = haskey(patch, :skills) ? (skills=patch.skills,) : (;)
+    saved = configuration(loadpreferences(path), merge(model, skills))
+    mkpath(dirname(path); mode=0o700)
+    mktemp(dirname(path)) do temporary, io
+        TOML.print(io, tomlvalues(saved); sorted=true)
+        close(io)
+        Base.Filesystem.rename(temporary, path)
+    end
+end
+
+function appagent(; path=apppreferences(), env=ENV, plugins=merge(baseplugins(), (; logging=Returns(nothing))))
+    saved = try
+        loadpreferences(path)
+    catch error
+        error isa TOML.ParserError || rethrow()
+        @warn "Ignoring invalid Julia Forever preferences" path
+        (;)
+    end
+    overrides = environmentconfiguration(env)
+    protocol = Symbol(get(overrides.model, :protocol, :chatgpt))
+    defaults = defaultconfiguration(Dict{String,String}())
+    model = protocol === :chatgpt ? (; protocol, model="gpt-6.2-sol", thinking="max") : (; protocol, model="")
+    models = get(saved, :models, (;))
+    profile = (model=merge(model, get(models, protocol, (;))), skills=get(saved, :skills, (;)))
+    values = plugins.configuration((; defaults, profile, overrides))
+    AgentSpec(plugins, settingsconfiguration(values))
+end
+
+function apphost(; path=apppreferences(), options...)
+    save = path === nothing ? Returns(nothing) : Base.Fix1(saveapppreferences, abspath(path))
+    Host(appagent(; path, options...); savepreferences=save)
+end
+
+modeldescription(model) = model.protocol === :chatgpt ? "(openai) $(model.model) • $(model.thinking)" : "($(model.protocol)) $(model.model)"
+settingsdescription(settings) = modeldescription(settings.model) * "\nSkills: " * join(settings.skills.selected, ", ")
+
+function appterminal(host; options...)
+    agent = hoststate(host).agent
+    bindings = agent.plugins.keybindings(agent.settings.keys)
+    initial = terminalview(activesession(host); status=modeldescription(agent.settings.model))
+    agent.plugins.terminal(Base.Fix1(submit, host), initial; bindings, events=host.events, options...)
+end
+
+const APP_USAGE = "Usage: jf [--help | --version | --settings]\nLaunch Julia Forever in the current directory. In the terminal, use /help for commands."
+
+function julia_main()::Cint
+    if ARGS == ["--version"]
+        println(APP_VERSION)
+    elseif ARGS == ["--settings"]
+        println(settingsdescription(appagent().settings))
+    elseif ARGS == ["--help"] || ARGS == ["-h"]
+        println(APP_USAGE)
+    elseif isempty(ARGS)
+        appterminal(apphost())
+    else
+        println(stderr, APP_USAGE)
+        return 2
+    end
+    0
+end

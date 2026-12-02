@@ -1,0 +1,63 @@
+#!/bin/sh
+# Test and build the committed source before switching the installed launcher.
+set -eu
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$root"
+commit=$(git rev-parse HEAD)
+configured_bin=$(git config --local --get jf.binDir || :)
+bin=${JF_BIN_DIR:-${configured_bin:-"$HOME/.local/bin"}}
+install=${JF_INSTALL_DIR:-"${XDG_DATA_HOME:-"$HOME/.local/share"}/jf"}
+mkdir -p "$bin" "$install/releases"
+bin=$(CDPATH='' cd -- "$bin" && pwd)
+install=$(CDPATH='' cd -- "$install" && pwd)
+launcher=$bin/jf
+release=$install/releases/$commit
+if [ "$(readlink "$launcher" 2>/dev/null || :)" = "$release/bin/jf" ] && [ -x "$launcher" ]; then
+    exit 0
+fi
+if [ -e "$launcher" ] || [ -L "$launcher" ]; then
+    case "$(readlink "$launcher" 2>/dev/null || :)" in
+        "$install"/releases/*/bin/jf) ;;
+        *) printf 'Not replacing existing %s. Move it aside first.\n' "$launcher" >&2; exit 1 ;;
+    esac
+fi
+
+lock=$install/build.lock
+if ! mkdir "$lock" 2>/dev/null; then
+    printf 'jf: another build holds %s. Run scripts/install-jf after it finishes.\n' "$lock" >&2
+    exit 1
+fi
+stage=
+linkstage=
+trap 'if [ -n "$stage" ]; then rm -rf "$stage"; fi; if [ -n "$linkstage" ]; then rm -rf "$linkstage"; fi; rmdir "$lock"' EXIT
+trap 'exit 1' HUP INT TERM
+stage=$(mktemp -d "$install/.build.XXXXXX")
+mkdir "$stage/source"
+git archive -o "$stage/source.tar" "$commit"
+tar -xf "$stage/source.tar" -C "$stage/source"
+julia=${JF_JULIA:-julia}
+log=$install/build-$commit.log
+printf 'jf: testing and compiling %s (log: %s)\n' "$(git rev-parse --short "$commit")" "$log"
+if ! (
+    cd "$stage/source"
+    "$julia" --startup-file=no --project --threads=4,1 -e 'using Pkg; Pkg.instantiate(); Pkg.test()' &&
+    "$julia" --startup-file=no --project --threads=4,1 scripts/benchmark/build.jl "$stage/app" &&
+    cp scripts/run-jf "$stage/app/bin/jf" &&
+    "$stage/app/bin/jf" --version &&
+    JF_CONFIG="$stage/preferences.toml" "$stage/app/bin/jf" --settings
+) >"$log" 2>&1; then
+    printf 'jf: tests or build failed; leaving the installed app unchanged. See %s.\n' "$log" >&2
+    tail -n 16 "$log" >&2
+    exit 1
+fi
+if [ "$commit" != "$(git rev-parse HEAD)" ]; then
+    printf 'jf: HEAD changed during the build; leaving the installed app unchanged.\n' >&2
+    exit 1
+fi
+if [ ! -d "$release" ]; then
+    mv "$stage/app" "$release"
+fi
+linkstage=$(mktemp -d "$bin/.jf.XXXXXX")
+ln -s "$release/bin/jf" "$linkstage/jf"
+mv -f "$linkstage/jf" "$launcher"
+printf 'jf: installed %s at %s\n' "$commit" "$launcher"

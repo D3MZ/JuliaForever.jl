@@ -11,7 +11,7 @@ julia +1.14.0-beta2 --project --threads=4,1 scripts/benchmark/build.jl build/jul
 build/juliaforever/bin/juliaforever --version
 ```
 
-The staging adapter uses the current production launcher, not a simulated TUI. PackageCompiler compiles a non-incremental native-target app with sysimage compression and a real render workload. The full directory includes Julia's runtime and libraries. Do not remove the compiler, dynamic evaluation, or plugin registration to win a benchmark. Archive compression is separate from sysimage compression. Report the installed payload with `du -sb build/juliaforever`. Record Julia and PackageCompiler versions from the build log.
+The app compiles the production terminal entry point, not a simulated TUI. The local installer uses the same builder. PackageCompiler compiles a non-incremental native-target app with sysimage compression and a real render workload. The full directory includes Julia's runtime and libraries. Do not remove the compiler, dynamic evaluation, or plugin registration to win a benchmark. Archive compression is separate from sysimage compression. Report the installed payload with `du -sb build/juliaforever`. Record Julia and PackageCompiler versions from the build log.
 
 ## Protocol
 

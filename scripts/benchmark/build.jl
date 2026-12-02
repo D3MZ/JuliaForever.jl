@@ -1,4 +1,4 @@
-# Build the actual terminal entry point without changing the plugin or kernel.
+# Build the same terminal application for local installation and benchmarks.
 using Pkg
 
 root = normpath(joinpath(@__DIR__, "..", ".."))
@@ -11,30 +11,11 @@ mktempdir() do staging
     end
     manifest = joinpath(root, "Manifest.toml")
     isfile(manifest) && cp(manifest, joinpath(app, "Manifest.toml"))
-    launcher = readlines(joinpath(app, "bin", "juliaforever.jl"))
-    @assert first(launcher) == "using JuliaForever5" "Update the app staging adapter to match the current launcher."
-    entry = join(launcher[2:end], "\n")
-    version = Pkg.TOML.parsefile(joinpath(app, "Project.toml"))["version"]
-    source = joinpath(app, "src", "JuliaForever5.jl")
-    moduletext = read(source, String)
-    @assert endswith(moduletext, "end\n")
-    write(source, chop(moduletext; tail=4), """
-    function julia_main()::Cint
-        if ARGS == ["--version"]
-            println($(repr(version)))
-            return 0
-        end
-        $entry
-        return 0
-    end
-
-    end
-    """)
     Pkg.activate(app)
     Pkg.instantiate()
     compiler = joinpath(staging, "compiler")
     Pkg.activate(compiler)
-    Pkg.add("PackageCompiler")
+    Pkg.add(Pkg.PackageSpec(name="PackageCompiler", version="2.4.5"))
     # Julia 1.13 global bindings obey world age. Import and invoke the
     # compiler at top level in a fresh process, not inside the staging closure.
     compile = """

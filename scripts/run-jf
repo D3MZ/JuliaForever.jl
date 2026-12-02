@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+entry=$0
+while [ -L "$entry" ]; do
+    target=$(readlink "$entry")
+    case "$target" in
+        /*) entry=$target ;;
+        *) entry=$(dirname "$entry")/$target ;;
+    esac
+done
+export JULIA_NUM_THREADS="${JULIA_NUM_THREADS:-auto,1}"
+exec "$(dirname "$entry")/juliaforever" "$@"

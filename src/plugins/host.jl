@@ -1,12 +1,13 @@
-struct Host
+struct Host{F}
     state::Base.Lockable{Base.RefValue{NamedTuple},ReentrantLock}
     events::Channel{Notice}
     registry::PluginRegistry
+    savepreferences::F
 end
 
-function Host(agent::AgentSpec=AgentSpec(); session=Session(:main), registry=PluginRegistry(agent.plugins))
+function Host(agent::AgentSpec=AgentSpec(); session=Session(:main), registry=PluginRegistry(agent.plugins), savepreferences=Returns(nothing))
     state = (; agent, active=session.id, sessions=(; session.id => session), runs=(;), pending=(;))
-    Host(Base.Lockable(Ref{NamedTuple}(state)), Channel{Notice}(Inf), registry)
+    Host(Base.Lockable(Ref{NamedTuple}(state)), Channel{Notice}(Inf), registry, savepreferences)
 end
 
 function currenthost!(host, value)
@@ -102,20 +103,46 @@ function dispatchcommand(host::Host, ::Val{:resume}, name)
     end
 end
 
-function dispatchcommand(host::Host, ::Val{:model}, name)
-    updatehost(host, state -> merge(state, (; agent=AgentSpec(state.agent.plugins, merge(state.agent.settings, (; model=Model(; state.agent.settings.model.protocol, state.agent.settings.model.endpoint, model=name, state.agent.settings.model.options)))))))
-    "Model: $name"
+function setpreferences!(host, patch, message)
+    lock(host.state) do value
+        state = currenthost!(host, value)
+        settings = state.agent.settings
+        model = settings.model
+        if haskey(get(patch, :model, (;)), :thinking) && model.protocol !== :chatgpt
+            return "Use the provider's model.options to configure thinking outside ChatGPT."
+        end
+        updated = settingsconfiguration(configuration(merge(settings, (; model=modelvalues(model))), patch))
+        value[] = merge(state, (; agent=AgentSpec(state.agent.plugins, updated)))
+        try
+            host.savepreferences(model.protocol, patch)
+            message
+        catch error
+            error isa InterruptException && rethrow()
+            "$message (not saved: unable to write preferences)"
+        end
+    end
+end
+
+function dispatchcommand(host::Host, ::Val{:model}, argument)
+    name = strip(argument)
+    (isempty(name) || any(isspace, name)) && return "Usage: /model ID"
+    setpreferences!(host, (model=(model=String(name),),), "Model: $name")
+end
+
+function dispatchcommand(host::Host, ::Val{:thinking}, argument)
+    thinking = lowercase(strip(argument))
+    thinking ∈ THINKING_LEVELS || return "Usage: /thinking $(join(THINKING_LEVELS, "|"))"
+    setpreferences!(host, (model=(; thinking),), "Thinking: $thinking")
 end
 
 function dispatchcommand(host::Host, ::Val{:skills}, names)
-    selected = Tuple(split(names))
-    updatehost(host, state -> merge(state, (; agent=AgentSpec(state.agent.plugins, merge(state.agent.settings, (; skills=merge(state.agent.settings.skills, (; selected))))))))
-    join(selected, ", ")
+    selected = Tuple(String.(split(names)))
+    setpreferences!(host, (skills=(; selected),), isempty(selected) ? "No skills selected" : join(selected, ", "))
 end
 
 dispatchcommand(host::Host, ::Val{:agents}, _) = join(("$(id): $(istaskdone(handle.task))" for (id, handle) in pairs(hoststate(host).runs)), "\n")
-dispatchcommand(host::Host, ::Val{:settings}, _) = sprint(show, hoststate(host).agent.settings.model)
-dispatchcommand(host::Host, ::Val{:help}, _) = "/new NAME · /switch NAME · /fork NAME [THROUGH] · /resume NAME · /model ID · /skills NAMES · /agents · /cancel · /compact SUMMARY · /settings · /quit"
+dispatchcommand(host::Host, ::Val{:settings}, _) = settingsdescription(hoststate(host).agent.settings)
+dispatchcommand(host::Host, ::Val{:help}, _) = "/new NAME · /switch NAME · /fork NAME [THROUGH] · /resume NAME · /model ID · /thinking LEVEL · /skills NAMES · /agents · /cancel · /compact SUMMARY · /settings · /quit"
 dispatchcommand(host::Host, ::Val{:quit}, _) = Val(:quit)
 
 function dispatchcommand(host::Host, ::Val{:cancel}, _)
