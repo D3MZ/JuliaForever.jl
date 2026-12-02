@@ -44,44 +44,61 @@ async function run() {
     const model = runtime.getPhysicalModel("openai", request.model);
     if (!model || model.api !== "openai-responses" || model.baseUrl !== "https://api.openai.com/v1")
       return fail("This model is not available for ChatGPT subscription inference. Check the installed SDK's OpenAI model list.");
-    let checkedMax = false;
-    let adjusted = false;
-    let status = 0;
-    const stream = runtime.streamSimple(model, request.context, {
-      // This is the same bearer the SDK's OAuth toAuth() would give the
-      // Responses client. Supplying it explicitly avoids any SDK refresh.
-      apiKey: request.access,
-      async fetch(input, init) {
-        const response = await fetch(input, { ...init, redirect: "error" });
-        status = response.status;
-        return response;
-      },
-      reasoning: request.thinking === "off" ? undefined : request.thinking,
-      signal: AbortSignal.timeout(300_000),
-      onPayload(payload) {
-        if (request.thinking !== "max") return;
-        checkedMax = payload.reasoning?.effort === "max";
-        if (!checkedMax) {
-          adjusted = true;
-          throw new Error("The provider did not accept max effort");
+    const signal = AbortSignal.timeout(300_000);
+    for (let attempt = 0; ; attempt++) {
+      let checkedMax = false, adjusted = false, streamed = false, status = 0, code;
+      const stream = runtime.streamSimple(model, request.context, {
+        // Only jf's current bearer is given to the SDK, never a refresh token.
+        apiKey: request.access,
+        async fetch(input, init) {
+          const response = await fetch(input, { ...init, redirect: "error" });
+          status = response.status;
+          return response;
+        },
+        reasoning: request.thinking === "off" ? undefined : request.thinking,
+        signal,
+        onProviderStreamEvent(event) {
+          if (event.type === "error") code = event.code;
+          if (event.type === "response.failed") code = event.response?.error?.code;
+        },
+        onPayload(payload) {
+          if (request.thinking !== "max") return;
+          checkedMax = payload.reasoning?.effort === "max";
+          if (!checkedMax) {
+            adjusted = true;
+            throw new Error("The provider did not accept max effort");
+          }
         }
+      });
+      for await (const event of stream) {
+        if (event.type !== "text_delta") continue;
+        streamed ||= !!event.delta;
+        send("text", { text: event.delta });
       }
-    });
-    for await (const event of stream) {
-      if (event.type === "text_delta") send("text", { text: event.delta });
-    }
-    const message = await stream.result();
-    if (["stop", "toolUse", "length"].includes(message.stopReason)) {
-      if (request.thinking === "max" && !checkedMax) return fail("Could not verify max thinking for this model.");
-      send("reply", { message, contextWindow: model.contextWindow });
-    } else if (adjusted) {
-      fail("This model does not accept max thinking. Choose another level with /thinking.");
-    } else {
-      // Provider diagnostics may contain request data; do not print them.
-      if (status === 401) send("unauthorized", {});
-      else if (status === 403) fail("ChatGPT did not grant access to this model. Check your subscription or run `jf login` to reconnect.");
-      else if (status === 429) fail("ChatGPT rate or subscription limit reached.");
-      else fail("ChatGPT did not complete the response. Retry the request.");
+      const message = await stream.result();
+      if (["stop", "toolUse", "length"].includes(message.stopReason)) {
+        if (request.thinking === "max" && !checkedMax) return fail("Could not verify max thinking for this model.");
+        return send("reply", { message, contextWindow: model.contextWindow });
+      }
+      // The SDK retries HTTP requests, but not failures inside a successful HTTP stream.
+      // Retry once before exposing text; a completed reply is required to execute any tools.
+      const interrupted = status === 200 && (code === "server_error" || code === "subscription_sharing_usage_unavailable" ||
+        code === "subscription_sharing_user_unavailable" ||
+        /\b(?:stream ended before a terminal response event|stream ended without a stop reason|terminated)\b/i.test(message.errorMessage ?? ""));
+      if (interrupted && !streamed && !signal.aborted && attempt === 0) continue;
+
+      // Use fixed diagnostics: raw provider error strings may contain request data.
+      if (adjusted) return fail("This model does not accept max thinking. Choose another level with /thinking.");
+      if (signal.aborted) return fail("The ChatGPT request timed out. Retry the request.");
+      if (status === 401) return send("unauthorized", {});
+      if (status === 403) return fail("ChatGPT did not grant access to this model. Check your subscription or run `jf login` to reconnect.");
+      if (status === 429 || code === "subscription_sharing_usage_limit_exceeded" || code === "subscription_sharing_workplace_individual_usage_limit_exceeded")
+        return fail("ChatGPT rate or subscription limit reached.");
+      if (status >= 500) return fail(`ChatGPT is temporarily unavailable (HTTP ${status}). Try again shortly.`);
+      if (status >= 400) return fail(`ChatGPT rejected the request (HTTP ${status}).`);
+      if (interrupted) return fail(streamed ? "The ChatGPT stream was interrupted after the reply began. Retry the request." :
+        "The ChatGPT stream was interrupted again after retrying. Try again shortly.");
+      return fail("ChatGPT did not complete the response. Retry the request.");
     }
   } catch {
     fail("The Pi SDK could not complete the ChatGPT request.");

@@ -19,23 +19,26 @@ export class ModelRuntime {
     assert.equal(options.reasoning, "max");
     assert.equal(context.messages[0].content, "probe");
     assert.match(options.apiKey, /^jf-fixture-access/);
-    if (process.env.JF_TEST_REJECT_ACCESS === options.apiKey) {
-      return {
-        async *[Symbol.asyncIterator]() {},
-        async result() {
-          globalThis.fetch = async (url, init) => {
-            assert.equal(init.redirect, "error");
-            return new Response(null, { status: 401 });
-          };
-          await options.fetch(model.baseUrl + "/responses");
-          return { stopReason: "error" };
-        }
-      };
-    }
+    const scenario = process.env.JF_TEST_STREAM;
+    const attempt = this.attempts = (this.attempts ?? 0) + 1;
+    assert.ok(attempt <= 2);
+    const status = process.env.JF_TEST_REJECT_ACCESS === options.apiKey ? 401 : scenario === "unavailable" ? 503 : 200;
+    const dropped = (attempt === 1 && (scenario === "drop-once" || scenario === "partial")) || scenario === "drop-twice";
+    const streamError = attempt === 1 && scenario === "server-error" ? "server_error" : scenario === "quota" ? "subscription_sharing_usage_limit_exceeded" : null;
     options.onPayload({ reasoning: { effort: process.env.JF_TEST_EFFORT || options.reasoning } });
     return {
-      async *[Symbol.asyncIterator]() { yield { type: "text_delta", delta: "fixture " }; },
+      async *[Symbol.asyncIterator]() {
+        globalThis.fetch = async (url, init) => {
+          assert.equal(init.redirect, "error");
+          return new Response(null, { status });
+        };
+        await options.fetch(model.baseUrl + "/responses");
+        if (status === 200 && !streamError && (!dropped || scenario === "partial")) yield { type: "text_delta", delta: "fixture " };
+        if (streamError) options.onProviderStreamEvent({ type: "response.failed", response: { error: { code: streamError } } });
+      },
       async result() {
+        if (status !== 200 || streamError) return { stopReason: "error", errorMessage: "private fixture details" };
+        if (dropped) return { stopReason: "error", errorMessage: "OpenAI Responses stream ended before a terminal response event" };
         return {
           role: "assistant", provider: model.provider, model: model.id, stopReason: "stop",
           content: [{ type: "text", text: "fixture reply" }],

@@ -114,6 +114,24 @@ function checksubscriptionbridge(root)
     withenv("JF_TEST_EFFORT" => "high") do
         @test provider(request, identity) isa JF.ChatGPTFailure
     end
+    for scenario in ("drop-once", "server-error")
+        withenv("JF_TEST_STREAM" => scenario) do
+            empty!(deltas)
+            @test provider(request, delta -> push!(deltas, delta)).content == "fixture reply"
+            @test only(deltas).text == "fixture "
+        end
+    end
+    for (scenario, detail) in (("drop-twice", "interrupted again after retrying"), ("partial", "after the reply began"),
+                               ("quota", "rate or subscription limit"), ("unavailable", "HTTP 503"))
+        withenv("JF_TEST_STREAM" => scenario) do
+            empty!(deltas)
+            failure = provider(request, delta -> push!(deltas, delta))
+            @test failure isa JF.ChatGPTFailure
+            @test occursin(detail, failure.message)
+            @test !occursin("private fixture details", failure.message)
+            @test length(deltas) == (scenario == "partial" ? 1 : 0)
+        end
+    end
     withenv("JF_TEST_REJECT_ACCESS" => access) do
         function refresh(url; body, options...)
             @test HTTP.queryparams(body)["refresh_token"] == "original-refresh"
