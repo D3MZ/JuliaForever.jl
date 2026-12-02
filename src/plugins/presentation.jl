@@ -19,7 +19,8 @@ function terminalview(session::Session; draft="", status="Ready", usage=nothing)
     reply = findlast(event -> event isa FinalResponse, session.history)
     (; session=session.id, terminalhistory(session.history)..., streaming="", draft=String(draft),
        status=String(status), usage, report=terminalreport(session.history), lastreply=reply === nothing ? "" : eventtext(session.history[reply]),
-       labels=Dict{CardKey,String}(), expanded=Set{CardKey}(), compaction=nothing, outbox=Pair{Symbol,String}[])
+       labels=Dict{CardKey,String}(), expanded=Set{ActivityKey}(), clocks=Dict{GroupKey,ActivityClock}(),
+       compaction=nothing, outbox=Pair{Symbol,String}[])
 end
 
 noticevalue(::Val{:started}, handle) = (; session=string(handle.session), run=string(handle.id))

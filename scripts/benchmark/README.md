@@ -29,4 +29,4 @@ The app compiles the production terminal entry point, not a simulated TUI. The l
 
 Node 24, npm, pnpm, curl, GNU du and Linux PTY support are required. Competitor installers and npm dependency resolution run before timed trials. Each agent uses a separate home and working directory. The [benchmark workflow](../../.github/workflows/benchmark.yml) runs with read-only repository access during installation and measurement; only a separate publication job updates the marked README section if the measured commit is still current.
 
-Run the regular tests and evidence example from the main README as well. A benchmark is not a replacement for functional, axiomatic, or dynamic component tests.
+Verify behavior separately in the running app as described in the main README. A startup benchmark is not evidence that an interactive workflow works.

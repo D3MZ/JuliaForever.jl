@@ -16,6 +16,10 @@ function refreshterminal(snapshot, session, status; usage=snapshot.usage)
             previous.key == card.key && previous.call === card.call || continue
             haskey(snapshot.labels, card.key) && (updated.labels[card.key] = snapshot.labels[card.key])
             card.key in snapshot.expanded && push!(updated.expanded, card.key)
+            haskey(updated.groups, row) || continue
+            key = groupkey(updated, row)
+            key in snapshot.expanded && push!(updated.expanded, key)
+            haskey(snapshot.clocks, key) && (updated.clocks[key] = snapshot.clocks[key])
         end
     end
     merge(updated, (; compaction=get(snapshot, :compaction, nothing)))
@@ -45,8 +49,10 @@ function present(snapshot, ::Val{:finished}, session)
 end
 
 present(snapshot, ::Val{:failed}, status) = merge(snapshot, (; status, streaming=""))
-present(snapshot, notice::Notice, ::Union{Val{:failed},Val{:finished}}) =
-    present(clearecho(snapshot, notice.run), Val(notice.kind), notice.value)
+present(snapshot, notice::Notice, kind::Val{:commit}) =
+    activitycommit!(present(snapshot, kind, notice.value), notice.value, notice.at_ns)
+present(snapshot, notice::Notice, kind::Union{Val{:failed},Val{:finished}}) =
+    activityfinish!(present(clearecho(snapshot, notice.run), kind, notice.value), notice.run, notice.at_ns)
 present(snapshot, notice::Notice, kind::Val) = present(snapshot, kind, notice.value)
 present(snapshot, ::Val{:delta}, delta) = delta.kind === :text ? merge(snapshot, (; streaming=snapshot.streaming * terminaltext(delta.text), status="Streaming")) : snapshot
 present(snapshot, ::Val{:compaction}, status) = merge(snapshot, (; status, compaction=status))
@@ -77,13 +83,14 @@ mutable struct TerminalModel{F,B,E,A} <: Tachikoma.Model
     quit::Bool
 end
 
-function TerminalModel(submit, snapshot::NamedTuple; bindings=DEFAULTKEYBINDINGS, events=nothing, describe=nothing)
-    defaults = (; styles=fill(:text, length(snapshot.lines)), cards=Dict{Int,TerminalCard}(), labels=Dict{CardKey,String}(), expanded=Set{CardKey}(),
+function TerminalModel(submit, snapshot::NamedTuple; bindings=DEFAULTKEYBINDINGS, events=nothing, describe=nothing, activity_style=:grouped)
+    defaults = (; styles=fill(:text, length(snapshot.lines)), cards=Dict{Int,TerminalCard}(), groups=Dict{Int,Vector{Int}}(),
+        labels=Dict{CardKey,String}(), expanded=Set{ActivityKey}(), clocks=Dict{GroupKey,ActivityClock}(),
         outbox=Pair{Symbol,String}[], usage=nothing, report=terminalreport(()))
     snapshot = merge(defaults, snapshot)
     model = TerminalModel(submit, Dict{Symbol,NamedTuple}(snapshot.session => snapshot), snapshot.session,
         Dict{Symbol,Tachikoma.ScrollPane}(), Tachikoma.TextArea(text=snapshot.draft), String[], 1, "", UInt64(0),
-        nothing, nothing, nothing, bindingmap(bindings), Channel{Notice}(Inf), events, Base.Lockable(Ref{Function}(Returns(nothing))), TerminalDisplay(), TerminalActivity(describe), false)
+        nothing, nothing, nothing, bindingmap(bindings), Channel{Notice}(Inf), events, Base.Lockable(Ref{Function}(Returns(nothing))), TerminalDisplay(), TerminalActivity(describe, activity_style), false)
     forward!(model, events)
     model
 end
@@ -381,8 +388,8 @@ function drawterminalchat(model, frame, area)
     end
 end
 
-function launchterminal(submit, initial=Session(:main); bindings=DEFAULTKEYBINDINGS, events=nothing, describe=nothing, on_terminal=nothing, tty_out=nothing, options...)
-    model = TerminalModel(submit, initial; bindings, events, describe)
+function launchterminal(submit, initial=Session(:main); bindings=DEFAULTKEYBINDINGS, events=nothing, describe=nothing, activity_style=:grouped, on_terminal=nothing, tty_out=nothing, options...)
+    model = TerminalModel(submit, initial; bindings, events, describe, activity_style)
     captured = Tachikoma.raw_capture_enabled()
     try
         Tachikoma.enable_raw_capture!()

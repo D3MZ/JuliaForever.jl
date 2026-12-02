@@ -63,7 +63,7 @@ Two existing boundaries needed repair:
 
 The legacy Host also has a global active session. Browser requests therefore carry a session target. Scoped host submission captures that target while scheduling and restores the global selection; a terminal switch cannot send browser text to the wrong session. Each browser tab retains its own selection.
 
-New tests go beyond callback identity: two observers receive the same complete parent/child sequence, closing one observer does not interrupt another, toggles preserve unrelated callbacks, and late definitions cross a native Julia world-age boundary. No terminal implementation or rendering code is changed by the web component.
+The archived browser checks exercised parent/child observation, independently closing observers, preserving unrelated callbacks during component toggles, and calling newly defined callbacks. The web component does not own terminal rendering.
 
 ## HTTP contract
 
@@ -106,13 +106,6 @@ Primary-source references:
 
 These are references for interaction and architecture. Their implementations are not copied into the application.
 
-## CI evidence
+## Manual verification
 
-```sh
-julia --project --threads=4,1 -e 'using Pkg; Pkg.test()'
-python scripts/web_evidence.py --output evidence/web
-```
-
-The browser script starts `examples/webevidence.jl`, which uses the actual Host, registry, HTTP adapter, threads, tools, and event stream. Only the provider's responses are deterministic fixtures. Provider and child runs wait on explicit channels so responsive behavior is asserted without guessing a completion delay. Dynamic registration happens through an executed tool request and a registry-owning task.
-
-CI uploads screenshots, browser assertions, server logs, backend-state JSON, source hashes, browser version, and viewport sizes. Main-branch CI publishes the verified files to the existing evidence branch and links them in the workflow summary. No paid model credentials are used. Screenshots document the executed states; functional and viewport assertions are regression gates. Timing samples include their measurement method and are not presented as application latency benchmarks.
+Start `jf web` in an isolated workspace, use it with a live session, and capture browser screenshots or video without changing the user's active window. Record the build, model, viewport, steps, and what actually happened. Screenshots from the former browser checks remain on the [evidence branch](https://github.com/D3MZ/julia-forever-5/tree/evidence/web); they are historical, not current validation.

@@ -3,7 +3,7 @@ export Session, appendhistory, nextactions, fork, compact, Commit, restore, Noti
 export AgentSpec, Run, RunHandle, spawnrun, swarm, stop!, PluginRegistry, pluginprofile, pluginvalues, updateplugins!, execute, perform
 export Model, Authentication, authheaders, provider, requestbody, requesturl, responseevent, streamresponse, streamdeltas
 export context, contexthistory, spawnplan, usage, limits, toolplan, toolcatalog, basetools, FileTools, ShellTools, CodeMode
-export Journal, MemoryJournal, Skill, discoverskills, loadskills, configuration, readconfig, baseplugins, defaultsettings, configuredagent
+export Journal, MemoryJournal, Skill, discoverskills, loadskills, configuration, readconfig, baseplugins, defaultsettings, configuredagent, terminalactivityprofile
 export Host, hoststate, activesession, install!, submit, command, commandcompletions, keybindings, keycommand, terminalview, plainview, jsonview, TerminalModel, launchterminal, launchcli, serveweb, terminalbuffer, renderterminal
 
 export ComponentController, componentcatalog, setcomponent!, webstate

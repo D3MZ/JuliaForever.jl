@@ -129,13 +129,21 @@ function decoratedterminal(drawchat, model, frame)
     end
 end
 
-function transcriptcontent(activity, snapshot, figures, width, themed)
+function transcriptcontent(activity, snapshot, figures, width, themed; now=time_ns())
     visual = Vector{Tachikoma.Span}[]
     positions = Pair{UnitRange{Int},TerminalFigure}[]
-    targets = Dict{Int,CardKey}()
+    targets = Dict{Int,ActivityKey}()
     function insert(text, style)
         appearance = jfstyle(style, themed)
         append!(visual, ([Tachikoma.Span(line, appearance)] for line in Tachikoma._wrap_content(String.(split(text, '\n')), width)))
+    end
+    function insertcard(card, indent)
+        firstrow = length(visual) + 1
+        insert(indent * cardtext(snapshot, card), :card)
+        for wrapped in firstrow:length(visual)
+            targets[wrapped] = card.key
+        end
+        card.key in snapshot.expanded && append!(visual, carddetails(card, width, themed))
     end
     function insertlines(rows)
         for row in rows
@@ -144,16 +152,20 @@ function transcriptcontent(activity, snapshot, figures, width, themed)
                 style = snapshot.styles[row]
                 if style === :assistant
                     append!(visual, replyrows(activity, snapshot.lines[row], width, themed))
-                else
+                elseif style !== :tool_gap || !activity.grouped
                     insert(snapshot.lines[row], style)
                 end
-            else
-                firstrow = length(visual) + 1
-                insert(cardtext(snapshot, card), :card)
-                for wrapped in firstrow:length(visual)
-                    targets[wrapped] = card.key
+            elseif !activity.grouped
+                insertcard(card, "")
+            elseif haskey(snapshot.groups, row)
+                calls = snapshot.groups[row]
+                key = groupkey(snapshot, row)
+                push!(visual, activitycaption(snapshot, calls, width, themed, now))
+                targets[length(visual)] = key
+                if key in snapshot.expanded
+                    foreach(callrow -> insertcard(snapshot.cards[callrow], "  "), calls)
                 end
-                card.key in snapshot.expanded && append!(visual, carddetails(card, width, themed))
+                insert("", :text)
             end
         end
     end
@@ -198,9 +210,10 @@ function drawtranscript!(pane, activity, snapshot, decoration, area, frame)
     (area.width > 0 && area.height > 0) || return
     figures = decoration === nothing ? () : decoration.figures
     themed = decoration !== nothing && decoration.theme !== nothing
-    visual, positions, targets = transcriptcontent(activity, snapshot, figures, area.width, themed)
+    now = time_ns()
+    visual, positions, targets = transcriptcontent(activity, snapshot, figures, area.width, themed; now)
     if pane.show_scrollbar && length(visual) > area.height && area.width > 1
-        visual, positions, targets = transcriptcontent(activity, snapshot, figures, area.width - 1, themed)
+        visual, positions, targets = transcriptcontent(activity, snapshot, figures, area.width - 1, themed; now)
     end
     merge!(activity.targets, targets)
     draw = (buffer, rect, offset) -> begin

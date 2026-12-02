@@ -91,7 +91,10 @@ struct Notice{T}
     run::Symbol
     kind::Symbol
     value::T
+    at_ns::UInt64
 end
+
+Notice(session, run, kind, value) = Notice(session, run, kind, value, time_ns())
 
 struct ToolSpec{P,F}
     name::Symbol

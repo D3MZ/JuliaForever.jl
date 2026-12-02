@@ -1,7 +1,14 @@
 import Markdown, Tachikoma
 
+const CardKey = Tuple{Int,Symbol}
+struct GroupKey
+    firstcall::CardKey
+end
+const ActivityKey = Union{CardKey,GroupKey}
+const ActivityClock = @NamedTuple{run::Symbol, started::UInt64, stopped::Union{Nothing,UInt64}}
+
 struct TerminalCard
-    key::Tuple{Int,Symbol}
+    key::CardKey
     call::ToolCall
     result::Union{ToolResult,Nothing}
 end
@@ -11,6 +18,8 @@ userline(event::UserMessage) = terminaltext("❯ " * replace(eventtext(event), '
 Base.@nospecializeinfer function terminalhistory(@nospecialize(history::Tuple))
     lines, styles = String[], Symbol[]
     cards = Dict{Int,TerminalCard}()
+    groups = Dict{Int,Vector{Int}}()
+    group = Int[]
     pending = Dict{Symbol,Int}()
     function line(text, style=:text)
         push!(lines, terminaltext(text))
@@ -21,8 +30,11 @@ Base.@nospecializeinfer function terminalhistory(@nospecialize(history::Tuple))
             isempty(event.content) || line(event.content, :assistant)
             for call in event.calls
                 line(string(call.name), :card)
-                cards[length(lines)] = TerminalCard((index, call.id), call, nothing)
-                pending[call.id] = length(lines)
+                row = length(lines)
+                isempty(group) && (groups[row] = group)
+                push!(group, row)
+                cards[row] = TerminalCard((index, call.id), call, nothing)
+                pending[call.id] = row
             end
         elseif event isa ToolsCompleted
             for result in event.results
@@ -31,11 +43,15 @@ Base.@nospecializeinfer function terminalhistory(@nospecialize(history::Tuple))
                 card = cards[row]
                 cards[row] = TerminalCard(card.key, card.call, result)
             end
-            isempty(event.results) || line("")
+            isempty(event.results) || line("", :tool_gap)
         elseif event isa UserMessage
+            group = Int[]
+            empty!(pending)
             line(userline(event), :user)
             line("")
         elseif event isa FinalResponse
+            group = Int[]
+            empty!(pending)
             line(eventtext(event), :assistant)
             line("")
         elseif event isa Union{ContextChanged,ContextSummary}
@@ -44,17 +60,43 @@ Base.@nospecializeinfer function terminalhistory(@nospecialize(history::Tuple))
             line("$(eventlabel(event)): $(eventtext(event))", :muted)
         end
     end
-    (; lines, styles, cards)
+    (; lines, styles, cards, groups)
 end
 
-const CardKey = Tuple{Int,Symbol}
+groupkey(snapshot, row) = GroupKey(snapshot.cards[row].key)
+
+function activitycommit!(snapshot, commit, at_ns)
+    any(event -> event isa ToolRequests, commit.events) || return snapshot
+    before = length(commit.previous.history)
+    for (row, calls) in snapshot.groups
+        snapshot.cards[last(calls)].key[1] > before || continue
+        get!(snapshot.clocks, groupkey(snapshot, row), (; commit.run, started=at_ns, stopped=nothing))
+    end
+    snapshot
+end
+
+function activityfinish!(snapshot, run, at_ns)
+    for (key, clock) in snapshot.clocks
+        clock.run === run && clock.stopped === nothing || continue
+        snapshot.clocks[key] = merge(clock, (; stopped=at_ns))
+    end
+    snapshot
+end
+
 struct TerminalActivity{F}
     describe::F
+    grouped::Bool
     jobs::Vector{Task}
-    targets::Dict{Int,CardKey}
+    targets::Dict{Int,ActivityKey}
     markdown::Dict{Tuple{String,Int},Vector{Vector{Tachikoma.Span}}}
 end
-TerminalActivity(describe) = TerminalActivity(describe, Task[], Dict{Int,CardKey}(), Dict{Tuple{String,Int},Vector{Vector{Tachikoma.Span}}}())
+
+function activitygrouped(style)
+    style in (:grouped, :flat) || throw(ArgumentError("Terminal activity must be :grouped or :flat."))
+    style === :grouped
+end
+
+TerminalActivity(describe, style) = TerminalActivity(describe, activitygrouped(style), Task[], Dict{Int,ActivityKey}(), Dict{Tuple{String,Int},Vector{Vector{Tachikoma.Span}}}())
 
 function replyrows(activity, text, width, themed)
     rail = Tachikoma.Span("│ ", jfstyle(:muted, themed))
@@ -122,11 +164,11 @@ end
 function tooltoggle!(model, key)
     snapshot = model.views[model.selected]
     if key === nothing
-        keys = (card.key for card in values(snapshot.cards))
         if !isempty(snapshot.expanded)
             empty!(snapshot.expanded)
         else
-            union!(snapshot.expanded, keys)
+            union!(snapshot.expanded, (card.key for card in values(snapshot.cards)))
+            model.activity.grouped && union!(snapshot.expanded, (groupkey(snapshot, row) for row in keys(snapshot.groups)))
         end
     elseif key in snapshot.expanded
         delete!(snapshot.expanded, key)
@@ -157,9 +199,37 @@ function jfstyle(style, themed)
     Tachikoma.Style(; fg=color, bold=style === :card)
 end
 
-function cardtext(snapshot, card)
-    title = get(snapshot.labels, card.key, string(card.call.name))
-    (card.result === nothing ? "· " : "• ") * title
+cardlabel(snapshot, card) = get(snapshot.labels, card.key, string(card.call.name))
+cardtext(snapshot, card) = (card.result === nothing ? "· " : "• ") * cardlabel(snapshot, card)
+
+function activitysuffix(snapshot, key, count, now)
+    suffix = " $count $(count == 1 ? "call" : "calls")"
+    clock = get(snapshot.clocks, key, nothing)
+    clock === nothing && return suffix
+    elapsed = max(clock.started, something(clock.stopped, now)) - clock.started
+    seconds, tenths = divrem(elapsed ÷ 100_000_000, 10)
+    "$suffix · $seconds.$(tenths)s"
+end
+
+function activitycaption(snapshot, rows, width, themed, now)
+    key = groupkey(snapshot, first(rows))
+    # Keep the latest available Fast label even if a newer label is still pending.
+    latest = findlast(row -> haskey(snapshot.labels, snapshot.cards[row].key), rows)
+    title = join(split(cardlabel(snapshot, snapshot.cards[latest === nothing ? last(rows) : rows[latest]])), ' ')
+    suffix = activitysuffix(snapshot, key, length(rows), now)
+    suffix = textwidth(suffix) < width ? suffix : ""
+    room = width - textwidth(suffix)
+    if textwidth(title) > room
+        text = IOBuffer()
+        used = 0
+        for glyph in Base.Unicode.graphemes(title)
+            used += textwidth(glyph)
+            used >= room && break
+            print(text, glyph)
+        end
+        title = String(take!(text)) * "…"
+    end
+    [Tachikoma.Span(title, jfstyle(:card, themed)), Tachikoma.Span(suffix, jfstyle(:muted, themed))]
 end
 
 function carddetails(card, width, themed)

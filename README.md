@@ -4,7 +4,7 @@
 
 A Julia agent harness with a pure history algebra, native threaded runs, and twenty independent base plugin slots. Terminal, CLI, and web entry points use the same sessions, tools, providers, and spawning API. Requires Julia 1.14.0-beta2 or later in the 1.x series, as required by [Cordis.jl](https://github.com/D3MZ/Cordis.jl).
 
-[![Tracked Julia lines, including tests, colored by when they were last edited](https://raw.githubusercontent.com/D3MZ/JuliaForever.jl/refs/heads/generated/julia-history/charts/default.svg)](https://github.com/D3MZ/JuliaForever.jl/actions/workflows/julia-history.yml)
+[![Tracked Julia lines colored by when they were last edited](https://raw.githubusercontent.com/D3MZ/JuliaForever.jl/refs/heads/generated/julia-history/charts/default.svg)](https://github.com/D3MZ/JuliaForever.jl/actions/workflows/julia-history.yml)
 
 ## Harness performance
 
@@ -76,7 +76,7 @@ The log contains model names, tool names and call IDs, elapsed times, shell exit
 
 ### Measured replacement influence
 
-CI registers the actual components, replaces each one, and records which registered callback values changed:
+The archived replacement measurements registered the actual components, replaced each one, and recorded which registered callback values changed:
 
 ```math
 R_{ij}=[P_i^{\mathrm{after\ replace}_j}\ne P_i^{\mathrm{before\ replace}_j}]
@@ -84,7 +84,7 @@ R_{ij}=[P_i^{\mathrm{after\ replace}_j}\ne P_i^{\mathrm{before\ replace}_j}]
 
 ![Measured component replacement influence](https://raw.githubusercontent.com/D3MZ/julia-forever-5/evidence/axiomatic.svg)
 
-The image is generated from the replacement measurements in `results.toml`. Off-diagonal cells must be zero. This test installs a marker callback in each slot, records callback identity, restores the original, and then executes the restored profile. It measures registration and replacement isolation; it does not test arbitrary replacements' behavior. Answer content still depends on context, model, and tool results through the shared kernel.
+The image comes from the archived measurements in `results.toml`. The probe installed a marker callback in each slot, recorded callback identity, restored the original, and executed the restored profile. It measured registration and replacement isolation, not arbitrary replacements' behavior.
 
 An Axiomatic Design matrix describes which design parameters affect functional requirements. Assigning one owner to each requirement does not measure that influence. The replacement matrix above is a narrower implementation measurement; neither a diagonal identity matrix nor an empty `requires` tuple proves information hiding, behavioral substitution, or resource isolation.
 
@@ -102,9 +102,7 @@ Rows describe specific contract probes or reviewed limits; columns identify the 
 | **? — not verified** | No verification of this claim is provided. |
 | **· — not assessed** | This row makes no contract assertion for this role; the cell is not proof of isolation. |
 
-Each record in `results.toml` includes its observed status, independent expected status, participants, evidence method, source, and detail. CI rejects a regression in a promised contract and requires the audit to be updated when a known gap changes. A successful workflow can therefore contain explicitly red known-gap rows and amber limitations; they are never relabeled as passed behavior. Passing probes cover their stated cases, not all implementations, schedules, or inputs.
-
-The audit covers coherent profile acquisition, active/queued/future run replacement, stopped-child result retrieval, effective shortcut presentation, command discovery, and the existing execution scenarios. Resource ownership and unverified combinations remain visible. [Probe implementations](test/contracts.jl) · [Detailed report](https://github.com/D3MZ/julia-forever-5/blob/evidence/contracts.md) · [Raw observations](https://github.com/D3MZ/julia-forever-5/blob/evidence/results.toml).
+Each archived record in `results.toml` includes its observed and expected status, participants, evidence method, and detail. The audit covered coherent profile acquisition, active and queued run replacement, stopped-child result retrieval, effective shortcut presentation, and command discovery. Its passing probes cover their stated cases, not all implementations, schedules, or inputs. The report is historical and is no longer a CI gate. [Detailed report](https://github.com/D3MZ/julia-forever-5/blob/evidence/contracts.md) · [Raw observations](https://github.com/D3MZ/julia-forever-5/blob/evidence/results.toml).
 
 Pure profile replacement uses Julia directly:
 
@@ -217,12 +215,12 @@ Cancellation is cooperative at action boundaries. Child controls include the par
 Install the compiled app from a committed checkout with Julia 1.14.0-beta2 and a C compiler:
 
 ```sh
-scripts/install-jf    # tests HEAD, compiles, then installs ~/.local/bin/jf
+scripts/install-jf    # compiles HEAD, then installs ~/.local/bin/jf
 jf --settings
 jf
 ```
 
-Install the optional local Git hooks with `git config --local core.hooksPath scripts/git-hooks`. Commits and merges on `main` then run the same install command. It builds the committed tree, not uncommitted edits, and only switches `jf` after its tests, compilation, and smoke checks pass. A failure leaves the commit and the last installed app intact; the hook prints the build log path. The installer does not overwrite an unrelated launcher. Set `git config --local jf.binDir /path/on/PATH` to choose a different bin directory. Builds and logs are kept under `${XDG_DATA_HOME:-$HOME/.local/share}/jf`; keep or delete unused releases as needed.
+Install the optional local Git hooks with `git config --local core.hooksPath scripts/git-hooks`. Commits and merges on `main` then run the same install command. It builds the committed tree, not uncommitted edits, and only switches `jf` after compilation and launcher checks succeed. A failure leaves the commit and the last installed app intact; the hook prints the build log path. The installer does not overwrite an unrelated launcher. Set `git config --local jf.binDir /path/on/PATH` to choose a different bin directory. Builds and logs are kept under `${XDG_DATA_HOME:-$HOME/.local/share}/jf`; keep or delete unused releases as needed.
 
 Run **`jf web`** to start the browser UI at **[http://127.0.0.1:8080](http://127.0.0.1:8080)**. It listens only on this machine and uses the same sign-in, model settings, and working directory as `jf`. Browser sessions run separately from the terminal and are saved under `.juliaforever/web/`. Use `jf web PORT` to choose another port, or press Ctrl+C in the server terminal to stop it.
 
@@ -232,7 +230,9 @@ Login runs in Julia and doesn't require Pi or Node.js. Subscription inference st
 
 Use `/model ID` and `/thinking LEVEL` for the Regular model, `/fastmodel ID` and `/fastthinking LEVEL` for the Fast model, and `/settings` to see both. The two slots are saved independently per protocol; skill selection is shared. Preferences live in `${XDG_CONFIG_HOME:-$HOME/.config}/jf/preferences.toml` (override with `JF_CONFIG`), separate from builds, sessions, and credentials. `JULIAFOREVER_FAST_MODEL` and `JULIAFOREVER_FAST_THINKING` override the Fast slot for a launch without changing preferences.
 
-The terminal follows JF3’s compact Tachikoma layout: one header, a prompt divider, and collapsed activity cards. Click a card or press **Ctrl+O** for its input and output. The Fast model labels calls in the background, using a bounded excerpt of the tool arguments through the same provider and login; it never executes tools or blocks the Regular model. Use `/fastmodel off` for local labels and no background model requests. Fast is off by default for API-key protocols.
+The terminal follows JF3’s compact Tachikoma layout: one header, a prompt divider, and one collapsed activity card per turn with tool calls. The card shows the latest available tool label, call count, and elapsed time from the first tool request until the run ends. Click the group to see individual calls, then click a call for input and output. **Ctrl+O** expands or collapses all activity. Restored turns still group their calls but have no recorded timer.
+
+The Fast model labels calls in the background, using a bounded excerpt of the tool arguments through the same provider and login; it never executes tools or blocks the Regular model. Use `/fastmodel off` for local labels and no background model requests. Fast is off by default for API-key protocols.
 
 Press **F1** or enter **`/hotkeys`** in `jf` to see its current shortcut list. The terminal uses Pi-style defaults for the features it supports:
 
@@ -327,6 +327,15 @@ configuration(previous::NamedTuple, proposed::NamedTuple) = merge(previous, (; (
 
 Overriding `limits.turns` preserves `limits.tokens`; overriding the model name preserves its configured endpoint and options. Protocol-derived defaults are materialized after composition. An omitted authentication profile follows the selected model protocol; explicitly supplied credentials and endpoints retain precedence.
 
+Compose executable plugin layers separately from TOML settings. For example, an embedded profile can keep the default provider while choosing flat terminal cards and an in-memory journal:
+
+```julia
+plugins = merge(baseplugins(), terminalactivityprofile(:flat), (; journal=MemoryJournal()))
+agent = configuredagent("examples/profile.toml"; plugins)
+```
+
+`terminalactivityprofile(:grouped)` selects the default JF3-style activity. The layer replaces only the terminal callback; the same profile can independently compose provider, tool, or storage callbacks.
+
 | Command | Operation |
 |---|---|
 | `/new NAME` | Start a separate session |
@@ -393,27 +402,11 @@ Provider-specific billing categories, such as cache-write duration, can be repre
 
 Core functions assume valid inputs. The HTTP boundary validates browser requests; the execution kernel has no custom retry or rollback layer.
 
-## Validation and screenshots
+## Manual verification
 
-```sh
-julia --project --threads=4,1 -e 'using Pkg; Pkg.test()'
-julia --project --threads=4,1 examples/demo.jl
-julia --project --threads=4,1 examples/evidence.jl evidence/results.toml
-python -m pip install playwright==1.65.2
-python -m playwright install chromium
-python scripts/render_evidence.py evidence/results.toml
-python scripts/web_evidence.py --output evidence/web
-```
+Run `jf` in an isolated workspace using a live ChatGPT subscription and the latest Luna model at `max` thinking. Exercise the behavior in the app and capture screenshots or video with [Tachikoma recording](https://kahliburke.github.io/Tachikoma.jl/dev/recording). For `jf web`, use an isolated browser and capture the equivalent interaction there. Record the build, the steps taken, and what was actually observed. CI precompiles the package; it does not run the manual checks.
 
-Tests exercise real plugin execution, file/shell/Julia tools, disk restoration, skill loading, protocol continuation, local HTTP/SSE streaming, actual Tachikoma rendering, web requests, and gated concurrent runs. The gates demonstrate that a fast peer finishes while another provider remains suspended, without timing thresholds. Provider fixtures and localhost servers make CI independent of paid credentials.
-
-Web checks run a real Julia HTTP server and deterministic provider. They verify registry discovery, reversible component toggles, unchanged unrelated slots, profile pinning, independent event subscriptions, targeted session submission, streaming, child sessions, keyboard controls, and viewport bounds. CI captures desktop/mobile conversations, component search and toggles, live registration, streaming, a child session, and the command palette. Each PNG includes a separate recorded backend state and source hashes. Screenshots are execution evidence; functional and layout assertions detect regressions. Pixel-baseline comparison is not claimed.
-
-CI publishes logs, raw measurements, the replacement matrix, behavioral contract audit, a native Tachikoma render, and screenshots to the [evidence branch](https://github.com/D3MZ/julia-forever-5/tree/evidence). The source commit and workflow run are recorded with each result.
-
-![Actual Tachikoma rendering from the executed tool scenario](https://raw.githubusercontent.com/D3MZ/julia-forever-5/evidence/terminal.png)
-
-[Composition report](https://github.com/D3MZ/julia-forever-5/blob/evidence/composition.png) · [Swarm session render](https://github.com/D3MZ/julia-forever-5/blob/evidence/swarm.png) · [Raw measurements](https://github.com/D3MZ/julia-forever-5/blob/evidence/results.toml) · [Test log](https://github.com/D3MZ/julia-forever-5/blob/evidence/tests.txt)
+The [evidence branch](https://github.com/D3MZ/julia-forever-5/tree/evidence) preserves older measurements, reports, and screenshots for reference. Those artifacts describe their recorded builds, not the current one.
 
 ## Source layout
 

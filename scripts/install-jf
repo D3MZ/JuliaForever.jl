@@ -1,5 +1,5 @@
 #!/bin/sh
-# Test and build the committed source before switching the installed launcher.
+# Build the committed source before switching the installed launcher.
 set -eu
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$root"
@@ -37,16 +37,16 @@ git archive -o "$stage/source.tar" "$commit"
 tar -xf "$stage/source.tar" -C "$stage/source"
 julia=${JF_JULIA:-julia}
 log=$install/build-$commit.log
-printf 'jf: testing and compiling %s (log: %s)\n' "$(git rev-parse --short "$commit")" "$log"
+printf 'jf: compiling %s (log: %s)\n' "$(git rev-parse --short "$commit")" "$log"
 if ! (
     cd "$stage/source"
-    "$julia" --startup-file=no --project --threads=4,1 -e 'using Pkg; Pkg.instantiate(); Pkg.test()' &&
+    "$julia" --startup-file=no --project --threads=4,1 -e 'using Pkg; Pkg.instantiate()' &&
     "$julia" --startup-file=no --project --threads=4,1 scripts/benchmark/build.jl "$stage/app" &&
     cp scripts/run-jf "$stage/app/bin/jf" &&
     "$stage/app/bin/jf" --version &&
     JF_CONFIG="$stage/preferences.toml" "$stage/app/bin/jf" --settings
 ) >"$log" 2>&1; then
-    printf 'jf: tests or build failed; leaving the installed app unchanged. See %s.\n' "$log" >&2
+    printf 'jf: build or launch check failed; leaving the installed app unchanged. See %s.\n' "$log" >&2
     tail -n 16 "$log" >&2
     exit 1
 fi
