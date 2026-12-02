@@ -13,7 +13,7 @@ export class ModelRuntime {
   getPhysicalModel(provider, id) {
     assert.equal(provider, "openai");
     assert.equal(id, "gpt-6.2-sol");
-    return { provider, id };
+    return { provider, id, contextWindow: 272_000 };
   }
   streamSimple(model, context, options) {
     assert.equal(options.reasoning, "max");
@@ -25,7 +25,7 @@ export class ModelRuntime {
         return {
           role: "assistant", provider: model.provider, model: model.id, stopReason: "stop",
           content: [{ type: "text", text: "fixture reply" }],
-          usage: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0, reasoning: 0 }
+          usage: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0, reasoning: 0, cost: { total: 0.012 } }
         };
       }
     };

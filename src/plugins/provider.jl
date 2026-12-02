@@ -106,7 +106,9 @@ end
 function responseevent(protocol::Val{:anthropic}, response)
     calls = Tuple(ToolCall(Symbol(block.id), Symbol(block.name), block.input) for block in response.content if block.type == "tool_use")
     content = join(block.text for block in response.content if block.type == "text")
-    modelreply(content, calls, normalizedusage(protocol, get(response, :usage, (;))), (protocol=:anthropic, blocks=((role="assistant", content=response.content),)))
+    usage = get(response, :usage, (;))
+    native = (protocol=:anthropic, blocks=((role="assistant", content=response.content),), cache_write=get(usage, :cache_creation_input_tokens, 0))
+    modelreply(content, calls, normalizedusage(protocol, usage), native)
 end
 
 function responseevent(protocol::Val{:gemini}, response)

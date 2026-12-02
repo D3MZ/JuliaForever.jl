@@ -6,8 +6,8 @@ noticeinitial(::Val{:started}, notice) = notice.value.initial
 noticeinitial(::Val, notice) = Session(notice.session)
 
 present(snapshot, notice::Notice) = present(snapshot, Val(notice.kind), notice.value)
-function refreshterminal(snapshot, session, status)
-    updated = terminalview(session; draft=snapshot.draft, status, usage=snapshot.usage)
+function refreshterminal(snapshot, session, status; usage=snapshot.usage)
+    updated = terminalview(session; draft=snapshot.draft, status, usage)
     if haskey(snapshot, :cards)
         # Retain state only for the same calls, not a replacement session using the same ID.
         for (row, card) in updated.cards
@@ -22,14 +22,18 @@ function refreshterminal(snapshot, session, status)
 end
 
 present(snapshot, ::Val{:started}, handle) = merge(snapshot, (; status="Scheduled", compaction=nothing))
-present(snapshot, ::Val{:commit}, commit) = refreshterminal(snapshot, restore(commit), "Running")
+function present(snapshot, ::Val{:commit}, commit)
+    # A usage notice follows each commit. Until it arrives, use the committed history.
+    usage = snapshot.usage isa AbstractString ? snapshot.usage : nothing
+    refreshterminal(snapshot, restore(commit), "Running"; usage)
+end
 present(snapshot, ::Val{:finished}, session) = refreshterminal(snapshot, session, something(get(snapshot, :compaction, nothing), "Complete"))
 present(snapshot, ::Val{:failed}, status) = merge(snapshot, (; status, streaming=""))
 present(snapshot, ::Val{:delta}, delta) = delta.kind === :text ? merge(snapshot, (; streaming=snapshot.streaming * terminaltext(delta.text), status="Streaming")) : snapshot
 present(snapshot, ::Val{:compaction}, status) = merge(snapshot, (; status, compaction=status))
 present(snapshot, ::Val{:tool_label}, value) = labelcard!(snapshot, value)
 present(snapshot, ::Val{:status}, status) = merge(snapshot, (; status=string(status)))
-present(snapshot, ::Val{:usage}, usage) = merge(snapshot, (; usage="$(usage.input) in · $(usage.output) out · $(usage.cached) cached"))
+present(snapshot, ::Val{:usage}, usage) = merge(snapshot, (; usage))
 present(snapshot, ::Val, value) = snapshot
 
 mutable struct TerminalModel{F,B,E,A} <: Tachikoma.Model
@@ -55,7 +59,7 @@ mutable struct TerminalModel{F,B,E,A} <: Tachikoma.Model
 end
 
 function TerminalModel(submit, snapshot::NamedTuple; bindings=DEFAULTKEYBINDINGS, events=nothing, describe=nothing)
-    defaults = (; styles=fill(:text, length(snapshot.lines)), cards=Dict{Int,TerminalCard}(), labels=Dict{CardKey,String}(), expanded=Set{CardKey}())
+    defaults = (; styles=fill(:text, length(snapshot.lines)), cards=Dict{Int,TerminalCard}(), labels=Dict{CardKey,String}(), expanded=Set{CardKey}(), usage=nothing, report=terminalreport(()))
     snapshot = merge(defaults, snapshot)
     model = TerminalModel(submit, Dict{Symbol,NamedTuple}(snapshot.session => snapshot), snapshot.session,
         Dict{Symbol,Tachikoma.ScrollPane}(), Tachikoma.TextArea(text=snapshot.draft), String[], 1, "", UInt64(0),
@@ -97,7 +101,7 @@ attach!(model::TerminalModel, handle::RunHandle, ::Channel) = handle
 attach!(model::TerminalModel, ::Val{:quit}) = model.quit = true
 function attach!(model::TerminalModel, session::Session)
     snapshot = get(model.views, session.id, nothing)
-    model.views[session.id] = snapshot === nothing ? terminalview(session) : refreshterminal(snapshot, session, snapshot.status)
+    model.views[session.id] = snapshot === nothing ? terminalview(session) : refreshterminal(snapshot, session, snapshot.status; usage=nothing)
     empty!(model.activity.targets)
     model.selected = session.id
 end
@@ -296,7 +300,7 @@ transcriptpane(model) = get!(() -> Tachikoma.ScrollPane(String[]), model.panes, 
 activepane(model) = model.hotkeys === nothing ? transcriptpane(model) : model.hotkeys
 
 terminalsubmit(callback, model, text) = callback(text)
-terminalmodelhint(callback) = ""
+terminalsettings(callback) = nothing
 function Tachikoma.view(model::TerminalModel, frame::Tachikoma.Frame)
     empty!(model.activity.targets)
     decoratedterminal(drawterminalchat, model, frame)
@@ -345,7 +349,7 @@ function drawterminalchat(model, frame, area)
     model.input.cursor_style = Tachikoma.Style(; fg=Tachikoma.Color256(0), bg=accent.fg)
     Tachikoma.render(model.input, inputarea, frame.buffer)
     if footer
-        stats = join(filter(!isempty, (terminalmodelhint(model.submit), snapshot.usage)), "   ·   ")
+        stats = terminalfooter(snapshot, terminalsettings(model.submit))
         shortcuts = bindinghints(model.bindings; width=max(0, foot.width - textwidth(stats) - 2))
         Tachikoma.render(Tachikoma.StatusBar(left=[Tachikoma.Span(stats, muted)], right=[Tachikoma.Span(shortcuts, muted)]), foot, frame.buffer)
     end

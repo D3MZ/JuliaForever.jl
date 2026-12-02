@@ -53,7 +53,7 @@ async function run() {
     const message = await stream.result();
     if (["stop", "toolUse", "length"].includes(message.stopReason)) {
       if (request.thinking === "max" && !checkedMax) return fail("Could not verify max thinking for this model.");
-      send("reply", { message });
+      send("reply", { message, contextWindow: model.contextWindow });
     } else if (adjusted) {
       fail("This model does not accept max thinking. Choose another level with /thinking.");
     } else {

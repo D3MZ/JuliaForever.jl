@@ -55,7 +55,7 @@ function settingsdescription(settings)
     "Regular: $(modeldescription(settings.model))\nFast: $fastlabel\nSkills: $(join(settings.skills.selected, ", "))"
 end
 
-terminalmodelhint(callback::Base.Fix1{typeof(submit),H}) where {H<:Host} = modeldescription(hoststate(callback.x).agent.settings.model)
+terminalsettings(callback::Base.Fix1{typeof(submit),H}) where {H<:Host} = hoststate(callback.x).agent.settings
 
 function appterminal(host; options...)
     agent = hoststate(host).agent

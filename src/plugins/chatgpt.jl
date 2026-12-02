@@ -41,12 +41,14 @@ function pihistory!(messages, names, history)
     messages
 end
 
-function pireply(response)
+pimodelid(model) = replace(model, r"^openai/" => "")
+
+function pireply(response; context_window=nothing, model_id=get(response, :model, nothing))
     any(part -> haskey(part, :argumentsError), response.content) && return ChatGPTFailure("The model returned an invalid tool request.")
     calls = Tuple(ToolCall(Symbol(part.id), Symbol(part.name), part.arguments) for part in response.content if part.type == "toolCall")
     content = join(part.text for part in response.content if part.type == "text")
     usage = response.usage
-    modelreply(content, calls, usagevalues(usage.input + usage.cacheRead + usage.cacheWrite, usage.output, usage.cacheRead, get(usage, :reasoning, 0)), (protocol=:chatgpt, blocks=(response,)))
+    modelreply(content, calls, usagevalues(usage.input + usage.cacheRead + usage.cacheWrite, usage.output, usage.cacheRead, get(usage, :reasoning, 0)), (protocol=:chatgpt, blocks=(response,), context_window, model_id))
 end
 
 function pinode()
@@ -59,7 +61,7 @@ function provider(::Val{:chatgpt}, request, emit)
     node === nothing && return ChatGPTFailure("Node.js is required for ChatGPT subscription inference.")
     model, thinking = request.model.model, request.model.thinking
     isempty(request.model.endpoint) || return ChatGPTFailure("Custom endpoints are not supported in ChatGPT subscription mode.")
-    model = replace(model, r"^openai/" => "")
+    model = pimodelid(model)
     context = (; systemPrompt=request.system, messages=pihistory(request.history), tools=map(toolschema, request.tools))
     packet = IOBuffer(JSON.json((; model, thinking, context)))
     command = `$node --no-warnings --input-type=module --eval $PI_BRIDGE`
@@ -68,7 +70,7 @@ function provider(::Val{:chatgpt}, request, emit)
             for line in eachline(stream)
                 event = jsoninput(line)
                 event.kind == "text" && emit(StreamDelta(:text, event.text))
-                event.kind == "reply" && return pireply(event.message)
+                event.kind == "reply" && return pireply(event.message; context_window=get(event, :contextWindow, nothing), model_id=model)
                 event.kind == "error" && return ChatGPTFailure(event.message)
             end
             ChatGPTFailure("The ChatGPT subscription bridge closed without a reply.")

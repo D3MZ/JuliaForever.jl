@@ -86,6 +86,8 @@ end
             reply = provider(request, delta -> push!(deltas, delta))
             @test reply isa FinalResponse
             @test reply.content == "fixture reply"
+            @test reply.native.context_window == 272_000
+            @test JF.terminalreport((reply,)).usd == 0.012
             @test only(deltas).text == "fixture "
             withenv("JF_TEST_EFFORT" => "high") do
                 @test provider(request, identity) isa JF.ChatGPTFailure

@@ -78,7 +78,7 @@ function terminalagent(agent, model, generation)
             active[] && model.display.open[] && model.display.generation[] == generation ||
                 throw(ArgumentError("The terminal view is no longer available to this call; start a new turn to change it."))
             session = request.session
-            anchor = length(terminalview(session).lines)
+            anchor = length(terminalhistory(session.history).lines)
             update = Base.invokelatest(make, anchor)
             trace = TOOL_TRACE[]
             if trace !== nothing
