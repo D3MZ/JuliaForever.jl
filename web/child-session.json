@@ -2,7 +2,7 @@
   "capture": {
     "file": "child-session.png",
     "description": "The selected child session continues after its parent response completes.",
-    "url": "http://127.0.0.1:39063/",
+    "url": "http://127.0.0.1:46167/",
     "title": "Inspect component boundaries",
     "viewport": {
       "width": 1440,
@@ -28,7 +28,7 @@
     "component_count": 22,
     "enabled_count": 22,
     "state_sha256": "dc9590a16cbedad6094d15d27925edc13662a312ff9ae2ec5847b0f787f283b5",
-    "image_sha256": "5604fdd90315822dc0db2ce7eb81f001da6e8abcf17ff9f0227e98da973d7fa0"
+    "image_sha256": "9a99c60ba22badc48acea36e9944fe0d71e075061f46dbddb381048319ac6f5e"
   },
   "state": {
     "active": "component-review",

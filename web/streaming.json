@@ -2,7 +2,7 @@
   "capture": {
     "file": "streaming.png",
     "description": "A provider task is blocked on a channel while the browser remains usable.",
-    "url": "http://127.0.0.1:39063/",
+    "url": "http://127.0.0.1:46167/",
     "title": "Review the web component.",
     "viewport": {
       "width": 1440,
@@ -28,7 +28,7 @@
     "component_count": 22,
     "enabled_count": 22,
     "state_sha256": "21c3f10b4f539fb2935359b1041a886ddc13f20423423b91a418d5edc2b98dc7",
-    "image_sha256": "91b42df8b45eea44740d7c2950a82b89c95ecdaae4667b12143925a9421917f0"
+    "image_sha256": "33d0c28d77b73d24e0e12c21f4838c83cc6348390c4681cd2a3a2693fba525d0"
   },
   "state": {
     "active": "main",

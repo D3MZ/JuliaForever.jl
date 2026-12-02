@@ -2,7 +2,7 @@
   "capture": {
     "file": "components-filtered.png",
     "description": "Search and confirmed disabled Shell component.",
-    "url": "http://127.0.0.1:39063/",
+    "url": "http://127.0.0.1:46167/",
     "title": "Review the web component.",
     "viewport": {
       "width": 1440,
