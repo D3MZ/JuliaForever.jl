@@ -8,7 +8,7 @@ parameters(properties; required=Tuple(keys(properties))) = (type="object", prope
 
 function basetools()
     (
-        read=ToolSpec(:read, "Read a UTF-8 file.", parameters((path=STRINGPROPERTY,)), arguments -> Invocation{:files}(:read, arguments)),
+        read=ToolSpec(:read, "Read a UTF-8 file. Optional line bounds are one-based and inclusive, defaulting to line 1 and EOF.", parameters((path=STRINGPROPERTY, start_line=INTEGERPROPERTY, end_line=INTEGERPROPERTY); required=(:path,)), arguments -> Invocation{:files}(:read, arguments)),
         write=ToolSpec(:write, "Write a UTF-8 file.", parameters((path=STRINGPROPERTY, content=STRINGPROPERTY)), arguments -> Invocation{:files}(:write, arguments)),
         list=ToolSpec(:list, "List files in a directory.", parameters((path=STRINGPROPERTY,)), arguments -> Invocation{:files}(:list, arguments)),
         search=ToolSpec(:search, "Find text in UTF-8 files under a directory.", parameters((path=STRINGPROPERTY, text=STRINGPROPERTY)), arguments -> Invocation{:files}(:search, arguments)),
@@ -25,8 +25,33 @@ struct FileTools
 end
 
 (files::FileTools)(request) = fileoperation(files.root, Val(request.operation), request.arguments)
-fileoperation(root, ::Val{:read}, arguments) = read(joinpath(root, arguments.path), String)
 fileoperation(root, ::Val{:list}, arguments) = readdir(joinpath(root, arguments.path))
+
+function fileoperation(root, ::Val{:read}, arguments)
+    path = joinpath(root, arguments.path)
+    has_start = hasproperty(arguments, :start_line)
+    has_end = hasproperty(arguments, :end_line)
+    has_start || has_end || return read(path, String)
+
+    start_line = has_start ? arguments.start_line : 1
+    end_line = has_end ? arguments.end_line : nothing
+    start_line isa Integer && !(start_line isa Bool) && start_line > 0 ||
+        throw(ArgumentError("start_line must be a positive integer"))
+    if has_end
+        end_line isa Integer && !(end_line isa Bool) && end_line >= start_line ||
+            throw(ArgumentError("end_line must be an integer at least start_line"))
+    end
+
+    open(path) do io
+        output = IOBuffer()
+        for (index, line) in enumerate(eachline(io; keep=true))
+            index < start_line && continue
+            write(output, line)
+            has_end && index == end_line && break
+        end
+        String(take!(output))
+    end
+end
 
 function fileoperation(root, ::Val{:write}, arguments)
     path = joinpath(root, arguments.path)
