@@ -87,22 +87,20 @@ async function bootstrap() {
 }
 
 async function send(text) {
-  const result = await request('/runs', { method: 'POST', headers: { 'Content-Type': 'text/plain; charset=utf-8' }, body: text });
-  selected = result.session ?? selected;
-  await refresh().catch(() => { connect(false); refresh().catch(() => {}); });
-  return result;
+  const target = selected;
+  const { session } = await request('/runs', { method: 'POST', headers: { 'Content-Type': 'text/plain; charset=utf-8' }, body: text });
+  if (session && session !== target) { selected = session; refresh().catch(() => {}); }
 }
 
 async function submit(event) {
   event?.preventDefault();
   const text = message.value.trim();
   if (!text || sending || !connected) return;
-  sending = true;
+  sending = following = true;
   composer();
   try {
     await send(text);
     if (message.value.trim() === text) message.value = '';
-    following = true;
     resize();
   } catch (error) { notify(error.message, true); }
   finally { sending = false; composer(); message.focus(); }

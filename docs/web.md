@@ -84,7 +84,7 @@ New tests go beyond callback identity: two observers receive the same complete p
 
 The server captures the event cursor with its streamed snapshot. The browser rejects outdated responses after a query or selection changes and does not apply views older than its current cursor. The server's feed is in-process observation history; it is separate from committed session journals.
 
-Refreshes replay status notices from the last applied cursor, so command output survives a simultaneous view update. A successful submission acknowledgement remains accepted if its follow-up view request fails; the browser clears that submitted draft and retries the view. Finished notices determine completion before the emitting task returns, while queued work retains its own running state.
+Refreshes replay status notices from the last applied cursor, so command output survives a simultaneous view update. The composer clears on the POST acknowledgement; the existing long poll delivers transcript updates independently and reconnects if a view fails. Finished notices determine completion before the emitting task returns, while queued work retains its own running state.
 
 ## Visual design
 

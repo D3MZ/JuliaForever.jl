@@ -322,27 +322,23 @@ class Evidence:
         assert desktop.locator('img[src="x"]').count() == 0
         self.check("Conversation content remains text", "HTML-looking user input remained text and did not execute an image error handler.")
 
-        failedviews = []
+        stalled = []
+        def stall(route):
+            stalled.append(route)
 
-        def interruptview(route):
-            waiting = "wait=true" in route.request.url
-            if not waiting and not failedviews:
-                failedviews.append(route.request.url)
-                route.fulfill(status=200, content_type="application/json", body="interrupted view response")
-            else:
-                route.continue_()
-
-        desktop.route("**/view/**", interruptview)
+        desktop.route("**/view/**", stall)
         acknowledged = "Keep this acknowledged prompt only once."
-        self.send(desktop, acknowledged)
-        expect(composer).to_have_value("")
+        with desktop.expect_request(lambda request: "/view/" in request.url):
+            self.send(desktop, acknowledged)
+            expect(composer).to_have_value("")
+        assert stalled and all("wait=true" in route.request.url for route in stalled)
+        stalled[0].fulfill(status=200, content_type="application/json", body="interrupted view response")
+        desktop.unroute("**/view/**", stall)
         expect(desktop.get_by_text(acknowledged, exact=True)).to_be_visible()
         expect(desktop.locator("#connection-label")).to_have_text("Connected")
-        desktop.unroute("**/view/**", interruptview)
-        assert len(failedviews) == 1
         history = next(session["events"] for session in self.state(desktop)["sessions"] if session["id"] == current["active"])
         assert sum(event.get("type") == "UserMessage" and event.get("content") == acknowledged for event in history) == 1
-        self.check("Accepted submission survives view failure", "An intentionally malformed follow-up view response did not turn an acknowledged submission into a retry: the composer cleared, the view recovered, and the prompt appeared once in committed history.")
+        self.check("Submission does not wait for rendering", "The composer cleared on POST acknowledgement while views were withheld; after a malformed poll the view recovered and showed the prompt exactly once.")
 
         assert not self.pageerrors, f"Browser exceptions: {self.pageerrors}"
         assert not self.consoleerrors, f"Browser console errors: {self.consoleerrors}"

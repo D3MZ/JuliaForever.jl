@@ -97,14 +97,14 @@ sessionstatus(::Nothing) = "Ready"
 sessionstatus(handle::RunHandle) = istaskfailed(handle.task) ? "Failed" : (all(signal[] for signal in handle.control) ? (istaskdone(handle.task) ? "Complete" : "Running") : (istaskdone(handle.task) ? "Stopped" : "Stopping"))
 sessionrun(::Nothing) = nothing
 sessionrun(handle::RunHandle) = string(handle.id)
-sessiontitle(session) = get([first(split(string(event.content), '\n')) for event in session.history if event isa UserMessage], 1, string(session.id))
 
 function webstate(controller::ComponentController)
     synccomponents!(controller)
     state = hoststate(controller.host)
     sessions = map(sort(collect(values(state.sessions)); by=session -> string(session.id))) do session
         pending = Tuple(string(handle.id) for handle in get(state.pending, session.id, ()) if !istaskdone(handle.task))
-        (; id=string(session.id), title=sessiontitle(session), events=jsonview(session).events, status=sessionstatus(state, session), run=sessionrun(sessionhandle(state, session.id)), pending, usage=state.agent.plugins.usage((; history=session.history, prices=state.agent.settings.prices)))
+        id, events = jsonview(session)
+        (; id, title=webtitle(events, id), events, status=sessionstatus(state, session), run=sessionrun(sessionhandle(state, session.id)), pending, usage=state.agent.plugins.usage((; history=session.history, prices=state.agent.settings.prices)))
     end
     model = state.agent.settings.model
     (; active=string(state.active), sessions, model=(id=model.model, protocol=string(model.protocol)), tools=toolcatalog(state.agent.settings.tools))

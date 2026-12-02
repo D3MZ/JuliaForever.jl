@@ -87,8 +87,7 @@ end
 
 function webtitle(session)
     fallback = startswith(session.id, "session-") ? "New session" : get(session, :title, session.id)
-    prompt = get(Tuple(event.content for event in session.events if event.type == "UserMessage"), 1, fallback)
-    first(split(string(prompt), '\n'))
+    webtitle(session.events, fallback)
 end
 
 function websession(session, active)
@@ -171,7 +170,7 @@ end
 
 function webviews(snapshot; sessionquery="", componentquery="", componentfilter="All", commandquery="")
     sessions = Dict(session.id => session for session in snapshot.sessions)
-    selected = get(sessions, snapshot.active, (id=snapshot.active, events=(), status="Ready", streaming="", usage=nothing))
+    selected = get(sessions, snapshot.active, emptywebsession(snapshot.active))
     title = webtitle(selected)
     subtitle = title == selected.id || startswith(selected.id, "session-") ? "" : selected.id
     modelname = isempty(snapshot.model.id) ? "Choose model" : snapshot.model.id

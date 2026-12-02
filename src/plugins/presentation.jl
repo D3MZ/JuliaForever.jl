@@ -12,7 +12,9 @@ eventlabel(event::Event) = string(nameof(typeof(event)))
 
 eventlines(event::Event) = (eventlabel(event), eventtext(event), "")
 plainview(session::Session) = join(Iterators.flatten(eventlines.(session.history)), "\n")
-jsonview(session::Session) = (; session=string(session.id), events=map(event -> (; type=string(nameof(typeof(event))), content=eventtext(event)), session.history))
+const JSONEvent = @NamedTuple{type::String,content::String}
+jsonevent(event::Event) = (; type=string(nameof(typeof(event))), content=eventtext(event))
+jsonview(session::Session) = (; session=string(session.id), events=JSONEvent[jsonevent(session.history[i]) for i in 1:length(session.history)])
 function terminalview(session::Session; draft="", status="Ready", usage=nothing)
     reply = findlast(event -> event isa FinalResponse, session.history)
     (; session=session.id, terminalhistory(session.history)..., streaming="", draft=String(draft),

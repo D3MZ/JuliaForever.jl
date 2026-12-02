@@ -343,6 +343,7 @@ end
     @test occursin("Legacy question", view["patches"]["messages"])
     @test occursin("Legacy partial", join(values(view["patches"])))
     finished = appendhistory(initial, (FinalResponse("Legacy complete"),))
+    @test typeof(jsonview(initial).events) === typeof(jsonview(finished).events)
     JuliaForever5.webappend(interface, (; session="legacy", run="legacyrun", kind="finished", value=jsonview(finished)))
     completed = JSON.parse(String(HTTP.get(endpoint * "/view"; proxy=nothing).body))
     @test !completed["running"]
