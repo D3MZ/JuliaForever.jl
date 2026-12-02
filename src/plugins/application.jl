@@ -112,12 +112,12 @@ function julia_main()::Cint
             println(stderr, "Usage: jf web [PORT] (0–65535, default 8080; 0 picks a free port)")
             return 2
         end
+        # Match Julia's script behavior in the compiled launcher: an idle
+        # server can otherwise leave Ctrl+C pending on the waiting task.
+        Base.exit_on_sigint(true)
         server = appweb(; port)
         try
             wait(server)
-        catch error
-            error isa InterruptException || rethrow()
-            return 130
         finally
             close(server)
         end
