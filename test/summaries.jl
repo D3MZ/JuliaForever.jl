@@ -2,16 +2,17 @@ import Tachikoma
 
 @testset "Fast-model requests are isolated from regular inference" begin
     prompts = Channel{NamedTuple}(Inf)
+    caption = "Reading the Julia project settings, checking the active environment, and comparing the installed package versions\nChecking display configuration next"
     requestlog = (request, emit) -> begin
         put!(prompts, request)
-        occursin("present-tense label", request.system) ? FinalResponse(" Reading configuration \nignored") : FinalResponse("Earlier decision retained.")
+        occursin("present-tense label", request.system) ? FinalResponse(" \0$caption \n") : FinalResponse("Earlier decision retained.")
     end
     plugins = merge(baseplugins(), (; provider=requestlog, journal=MemoryJournal(), logging=Returns(nothing)))
     settings = merge(defaultsettings(), (; model=Model(protocol=:chatgpt, model="regular", thinking="max", options=(regular_only=true,)),
         fast=(model="small", thinking="low"), authentication=Authentication(protocol=:none)))
     agent = AgentSpec(plugins, settings)
     call = ToolCall(:view, :julia, (code="read project",))
-    @test JuliaForever5.describecall(agent, call) == "Reading configuration"
+    @test JuliaForever5.describecall(agent, call) == caption
     label = take!(prompts)
     @test (label.model.model, label.model.thinking, label.model.protocol) == ("small", "low", :chatgpt)
     @test isempty(label.tools) && isempty(label.options) && isempty(label.model.options)
@@ -38,7 +39,7 @@ end
 
 @testset "JF3-style tool cards and background labels" begin
     entered, release = Channel{Nothing}(1), Channel{Nothing}(1)
-    describe = call -> (put!(entered, nothing); take!(release); "Reading settings")
+    describe = call -> (put!(entered, nothing); take!(release); "Reading settings and inspecting the current project configuration for the terminal\nChecking display configuration next")
     main = (request, emit) -> begin
         if last(request.history) isa UserMessage
             emit(StreamDelta(:reasoning, "reasoning noise"))
@@ -69,11 +70,12 @@ end
     put!(release, nothing)
     wait(only(model.activity.jobs))
     Tachikoma.pre_render!(model)
-    @test Tachikoma.find_text(screen(), "Reading settings") !== nothing
-    @test Tachikoma.find_text(terminalbuffer(model; width=44, height=16), "❯ What is 6 × 7?") !== nothing
-    screen()
+    narrow = terminalbuffer(model; width=44, height=16)
+    @test Tachikoma.find_text(narrow, "❯ What is 6 × 7?") !== nothing
+    @test Tachikoma.find_text(narrow, "• Reading settings") !== nothing
+    @test Tachikoma.find_text(narrow, "Checking display configuration next") !== nothing
     pane = model.panes[:main]
-    y = pane.last_area.y + only(keys(model.activity.targets)) - pane.offset - 1
+    y = pane.last_area.y + maximum(keys(model.activity.targets)) - pane.offset - 1
     Tachikoma.update!(model, Tachikoma.MouseEvent(pane.last_area.x, y, Tachikoma.mouse_left, Tachikoma.mouse_press, false, false, false))
     details = screen()
     @test Tachikoma.find_text(details, "6 * 7") !== nothing

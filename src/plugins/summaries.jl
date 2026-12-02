@@ -32,9 +32,8 @@ function describecall(agent, call::ToolCall)
     fastenabled(agent.settings) || return nothing
     reply = fastreply(agent, TOOL_LABEL_PROMPT, "$(call.name): $(firstchars(tooloutput(call.arguments), 2000))")
     reply === nothing && return nothing
-    line = first(split(terminaltext(reply), '\n'; limit=2))
-    caption = firstchars(join(split(line), ' '), 96)
-    isempty(caption) ? nothing : caption
+    caption = strip(terminaltext(reply))
+    isempty(caption) ? nothing : String(caption)
 end
 
 # An operation queued with regular runs, but never committed as a chat prompt.
