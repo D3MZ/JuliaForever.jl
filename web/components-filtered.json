@@ -2,7 +2,7 @@
   "capture": {
     "file": "components-filtered.png",
     "description": "Search and confirmed disabled Shell component.",
-    "url": "http://127.0.0.1:46565/",
+    "url": "http://127.0.0.1:39063/",
     "title": "Review the web component.",
     "viewport": {
       "width": 1440,
@@ -24,11 +24,11 @@
     },
     "browser": "159.0.8154.6",
     "active_session": "main",
-    "generation": 22,
+    "generation": 2,
     "component_count": 21,
     "enabled_count": 20,
-    "state_sha256": "54eb990604a5040d671a4d5f00b009aee4c92da93a67f0738418c1cc51700875",
-    "image_sha256": "ab7f42ded1dc7172d6b45ca349f2502a3300d7a181aa44f3072d161a1fa9ccef"
+    "state_sha256": "57bc436774f389bba480be107c6b7ab0192694109bf9343b880e8ee93334255f",
+    "image_sha256": "d5c84852dcc93019ce9f1c21aaaf1a9013136cdb2cdbf3e857367707c9f46490"
   },
   "state": {
     "active": "main",
@@ -47,7 +47,7 @@
           }
         ],
         "status": "Complete",
-        "run": "##run#142",
+        "run": "##run#4257",
         "pending": [],
         "usage": {
           "input": 48,
@@ -66,12 +66,18 @@
     "tools": [
       {
         "name": "read",
-        "description": "Read a UTF-8 file.",
+        "description": "Read a UTF-8 file. Optional line bounds are one-based and inclusive, defaulting to line 1 and EOF.",
         "parameters": {
           "type": "object",
           "properties": {
             "path": {
               "type": "string"
+            },
+            "start_line": {
+              "type": "integer"
+            },
+            "end_line": {
+              "type": "integer"
             }
           },
           "required": [
@@ -324,7 +330,7 @@
       {
         "id": "logging",
         "name": "Event logging",
-        "description": "Write diagnostic events to the Julia logger.",
+        "description": "Record run, model, tool and terminal diagnostics.",
         "category": "Observability",
         "enabled": true,
         "required": false,
@@ -394,7 +400,7 @@
         "reason": "Changes apply to subsequent runs and interface launches."
       }
     ],
-    "generation": 22,
+    "generation": 2,
     "cursor": 7
   }
 }

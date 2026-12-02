@@ -2,7 +2,7 @@
   "capture": {
     "file": "empty-state.png",
     "description": "Initial session served by the Julia web component.",
-    "url": "http://127.0.0.1:46565/",
+    "url": "http://127.0.0.1:39063/",
     "title": "main",
     "viewport": {
       "width": 1440,
@@ -24,10 +24,10 @@
     },
     "browser": "159.0.8154.6",
     "active_session": "main",
-    "generation": 21,
+    "generation": 1,
     "component_count": 21,
     "enabled_count": 21,
-    "state_sha256": "9345993ad63c810c9e1ae14221ca88dc8b3e3561c166661f97e9bb867456ae7e",
+    "state_sha256": "e15ee3713e8c98d3c8b52175de74901f93b5e56bbe70edaf6d7b0227c104aa4b",
     "image_sha256": "b68b38ff5d11618f2aef4e0439fd1664a0b653929fdebf275304c9aa2f9ab3b3"
   },
   "state": {
@@ -57,12 +57,18 @@
     "tools": [
       {
         "name": "read",
-        "description": "Read a UTF-8 file.",
+        "description": "Read a UTF-8 file. Optional line bounds are one-based and inclusive, defaulting to line 1 and EOF.",
         "parameters": {
           "type": "object",
           "properties": {
             "path": {
               "type": "string"
+            },
+            "start_line": {
+              "type": "integer"
+            },
+            "end_line": {
+              "type": "integer"
             }
           },
           "required": [
@@ -330,7 +336,7 @@
       {
         "id": "logging",
         "name": "Event logging",
-        "description": "Write diagnostic events to the Julia logger.",
+        "description": "Record run, model, tool and terminal diagnostics.",
         "category": "Observability",
         "enabled": true,
         "required": false,
@@ -400,7 +406,7 @@
         "reason": "Changes apply to subsequent runs and interface launches."
       }
     ],
-    "generation": 21,
+    "generation": 1,
     "cursor": 0
   }
 }

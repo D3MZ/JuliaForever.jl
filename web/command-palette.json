@@ -2,7 +2,7 @@
   "capture": {
     "file": "command-palette.png",
     "description": "Keyboard command palette over the completed child session.",
-    "url": "http://127.0.0.1:46565/",
+    "url": "http://127.0.0.1:39063/",
     "title": "Inspect component boundaries",
     "viewport": {
       "width": 1440,
@@ -24,11 +24,11 @@
     },
     "browser": "159.0.8154.6",
     "active_session": "component-review",
-    "generation": 24,
+    "generation": 4,
     "component_count": 22,
     "enabled_count": 22,
-    "state_sha256": "9aa94d8ee556f4a5e8128bdfc696c01769b0938e9123a5690416cee714ec24fa",
-    "image_sha256": "60defa4c82ebe8a9395376d147fdb356e800fe229e4ff5bc1d93e112e07f6372"
+    "state_sha256": "28616feb57a528d6ac13e98fd5c2e72c72ee15b417bd3846f94395373f40703e",
+    "image_sha256": "942665f933f6ed2d69d4cb9efb88bed1a8848e7ee909de6be81746fa92bd169f"
   },
   "state": {
     "active": "component-review",
@@ -112,7 +112,7 @@
           }
         ],
         "status": "Complete",
-        "run": "##run#145",
+        "run": "##run#4260",
         "pending": [],
         "usage": {
           "input": 288,
@@ -146,12 +146,18 @@
       },
       {
         "name": "read",
-        "description": "Read a UTF-8 file.",
+        "description": "Read a UTF-8 file. Optional line bounds are one-based and inclusive, defaulting to line 1 and EOF.",
         "parameters": {
           "type": "object",
           "properties": {
             "path": {
               "type": "string"
+            },
+            "start_line": {
+              "type": "integer"
+            },
+            "end_line": {
+              "type": "integer"
             }
           },
           "required": [
@@ -404,7 +410,7 @@
       {
         "id": "logging",
         "name": "Event logging",
-        "description": "Write diagnostic events to the Julia logger.",
+        "description": "Record run, model, tool and terminal diagnostics.",
         "category": "Observability",
         "enabled": true,
         "required": false,
@@ -483,7 +489,7 @@
         "reason": "Changes apply to subsequent runs and interface launches."
       }
     ],
-    "generation": 24,
+    "generation": 4,
     "cursor": 43
   }
 }

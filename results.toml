@@ -1,6 +1,6 @@
-julia = "1.13.4"
+julia = "1.14.0-beta2"
 schema = 2
-source = "da689b36bd8a5030407b47c8f512c39be2311645"
+source = "07f5e8a668fd68765180ed1d826daadff62b3072"
 threads = 4
 
 [[checks]]
@@ -28,7 +28,7 @@ detail = "Compaction appends a context marker. Request projection uses the summa
 name = "Compaction preserves original history"
 passed = true
 [[checks]]
-detail = "All 20 base Components have no service dependencies; replacing each implementation changes exactly its own slot."
+detail = "All 20 base Cordis components have no declared dependencies; replacing each implementation changes exactly its own slot."
 name = "Independent plugin replacement"
 passed = true
 [[checks]]
@@ -62,83 +62,83 @@ passed = true
 
 [[components]]
 name = "policy"
-provides = "Service{:policy}"
+provides = "policy"
 requires = ""
 [[components]]
 name = "context"
-provides = "Service{:context}"
+provides = "context"
 requires = ""
 [[components]]
 name = "provider"
-provides = "Service{:provider}"
+provides = "provider"
 requires = ""
 [[components]]
 name = "authentication"
-provides = "Service{:authentication}"
+provides = "authentication"
 requires = ""
 [[components]]
 name = "tools"
-provides = "Service{:tools}"
+provides = "tools"
 requires = ""
 [[components]]
 name = "code"
-provides = "Service{:code}"
+provides = "code"
 requires = ""
 [[components]]
 name = "files"
-provides = "Service{:files}"
+provides = "files"
 requires = ""
 [[components]]
 name = "shell"
-provides = "Service{:shell}"
+provides = "shell"
 requires = ""
 [[components]]
 name = "journal"
-provides = "Service{:journal}"
+provides = "journal"
 requires = ""
 [[components]]
 name = "logging"
-provides = "Service{:logging}"
+provides = "logging"
 requires = ""
 [[components]]
 name = "skills"
-provides = "Service{:skills}"
+provides = "skills"
 requires = ""
 [[components]]
 name = "spawn"
-provides = "Service{:spawn}"
+provides = "spawn"
 requires = ""
 [[components]]
 name = "usage"
-provides = "Service{:usage}"
+provides = "usage"
 requires = ""
 [[components]]
 name = "limits"
-provides = "Service{:limits}"
+provides = "limits"
 requires = ""
 [[components]]
 name = "configuration"
-provides = "Service{:configuration}"
+provides = "configuration"
 requires = ""
 [[components]]
 name = "keybindings"
-provides = "Service{:keybindings}"
+provides = "keybindings"
 requires = ""
 [[components]]
 name = "commands"
-provides = "Service{:commands}"
+provides = "commands"
 requires = ""
 [[components]]
 name = "terminal"
-provides = "Service{:terminal}"
+provides = "terminal"
 requires = ""
 [[components]]
 name = "web"
-provides = "Service{:web}"
+provides = "web"
 requires = ""
 [[components]]
 name = "cli"
-provides = "Service{:cli}"
+provides = "cli"
 requires = ""
 
 [[contracts]]
@@ -255,7 +255,7 @@ expected = "pass"
 id = "coherent-profile"
 method = "executed"
 name = "Concurrent profile capture preserves a complete registry generation"
-roles = ["Components", "kernel"]
+roles = ["Cordis", "kernel"]
 source = "test/contracts.jl"
 status = "pass"
 [[contracts]]
@@ -286,7 +286,7 @@ roles = ["commands", "terminal"]
 source = "test/contracts.jl"
 status = "fail"
 [[contracts]]
-detail = "The rendered terminal showed the remapped shortcut correctly=true; hint text contains Ctrl+Z stop=true. Ctrl+X produced 0 submissions and Ctrl+Z submitted /cancel."
+detail = "The rendered terminal showed the remapped shortcut correctly=true; hint text contains Ctrl+Z stop=true. Escape produced 0 submissions and Ctrl+Z submitted /cancel."
 expected = "pass"
 id = "effective-key-hints"
 method = "executed"
@@ -295,13 +295,13 @@ roles = ["keybindings", "terminal"]
 source = "test/contracts.jl"
 status = "pass"
 [[contracts]]
-detail = "After unregistering the wrapper, its captured IOBuffer remained open=true. The probe closed it explicitly; components(plugins) installs a no-op shutdown callback."
+detail = "After Cordis retired the callback, its captured IOBuffer remained open=true. The probe closed it explicitly."
 expected = "boundary"
 id = "callback-resource-ownership"
 method = "executed"
-name = "Callback wrappers leave resource ownership with the caller"
-roles = ["Components", "kernel"]
-source = "src/components.jl"
+name = "Retiring a callback leaves its resources with the caller"
+roles = ["Cordis", "kernel"]
+source = "src/plugins/registry.jl"
 status = "boundary"
 [[contracts]]
 detail = "publish calls the logging callback before emitting each notice. The contract does not isolate runs from a slow or failing logger."
@@ -310,7 +310,7 @@ id = "synchronous-logging"
 method = "source-review"
 name = "Notice logging executes synchronously"
 roles = ["logging", "kernel"]
-source = "src/run.jl"
+source = "src/plugins/runner.jl"
 status = "boundary"
 [[contracts]]
 detail = "A run retains callable references. No ownership count postpones a separately managed service's teardown; resource acquisition, cleanup, and quiescence remain explicit responsibilities."
@@ -318,8 +318,8 @@ expected = "boundary"
 id = "captured-resource-lifetime"
 method = "source-review"
 name = "Captured profiles do not lease external resources"
-roles = ["Components", "kernel"]
-source = "src/components.jl"
+roles = ["Cordis", "kernel"]
+source = "src/plugins/registry.jl"
 status = "boundary"
 [[contracts]]
 detail = "Each adapter consumes its supplied Channel. Independent observers of one host require an explicit fan-out; sharing one queue does not provide broadcast delivery."
@@ -328,7 +328,7 @@ id = "shared-event-consumer"
 method = "source-review"
 name = "A supplied event channel has one consuming interface"
 roles = ["terminal", "web", "cli"]
-source = "src/plugins/interfaces.jl"
+source = "src/plugins/cli.jl"
 status = "boundary"
 [[contracts]]
 detail = "Payloads must obey the immutable-snapshot contract. These checks do not establish isolation from plugins that mutate captured objects, globals, or external resources."
@@ -337,7 +337,7 @@ id = "adversarial-state-isolation"
 method = "unverified"
 name = "Adversarial shared-state isolation is unverified"
 roles = ["kernel", "context", "journal"]
-source = "src/core.jl"
+source = "src/plugins/protocol.jl"
 status = "untested"
 [[contracts]]
 detail = "The executed scenarios cover specific contracts and combinations. Neither this report nor the callback replacement matrix proves every functional requirement independent under every valid implementation."

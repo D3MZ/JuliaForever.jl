@@ -2,7 +2,7 @@
   "capture": {
     "file": "components.png",
     "description": "Automatically discovered component catalogue from the live runtime.",
-    "url": "http://127.0.0.1:46565/",
+    "url": "http://127.0.0.1:39063/",
     "title": "Review the web component.",
     "viewport": {
       "width": 1440,
@@ -24,11 +24,11 @@
     },
     "browser": "159.0.8154.6",
     "active_session": "main",
-    "generation": 21,
+    "generation": 1,
     "component_count": 21,
     "enabled_count": 21,
-    "state_sha256": "c71dbc9effa190697aca78188879b575eca7700b6e53dfb3dc492f599e3f5d4d",
-    "image_sha256": "75ee84ed337b83b2e71b218030dcf42ca5f6b867cb41a49e9f447a3181818aed"
+    "state_sha256": "09c5cce902106523711b5798f151029872d6dea7e50c9d2196b665ee3b8a6fa7",
+    "image_sha256": "e55b3b2a3727f363a512ed65630f3d9f7c7ba71e9ad61539d50db924f820f25a"
   },
   "state": {
     "active": "main",
@@ -47,7 +47,7 @@
           }
         ],
         "status": "Complete",
-        "run": "##run#142",
+        "run": "##run#4257",
         "pending": [],
         "usage": {
           "input": 48,
@@ -66,12 +66,18 @@
     "tools": [
       {
         "name": "read",
-        "description": "Read a UTF-8 file.",
+        "description": "Read a UTF-8 file. Optional line bounds are one-based and inclusive, defaulting to line 1 and EOF.",
         "parameters": {
           "type": "object",
           "properties": {
             "path": {
               "type": "string"
+            },
+            "start_line": {
+              "type": "integer"
+            },
+            "end_line": {
+              "type": "integer"
             }
           },
           "required": [
@@ -339,7 +345,7 @@
       {
         "id": "logging",
         "name": "Event logging",
-        "description": "Write diagnostic events to the Julia logger.",
+        "description": "Record run, model, tool and terminal diagnostics.",
         "category": "Observability",
         "enabled": true,
         "required": false,
@@ -409,7 +415,7 @@
         "reason": "Changes apply to subsequent runs and interface launches."
       }
     ],
-    "generation": 21,
+    "generation": 1,
     "cursor": 6
   }
 }

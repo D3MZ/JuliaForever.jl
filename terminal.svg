@@ -14,197 +14,94 @@ text{font-family:'MesloLGS NF','MesloLGM NF','JetBrains Mono','Menlo','DejaVu Sa
 <rect width="1200" height="720" fill="#11131e"/>
 <g visibility="hidden">
   <animate attributeName="visibility" dur="1.0s" repeatCount="indefinite" calcMode="discrete" values="visible;hidden" keyTimes="0;1.0"/>
-  <rect x="30" y="660" width="10" height="20" fill="#87d7ff"/>
+  <rect x="20" y="680" width="10" height="20" fill="#998aef"/>
   <text y="17">
-    <tspan x="0" textLength="20" lengthAdjust="spacingAndGlyphs" fill="#5f8787">╭─</tspan>
-    <tspan x="20" textLength="150" lengthAdjust="spacingAndGlyphs" fill="#5fd7ff" font-weight="bold" stroke="#5fd7ff" stroke-width="0.4"> Julia Forever </tspan>
-    <tspan x="170" textLength="1030" lengthAdjust="spacingAndGlyphs" fill="#5f8787">──────────────────────────────────────────────────────────────────────────────────────────────────────╮</tspan>
+    <tspan x="0" textLength="130" lengthAdjust="spacingAndGlyphs" fill="#998aef">Julia Forever</tspan>
+    <tspan x="130" textLength="100" lengthAdjust="spacingAndGlyphs" fill="#8a8a8a">  ·  tools</tspan>
   </text>
   <text y="37">
-    <tspan x="0" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
-    <tspan x="10" textLength="170" lengthAdjust="spacingAndGlyphs" fill="#d0d0d0">tools   ·   tools</tspan>
-    <tspan x="1190" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
+    <tspan x="0" textLength="660" lengthAdjust="spacingAndGlyphs" fill="#998aef">❯ Write, inspect, search, run a shell command, and evaluate Julia.</tspan>
   </text>
   <text y="57">
-    <tspan x="0" textLength="1200" lengthAdjust="spacingAndGlyphs" fill="#5f8787">╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯</tspan>
   </text>
   <text y="77">
-    <tspan x="0" textLength="20" lengthAdjust="spacingAndGlyphs" fill="#5f8787">╭─</tspan>
-    <tspan x="20" textLength="140" lengthAdjust="spacingAndGlyphs" fill="#5fd7ff" font-weight="bold" stroke="#5fd7ff" stroke-width="0.4"> Conversation </tspan>
-    <tspan x="160" textLength="1040" lengthAdjust="spacingAndGlyphs" fill="#5f8787">───────────────────────────────────────────────────────────────────────────────────────────────────────╮</tspan>
+    <tspan x="0" textLength="70" lengthAdjust="spacingAndGlyphs" fill="#76b09e" font-weight="bold" stroke="#76b09e" stroke-width="0.4">• write</tspan>
   </text>
   <text y="97">
-    <tspan x="0" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
-    <tspan x="1180" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#6c6c6c" opacity="0.5">│</tspan>
-    <tspan x="1190" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
   </text>
   <text y="117">
-    <tspan x="0" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
-    <tspan x="10" textLength="270" lengthAdjust="spacingAndGlyphs" fill="#d0d0d0">read((path = "notes.txt",))</tspan>
-    <tspan x="1180" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#6c6c6c" opacity="0.5">│</tspan>
-    <tspan x="1190" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
+    <tspan x="0" textLength="60" lengthAdjust="spacingAndGlyphs" fill="#76b09e" font-weight="bold" stroke="#76b09e" stroke-width="0.4">• read</tspan>
   </text>
   <text y="137">
-    <tspan x="0" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
-    <tspan x="10" textLength="190" lengthAdjust="spacingAndGlyphs" fill="#d0d0d0">list((path = ".",))</tspan>
-    <tspan x="1180" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#6c6c6c" opacity="0.5">│</tspan>
-    <tspan x="1190" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
+    <tspan x="0" textLength="60" lengthAdjust="spacingAndGlyphs" fill="#76b09e" font-weight="bold" stroke="#76b09e" stroke-width="0.4">• list</tspan>
   </text>
   <text y="157">
-    <tspan x="0" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
-    <tspan x="10" textLength="350" lengthAdjust="spacingAndGlyphs" fill="#d0d0d0">search((path = ".", text = "beta"))</tspan>
-    <tspan x="1180" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#6c6c6c" opacity="0.5">│</tspan>
-    <tspan x="1190" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
+    <tspan x="0" textLength="80" lengthAdjust="spacingAndGlyphs" fill="#76b09e" font-weight="bold" stroke="#76b09e" stroke-width="0.4">• search</tspan>
   </text>
   <text y="177">
-    <tspan x="0" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
-    <tspan x="10" textLength="410" lengthAdjust="spacingAndGlyphs" fill="#d0d0d0">shell((command = "printf shell-output",))</tspan>
-    <tspan x="1180" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#6c6c6c" opacity="0.5">│</tspan>
-    <tspan x="1190" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
+    <tspan x="0" textLength="70" lengthAdjust="spacingAndGlyphs" fill="#76b09e" font-weight="bold" stroke="#76b09e" stroke-width="0.4">• shell</tspan>
   </text>
   <text y="197">
-    <tspan x="0" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
-    <tspan x="10" textLength="400" lengthAdjust="spacingAndGlyphs" fill="#d0d0d0">julia((code = "value = 40; value + 1",))</tspan>
-    <tspan x="1180" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#6c6c6c" opacity="0.5">│</tspan>
-    <tspan x="1190" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
+    <tspan x="0" textLength="70" lengthAdjust="spacingAndGlyphs" fill="#76b09e" font-weight="bold" stroke="#76b09e" stroke-width="0.4">• julia</tspan>
   </text>
   <text y="217">
-    <tspan x="0" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
-    <tspan x="1180" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#6c6c6c" opacity="0.5">│</tspan>
-    <tspan x="1190" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
   </text>
   <text y="237">
-    <tspan x="0" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
-    <tspan x="10" textLength="120" lengthAdjust="spacingAndGlyphs" fill="#d0d0d0">Tool results</tspan>
-    <tspan x="1180" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#6c6c6c" opacity="0.5">│</tspan>
-    <tspan x="1190" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
+    <tspan x="0" textLength="70" lengthAdjust="spacingAndGlyphs" fill="#76b09e" font-weight="bold" stroke="#76b09e" stroke-width="0.4">• julia</tspan>
   </text>
   <text y="257">
-    <tspan x="0" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
-    <tspan x="10" textLength="120" lengthAdjust="spacingAndGlyphs" fill="#d0d0d0">read = alpha</tspan>
-    <tspan x="1190" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
   </text>
   <text y="277">
-    <tspan x="0" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
-    <tspan x="10" textLength="40" lengthAdjust="spacingAndGlyphs" fill="#d0d0d0">beta</tspan>
-    <tspan x="1190" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
+    <tspan x="0" textLength="20" lengthAdjust="spacingAndGlyphs" fill="#8a8a8a">│ </tspan>
+    <tspan x="20" textLength="270" lengthAdjust="spacingAndGlyphs" fill="#d0d0d0">Persistent Julia result: 42</tspan>
   </text>
   <text y="297">
-    <tspan x="0" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
-    <tspan x="1190" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
   </text>
   <text y="317">
-    <tspan x="0" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
-    <tspan x="10" textLength="430" lengthAdjust="spacingAndGlyphs" fill="#d0d0d0">listed = ["journal", "notes.txt", "skills"]</tspan>
-    <tspan x="1190" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
   </text>
   <text y="337">
-    <tspan x="0" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
-    <tspan x="10" textLength="550" lengthAdjust="spacingAndGlyphs" fill="#d0d0d0">found = [(path = "notes.txt", line = 2, text = "beta")]</tspan>
-    <tspan x="1190" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
   </text>
   <text y="357">
-    <tspan x="0" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
-    <tspan x="10" textLength="200" lengthAdjust="spacingAndGlyphs" fill="#d0d0d0">shell = shell-output</tspan>
-    <tspan x="1190" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
   </text>
   <text y="377">
-    <tspan x="0" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
-    <tspan x="10" textLength="100" lengthAdjust="spacingAndGlyphs" fill="#d0d0d0">julia = 41</tspan>
-    <tspan x="1190" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
   </text>
   <text y="397">
-    <tspan x="0" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
-    <tspan x="1190" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
   </text>
   <text y="417">
-    <tspan x="0" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
-    <tspan x="10" textLength="130" lengthAdjust="spacingAndGlyphs" fill="#d0d0d0">Tool requests</tspan>
-    <tspan x="1190" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
   </text>
   <text y="437">
-    <tspan x="0" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
-    <tspan x="1190" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
   </text>
   <text y="457">
-    <tspan x="0" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
-    <tspan x="10" textLength="280" lengthAdjust="spacingAndGlyphs" fill="#d0d0d0">julia((code = "value + 2",))</tspan>
-    <tspan x="1190" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
   </text>
   <text y="477">
-    <tspan x="0" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
-    <tspan x="1190" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
   </text>
   <text y="497">
-    <tspan x="0" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
-    <tspan x="10" textLength="120" lengthAdjust="spacingAndGlyphs" fill="#d0d0d0">Tool results</tspan>
-    <tspan x="1190" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
   </text>
   <text y="517">
-    <tspan x="0" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
-    <tspan x="10" textLength="140" lengthAdjust="spacingAndGlyphs" fill="#d0d0d0">continued = 42</tspan>
-    <tspan x="1190" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
   </text>
   <text y="537">
-    <tspan x="0" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
-    <tspan x="1190" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
   </text>
   <text y="557">
-    <tspan x="0" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
-    <tspan x="10" textLength="90" lengthAdjust="spacingAndGlyphs" fill="#d0d0d0">Assistant</tspan>
-    <tspan x="1190" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
   </text>
   <text y="577">
-    <tspan x="0" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
-    <tspan x="10" textLength="270" lengthAdjust="spacingAndGlyphs" fill="#d0d0d0">Persistent Julia result: 42</tspan>
-    <tspan x="1190" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
   </text>
   <text y="597">
-    <tspan x="0" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
-    <tspan x="1190" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
   </text>
   <text y="617">
-    <tspan x="0" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
-    <tspan x="1190" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
   </text>
   <text y="637">
-    <tspan x="0" textLength="1200" lengthAdjust="spacingAndGlyphs" fill="#5f8787">╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯</tspan>
   </text>
   <text y="657">
-    <tspan x="0" textLength="20" lengthAdjust="spacingAndGlyphs" fill="#5f8787">╭─</tspan>
-    <tspan x="20" textLength="90" lengthAdjust="spacingAndGlyphs" fill="#5fd7ff" font-weight="bold" stroke="#5fd7ff" stroke-width="0.4"> Message </tspan>
-    <tspan x="110" textLength="1090" lengthAdjust="spacingAndGlyphs" fill="#5f8787">────────────────────────────────────────────────────────────────────────────────────────────────────────────╮</tspan>
   </text>
   <text y="677">
-    <tspan x="0" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
-    <tspan x="10" textLength="20" lengthAdjust="spacingAndGlyphs" fill="#6c6c6c">&gt; </tspan>
-    <tspan x="1190" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#5f8787">│</tspan>
+    <tspan x="0" textLength="1200" lengthAdjust="spacingAndGlyphs" fill="#8a8a8a">─────────────────────────────────────────────────────── Complete ───────────────────────────────────────────────────────</tspan>
   </text>
   <text y="697">
-    <tspan x="0" textLength="1200" lengthAdjust="spacingAndGlyphs" fill="#5f8787">╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯</tspan>
+    <tspan x="0" textLength="20" lengthAdjust="spacingAndGlyphs" fill="#9ddc78">❯ </tspan>
   </text>
   <text y="717">
-    <tspan x="0" textLength="150" lengthAdjust="spacingAndGlyphs" fill="#d0d0d0"> Complete      </tspan>
-    <tspan x="550" textLength="650" lengthAdjust="spacingAndGlyphs" fill="#d0d0d0">Enter send  Tab session  PgUp/PgDn scroll  Ctrl+X stop  Esc quit </tspan>
+    <tspan x="0" textLength="180" lengthAdjust="spacingAndGlyphs" fill="#8a8a8a">↑28 ↓8 R12 CH30.0%</tspan>
+    <tspan x="320" textLength="880" lengthAdjust="spacingAndGlyphs" fill="#8a8a8a">Enter send  Esc stop  Ctrl+O tools  F1 keys  PgUp/PgDn scroll  Tab complete  Ctrl+D exit</tspan>
   </text>
-  <rect x="1180" y="240" width="10" height="20" fill="#5fafff"/>
-  <rect x="1180" y="260" width="10" height="20" fill="#5fafff"/>
-  <rect x="1180" y="280" width="10" height="20" fill="#5fafff"/>
-  <rect x="1180" y="300" width="10" height="20" fill="#5fafff"/>
-  <rect x="1180" y="320" width="10" height="20" fill="#5fafff"/>
-  <rect x="1180" y="340" width="10" height="20" fill="#5fafff"/>
-  <rect x="1180" y="360" width="10" height="20" fill="#5fafff"/>
-  <rect x="1180" y="380" width="10" height="20" fill="#5fafff"/>
-  <rect x="1180" y="400" width="10" height="20" fill="#5fafff"/>
-  <rect x="1180" y="420" width="10" height="20" fill="#5fafff"/>
-  <rect x="1180" y="440" width="10" height="20" fill="#5fafff"/>
-  <rect x="1180" y="460" width="10" height="20" fill="#5fafff"/>
-  <rect x="1180" y="480" width="10" height="20" fill="#5fafff"/>
-  <rect x="1180" y="500" width="10" height="20" fill="#5fafff"/>
-  <rect x="1180" y="520" width="10" height="20" fill="#5fafff"/>
-  <rect x="1180" y="540" width="10" height="20" fill="#5fafff"/>
-  <rect x="1180" y="560" width="10" height="20" fill="#5fafff"/>
-  <rect x="1180" y="580" width="10" height="20" fill="#5fafff"/>
-  <rect x="1180" y="600" width="10" height="20" fill="#5fafff"/>
 </g>
 </svg>
