@@ -1,3 +1,24 @@
+# Copy on update so readers keep a coherent snapshot without specializing on
+# every combination of session names while holding the host lock.
+struct SessionTable{T}
+    entries::Dict{Symbol,T}
+end
+
+Base.getproperty(table::SessionTable, id::Symbol) = table[id]
+Base.propertynames(table::SessionTable, ::Bool=false) = Tuple(keys(table))
+Base.getindex(table::SessionTable, id::Symbol) = getfield(table, :entries)[id]
+Base.get(table::SessionTable, id::Symbol, default) = get(getfield(table, :entries), id, default)
+Base.haskey(table::SessionTable, id::Symbol) = haskey(getfield(table, :entries), id)
+Base.keys(table::SessionTable) = keys(getfield(table, :entries))
+Base.values(table::SessionTable) = values(getfield(table, :entries))
+Base.pairs(table::SessionTable) = pairs(getfield(table, :entries))
+
+function withentry(table::SessionTable, id, value)
+    entries = copy(getfield(table, :entries))
+    entries[id] = value
+    SessionTable(entries)
+end
+
 struct Host{F}
     state::Base.Lockable{Base.RefValue{NamedTuple},ReentrantLock}
     events::Channel{Notice}
@@ -6,7 +27,10 @@ struct Host{F}
 end
 
 function Host(agent::AgentSpec=AgentSpec(); session=Session(:main), registry=PluginRegistry(agent.plugins), savepreferences=Returns(nothing))
-    state = (; agent, active=session.id, sessions=(; session.id => session), runs=(;), pending=(;))
+    sessions = SessionTable(Dict{Symbol,Session}(session.id => session))
+    runs = SessionTable(Dict{Symbol,RunHandle}())
+    pending = SessionTable(Dict{Symbol,Tuple}())
+    state = (; agent, active=session.id, sessions, runs, pending)
     Host(Base.Lockable(Ref{NamedTuple}(state)), Channel{Notice}(Inf), registry, savepreferences)
 end
 
@@ -38,13 +62,15 @@ remember(host::Host, notice::Notice) = remember(host, Val(notice.kind), notice.v
 remember(host::Host, ::Val, value) = value
 remember(host::Host, ::Val{:commit}, commit::Commit) = remembersession(host, restore(commit))
 remember(host::Host, ::Val{:finished}, session::Session) = remembersession(host, session)
-remembersession(host::Host, session::Session) = updatehost(host, state -> merge(state, (; sessions=merge(state.sessions, NamedTuple{(session.id,)}((session,))))))
+remembersession(host::Host, session::Session) = updatehost(host, state -> merge(state, (; sessions=withentry(state.sessions, session.id, session))))
 
 function remember(host::Host, ::Val{:started}, handle::RunHandle)
     updatehost(host, state -> begin
         pending = filter(handle -> !istaskdone(handle.task), get(state.pending, handle.session, ()))
         session = get(state.sessions, handle.session, handle.initial)
-        merge(state, (; sessions=merge(state.sessions, NamedTuple{(handle.session,)}((session,))), runs=merge(state.runs, NamedTuple{(handle.session,)}((handle,))), pending=merge(state.pending, NamedTuple{(handle.session,)}(((pending..., handle),)))))
+        merge(state, (; sessions=withentry(state.sessions, handle.session, session),
+                       runs=withentry(state.runs, handle.session, handle),
+                       pending=withentry(state.pending, handle.session, (pending..., handle))))
     end)
 end
 

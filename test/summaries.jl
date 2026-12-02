@@ -5,7 +5,7 @@ import Tachikoma
     caption = "Reading the Julia project settings, checking the active environment, and comparing the installed package versions\nChecking display configuration next"
     requestlog = (request, emit) -> begin
         put!(prompts, request)
-        occursin("present-tense label", request.system) ? FinalResponse(" \0$caption \n") : FinalResponse("Earlier decision retained.")
+        occursin("present-tense label", request.system) ? FinalResponse(JuliaForever5.JSON.json((; label=" \0$caption \n"))) : FinalResponse("Earlier decision retained.")
     end
     plugins = merge(baseplugins(), (; provider=requestlog, journal=MemoryJournal(), logging=Returns(nothing)))
     settings = merge(defaultsettings(), (; model=Model(protocol=:chatgpt, model="regular", thinking="max", options=(regular_only=true,)),
@@ -20,6 +20,13 @@ import Tachikoma
     @test JuliaForever5.describecall(AgentSpec(merge(plugins, (; provider=(request, emit) -> error("offline"))), settings), call) === nothing
     @test JuliaForever5.describecall(AgentSpec(plugins, merge(settings, (; fast=(model="", thinking="low")))), call) === nothing
     @test !isready(prompts)
+    for invalid in ("Reading settings\n\"path\": \".\"\nI only need output requested label.",
+                    "{\"label\":\"Reading settings\"} extra narration",
+                    "{\"label\":\"Reading settings\",\"commentary\":\"noise\"}",
+                    "{\"label\":42}", "{\"label\":\" \\n\"}")
+        malformed = AgentSpec(merge(plugins, (; provider=(request, emit) -> FinalResponse(invalid))), settings)
+        @test JuliaForever5.describecall(malformed, call) === nothing
+    end
 
     latest = (UserMessage("Newest request"), ToolRequests((call,)), ToolsCompleted((ToolResult(:view, "raw output is private"),)), FinalResponse("Newest reply"))
     history = (UserMessage("Old user request"), FinalResponse("Old agent decision"), latest...)

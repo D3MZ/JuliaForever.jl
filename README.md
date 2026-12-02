@@ -148,13 +148,12 @@ H' &= H\mathbin{\Vert}E \\
 The protocol plugin defines these history functions:
 
 ```julia
-appendhistory(session::Session, events::Tuple{Vararg{Event}}) = Session(session.id, (session.history..., events...))
 fork(session::Session, id::Symbol; select=identity) = Session(id, select(session.history))
 compact(session::Session, summary) = appendhistory(session, (ContextChanged(summary),))
 restore(commit::Commit) = appendhistory(commit.previous, commit.events)
 ```
 
-Sessions and event tuples are immutable values. Payloads are immutable snapshots by contract. Forking selects context explicitly; it does not mutate the parent. Compaction appends a context event while retaining the complete original journal.
+Sessions and event tuples are immutable values. `appendhistory` joins the old and new events in a local buffer before returning a tuple, avoiding a compiled tuple splat for every turn. Payloads are immutable snapshots by contract. Forking selects context explicitly; it does not mutate the parent. Compaction appends a context event while retaining the complete original journal.
 
 The context projection has the semantics of ordinary function composition:
 

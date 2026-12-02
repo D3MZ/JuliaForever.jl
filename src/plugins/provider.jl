@@ -174,7 +174,7 @@ function streamresponse(::Val{:gemini}, chunks)
     (candidates=((content=(role="model", parts=parts),),), usageMetadata=usageMetadata)
 end
 
-provider(request, emit) = provider(Val(request.model.protocol), request, emit)
+Base.@nospecializeinfer provider(@nospecialize(request), emit) = provider(Val(request.model.protocol), request, emit)
 
 function provider(protocol, request, emit)
     chunks = Any[]

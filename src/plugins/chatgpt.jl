@@ -16,10 +16,11 @@ piassistant(event, calls) = (; role="assistant", api="openai-responses", provide
     content=((isempty(event.content) ? () : (pitext(event.content),))..., calls...),
     stopReason=isempty(calls) ? "stop" : "toolUse", usage=(input=0, output=0, cacheRead=0, cacheWrite=0, totalTokens=0))
 
-pihistory(history) = pihistory!(Any[], Dict{Symbol,String}(), history)
+Base.@nospecializeinfer pihistory(@nospecialize(history::Tuple)) = pihistory!(Any[], Dict{Symbol,String}(), history)
 
-function pihistory!(messages, names, history)
-    for event in history
+Base.@nospecializeinfer function pihistory!(messages, names, @nospecialize(history::Tuple))
+    for i in 1:length(history)
+        event = history[i]
         if event isa UserMessage
             push!(messages, pimessage(event.content))
         elseif event isa Union{ToolRequests,FinalResponse}
@@ -85,7 +86,7 @@ function chatgptstream(node, model, thinking, context, access, emit)
     end
 end
 
-function provider(::Val{:chatgpt}, request, emit; authpath=chatgptauthpath(), post=HTTP.post)
+Base.@nospecializeinfer function provider(::Val{:chatgpt}, @nospecialize(request), emit; authpath=chatgptauthpath(), post=HTTP.post)
     isempty(request.model.endpoint) || return ChatGPTFailure("Custom endpoints are not supported in ChatGPT subscription mode.")
     try
         credential = chatgptcredential(authpath; post)

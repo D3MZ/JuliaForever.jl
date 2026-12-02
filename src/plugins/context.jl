@@ -12,7 +12,7 @@ Base.@nospecializeinfer function contexthistory(@nospecialize(history::Tuple))
     Tuple(projected)
 end
 
-function context(request)
+Base.@nospecializeinfer function context(@nospecialize(request))
     instructions = join((request.system, (skill.content for skill in request.skills)...), "\n\n")
     (; request.model, history=contexthistory(request.history), system=instructions, request.tools, request.headers, request.options)
 end

@@ -6,7 +6,9 @@ struct TerminalCard
     result::Union{ToolResult,Nothing}
 end
 
-function terminalhistory(history)
+userline(event::UserMessage) = terminaltext("❯ " * replace(eventtext(event), '\n' => "\n  "))
+
+Base.@nospecializeinfer function terminalhistory(@nospecialize(history::Tuple))
     lines, styles = String[], Symbol[]
     cards = Dict{Int,TerminalCard}()
     pending = Dict{Symbol,Int}()
@@ -31,7 +33,7 @@ function terminalhistory(history)
             end
             isempty(event.results) || line("")
         elseif event isa UserMessage
-            line("❯ " * replace(eventtext(event), '\n' => "\n  "), :user)
+            line(userline(event), :user)
             line("")
         elseif event isa FinalResponse
             line(eventtext(event), :assistant)
@@ -42,7 +44,7 @@ function terminalhistory(history)
             line("$(eventlabel(event)): $(eventtext(event))", :muted)
         end
     end
-    (; lines=Tuple(lines), styles, cards)
+    (; lines, styles, cards)
 end
 
 const CardKey = Tuple{Int,Symbol}

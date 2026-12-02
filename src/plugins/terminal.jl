@@ -5,9 +5,9 @@ noticeinitial(notice::Notice) = noticeinitial(Val(notice.kind), notice)
 noticeinitial(::Val{:started}, notice) = notice.value.initial
 noticeinitial(::Val, notice) = Session(notice.session)
 
-present(snapshot, notice::Notice) = present(snapshot, Val(notice.kind), notice.value)
+present(snapshot, notice::Notice) = present(snapshot, notice, Val(notice.kind))
 function refreshterminal(snapshot, session, status; usage=snapshot.usage)
-    updated = terminalview(session; draft=snapshot.draft, status, usage)
+    updated = merge(terminalview(session; draft=snapshot.draft, status, usage), (; snapshot.outbox))
     if haskey(snapshot, :cards)
         # Retain state only for the same calls, not a replacement session using the same ID.
         for (row, card) in updated.cards
@@ -21,14 +21,33 @@ function refreshterminal(snapshot, session, status; usage=snapshot.usage)
     merge(updated, (; compaction=get(snapshot, :compaction, nothing)))
 end
 
-present(snapshot, ::Val{:started}, handle) = merge(snapshot, (; status="Scheduled", compaction=nothing))
+function present(snapshot, ::Val{:started}, handle)
+    outbox = snapshot.outbox
+    input = handle.input
+    if input isa UserMessage && !any(entry -> first(entry) === handle.id, outbox)
+        outbox = [outbox; handle.id => userline(input)]
+    end
+    merge(snapshot, (; outbox, status=handle.queued ? "Queued" : "Running", compaction=nothing))
+end
+
+clearecho(snapshot, run) = merge(snapshot, (; outbox=filter(entry -> first(entry) !== run, snapshot.outbox)))
+
 function present(snapshot, ::Val{:commit}, commit)
     # A usage notice follows each commit. Until it arrives, use the committed history.
     usage = snapshot.usage isa AbstractString ? snapshot.usage : nothing
-    refreshterminal(snapshot, restore(commit), "Running"; usage)
+    next = refreshterminal(snapshot, restore(commit), "Running"; usage)
+    clearecho(next, commit.run)
 end
-present(snapshot, ::Val{:finished}, session) = refreshterminal(snapshot, session, something(get(snapshot, :compaction, nothing), "Complete"))
+
+function present(snapshot, ::Val{:finished}, session)
+    status = isempty(snapshot.outbox) ? something(get(snapshot, :compaction, nothing), "Complete") : "Queued"
+    refreshterminal(snapshot, session, status)
+end
+
 present(snapshot, ::Val{:failed}, status) = merge(snapshot, (; status, streaming=""))
+present(snapshot, notice::Notice, ::Union{Val{:failed},Val{:finished}}) =
+    present(clearecho(snapshot, notice.run), Val(notice.kind), notice.value)
+present(snapshot, notice::Notice, kind::Val) = present(snapshot, kind, notice.value)
 present(snapshot, ::Val{:delta}, delta) = delta.kind === :text ? merge(snapshot, (; streaming=snapshot.streaming * terminaltext(delta.text), status="Streaming")) : snapshot
 present(snapshot, ::Val{:compaction}, status) = merge(snapshot, (; status, compaction=status))
 present(snapshot, ::Val{:tool_label}, value) = labelcard!(snapshot, value)
@@ -59,7 +78,8 @@ mutable struct TerminalModel{F,B,E,A} <: Tachikoma.Model
 end
 
 function TerminalModel(submit, snapshot::NamedTuple; bindings=DEFAULTKEYBINDINGS, events=nothing, describe=nothing)
-    defaults = (; styles=fill(:text, length(snapshot.lines)), cards=Dict{Int,TerminalCard}(), labels=Dict{CardKey,String}(), expanded=Set{CardKey}(), usage=nothing, report=terminalreport(()))
+    defaults = (; styles=fill(:text, length(snapshot.lines)), cards=Dict{Int,TerminalCard}(), labels=Dict{CardKey,String}(), expanded=Set{CardKey}(),
+        outbox=Pair{Symbol,String}[], usage=nothing, report=terminalreport(()))
     snapshot = merge(defaults, snapshot)
     model = TerminalModel(submit, Dict{Symbol,NamedTuple}(snapshot.session => snapshot), snapshot.session,
         Dict{Symbol,Tachikoma.ScrollPane}(), Tachikoma.TextArea(text=snapshot.draft), String[], 1, "", UInt64(0),
@@ -91,8 +111,10 @@ end
 
 forward!(model, events::Nothing) = events
 function attach!(model::TerminalModel, handle::RunHandle)
-    get!(model.views, handle.session, terminalview(handle.initial))
+    snapshot = get!(() -> terminalview(handle.initial), model.views, handle.session)
+    model.views[handle.session] = present(snapshot, Val(:started), handle)
     model.selected = handle.session
+    handle.input isa UserMessage && Tachikoma.handle_key!(transcriptpane(model), Tachikoma.KeyEvent(:end_key))
     attach!(model, handle, model.events)
 end
 
@@ -108,15 +130,19 @@ end
 attach!(model::TerminalModel, value) = model.views[model.selected] = merge(model.views[model.selected], (; status=string(value)))
 
 function Tachikoma.pre_render!(model::TerminalModel)
-    for inbox in Iterators.takewhile(isready, Iterators.repeated(model.inbox))
-        notice = take!(inbox)
+    # Always return to the input/render loop, even if background runs keep
+    # filling the inbox faster than we can display their updates.
+    for _ in 1:64
+        isready(model.inbox) || break
+        notice = take!(model.inbox)
         if notice.kind === :terminal_display
             acceptdisplay!(model, notice)
             continue
         end
         snapshot = get!(() -> terminalview(noticeinitial(notice)), model.views, notice.session)
         updated = model.views[notice.session] = present(snapshot, notice)
-        notice.kind === :commit && any(event -> event isa ToolRequests, notice.value.events) && queuelabels!(model, notice, updated)
+        notice.session === model.selected && notice.kind === :commit &&
+            any(event -> event isa ToolRequests, notice.value.events) && queuelabels!(model, notice, updated)
     end
 end
 

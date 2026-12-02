@@ -2,9 +2,14 @@
 using JuliaForever5
 
 mktempdir() do directory
-    host = JuliaForever5.apphost(; path=nothing, env=Dict{String,String}(), plugins=merge(baseplugins(; root=directory), (; logging=Returns(nothing))))
-    output = IOBuffer()
-    JuliaForever5.appterminal(host; io=output, input=IOBuffer("/settings\r/quit\r"), tty_size=(rows=36, cols=120))
-    @assert occursin("Julia Forever", String(take!(output)))
-    close(host.events)
+    # Compile the actual Enter-to-provider path without reading a user's
+    # credentials or making a network request.
+    withenv("XDG_STATE_HOME" => directory) do
+        host = JuliaForever5.apphost(; path=nothing, env=Dict{String,String}(), root=directory)
+        output = IOBuffer()
+        JuliaForever5.appterminal(host; io=output, input=IOBuffer("/settings\rPrecompile submission\r/quit\r"), tty_size=(rows=36, cols=120))
+        @assert occursin("Julia Forever", String(take!(output)))
+        @assert last(fetch(hoststate(host).runs.main).history) isa JuliaForever5.ChatGPTFailure
+        close(host.events)
+    end
 end

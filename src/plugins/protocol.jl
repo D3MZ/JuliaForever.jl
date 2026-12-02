@@ -61,7 +61,19 @@ end
 
 Session(id::Symbol) = Session(id, ())
 
-appendhistory(session::Session, events::Tuple{Vararg{Event}}) = Session(session.id, (session.history..., events...))
+Base.@nospecializeinfer function appendhistory(session::Session, @nospecialize(events::Tuple{Vararg{Event}}))
+    # Avoid compiling a splat of a different tuple type at every turn.
+    history = session.history
+    n = length(history)
+    joined = Vector{Event}(undef, n + length(events))
+    for i in 1:n
+        joined[i] = history[i]
+    end
+    for i in 1:length(events)
+        joined[n + i] = events[i]
+    end
+    Session(session.id, Tuple(joined))
+end
 
 fork(session::Session, id::Symbol; select=identity) = Session(id, select(session.history))
 compact(session::Session, summary) = appendhistory(session, (ContextChanged(summary),))

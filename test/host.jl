@@ -119,6 +119,21 @@ end
     end
 end
 
+@testset "Host snapshots stay stable as sessions accumulate" begin
+    mktempdir() do directory
+        host = Host(Scenarios.fixture(directory))
+        original = hoststate(host)
+        for i in 1:32
+            submit(host, "/new child-$i")
+        end
+        current = hoststate(host)
+        @test typeof(current) === typeof(original)
+        @test collect(keys(original.sessions)) == [:main]
+        @test length(keys(current.sessions)) == 33
+        @test current.sessions[Symbol("child-32")] === activesession(host)
+    end
+end
+
 @testset "Child sessions use the same host tail and input queue" begin
     mktempdir() do directory
         started, release = Channel{Bool}(1), Channel{Bool}(1)

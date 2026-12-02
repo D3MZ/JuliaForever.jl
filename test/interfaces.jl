@@ -210,7 +210,7 @@ end
     put!(model.inbox, Notice(:interface, :ui, :commit, commit))
     put!(model.inbox, Notice(:interface, :ui, :delta, StreamDelta(:text, "First ")))
     put!(model.inbox, Notice(:interface, :ui, :delta, StreamDelta(:text, "second")))
-    @test model.views[:interface].lines === ()
+    @test isempty(model.views[:interface].lines)
     Tachikoma.pre_render!(model)
     @test model.views[:interface].streaming == "First second"
     @test model.views[:interface].status == "Streaming"
@@ -230,6 +230,63 @@ end
     @test !Tachikoma.should_quit(model)
     Tachikoma.update!(model, Tachikoma.KeyEvent(:ctrl, 'd'))
     @test Tachikoma.should_quit(model)
+end
+
+@testset "Terminal echoes immediately, including a queued follow-up" begin
+    mktempdir() do root
+        entered, release = Channel{Nothing}(1), Channel{Nothing}(1)
+        provider = (request, emit) -> begin
+            if last(request.history).content == "First message"
+                put!(entered, nothing)
+                take!(release)
+            end
+            FinalResponse("Finished")
+        end
+        agent = Scenarios.fixture(root; provider)
+        host = Host(agent; session=Session(:echo))
+        model = TerminalModel(text -> submit(host, text), activesession(host); events=host.events)
+        send(text) = (Tachikoma.set_text!(model.input, text); Tachikoma.update!(model, Tachikoma.KeyEvent(:enter)))
+        send("First message")
+        first = hoststate(host).runs.echo
+        try
+            @test Tachikoma.find_text(terminalbuffer(model), "❯ First message") !== nothing
+            @test model.views[:echo].status == "Running"
+            @test timedwait(() -> isready(entered), 10) === :ok
+            send("Queued follow-up")
+            queued = hoststate(host).runs.echo
+            @test !istaskdone(queued.task)
+            @test Tachikoma.find_text(terminalbuffer(model), "❯ Queued follow-up") !== nothing
+            @test model.views[:echo].status == "Queued"
+        finally
+            put!(release, nothing)
+        end
+        second = hoststate(host).runs.echo
+        fetch(second)
+        notices = length(collect(first.events)) + length(collect(second.events))
+        @test timedwait(() -> Base.n_avail(model.inbox) == notices, 10) === :ok
+        Tachikoma.pre_render!(model)
+        snapshot = model.views[:echo]
+        @test isempty(snapshot.outbox)
+        @test count(==("❯ First message"), snapshot.lines) == 1
+        @test count(==("❯ Queued follow-up"), snapshot.lines) == 1
+        @test snapshot.status == "Complete"
+        close(host.events)
+    end
+end
+
+@testset "Background notice bursts yield to input and rendering" begin
+    model = TerminalModel(Returns(nothing), Session(:main))
+    for i in 1:192
+        put!(model.inbox, Notice(:background, :run, :status, string(i)))
+    end
+    Tachikoma.pre_render!(model)
+    @test Tachikoma.has_pending_output(model)
+    Tachikoma.update!(model, Tachikoma.KeyEvent('x'))
+    @test Tachikoma.text(model.input) == "x"
+    while Tachikoma.has_pending_output(model)
+        Tachikoma.pre_render!(model)
+    end
+    @test model.views[:background].status == "192"
 end
 
 @testset "Transcript follows output and supports native scrolling" begin

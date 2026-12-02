@@ -168,6 +168,10 @@ function transcriptcontent(activity, snapshot, figures, width, themed)
     end
     insertlines((position + 1):length(snapshot.lines))
     isempty(snapshot.streaming) || insert("│ " * replace(snapshot.streaming, '\n' => "\n│ "), :text)
+    for (_, line) in snapshot.outbox
+        insert(line, :user)
+        insert("", :text)
+    end
     visual, positions, targets
 end
 

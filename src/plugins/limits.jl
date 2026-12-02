@@ -1,3 +1,13 @@
 isresponse(::Event) = false
 isresponse(::Union{FinalResponse,ToolRequests}) = true
-limits(request) = count(isresponse, request.history) < request.turns && sum(get(eventusage(event), :input, 0) + get(eventusage(event), :output, 0) for event in request.history; init=0) < request.tokens
+Base.@nospecializeinfer function limits(@nospecialize(request))
+    turns = tokens = 0
+    history = request.history
+    for i in 1:length(history)
+        event = history[i]
+        turns += isresponse(event)
+        value = eventusage(event)
+        tokens += get(value, :input, 0) + get(value, :output, 0)
+    end
+    turns < request.turns && tokens < request.tokens
+end

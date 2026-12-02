@@ -19,6 +19,8 @@ struct RunHandle{C,J}
     session::Symbol
     id::Symbol
     initial::Session
+    input::Union{Event,Nothing}
+    queued::Bool
     task::Task
     events::Channel{Notice}
     control::C
@@ -208,6 +210,8 @@ function spawnrun(agent::AgentSpec, source, input::Union{Event,Nothing}=nothing;
     initial = initialsnapshot(source)
     checkpoint = Ref(initial)
     scheduled = time_ns()
+    previous = previoushandle(source)
+    queued = previous !== nothing && !istaskdone(previous.task)
     task = Threads.@spawn begin
         wait(ready)
         try
@@ -220,7 +224,7 @@ function spawnrun(agent::AgentSpec, source, input::Union{Event,Nothing}=nothing;
         end
     end
     bind(events, task)
-    handle = RunHandle(initial.id, id, initial, task, events, signals, children, checkpoint)
+    handle = RunHandle(initial.id, id, initial, input, queued, task, events, signals, children, checkpoint)
     notice = Notice(handle.session, id, :started, handle)
     Base.invokelatest(agent.plugins.logging, notice)
     emit(notice)
