@@ -65,13 +65,38 @@ function appterminal(host; options...)
     agent.plugins.terminal(Base.Fix1(submit, host), initial; bindings, events=host.events, describe, options...)
 end
 
-const APP_USAGE = "Usage: jf [--help | --version | --settings]\nLaunch Julia Forever in the current directory. In the terminal, use /help for commands."
+const APP_USAGE = "Usage: jf [login | logout | --help | --version | --settings]\nRun `jf login` to sign in with ChatGPT, or launch without arguments to start Julia Forever."
+
+function appauth(operation, success; output=stdout, errors=stderr)::Cint
+    try
+        operation()
+        println(output, success)
+        0
+    catch error
+        error isa Union{InterruptException,ChatGPTAuthError} || rethrow()
+        println(errors, error isa InterruptException ? "ChatGPT sign-in cancelled." : error.message)
+        error isa InterruptException ? 130 : 1
+    end
+end
+
+function applogin(; output=stdout, errors=stderr, options...)
+    appauth("Signed in with ChatGPT for jf."; output, errors) do
+        chatgptlogin(; options..., notify=url -> begin
+            println(output, "Open this URL in your browser to sign in with ChatGPT:\n\n", url, "\n\nWaiting for sign-in (Ctrl-C to cancel)…")
+            flush(output)
+        end)
+    end
+end
 
 function julia_main()::Cint
     if ARGS == ["--version"]
         println(APP_VERSION)
     elseif ARGS == ["--settings"]
         println(settingsdescription(appagent().settings))
+    elseif ARGS == ["login"]
+        return applogin()
+    elseif ARGS == ["logout"]
+        return appauth(chatgptlogout, "Removed jf's local ChatGPT sign-in.")
     elseif ARGS == ["--help"] || ARGS == ["-h"]
         println(APP_USAGE)
     elseif isempty(ARGS)

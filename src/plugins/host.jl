@@ -163,8 +163,9 @@ function dispatchcommand(host::Host, ::Val{:skills}, names)
 end
 
 dispatchcommand(host::Host, ::Val{:agents}, _) = join(("$(id): $(istaskdone(handle.task))" for (id, handle) in pairs(hoststate(host).runs)), "\n")
+dispatchcommand(host::Host, ::Val{:login}, _) = "Run `jf login` in your shell to sign in with ChatGPT."
 dispatchcommand(host::Host, ::Val{:settings}, _) = settingsdescription(hoststate(host).agent.settings)
-dispatchcommand(host::Host, ::Val{:help}, _) = "/new NAME · /switch NAME · /fork NAME [THROUGH] · /resume NAME · /model ID · /thinking LEVEL · /fastmodel ID|off · /fastthinking LEVEL · /skills NAMES · /agents · /cancel · /compact [SUMMARY] · /settings · /hotkeys · /reset-ui · /quit"
+dispatchcommand(host::Host, ::Val{:help}, _) = "/new NAME · /switch NAME · /fork NAME [THROUGH] · /resume NAME · /model ID · /thinking LEVEL · /fastmodel ID|off · /fastthinking LEVEL · /skills NAMES · /agents · /cancel · /compact [SUMMARY] · /login · /settings · /hotkeys · /reset-ui · /quit"
 dispatchcommand(::Host, ::Val{Symbol("reset-ui")}, _) = "/reset-ui is only available in the interactive terminal."
 function dispatchcommand(host::Host, ::Val{:hotkeys}, _)
     agent = hoststate(host).agent

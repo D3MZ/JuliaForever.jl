@@ -56,27 +56,50 @@ function pinode()
     isfile(managed) ? managed : Sys.which("node")
 end
 
-function provider(::Val{:chatgpt}, request, emit)
-    node = pinode()
-    node === nothing && return ChatGPTFailure("Node.js is required for ChatGPT subscription inference.")
-    model, thinking = request.model.model, request.model.thinking
-    isempty(request.model.endpoint) || return ChatGPTFailure("Custom endpoints are not supported in ChatGPT subscription mode.")
-    model = pimodelid(model)
-    context = (; systemPrompt=request.system, messages=pihistory(request.history), tools=map(toolschema, request.tools))
-    packet = IOBuffer(JSON.json((; model, thinking, context)))
+function chatgptstream(node, model, thinking, context, access, emit)
+    # The SDK gets only a bearer for this request over stdin, never the refresh
+    # token or the path to any credential store.
+    packet = IOBuffer(JSON.json((; model, thinking, context, access)))
     command = `$node --no-warnings --input-type=module --eval $PI_BRIDGE`
     try
         open(pipeline(command; stdin=packet, stderr=devnull), "r") do stream
+            streamed = false
             for line in eachline(stream)
                 event = jsoninput(line)
-                event.kind == "text" && emit(StreamDelta(:text, event.text))
-                event.kind == "reply" && return pireply(event.message; context_window=get(event, :contextWindow, nothing), model_id=model)
-                event.kind == "error" && return ChatGPTFailure(event.message)
+                if event.kind == "text"
+                    streamed = true
+                    emit(StreamDelta(:text, event.text))
+                elseif event.kind == "reply"
+                    return pireply(event.message; context_window=get(event, :contextWindow, nothing), model_id=model)
+                elseif event.kind == "unauthorized"
+                    return streamed ? ChatGPTFailure("ChatGPT authorization failed.") : :unauthorized
+                elseif event.kind == "error"
+                    return ChatGPTFailure(event.message)
+                end
             end
             ChatGPTFailure("The ChatGPT subscription bridge closed without a reply.")
         end
     catch error
         error isa InterruptException && rethrow()
         ChatGPTFailure("The ChatGPT subscription bridge failed. Check your Node.js and Pi installation.")
+    end
+end
+
+function provider(::Val{:chatgpt}, request, emit; authpath=chatgptauthpath(), post=HTTP.post)
+    isempty(request.model.endpoint) || return ChatGPTFailure("Custom endpoints are not supported in ChatGPT subscription mode.")
+    try
+        credential = chatgptcredential(authpath; post)
+        node = pinode()
+        node === nothing && return ChatGPTFailure("Node.js is required for ChatGPT subscription inference.")
+        model, thinking = pimodelid(request.model.model), request.model.thinking
+        context = (; systemPrompt=request.system, messages=pihistory(request.history), tools=map(toolschema, request.tools))
+        reply = chatgptstream(node, model, thinking, context, credential.access, emit)
+        reply === :unauthorized || return reply
+        fresh = chatgptcredential(authpath; rejected=credential.access, post)
+        reply = chatgptstream(node, model, thinking, context, fresh.access, emit)
+        reply === :unauthorized ? ChatGPTFailure("ChatGPT authorization failed. Run `jf login` to sign in again.") : reply
+    catch error
+        error isa ChatGPTAuthError || rethrow()
+        ChatGPTFailure(error.message)
     end
 end

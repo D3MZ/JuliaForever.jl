@@ -1,5 +1,7 @@
 const JF = JuliaForever5
 
+include("chatgpt_auth.jl")
+
 @testset "Application defaults and saved preferences" begin
     mktempdir() do directory
         path = joinpath(directory, "config", "preferences.toml")
@@ -13,6 +15,7 @@ const JF = JuliaForever5
         @test occursin("(openai) gpt-6.2-sol • max", submit(host, "/settings"))
         @test occursin("Fast: gpt-6-luna • low", submit(host, "/settings"))
         @test !isfile(path)
+        @test occursin("jf login", submit(host, "/login"))
         @test submit(host, "/model") == "Usage: /model ID"
         @test startswith(submit(host, "/thinking unknown"), "Usage:")
         @test !isfile(path)
@@ -73,34 +76,52 @@ end
     @test imported[1].content[2].arguments.code == "6*7"
 end
 
+function checksubscriptionbridge(root)
+    agent = JF.appagent(; path=nothing, env=Dict{String,String}(), root)
+    request = (; model=agent.settings.model, system="fixture", history=(UserMessage("probe"),), tools=(), headers=(), options=(;))
+    path = JF.chatgptauthpath()
+    mkpath(dirname(path))
+    access = "jf-fixture-access"
+    JF.savechatgptcredential(path, JF.ChatGPTCredential(access, "original-refresh", "issued-client", time() + 3600))
+    deltas = StreamDelta[]
+    reply = provider(request, delta -> push!(deltas, delta))
+    @test reply isa FinalResponse
+    @test reply.content == "fixture reply"
+    @test reply.native.context_window == 272_000
+    @test JF.terminalreport((reply,)).usd == 0.012
+    @test only(deltas).text == "fixture "
+    withenv("JF_TEST_EFFORT" => "high") do
+        @test provider(request, identity) isa JF.ChatGPTFailure
+    end
+    withenv("JF_TEST_REJECT_ACCESS" => access) do
+        function refresh(url; body, options...)
+            @test HTTP.queryparams(body)["refresh_token"] == "original-refresh"
+            fixturetokens(; access="jf-fixture-access-rotated")
+        end
+        @test provider(Val(:chatgpt), request, identity; post=refresh) isa FinalResponse
+        @test JF.readchatgptcredential(path).access == "jf-fixture-access-rotated"
+    end
+
+    JF.chatgptlogout()
+    plugins = merge(agent.plugins, (; journal=MemoryJournal()))
+    host = Host(AgentSpec(plugins, agent.settings))
+    session = fetch(submit(host, "probe"))
+    @test occursin("Run `jf login`", plainview(session))
+    @test occursin("will not fall back to an API key", plainview(session))
+    @test last(session.history) isa JF.ChatGPTFailure
+    @test fetch(submit(host, "try again")).history[end-1].content == "try again"
+    events = map(JF.jsoninput, readlines(joinpath(root, ".juliaforever", "events.jsonl")))
+    @test count(event -> event.event == "provider_failed", events) == 2
+end
+
 @testset "Subscription transport via the SDK bridge (offline fixture)" begin
     if JF.pinode() === nothing
         @test_skip false
     else
         fixture = joinpath(@__DIR__, "fixtures", "pi-sdk.mjs")
-        withenv("JF_PI_SDK" => fixture, "JF_TEST_OAUTH" => "yes") do
-            root = mktempdir()
-            agent = JF.appagent(; path=nothing, env=Dict{String,String}(), root)
-            request = (; model=agent.settings.model, system="fixture", history=(UserMessage("probe"),), tools=(), headers=(), options=(;))
-            deltas = StreamDelta[]
-            reply = provider(request, delta -> push!(deltas, delta))
-            @test reply isa FinalResponse
-            @test reply.content == "fixture reply"
-            @test reply.native.context_window == 272_000
-            @test JF.terminalreport((reply,)).usd == 0.012
-            @test only(deltas).text == "fixture "
-            withenv("JF_TEST_EFFORT" => "high") do
-                @test provider(request, identity) isa JF.ChatGPTFailure
-            end
-            withenv("JF_TEST_OAUTH" => "no", "OPENAI_API_KEY" => "not-a-real-key") do
-                plugins = merge(agent.plugins, (; journal=MemoryJournal()))
-                host = Host(AgentSpec(plugins, agent.settings))
-                session = fetch(submit(host, "probe"))
-                @test occursin("will not fall back to an API key", plainview(session))
-                @test last(session.history) isa JF.ChatGPTFailure
-                @test fetch(submit(host, "try again")).history[end-1].content == "try again"
-                events = map(JF.jsoninput, readlines(joinpath(root, ".juliaforever", "events.jsonl")))
-                @test count(event -> event.event == "provider_failed", events) == 2
+        mktempdir() do root
+            withenv("JF_PI_SDK" => fixture, "XDG_STATE_HOME" => root, "OPENAI_API_KEY" => "sk-not-a-real-key") do
+                checksubscriptionbridge(root)
             end
         end
     end
