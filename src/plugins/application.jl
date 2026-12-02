@@ -22,8 +22,8 @@ function saveapppreferences(path, protocol, patch)
     end
 end
 
-function appagent(; path=apppreferences(), env=ENV, root=pwd(),
-                  plugins=merge(baseplugins(; root), (; logging=RunLog(joinpath(root, ".juliaforever", "events.jsonl")))))
+function appagent(; path=apppreferences(), env=ENV, root=pwd(), directory=joinpath(root, ".juliaforever"),
+                  plugins=merge(baseplugins(; root, directory), (; logging=RunLog(joinpath(directory, "events.jsonl")))))
     saved = try
         loadpreferences(path)
     catch error
@@ -65,7 +65,14 @@ function appterminal(host; options...)
     agent.plugins.terminal(Base.Fix1(submit, host), initial; bindings, events=host.events, describe, options...)
 end
 
-const APP_USAGE = "Usage: jf [login | logout | --help | --version | --settings]\nRun `jf login` to sign in with ChatGPT, or launch without arguments to start Julia Forever."
+function appweb(harness=apphost(; directory=joinpath(pwd(), ".juliaforever", "web")); port=8080, output=stdout)
+    server = serveweb(harness; host="127.0.0.1", port)
+    println(output, "Julia Forever is listening at http://127.0.0.1:$(HTTP.port(server)) (Ctrl+C to stop).")
+    flush(output)
+    server
+end
+
+const APP_USAGE = "Usage: jf [web [PORT] | login | logout | --help | --version | --settings]\nRun `jf login` to sign in, `jf web` for the browser UI, or launch without arguments for the terminal UI."
 
 function appauth(operation, success; output=stdout, errors=stderr)::Cint
     try
@@ -99,6 +106,21 @@ function julia_main()::Cint
         return appauth(chatgptlogout, "Removed jf's local ChatGPT sign-in.")
     elseif ARGS == ["--help"] || ARGS == ["-h"]
         println(APP_USAGE)
+    elseif !isempty(ARGS) && first(ARGS) == "web" && length(ARGS) <= 2
+        port = tryparse(Int, get(ARGS, 2, "8080"))
+        if port === nothing || !(0 <= port <= 65535)
+            println(stderr, "Usage: jf web [PORT] (0–65535, default 8080; 0 picks a free port)")
+            return 2
+        end
+        server = appweb(; port)
+        try
+            wait(server)
+        catch error
+            error isa InterruptException || rethrow()
+            return 130
+        finally
+            close(server)
+        end
     elseif isempty(ARGS)
         appterminal(apphost())
     else

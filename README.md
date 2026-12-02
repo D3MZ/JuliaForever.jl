@@ -214,7 +214,7 @@ Cancellation is cooperative at action boundaries. Child controls include the par
 
 ## Run the harness
 
-Install the compiled terminal app from a committed checkout with Julia 1.14.0-beta2 and a C compiler:
+Install the compiled app from a committed checkout with Julia 1.14.0-beta2 and a C compiler:
 
 ```sh
 scripts/install-jf    # tests HEAD, compiles, then installs ~/.local/bin/jf
@@ -224,7 +224,9 @@ jf
 
 Install the optional local Git hooks with `git config --local core.hooksPath scripts/git-hooks`. Commits and merges on `main` then run the same install command. It builds the committed tree, not uncommitted edits, and only switches `jf` after its tests, compilation, and smoke checks pass. A failure leaves the commit and the last installed app intact; the hook prints the build log path. The installer does not overwrite an unrelated launcher. Set `git config --local jf.binDir /path/on/PATH` to choose a different bin directory. Builds and logs are kept under `${XDG_DATA_HOME:-$HOME/.local/share}/jf`; keep or delete unused releases as needed.
 
-The terminal app defaults to **(openai) gpt-6.2-sol • max** for Regular work and **gpt-6-luna • low** for Fast summaries. Run **`jf login`** and open the printed URL to sign in with your ChatGPT subscription. Sign in once even if you already use Pi: `jf` gets its own grant, stores it in `${XDG_STATE_HOME:-$HOME/.local/state}/jf/chatgpt.toml`, and refreshes it without reading or modifying Pi's credentials. The browser must be able to reach `127.0.0.1:1455` on the machine running `jf`. Use `jf logout` to remove just the local `jf` grant.
+Run **`jf web`** to start the browser UI at **[http://127.0.0.1:8080](http://127.0.0.1:8080)**. It listens only on this machine and uses the same sign-in, model settings, and working directory as `jf`. Browser sessions run separately from the terminal and are saved under `.juliaforever/web/`. Use `jf web PORT` to choose another port, or press Ctrl+C in the server terminal to stop it.
+
+The app defaults to **(openai) gpt-6.2-sol • max** for Regular work and **gpt-6-luna • low** for Fast summaries. Run **`jf login`** and open the printed URL to sign in with your ChatGPT subscription. Sign in once even if you already use Pi: `jf` gets its own grant, stores it in `${XDG_STATE_HOME:-$HOME/.local/state}/jf/chatgpt.toml`, and refreshes it without reading or modifying Pi's credentials. The browser must be able to reach `127.0.0.1:1455` on the machine running `jf`. Use `jf logout` to remove just the local `jf` grant.
 
 Login runs in Julia and doesn't require Pi or Node.js. Subscription inference still uses the local Pi SDK for its model catalog and streaming, with only `jf`'s current access token. Install Node.js and Pi for inference; with a non-managed Pi install, set `JF_PI_SDK` to its `dist/index.js`. Subscription mode never falls back to an API key.
 
@@ -254,6 +256,7 @@ To run from source instead:
 juliaup add 1.14.0-beta2
 julia +1.14.0-beta2 --project -e 'using Pkg; Pkg.instantiate()'
 julia +1.14.0-beta2 --project --threads=auto,1 bin/juliaforever.jl
+# Append 'web' to the last command for the browser UI.
 ```
 
 For API access instead of the subscription, explicitly set `JULIAFOREVER_PROTOCOL=chat`, `responses`, `anthropic`, or `gemini`, set `JULIAFOREVER_MODEL`, and provide that protocol's API key. Endpoints are API roots, such as `https://api.openai.com/v1`. OpenAI-compatible services use the `chat` protocol with a different endpoint and credential source.

@@ -121,6 +121,8 @@ end
     @test HTTP.post(endpoint * "/runs"; body="/new main", proxy=nothing, status_exception=false).status == 400
     @test activesession(host).id === :main
     @test HTTP.post(endpoint * "/runs"; headers=["Origin" => "https://example.com"], body="Must not submit", proxy=nothing, status_exception=false).status == 403
+    @test HTTP.get(endpoint * "/state"; headers=["Host" => "example.com"], proxy=nothing, status_exception=false).status == 403
+    @test HTTP.post(endpoint * "/runs"; headers=["Host" => "example.com", "Origin" => "http://example.com"], body="Must not submit", proxy=nothing, status_exception=false).status == 403
     @test HTTP.get(endpoint * "/events/-1"; proxy=nothing, status_exception=false).status == 400
     @test HTTP.get(endpoint * "/events/not-a-number"; proxy=nothing, status_exception=false).status == 400
     @test HTTP.get(endpoint * "/runs/missing"; proxy=nothing, status_exception=false).status == 404

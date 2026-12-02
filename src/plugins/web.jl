@@ -1,10 +1,17 @@
-const WEBASSETS = joinpath(@__DIR__, "web")
+const WEBASSETS = let
+    # Embed the UI files so the compiled launcher does not need a source checkout.
+    views = joinpath(@__DIR__, "webviews.jl")
+    css = joinpath(@__DIR__, "web", "style.css")
+    js = joinpath(@__DIR__, "web", "app.js")
+    foreach(include_dependency, (views, css, js))
+    (; views=read(views, String), css=read(css, String), js=read(js, String))
+end
 const WEBTYPES = Dict("index.html" => "text/html; charset=utf-8", "style.css" => "text/css; charset=utf-8", "app.js" => "text/javascript; charset=utf-8")
 const WEBVIEWS = Base.Lockable(Ref(false))
 
 function loadwebviews!()
     lock(WEBVIEWS) do loaded
-        loaded[] || Base.include(@__MODULE__, joinpath(@__DIR__, "webviews.jl"))
+        loaded[] || Base.include_string(@__MODULE__, WEBASSETS.views, joinpath(@__DIR__, "webviews.jl"))
         loaded[] = true
     end
 end
@@ -118,11 +125,12 @@ webmissing() = webjson(404, (; error="Not found."))
 
 function webasset(name)
     haskey(WEBTYPES, name) || return webmissing()
-    HTTP.Response(200, ["Content-Type" => WEBTYPES[name], "Cache-Control" => "no-cache", "X-Content-Type-Options" => "nosniff", "Content-Security-Policy" => "default-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'"], webcontent(Val(Symbol(name)), name))
+    HTTP.Response(200, ["Content-Type" => WEBTYPES[name], "Cache-Control" => "no-cache", "X-Content-Type-Options" => "nosniff", "Content-Security-Policy" => "default-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'"], webcontent(Val(Symbol(name))))
 end
 
-webcontent(::Val, name) = read(joinpath(WEBASSETS, name))
-webcontent(::Val{Symbol("index.html")}, name) = (loadwebviews!(); Base.invokelatest(webpage))
+webcontent(::Val{Symbol("style.css")}) = WEBASSETS.css
+webcontent(::Val{Symbol("app.js")}) = WEBASSETS.js
+webcontent(::Val{Symbol("index.html")}) = (loadwebviews!(); Base.invokelatest(webpage))
 
 webresponse(interface, ::Val, ::Val, request, path) = webmissing()
 webresponse(interface, ::Val{:GET}, ::Val{:index}, request, path) = webasset("index.html")
@@ -227,9 +235,11 @@ function webresponse(interface, ::Val{:GET}, ::Val{:view}, request, path)
     webjson(200, merge(view, (; snapshot.cursor, notices)))
 end
 
-function webresponse(interface, request)
+function webresponse(interface, request; loopback=false)
     origin = HTTP.header(request, "Origin", "")
     authority = HTTP.header(request, "Host", "")
+    # A loopback listener alone does not keep a browser from using a rebound hostname.
+    loopback && !occursin(r"^(127\.0\.0\.1|localhost|\[::1\])(:[0-9]{1,5})?$"i, authority) && return webjson(403, (; error="A loopback Host is required."))
     request.method == "POST" && !isempty(origin) && origin ∉ ("http://$authority", "https://$authority") && return webjson(403, (; error="A same-origin request is required."))
     path = split(first(split(request.target, '?')), '/'; keepempty=false)
     try
@@ -246,5 +256,6 @@ function serveweb(submit; host="127.0.0.1", port=8080, events=nothing, snapshot=
     loadwebviews!()
     interface = WebInterface(submit; events, snapshot, catalogue, configure, targeted)
     webobserve(interface, events)
-    HTTP.serve!(request -> webresponse(interface, request), host, port; invokelatest=true, options...)
+    loopback = host in ("127.0.0.1", "localhost", "::1")
+    HTTP.serve!(request -> webresponse(interface, request; loopback), host, port; invokelatest=true, options...)
 end

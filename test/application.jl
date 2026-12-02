@@ -53,6 +53,27 @@ include("chatgpt_auth.jl")
     end
 end
 
+@testset "Browser launcher uses the app profile" begin
+    mktempdir() do root
+        cd(root) do
+            withenv("JF_CONFIG" => joinpath(root, "preferences.toml"), "JULIAFOREVER_MODEL" => "browser-fixture") do
+                output = IOBuffer()
+                server = JF.appweb(; port=0, output)
+                try
+                    endpoint = "http://127.0.0.1:$(HTTP.port(server))"
+                    @test occursin(endpoint, String(take!(output)))
+                    @test occursin("Julia Forever", String(HTTP.get(endpoint; proxy=nothing).body))
+                    @test occursin("browser-fixture", String(HTTP.get(endpoint * "/state"; proxy=nothing).body))
+                    @test all(path -> HTTP.get(endpoint * path; proxy=nothing).status == 200, ("/app.js", "/style.css"))
+                    @test readdir(joinpath(root, ".juliaforever")) == ["web"]
+                finally
+                    close(server)
+                end
+            end
+        end
+    end
+end
+
 @testset "ChatGPT response, tool history, and usage" begin
     response = JF.jsoninput("""
         {"role":"assistant","content":[{"type":"text","text":"Checking"},
