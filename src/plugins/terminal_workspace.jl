@@ -64,7 +64,67 @@ function Base.display(screen::TerminalScreen, pixels::AbstractMatrix{Tachikoma.C
     display(screen, (; rows, draw_frame))
 end
 
+function withterminalscreentarget(operation, model, generation, session)
+    active = Threads.Atomic{Bool}(true)
+    target = make -> begin
+        active[] && model.display.open[] && model.display.generation[] == generation ||
+            throw(ArgumentError("The terminal view is no longer available to this call; start a new turn to change it."))
+        anchor = length(terminalhistory(session.history).lines)
+        update = Base.invokelatest(make, anchor)
+        trace = TOOL_TRACE[]
+        if trace !== nothing
+            trace(:display_queued, (; display_type=displaytype(update)))
+            update = traceddisplay(trace, update)
+        end
+        queue!(model, Notice(session.id, :display, :terminal_display, (generation, update, trace)))
+    end
+    try
+        Base.ScopedValues.with(operation, SCREEN_TARGET => target)
+    finally
+        active[] = false
+    end
+end
+
+function terminalimage(path)
+    ffmpeg = Sys.which("ffmpeg")
+    ffmpeg === nothing && return nothing
+    header = open(io -> read(io, 24), path)
+    length(header) == 24 || return nothing
+    width, height = Int.(ntoh.(reinterpret(UInt32, header[17:24])))
+    min(width, height) > 0 || return nothing
+    scale = min(1, 480 / max(width, height))
+    w, h = max(1, round(Int, scale * width)), max(1, round(Int, scale * height))
+    pixels = read(pipeline(`$ffmpeg -nostdin -v error -i $path -vf scale=$w:$h -frames:v 1 -f rawvideo -pix_fmt rgba pipe:1`; stderr=devnull))
+    length(pixels) == 4w * h || return nothing
+    [let i = 4 * ((row - 1) * w + col - 1)
+        Tachikoma.ColorRGBA(pixels[i + 1], pixels[i + 2], pixels[i + 3], pixels[i + 4])
+    end for row in 1:h, col in 1:w]
+end
+
+function terminalmedia(agent, model, generation)
+    images = get(agent.plugins, :image_generation, nothing)
+    images isa CodexImages || return agent
+    callback = function (request)
+        result = images(request)
+        haskey(result, :path) || return result
+        try
+            pixels = terminalimage(result.path)
+            if pixels !== nothing
+                withterminalscreentarget(model, generation, request.session) do
+                    display(TerminalScreen(), pixels)
+                end
+            end
+        catch error
+            error isa InterruptException && rethrow()
+            # Rendering is optional; the PNG is still available by path.
+        end
+        result
+    end
+    AgentSpec(merge(agent.plugins, (; image_generation=callback)), agent.settings)
+end
+
 function terminalagent(agent, model, generation)
+    agent = terminalmedia(agent, model, generation)
     code = get(agent.plugins, :code, nothing)
     tool = get(agent.settings.tools, :julia, nothing)
     (tool === nothing || !(code isa CodeMode)) && return agent
@@ -73,22 +133,8 @@ function terminalagent(agent, model, generation)
     tools = merge(agent.settings.tools, (; julia))
     system = agent.settings.system * "\n\n" * TERMINAL_DISPLAY_INSTRUCTIONS
     callback = function (request)
-        active = Threads.Atomic{Bool}(true)
-        target = make -> begin
-            active[] && model.display.open[] && model.display.generation[] == generation ||
-                throw(ArgumentError("The terminal view is no longer available to this call; start a new turn to change it."))
-            session = request.session
-            anchor = length(terminalhistory(session.history).lines)
-            update = Base.invokelatest(make, anchor)
-            trace = TOOL_TRACE[]
-            if trace !== nothing
-                trace(:display_queued, (; display_type=displaytype(update)))
-                update = traceddisplay(trace, update)
-            end
-            queue!(model, Notice(session.id, :display, :terminal_display, (generation, update, trace)))
-        end
         try
-            Base.ScopedValues.with(SCREEN_TARGET => target) do
+            withterminalscreentarget(model, generation, request.session) do
                 withworkspace(code, request.session.id) do scope
                     isdefined(scope, :screen) || Core.eval(scope, :(const screen = $(TerminalScreen())))
                     isdefined(scope, :Tachikoma) || Core.eval(scope, :(const Tachikoma = $Tachikoma))
@@ -100,8 +146,6 @@ function terminalagent(agent, model, generation)
             trace = TOOL_TRACE[]
             trace === nothing || trace(:julia_error, failurefields(error, catch_backtrace()))
             (; error="Julia tool error: " * Base.invokelatest(sprint, showerror, error))
-        finally
-            active[] = false
         end
     end
     AgentSpec(merge(agent.plugins, (; code=callback)), merge(agent.settings, (; system, tools)))
@@ -111,6 +155,10 @@ function terminalsubmit(callback::Base.Fix1{typeof(submit),H}, model, text) wher
     host = callback.x
     parsed = Base.invokelatest(hoststate(host).agent.plugins.commands, text)
     parsed.name === :submit || return Base.invokelatest(dispatchcommand, host, Val(parsed.name), parsed.argument)
+    terminalprompt(callback, model, parsed.argument)
+end
+
+function terminalprompt(callback::Base.Fix1{typeof(submit),H}, model, text) where {H<:Host}
     generation = model.display.generation[]
-    submit(host, UserMessage(parsed.argument); adapt=agent -> terminalagent(agent, model, generation))
+    submit(callback.x, UserMessage(text); adapt=agent -> terminalagent(agent, model, generation))
 end

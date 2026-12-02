@@ -1,0 +1,136 @@
+# These routes share a wire format, not credentials or opaque reasoning state.
+const NativeResponses = Union{Val{:openai},Val{:openrouter},Val{:chatgpt},Val{:codex}}
+supportsreasoning(model::Model) = Val(model.protocol) isa NativeResponses
+
+defaultendpoint(::Val{:openai}) = "https://api.openai.com/v1"
+defaultendpoint(::Val{:openrouter}) = "https://openrouter.ai/api/v1"
+requesturl(::Union{Val{:openai},Val{:openrouter}}, model) = rstrip(model.endpoint, '/') * "/responses"
+credentialname(::Val{:openai}) = "OPENAI_API_KEY"
+credentialname(::Val{:openrouter}) = "OPENROUTER_API_KEY"
+authheaders(::Union{Val{:openai},Val{:openrouter}}, token::String) = ("Authorization" => "Bearer $token",)
+responseoptions(::Val, thinking) = thinking == "off" ? (;) : (reasoning=(effort=thinking,),)
+responseoptions(::Union{Val{:chatgpt},Val{:codex}}, thinking) = thinking == "off" ? (;) : (reasoning=(effort=thinking, summary="auto"),)
+responseinstructions(::Val, system, input) = (; instructions=system, input)
+responseinstructions(::Val{:chatgpt}, system, input) = (input=((role="developer", content=system), input...),)
+responsemodel(::Val, model) = model
+responsemodel(::Union{Val{:openai},Val{:chatgpt},Val{:codex}}, model) = subscriptionmodelid(model)
+
+responsecallid(id) = first(split(string(id), '|'; limit=2))
+
+function responsesinput(request)
+    model = request.model
+    source = (model.protocol, model.endpoint, responsemodel(Val(model.protocol), model.model))
+    history = request.history
+    items = NamedTuple[]
+    pending = Set{Symbol}()
+    for event in history
+        if event isa Union{FinalResponse,ToolRequests}
+            native = event.native
+            blocks = native isa NamedTuple && get(native, :source, nothing) == source ? native.blocks : synthesized(Val(:responses), event)
+            append!(items, (get(block, :type, "") == "function_call" ? merge(block, (call_id=responsecallid(block.call_id),)) : block for block in blocks))
+            foreach(call -> push!(pending, call.id), eventcalls(event))
+        elseif event isa ToolsCompleted
+            for result in event.results
+                result.id in pending || continue
+                delete!(pending, result.id)
+                push!(items, (type="function_call_output", call_id=responsecallid(result.id), output=tooloutput(result.value)))
+            end
+        else
+            append!(items, wiremessages(Val(:responses), event, history))
+        end
+    end
+    Tuple(items)
+end
+
+function requestbody(protocol::NativeResponses, request)
+    model = responsemodel(protocol, request.model.model)
+    fields = responseinstructions(protocol, request.system, responsesinput(request))
+    tools = isempty(request.tools) ? (;) : (tools=map(tool -> merge((type="function", strict=false), toolschema(tool)), request.tools),)
+    (; model, fields..., tools..., stream=true, store=false, include=("reasoning.encrypted_content",), responseoptions(protocol, request.model.thinking)...)
+end
+
+function responsesreply(request, response)
+    wire = responseevent(Val(:responses), response)
+    model = request.model
+    id = responsemodel(Val(model.protocol), model.model)
+    source = (model.protocol, model.endpoint, id)
+    # Function call IDs are what link results. Output-item IDs are references to
+    # server state; a stateless request must carry the item contents instead.
+    blocks = map(response.output) do item
+        item.type == "reasoning" && return item
+        Base.structdiff(item, NamedTuple{(:id,)})
+    end
+    native = (; protocol=model.protocol === :chatgpt ? :openai_subscription : model.protocol,
+        source, blocks, model_id=id, context_window=get(response, :context_window, nothing),
+        usd=get(asobject(get(response, :usage, nothing)), :cost, nothing))
+    modelreply(wire.content, eventcalls(wire), wire.usage, native)
+end
+
+const RESPONSE_TERMINALS = ("response.completed", "response.done", "response.incomplete")
+const RESPONSE_RETRIES = ("server_error", "subscription_sharing_usage_unavailable", "subscription_sharing_user_unavailable")
+const RESPONSE_LIMITS = ("subscription_sharing_usage_limit_exceeded", "subscription_sharing_workplace_individual_usage_limit_exceeded")
+
+function responsesattempt(url, body, headers, emit; post)
+    streamed = false
+    terminal = nothing
+    code = nothing
+    function receive(event)
+        event.data in ("", "[DONE]") && return
+        chunk = jsoninput(event.data)
+        kind = get(chunk, :type, "")
+        if kind in RESPONSE_TERMINALS
+            terminal = chunk.response
+        elseif kind in ("error", "response.failed")
+            detail = asobject(get(get(chunk, :response, chunk), :error, chunk))
+            code = get(detail, :code, "unknown")
+        elseif terminal === nothing && code === nothing
+            for delta in responsedeltas(Val(Symbol(kind)), chunk)
+                streamed = true
+                emit(delta)
+            end
+        end
+    end
+    status = try
+        post(url; headers, body, sse_callback=receive, retry=false, redirect=false, status_exception=false,
+            connect_timeout=10, request_timeout=300, read_idle_timeout=120).status
+    catch error
+        error isa InterruptException && rethrow()
+        error isa HTTP.TimeoutError && return ChatGPTFailure("The model request timed out. Retry the request.")
+        # A mid-stream socket failure may occur after a complete response was read.
+        terminal === nothing && !streamed && return :interrupted
+        200
+    end
+    status == 401 && !streamed && return :unauthorized
+    (status == 429 || code in RESPONSE_LIMITS) && return ChatGPTFailure("Model rate or subscription limit reached.")
+    status == 403 && return ChatGPTFailure("This credential does not have access to the requested model.")
+    status != 200 && return ChatGPTFailure("The model request failed (HTTP $status).")
+    if code in RESPONSE_RETRIES || (code === nothing && terminal === nothing)
+        return streamed ? ChatGPTFailure("The model stream was interrupted after the reply began. Retry the request.") : :interrupted
+    end
+    code === nothing || return ChatGPTFailure("The provider rejected the response. Check the model and thinking level.")
+    return terminal
+end
+
+function responsesstream(request, emit, auth=request.headers; post=HTTP.post)
+    isempty(request.model.model) && return ChatGPTFailure("Choose a model with /model ID or JULIAFOREVER_MODEL.")
+    url = requesturl(request.model)
+    headers = collect(("Content-Type" => "application/json", "Accept" => "text/event-stream", auth...))
+    # Never permit options to turn native streaming into a stored response.
+    body = JSON.json(merge(requestbody(request), (stream=true, store=false)))
+    result = responsesattempt(url, body, headers, emit; post)
+    result === :interrupted && (result = responsesattempt(url, body, headers, emit; post))
+    result === :interrupted && return ChatGPTFailure("The model stream ended without a completed reply after retrying.")
+    result isa NamedTuple || return result
+    get(result, :status, "completed") in ("completed", "incomplete") || return ChatGPTFailure("The model did not complete the response.")
+    try
+        responsesreply(request, result)
+    catch error
+        error isa InterruptException && rethrow()
+        ChatGPTFailure("The model returned an invalid response or tool request.")
+    end
+end
+
+function provider(::Union{Val{:openai},Val{:openrouter}}, request, emit)
+    reply = responsesstream(request, emit)
+    reply === :unauthorized ? ChatGPTFailure("The provider rejected its API key.") : reply
+end

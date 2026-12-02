@@ -32,15 +32,19 @@ function appagent(; path=apppreferences(), env=ENV, root=pwd(), directory=joinpa
         (;)
     end
     overrides = environmentconfiguration(env)
-    protocol = Symbol(get(overrides.model, :protocol, :chatgpt))
+    protocol = Symbol(get(overrides.model, :protocol, get(get(saved, :model, (;)), :protocol, :chatgpt)))
     defaults = defaultconfiguration(Dict{String,String}())
-    model = protocol === :chatgpt ? (; protocol, model="gpt-6.2-sol", thinking="max") : (; protocol, model="")
+    subscribed = subscription(Val(protocol))
+    model = subscribed ? (; protocol, model="gpt-6.2-sol", thinking="max") : (; protocol, model="")
     models = get(saved, :models, (;))
     fastmodels = get(saved, :fastmodels, (;))
-    fast = (model=protocol === :chatgpt ? "gpt-6-luna" : "", thinking="low")
-    profile = (model=merge(model, get(models, protocol, (;))), fast=merge(fast, get(fastmodels, protocol, (;))), skills=get(saved, :skills, (;)))
+    fast = (model=subscribed ? "gpt-6-luna" : "", thinking="low")
+    globalmodel = get(saved, :model, (;))
+    globalmodel = Symbol(get(globalmodel, :protocol, protocol)) === protocol ? globalmodel : (;)
+    profile = (model=configuration(configuration(model, globalmodel), get(models, protocol, (;))), fast=merge(fast, get(fastmodels, protocol, (;))),
+        skills=get(saved, :skills, (;)), codex=get(saved, :codex, (;)))
     values = plugins.configuration((; defaults, profile, overrides))
-    AgentSpec(plugins, settingsconfiguration(values))
+    composeagent(plugins, values)
 end
 
 function apphost(; path=apppreferences(), options...)
@@ -48,7 +52,11 @@ function apphost(; path=apppreferences(), options...)
     Host(appagent(; path, options...); savepreferences=save)
 end
 
-modeldescription(model) = model.protocol === :chatgpt ? "(openai) $(model.model) • $(model.thinking)" : "($(model.protocol)) $(model.model)"
+function modeldescription(model)
+    route = model.protocol === :chatgpt ? :openai : model.protocol
+    effort = supportsreasoning(model) ? " • $(model.thinking)" : ""
+    "($route) $(model.model)$effort"
+end
 function settingsdescription(settings)
     fast = fastsettings(settings)
     fastlabel = fastenabled(settings) ? "$(fast.model) • $(fast.thinking)" : "Off"
@@ -56,6 +64,7 @@ function settingsdescription(settings)
 end
 
 terminalsettings(callback::Base.Fix1{typeof(submit),H}) where {H<:Host} = hoststate(callback.x).agent.settings
+terminalplugins(callback::Base.Fix1{typeof(submit),H}) where {H<:Host} = hoststate(callback.x).agent.plugins
 
 function appterminal(host; options...)
     agent = hoststate(host).agent

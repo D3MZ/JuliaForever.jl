@@ -73,7 +73,8 @@ end
 const KEYHELP = (
     :submit => "Send message", :newline => "Insert newline", :complete => "Complete slash command / next session if empty",
     :cancel => "Stop active run / close help", :clear => "Clear draft / press twice to exit", :exit => "Exit on empty draft / delete forward",
-    :tool_details => "Expand or collapse tool calls", :thinking => "Cycle ChatGPT thinking level", :model => "Enter a model ID when draft is empty", :copy => "Copy last assistant reply",
+    :dictate => "Record dictation", :voice => "Start or stop live voice",
+    :tool_details => "Expand or collapse tool calls", :thinking => "Cycle thinking level", :model => "Enter a model ID when draft is empty", :copy => "Copy last assistant reply",
     :previous => "Previous session", :next => "Next session", :history => "Move up/down / browse sent prompts at the edges",
     :scroll => "Scroll transcript", :top => "Top of transcript", :bottom => "Follow current output", :hotkeys => "Show this list",
     :left => "Move left", :right => "Move right", :line_start => "Start of line", :line_end => "End of line",
@@ -91,7 +92,7 @@ function bindinglabels(bindings, options)
 end
 
 function bindinghints(bindings; width=typemax(Int))
-    groups = ((:submit, "send", 1), (:cancel, "stop", 1), (:tool_details, "tools", 1), (:hotkeys, "keys", 1), (:scroll, "scroll", 2), (:complete, "complete", 1), (:exit, "exit", 1))
+    groups = ((:submit, "send", 1), (:cancel, "stop", 1), (:tool_details, "tools", 1), (:dictate, "dictate", 1), (:voice, "voice", 1), (:hotkeys, "keys", 1), (:scroll, "scroll", 2), (:complete, "complete", 1), (:exit, "exit", 1))
     hints = String[]
     for (chords, label) in bindinglabels(bindings, groups)
         isempty(chords) && continue

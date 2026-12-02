@@ -226,7 +226,7 @@ Run **`jf web`** to start the browser UI at **[http://127.0.0.1:8080](http://127
 
 The app defaults to **(openai) gpt-6.2-sol • max** for Regular work and **gpt-6-luna • low** for Fast summaries. Run **`jf login`** and open the printed URL to sign in with your ChatGPT subscription. Sign in once even if you already use Pi: `jf` gets its own grant, stores it in `${XDG_STATE_HOME:-$HOME/.local/state}/jf/chatgpt.toml`, and refreshes it without reading or modifying Pi's credentials. The browser must be able to reach `127.0.0.1:1455` on the machine running `jf`. Use `jf logout` to remove just the local `jf` grant.
 
-Login runs in Julia and doesn't require Pi or Node.js. Subscription inference still uses the local Pi SDK for its model catalog and streaming, with only `jf`'s current access token. Install Node.js and Pi for inference; with a non-managed Pi install, set `JF_PI_SDK` to its `dist/index.js`. Subscription mode never falls back to an API key.
+The Pi SDK bridge is retired. Login and inference both run in Julia; no Pi install, Node.js, or `JF_PI_SDK` is needed. The existing `jf login` grant still works, and subscription inference never falls back to an API key.
 
 Use `/model ID` and `/thinking LEVEL` for the Regular model, `/fastmodel ID` and `/fastthinking LEVEL` for the Fast model, and `/settings` to see both. The two slots are saved independently per protocol; skill selection is shared. Preferences live in `${XDG_CONFIG_HOME:-$HOME/.config}/jf/preferences.toml` (override with `JF_CONFIG`), separate from builds, sessions, and credentials. `JULIAFOREVER_FAST_MODEL` and `JULIAFOREVER_FAST_THINKING` override the Fast slot for a launch without changing preferences.
 
@@ -241,9 +241,10 @@ Press **F1** or enter **`/hotkeys`** in `jf` to see its current shortcut list. T
 | Enter / Shift+Enter (or Ctrl+J) | Send / insert a newline |
 | Esc | Close hotkey help or stop the selected run at its next action boundary |
 | Ctrl+C / Ctrl+D | Clear the draft (twice quickly to exit) / delete forward or exit on an empty draft |
-| Tab / Shift+Tab | Complete a slash command (next session if empty) / cycle ChatGPT thinking effort |
+| Tab / Shift+Tab | Complete a slash command (next session if empty) / cycle thinking effort |
 | Ctrl+L / Ctrl+X | Start `/model ID` on an empty draft / copy the last assistant reply |
 | Ctrl+O | Expand or collapse tool calls |
+| Ctrl+G / Ctrl+T | With Codex enabled: dictation / live voice |
 | Up / Down | Move in a multiline draft; browse sent prompts at its edges |
 | PgUp / PgDn, Ctrl+Home / Ctrl+End | Scroll the transcript, jump to the top or resume following output |
 | Alt+PgUp / Alt+PgDn | Previous / next session without changing the draft |
@@ -259,7 +260,24 @@ julia +1.14.0-beta2 --project --threads=auto,1 bin/juliaforever.jl
 # Append 'web' to the last command for the browser UI.
 ```
 
-For API access instead of the subscription, explicitly set `JULIAFOREVER_PROTOCOL=chat`, `responses`, `anthropic`, or `gemini`, set `JULIAFOREVER_MODEL`, and provide that protocol's API key. Endpoints are API roots, such as `https://api.openai.com/v1`. OpenAI-compatible services use the `chat` protocol with a different endpoint and credential source.
+### Provider and media profiles
+
+Set `JULIAFOREVER_PROTOCOL` and `JULIAFOREVER_MODEL`, or put them in the preferences file as `[model] protocol` and `model`.
+
+| Protocol | Inference | Credential |
+| --- | --- | --- |
+| `chatgpt` (default) | OpenAI Responses, billed to the ChatGPT subscription | `jf login` |
+| `openai` | OpenAI Responses API | `OPENAI_API_KEY` |
+| `openrouter` | OpenRouter Responses API; use a provider-qualified model ID such as `openai/gpt-4o-mini` | `OPENROUTER_API_KEY` |
+| `codex` | Codex Responses, with media enabled by default | `codex login` with ChatGPT |
+
+To keep your current inference provider and add Codex media, launch with `JULIAFOREVER_CODEX=1 jf`, or set `[codex]` with `enabled = true` in your profile. Set it to `false` to disable media even when using Codex for inference. Dictation and live voice use your terminal's microphone and require FFmpeg (plus FFplay for live voice).
+
+- **Images:** ask the agent to generate an image. The Codex tool saves a PNG in the session's `images/` directory, returns its path, and previews it inline in the terminal when FFmpeg is available.
+- **Dictation:** **Ctrl+G** or `/dictate` shows the recorder and a live spectrum. **Enter** transcribes through Codex and sends the result as a prompt; **Esc** discards the recording.
+- **Live voice:** **Ctrl+T** or `/voice` opens a separate audio conversation; **Esc** stops it. It also needs an OpenAI API key with Realtime access: the Codex subscription credential does not authorize Realtime. Use headphones to avoid microphone feedback. Live voice doesn't modify the text chat's history.
+
+For embedding, `openaiprofile(; subscription=true)`, `openrouterprofile()`, and `codexprofile()` are configuration layers. For example, `overrides=merge(openrouterprofile(), codexprofile(; inference=false))` selects OpenRouter and adds the three independently replaceable media plugins. Existing custom protocol configurations continue to use the lower-level provider adapter.
 
 A TOML profile is provided in [`examples/profile.toml`](examples/profile.toml):
 

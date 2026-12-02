@@ -1,13 +1,12 @@
 system = "You are Julia Forever. Use tools for external work; spawn independent agents with explicit history when useful."
 
 [model]
-protocol = "responses"
-endpoint = "https://api.openai.com/v1"
+protocol = "openai"
 model = "YOUR_MODEL_ID"
 
-[authentication]
-protocol = "responses"
-environment = "OPENAI_API_KEY"
+[codex]
+# Enable image generation and terminal voice controls with your Codex login.
+enabled = false
 
 [skills]
 roots = ["skills"]

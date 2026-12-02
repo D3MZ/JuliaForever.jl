@@ -9,11 +9,42 @@ function terminalactivityprofile(style=:grouped)
     (; terminal)
 end
 
+"""OpenAI's native Responses API, using a key or jf's own ChatGPT login."""
+openaiprofile(; subscription=false) = (model=(protocol=subscription ? :chatgpt : :openai,),)
+
+"""OpenRouter's native Responses API, using OPENROUTER_API_KEY."""
+openrouterprofile() = (model=(protocol=:openrouter,),)
+
+"""Enable Codex media alongside any provider, or also use Codex for inference."""
+codexprofile(; inference=true) = merge(inference ? (model=(protocol=:codex,),) : (;), (codex=(enabled=true,),))
+
+function composeagent(plugins, values)
+    settings = settingsconfiguration(values)
+    route = Val(settings.model.protocol)
+    if route isa NativeResponses && plugins.provider === provider
+        plugins = merge(plugins, (; provider=Base.Fix1(provider, route)))
+    end
+    enabled = get(get(settings, :codex, (;)), :enabled, settings.model.protocol === :codex)
+    enabled isa Bool || throw(ArgumentError("codex.enabled must be true or false"))
+    if enabled
+        directory = plugins.journal isa Journal ? plugins.journal.directory : joinpath(pwd(), ".juliaforever")
+        plugins = merge(codexmediaplugins(directory), plugins)
+        settings = merge(settings, (tools=merge(codexmediatools(), settings.tools),))
+    end
+    AgentSpec(plugins, settings)
+end
+
 function environmentconfiguration(env)
     model = (; (name => env[variable] for (name, variable) in (:protocol => "JULIAFOREVER_PROTOCOL", :model => "JULIAFOREVER_MODEL", :endpoint => "JULIAFOREVER_ENDPOINT", :thinking => "JULIAFOREVER_THINKING") if haskey(env, variable))...)
     authentication = haskey(env, "JULIAFOREVER_CREDENTIAL") ? (environment=env["JULIAFOREVER_CREDENTIAL"],) : (;)
     fast = (; (name => env[variable] for (name, variable) in (:model => "JULIAFOREVER_FAST_MODEL", :thinking => "JULIAFOREVER_FAST_THINKING") if haskey(env, variable))...)
-    (; model, authentication, fast)
+    codex = (;)
+    if haskey(env, "JULIAFOREVER_CODEX")
+        value = lowercase(env["JULIAFOREVER_CODEX"])
+        value in ("0", "1", "false", "true") || throw(ArgumentError("Set JULIAFOREVER_CODEX to 0 or 1"))
+        codex = (enabled=value in ("1", "true"),)
+    end
+    (; model, authentication, fast, codex)
 end
 
 function defaultconfiguration(env=ENV)
@@ -27,7 +58,7 @@ AgentSpec(; plugins=baseplugins(), settings=defaultsettings()) = AgentSpec(plugi
 function configuredagent(path; plugins=baseplugins(), overrides=(;))
     profile = readconfig(path)
     values = plugins.configuration((defaults=defaultconfiguration(), profile, overrides))
-    AgentSpec(plugins, settingsconfiguration(values))
+    composeagent(plugins, values)
 end
 
 function settingsconfiguration(values)

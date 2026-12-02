@@ -109,7 +109,7 @@ end
 function dispatchcommand(host::Host, ::Val{:fastthinking}, argument)
     thinking = lowercase(strip(argument))
     thinking ∈ THINKING_LEVELS || return "Usage: /fastthinking $(join(THINKING_LEVELS, "|"))"
-    hoststate(host).agent.settings.model.protocol === :chatgpt || return "Fast thinking levels are available in ChatGPT mode."
+    supportsreasoning(hoststate(host).agent.settings.model) || return "This provider does not support /fastthinking."
     setpreferences!(host, (fast=(; thinking),), "Fast thinking: $thinking")
 end
 
@@ -151,8 +151,8 @@ function setpreferences!(host, patch, message)
         state = currenthost!(host, value)
         settings = state.agent.settings
         model = settings.model
-        if haskey(get(patch, :model, (;)), :thinking) && model.protocol !== :chatgpt
-            return "Use the provider's model.options to configure thinking outside ChatGPT."
+        if haskey(get(patch, :model, (;)), :thinking) && !supportsreasoning(model)
+            return "Use model.options to configure thinking for this protocol."
         end
         updated = settingsconfiguration(configuration(merge(settings, (; model=modelvalues(model))), patch))
         value[] = merge(state, (; agent=AgentSpec(state.agent.plugins, updated)))

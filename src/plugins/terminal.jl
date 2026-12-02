@@ -80,6 +80,7 @@ mutable struct TerminalModel{F,B,E,A} <: Tachikoma.Model
     wake::Base.Lockable{Base.RefValue{Function},ReentrantLock}
     display::TerminalDisplay
     activity::A
+    voice::Union{Nothing,TerminalVoice}
     quit::Bool
 end
 
@@ -90,7 +91,8 @@ function TerminalModel(submit, snapshot::NamedTuple; bindings=DEFAULTKEYBINDINGS
     snapshot = merge(defaults, snapshot)
     model = TerminalModel(submit, Dict{Symbol,NamedTuple}(snapshot.session => snapshot), snapshot.session,
         Dict{Symbol,Tachikoma.ScrollPane}(), Tachikoma.TextArea(text=snapshot.draft), String[], 1, "", UInt64(0),
-        nothing, nothing, nothing, bindingmap(bindings), Channel{Notice}(Inf), events, Base.Lockable(Ref{Function}(Returns(nothing))), TerminalDisplay(), TerminalActivity(describe, activity_style), false)
+        nothing, nothing, nothing, voicekeys(bindingmap(bindings), terminalplugins(submit)), Channel{Notice}(Inf), events,
+        Base.Lockable(Ref{Function}(Returns(nothing))), TerminalDisplay(), TerminalActivity(describe, activity_style), nothing, false)
     forward!(model, events)
     model
 end
@@ -99,6 +101,7 @@ TerminalModel(submit, session::Session; options...) = TerminalModel(submit, term
 
 Tachikoma.should_quit(model::TerminalModel) = model.quit
 function Tachikoma.cleanup!(model::TerminalModel)
+    stopvoice!(model)
     model.display.open[] = false
     model.submit("/quit")
 end
@@ -142,7 +145,10 @@ function Tachikoma.pre_render!(model::TerminalModel)
     for _ in 1:64
         isready(model.inbox) || break
         notice = take!(model.inbox)
-        if notice.kind === :terminal_display
+        if notice.kind === :terminal_voice
+            acceptvoice!(model, notice)
+            continue
+        elseif notice.kind === :terminal_display
             acceptdisplay!(model, notice)
             continue
         end
@@ -172,6 +178,7 @@ function Tachikoma.update!(model::TerminalModel, event::Tachikoma.KeyEvent)
     end
     key = terminalkey((event.key, event.char), raw)
     action = keycommand(key, model.bindings)
+    voicekey!(model, action) && return
     action === :clear || (model.lastclear = 0)
     if model.hotkeys !== nothing && action ∉ (:cancel, :hotkeys, :history, :scroll, :top, :bottom, :line_start, :line_end, :clear)
         return
@@ -184,6 +191,8 @@ function Tachikoma.update!(model::TerminalModel, event::Tachikoma.MouseEvent)
     transcriptclick!(model, event) || Tachikoma.handle_mouse!(activepane(model), event)
 end
 
+terminalaction!(model, ::Val{:dictate}, event) = startvoice!(model, :dictate)
+terminalaction!(model, ::Val{:voice}, event) = startvoice!(model, :voice)
 terminalaction!(model, ::Val{:tool_details}, event) = tooltoggle!(model, nothing)
 terminalaction!(model, ::Val{:edit}, event) = Tachikoma.handle_key!(model.input, event)
 terminalaction!(model, ::Val{:scroll}, event) = Tachikoma.handle_key!(activepane(model), event)
@@ -317,7 +326,11 @@ end
 function terminalaction!(model, ::Val{:submit}, event)
     draft = Tachikoma.text(model.input)
     isempty(strip(draft)) && return
-    if strip(draft) == "/hotkeys"
+    if strip(draft) == "/dictate"
+        startvoice!(model, :dictate)
+    elseif strip(draft) == "/voice"
+        startvoice!(model, :voice)
+    elseif strip(draft) == "/hotkeys"
         terminalaction!(model, Val(:hotkeys), event)
     elseif strip(draft) == "/reset-ui"
         attach!(model, resetdisplay!(model))
@@ -334,6 +347,13 @@ activepane(model) = model.hotkeys === nothing ? transcriptpane(model) : model.ho
 
 terminalsubmit(callback, model, text) = callback(text)
 terminalsettings(callback) = nothing
+
+function submitdictated!(model, text)
+    attach!(model, terminalprompt(model.submit, model, text))
+    push!(model.history, text)
+    model.historyindex = length(model.history) + 1
+end
+terminalprompt(callback, model, text) = callback(text)
 function Tachikoma.view(model::TerminalModel, frame::Tachikoma.Frame)
     empty!(model.activity.targets)
     decoratedterminal(drawterminalchat, model, frame)
@@ -342,7 +362,7 @@ end
 function drawterminalchat(model, frame, area)
     snapshot = model.views[model.selected]
     header, footer, separator = area.height > 3, area.height > 2, area.height > 1
-    height = clamp(length(model.input.lines), 1, min(5, max(1, area.height - 4)))
+    height = model.voice === nothing ? clamp(length(model.input.lines), 1, min(5, max(1, area.height - 4))) : 1
     parts = [Tachikoma.Fixed(Int(header)), Tachikoma.Fill(), Tachikoma.Fixed(Int(separator)), Tachikoma.Fixed(height), Tachikoma.Fixed(Int(footer))]
     title, transcript, divider, inputarea, foot = Tachikoma.split_layout(Tachikoma.Layout(Tachikoma.Vertical, parts), area)
     decoration = get(model.display.sessions, model.selected, nothing)
@@ -372,15 +392,19 @@ function drawterminalchat(model, frame, area)
         end
         Tachikoma.render(Tachikoma.Separator(label=" " * String(take!(text)) * " ", style=muted, label_style=muted), divider, frame.buffer)
     end
-    if inputarea.width >= 2
+    if model.voice !== nothing
+        drawvoice!(model.voice, frame.buffer, inputarea)
+    elseif inputarea.width >= 2
         prompt = themed ? Tachikoma.tstyle(:primary) : Tachikoma.Style(fg=Tachikoma.ColorRGB(157, 220, 120))
         Tachikoma.set_string!(frame.buffer, inputarea.x, inputarea.y, "❯ ", prompt; max_x=Tachikoma.right(inputarea))
         inset = min(2, inputarea.width - 1)
         inputarea = Tachikoma.Rect(inputarea.x + inset, inputarea.y, inputarea.width - inset, inputarea.height)
     end
-    model.input.style = Tachikoma.tstyle(:text)
-    model.input.cursor_style = Tachikoma.Style(; fg=Tachikoma.Color256(0), bg=accent.fg)
-    Tachikoma.render(model.input, inputarea, frame.buffer)
+    if model.voice === nothing
+        model.input.style = Tachikoma.tstyle(:text)
+        model.input.cursor_style = Tachikoma.Style(; fg=Tachikoma.Color256(0), bg=accent.fg)
+        Tachikoma.render(model.input, inputarea, frame.buffer)
+    end
     if footer
         stats = terminalfooter(snapshot, terminalsettings(model.submit))
         shortcuts = bindinghints(model.bindings; width=max(0, foot.width - textwidth(stats) - 2))

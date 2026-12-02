@@ -12,7 +12,7 @@ const WEBCATEGORIES = ("Tools", "Extensions", "Interfaces", "Observability", "Co
 const WEBCOMMANDS = (
     (name="/new", description="Start a new session", value="/new "), (name="/switch", description="Switch to a session", value="/switch "),
     (name="/fork", description="Branch the current history", value="/fork "), (name="/resume", description="Restore saved history", value="/resume "),
-    (name="/model", description="Choose a model", value="/model "), (name="/thinking", description="Set ChatGPT thinking effort", value="/thinking "),
+    (name="/model", description="Choose a model", value="/model "), (name="/thinking", description="Set thinking effort", value="/thinking "),
     (name="/skills", description="Select instruction resources", value="/skills "),
     (name="/agents", description="Inspect running agents", value="/agents"), (name="/cancel", description="Stop the selected run", value="/cancel"),
     (name="/compact", description="Append a context summary", value="/compact "), (name="/settings", description="Inspect model configuration", value="/settings"),

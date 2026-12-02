@@ -9,7 +9,6 @@ defaultendpoint(::Val{:chat}) = "https://api.openai.com/v1"
 defaultendpoint(::Val{:responses}) = "https://api.openai.com/v1"
 defaultendpoint(::Val{:anthropic}) = "https://api.anthropic.com/v1"
 defaultendpoint(::Val{:gemini}) = "https://generativelanguage.googleapis.com/v1beta"
-defaultendpoint(::Val{:chatgpt}) = ""
 
 Base.@kwdef struct Model
     protocol::Symbol = :chat
@@ -87,7 +86,7 @@ requesturl(::Val{:gemini}, model) = model.endpoint * "/models/$(model.model):str
 
 usagevalues(input, output, cached=0, reasoning=0) = (; input, output, cached, reasoning)
 normalizedusage(::Val{:chat}, usage) = usagevalues(get(usage, :prompt_tokens, 0), get(usage, :completion_tokens, 0), get(asobject(get(usage, :prompt_tokens_details, (;))), :cached_tokens, 0), get(asobject(get(usage, :completion_tokens_details, (;))), :reasoning_tokens, 0))
-normalizedusage(::Val{:responses}, usage) = usagevalues(get(usage, :input_tokens, 0), get(usage, :output_tokens, 0), get(get(usage, :input_tokens_details, (;)), :cached_tokens, 0), get(get(usage, :output_tokens_details, (;)), :reasoning_tokens, 0))
+normalizedusage(::Val{:responses}, usage) = usagevalues(get(usage, :input_tokens, 0), get(usage, :output_tokens, 0), get(asobject(get(usage, :input_tokens_details, nothing)), :cached_tokens, 0), get(asobject(get(usage, :output_tokens_details, nothing)), :reasoning_tokens, 0))
 normalizedusage(::Val{:anthropic}, usage) = usagevalues(get(usage, :input_tokens, 0) + get(usage, :cache_read_input_tokens, 0) + get(usage, :cache_creation_input_tokens, 0), get(usage, :output_tokens, 0), get(usage, :cache_read_input_tokens, 0), get(asobject(get(usage, :output_tokens_details, (;))), :thinking_tokens, 0))
 normalizedusage(::Val{:gemini}, usage) = usagevalues(get(usage, :promptTokenCount, 0) + get(usage, :toolUsePromptTokenCount, 0), get(usage, :candidatesTokenCount, 0) + get(usage, :thoughtsTokenCount, 0), get(usage, :cachedContentTokenCount, 0), get(usage, :thoughtsTokenCount, 0))
 
@@ -100,7 +99,7 @@ end
 function responseevent(protocol::Val{:responses}, response)
     calls = Tuple(ToolCall(Symbol(block.call_id), Symbol(block.name), jsoninput(block.arguments)) for block in response.output if block.type == "function_call")
     content = join(get(part, :text, get(part, :refusal, "")) for block in response.output for part in get(block, :content, ()) if get(part, :type, "") ∈ ("output_text", "refusal"))
-    modelreply(content, calls, normalizedusage(protocol, get(response, :usage, (;))), (protocol=:responses, blocks=response.output))
+    modelreply(content, calls, normalizedusage(protocol, asobject(get(response, :usage, nothing))), (protocol=:responses, blocks=response.output))
 end
 
 function responseevent(protocol::Val{:anthropic}, response)

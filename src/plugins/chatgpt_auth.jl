@@ -4,7 +4,7 @@ using Random: RandomDevice
 using SHA: sha256
 using UUIDs: UUID, uuid4
 
-# Match Pi's `openai` provider (Sign in with ChatGPT), not `openai-codex`.
+# OpenAI's direct ChatGPT grant is separate from Codex CLI sign-in.
 const CHATGPT_AUTHORIZE_URL = "https://auth.openai.com/api/accounts/authorize"
 const CHATGPT_TOKEN_URL = "https://auth.openai.com/api/accounts/oauth/token"
 const CHATGPT_RESOURCE = "https://api.openai.com/v1"
