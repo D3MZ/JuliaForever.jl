@@ -2,7 +2,7 @@
   "capture": {
     "file": "command-palette.png",
     "description": "Keyboard command palette over the completed child session.",
-    "url": "http://127.0.0.1:43633/",
+    "url": "http://127.0.0.1:39989/",
     "title": "Inspect component boundaries",
     "viewport": {
       "width": 1440,

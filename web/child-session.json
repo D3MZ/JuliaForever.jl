@@ -2,7 +2,7 @@
   "capture": {
     "file": "child-session.png",
     "description": "The selected child session continues after its parent response completes.",
-    "url": "http://127.0.0.1:43633/",
+    "url": "http://127.0.0.1:39989/",
     "title": "Inspect component boundaries",
     "viewport": {
       "width": 1440,

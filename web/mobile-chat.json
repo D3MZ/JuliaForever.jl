@@ -2,7 +2,7 @@
   "capture": {
     "file": "mobile-chat.png",
     "description": "Mobile viewport of the same completed host session.",
-    "url": "http://127.0.0.1:43633/",
+    "url": "http://127.0.0.1:39989/",
     "title": "Inspect component boundaries",
     "viewport": {
       "width": 390,
