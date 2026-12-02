@@ -2,7 +2,7 @@
   "capture": {
     "file": "components-filtered.png",
     "description": "Search and confirmed disabled Shell component.",
-    "url": "http://127.0.0.1:36217/",
+    "url": "http://127.0.0.1:45109/",
     "title": "Review the web component.",
     "viewport": {
       "width": 1440,
@@ -28,7 +28,7 @@
     "component_count": 21,
     "enabled_count": 20,
     "state_sha256": "57bc436774f389bba480be107c6b7ab0192694109bf9343b880e8ee93334255f",
-    "image_sha256": "d5c84852dcc93019ce9f1c21aaaf1a9013136cdb2cdbf3e857367707c9f46490"
+    "image_sha256": "e11fed403690fe99941b849da72260c55d1320e66735a0e9ac0c54f8609f4be2"
   },
   "state": {
     "active": "main",

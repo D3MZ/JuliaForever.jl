@@ -2,7 +2,7 @@
   "capture": {
     "file": "components.png",
     "description": "Automatically discovered component catalogue from the live runtime.",
-    "url": "http://127.0.0.1:36217/",
+    "url": "http://127.0.0.1:45109/",
     "title": "Review the web component.",
     "viewport": {
       "width": 1440,
