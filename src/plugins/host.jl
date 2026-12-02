@@ -28,9 +28,8 @@ end
 
 function install!(host::Host, agent::AgentSpec)
     updatehost(host, state -> begin
-        before = pluginprofile(host.registry).plugins
-        updateplugins!(host.registry, agent.plugins; remove=setdiff(keys(before), keys(agent.plugins)))
-        merge(state, (; agent))
+        profile = reconcileplugins!(Returns(agent.plugins), host.registry)
+        merge(state, (; agent=AgentSpec(profile.plugins, agent.settings)))
     end)
     agent
 end

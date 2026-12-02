@@ -15,31 +15,26 @@ function pluginvalues(registry::PluginRegistry, names::Tuple)
     NamedTuple{names}(map(name -> plugins[name], names))
 end
 
-Base.@nospecializeinfer function updateplugins!(registry::PluginRegistry, @nospecialize(additions::NamedTuple=(;)); remove=())
+Base.@nospecializeinfer function reconcileplugins!(@nospecialize(configure), registry::PluginRegistry)
     lock(registry.snapshot) do state
         profile = state[]
-        old = profile.plugins
-        retired = filter(keys(old)) do name
-            haskey(additions, name) ? old[name] !== additions[name] : name in remove
+        desired = configure(profile.plugins)
+        context = Cordis.Context(registry.runtime)
+        (; removed, added) = Cordis.reconcile!(context, profile.plugins, desired; same=(===)) do name, callback
+            Cordis.Component(; provisions=(name,), effects=(Cordis.provide(name, callback),))
         end
-        inserted = filter(name -> !haskey(old, name) || name in retired, keys(additions))
-        isempty(retired) && isempty(inserted) && return profile
+        isempty(removed) && isempty(added) && return profile
 
-        runtime = registry.runtime
-        foreach(name -> Cordis.retire!(runtime, name), retired)
-        isempty(retired) || Cordis.settle!(runtime)
-        context = Cordis.Context(runtime)
-        for name in inserted
-            effect = Cordis.provide(name, additions[name])
-            component = Cordis.Component(; provisions=(name,), effects=(effect,))
-            Cordis.insert!(context, component; id=name)
-        end
-        isempty(inserted) || Cordis.settle!(runtime)
-
-        kept = filter(name -> !(name in retired) || haskey(additions, name), keys(old))
-        appended = filter(name -> !haskey(old, name), keys(additions))
-        names = (kept..., appended...)
+        names = Tuple(name for name in union(keys(profile.plugins), keys(desired)) if haskey(desired, name))
         plugins = NamedTuple{names}(map(name -> Cordis.lookup(context, name), names))
         state[] = (; plugins, generation=profile.generation + 1)
+    end
+end
+
+Base.@nospecializeinfer function updateplugins!(registry::PluginRegistry, @nospecialize(additions::NamedTuple=(;)); remove=())
+    reconcileplugins!(registry) do old
+        isempty(remove) && return merge(old, additions)
+        kept = (; (name => callback for (name, callback) in pairs(old) if name ∉ remove)...)
+        merge(kept, additions)
     end
 end

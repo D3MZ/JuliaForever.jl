@@ -14,7 +14,7 @@ TOML = "fa267f1f-6049-4f14-aa54-33bafae1ed76"
 Tachikoma = "468859d6-42d8-48b7-8ad9-1d312e0e3b0a"
 
 [sources]
-Cordis = {rev = "204a24f1167dcb089a3a7e09912eb89a127cb553", url = "https://github.com/D3MZ/Cordis.jl"}
+Cordis = {rev = "b8e8f71acdf0ee50b5c997dc933dfd83ff6066cf", url = "https://github.com/D3MZ/Cordis.jl"}
 
 [compat]
 Cordis = "0.1"

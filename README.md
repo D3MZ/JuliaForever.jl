@@ -115,7 +115,7 @@ updateplugins!(host.registry, (; provider=myprovider))
 profile = pluginprofile(host.registry)
 ```
 
-Cordis publishes and retires provisions. The adapter serializes registry batches and publishes one immutable callback profile per successful change. New submissions capture that profile; running and already-queued runs retain theirs. Children inherit the spawning run’s profile. `install!(host, agent)` replaces both callbacks and settings. An embedded standalone run can use an explicit `AgentSpec` without a host.
+`Cordis.reconcile!` applies callback additions, replacements, and removals. Julia Forever serializes each update and publishes one immutable callback profile per successful change. New submissions capture that profile; running and already-queued runs retain theirs. Children inherit the spawning run’s profile. `install!(host, agent)` replaces both callbacks and settings. An embedded standalone run can use an explicit `AgentSpec` without a host.
 
 Captured callbacks are not resource leases. Retiring a role withdraws its publication but does not stop an active terminal/server, drain its readers, or migrate its private resources.
 
