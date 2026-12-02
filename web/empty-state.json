@@ -2,7 +2,7 @@
   "capture": {
     "file": "empty-state.png",
     "description": "Initial session served by the Julia web component.",
-    "url": "http://127.0.0.1:46167/",
+    "url": "http://127.0.0.1:43633/",
     "title": "main",
     "viewport": {
       "width": 1440,

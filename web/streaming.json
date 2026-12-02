@@ -2,7 +2,7 @@
   "capture": {
     "file": "streaming.png",
     "description": "A provider task is blocked on a channel while the browser remains usable.",
-    "url": "http://127.0.0.1:46167/",
+    "url": "http://127.0.0.1:43633/",
     "title": "Review the web component.",
     "viewport": {
       "width": 1440,

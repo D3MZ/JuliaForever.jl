@@ -2,7 +2,7 @@
   "capture": {
     "file": "command-palette.png",
     "description": "Keyboard command palette over the completed child session.",
-    "url": "http://127.0.0.1:46167/",
+    "url": "http://127.0.0.1:43633/",
     "title": "Inspect component boundaries",
     "viewport": {
       "width": 1440,
@@ -28,7 +28,7 @@
     "component_count": 22,
     "enabled_count": 22,
     "state_sha256": "28616feb57a528d6ac13e98fd5c2e72c72ee15b417bd3846f94395373f40703e",
-    "image_sha256": "bc66dd865ec1e0067c50def81ed05eb5b6b6b490acdfbb425a660822796dbc61"
+    "image_sha256": "942665f933f6ed2d69d4cb9efb88bed1a8848e7ee909de6be81746fa92bd169f"
   },
   "state": {
     "active": "component-review",
