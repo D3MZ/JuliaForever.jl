@@ -35,11 +35,41 @@ function resetdisplay!(model)
     "Restored the default terminal view."
 end
 
+displaytype(::TerminalFigure) = :inline
+displaytype(::Pair{Symbol}) = :panel
+displaytype(::Tachikoma.Theme) = :theme
+
+function tracedrender(draw, trace, kind)
+    drawn = false
+    function (args...)
+        result = try
+            draw(args...)
+        catch error
+            trace(:display_failed, (; display_type=kind, failurefields(error, catch_backtrace())...))
+            rethrow()
+        end
+        if !drawn
+            drawn = true
+            trace(:display_drawn, (; display_type=kind))
+        end
+        result
+    end
+end
+
+traceddisplay(trace, update) = update
+traceddisplay(trace, figure::TerminalFigure) = TerminalFigure(figure.anchor, figure.rows, tracedrender(figure.draw, trace, :inline), figure.failed)
+traceddisplay(trace, (name, panel)::Pair{Symbol,TerminalPanel}) = name => TerminalPanel(panel.layout, tracedrender(panel.draw, trace, :panel))
+
 function acceptdisplay!(model, notice)
     generation, update = notice.value
-    generation == model.display.generation[] || return
+    trace = get(notice.value, 3, nothing)
+    if generation != model.display.generation[]
+        trace === nothing || Base.invokelatest(trace, :display_dropped, (; display_type=displaytype(update), reason=:reset))
+        return
+    end
     decoration = get!(TerminalDecoration, model.display.sessions, notice.session)
     applydisplay!(decoration, update)
+    trace === nothing || Base.invokelatest(trace, :display_applied, (; display_type=displaytype(update)))
 end
 
 applydisplay!(decoration, figure::TerminalFigure) = push!(decoration.figures, figure)

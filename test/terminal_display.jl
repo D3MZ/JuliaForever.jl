@@ -2,6 +2,8 @@ import Tachikoma
 
 @testset "Live Julia display scopes native terminal views" begin
     descriptions = Channel{String}(Inf)
+    logpath, logstream = mktemp()
+    close(logstream)
     source(prompt) = if prompt == "seed"
         "answer = 42"
     elseif prompt == "draw"
@@ -34,7 +36,7 @@ import Tachikoma
         end
         FinalResponse("Complete")
     end
-    agent = AgentSpec(; plugins=merge(baseplugins(), (; provider=inference, journal=MemoryJournal(), logging=Returns(nothing))),
+    agent = AgentSpec(; plugins=merge(baseplugins(), (; provider=inference, journal=MemoryJournal(), logging=JF.RunLog(logpath))),
         settings=merge(defaultsettings(), (; authentication=Authentication(protocol=:none))))
     host = Host(agent)
     fetch(submit(host, "seed"))
@@ -113,5 +115,9 @@ import Tachikoma
     restored = terminalbuffer(model; width=100, height=40)
     @test Tachikoma.find_text(restored, "LIVE PANEL") === nothing
     @test Tachikoma.find_text(restored, "Inline: 42") === nothing
+    events = map(JF.jsoninput, readlines(logpath))
+    @test any(event -> event.event == "display_drawn" && event.display_type == "inline" && event.call_id == "art", events)
+    @test any(event -> event.event == "display_failed" && event.display_type == "inline" && event.error_type == "ErrorException", events)
+    rm(logpath)
     close(host.events)
 end

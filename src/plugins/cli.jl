@@ -26,7 +26,7 @@ function cliwait(output, inputs, events::Channel)
         cliprint(output, notice)
         lock(condition) do
             notice.kind === :started && push!(started, notice.run)
-            notice.kind === :finished && push!(finished, notice.run)
+            notice.kind in (:finished, :failed) && push!(finished, notice.run)
             notify(condition)
         end
     end

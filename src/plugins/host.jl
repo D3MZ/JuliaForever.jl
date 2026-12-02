@@ -175,7 +175,16 @@ dispatchcommand(host::Host, ::Val{:quit}, _) = Val(:quit)
 function dispatchcommand(host::Host, ::Val{:cancel}, _)
     state = hoststate(host)
     running = filter(handle -> !istaskdone(handle.task), get(state.pending, state.active, ()))
-    isempty(running) && return "No active run to stop."
-    foreach(stop!, running)
+    logging = state.agent.plugins.logging
+    if isempty(running)
+        previous = get(state.runs, state.active, nothing)
+        rundiagnostic(logging, state.active, previous === nothing ? :none : previous.id, :cancel_ignored,
+            (; last_run_failed=previous !== nothing && istaskfailed(previous.task)))
+        return "No active run to stop."
+    end
+    for handle in running
+        rundiagnostic(logging, handle.session, handle.id, :cancel_requested)
+        stop!(handle)
+    end
     "Stopping at the next action boundary."
 end

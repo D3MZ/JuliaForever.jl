@@ -24,6 +24,7 @@ end
 present(snapshot, ::Val{:started}, handle) = merge(snapshot, (; status="Scheduled", compaction=nothing))
 present(snapshot, ::Val{:commit}, commit) = refreshterminal(snapshot, restore(commit), "Running")
 present(snapshot, ::Val{:finished}, session) = refreshterminal(snapshot, session, something(get(snapshot, :compaction, nothing), "Complete"))
+present(snapshot, ::Val{:failed}, status) = merge(snapshot, (; status, streaming=""))
 present(snapshot, ::Val{:delta}, delta) = delta.kind === :text ? merge(snapshot, (; streaming=snapshot.streaming * terminaltext(delta.text), status="Streaming")) : snapshot
 present(snapshot, ::Val{:compaction}, status) = merge(snapshot, (; status, compaction=status))
 present(snapshot, ::Val{:tool_label}, value) = labelcard!(snapshot, value)

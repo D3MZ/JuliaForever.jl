@@ -22,7 +22,8 @@ function saveapppreferences(path, protocol, patch)
     end
 end
 
-function appagent(; path=apppreferences(), env=ENV, plugins=merge(baseplugins(), (; logging=Returns(nothing))))
+function appagent(; path=apppreferences(), env=ENV, root=pwd(),
+                  plugins=merge(baseplugins(; root), (; logging=RunLog(joinpath(root, ".juliaforever", "events.jsonl")))))
     saved = try
         loadpreferences(path)
     catch error

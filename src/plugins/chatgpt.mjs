@@ -15,6 +15,10 @@ function sdkPath() {
 }
 
 async function run() {
+  // Drain the request before returning an SDK or login error, so the caller
+  // can finish writing the packet without a broken pipe.
+  const chunks = [];
+  for await (const chunk of process.stdin) chunks.push(chunk);
   let runtime;
   try {
     const { ModelRuntime } = await import(pathToFileURL(sdkPath()));
@@ -26,8 +30,6 @@ async function run() {
   try {
     if (!runtime.isUsingOAuth("openai"))
       return fail("Sign in to OpenAI in Pi with /login. jf will not fall back to an API key.");
-    const chunks = [];
-    for await (const chunk of process.stdin) chunks.push(chunk);
     const request = JSON.parse(Buffer.concat(chunks).toString("utf8"));
     const model = runtime.getPhysicalModel("openai", request.model);
     if (!model) return fail("This model is not available with Pi's OpenAI login. Check Pi's model list.");

@@ -23,6 +23,7 @@ struct RunHandle{C,J}
     events::Channel{Notice}
     control::C
     children::J
+    checkpoint::Base.RefValue{Session}
 end
 
 struct Restoration{S,J}
@@ -67,18 +68,62 @@ function commitstep(run::Run, session::Session, events::Tuple{Event,Vararg{Event
     (next, next)
 end
 
+tracepoint(run::Run, session, kind, fields=(;)) = rundiagnostic(run.agent.plugins.logging, session.id, run.id, kind, fields)
+
 function execute(run::Run, session::Session, ::Infer)
     settings, plugins = run.agent.settings, run.agent.plugins
-    headers = plugins.authentication(settings.authentication)
-    request = plugins.context((; history=session.history, model=settings.model, system=settings.system, tools=toolcatalog(settings.tools), skills=run.skills, headers, options=settings.options))
-    plugins.provider(request, delta -> publish(run, session, :delta, delta))
+    model = settings.model
+    fields = (; model=model.model, protocol=model.protocol, thinking=model.thinking)
+    started = time_ns()
+    tracepoint(run, session, :provider_started, fields)
+    try
+        headers = plugins.authentication(settings.authentication)
+        request = plugins.context((; history=session.history, model, system=settings.system, tools=toolcatalog(settings.tools), skills=run.skills, headers, options=settings.options))
+        received = false
+        response = plugins.provider(request, delta -> begin
+            if !received
+                received = true
+                tracepoint(run, session, :provider_first_delta, (; duration_ms=elapsedms(started), kind=delta.kind))
+            end
+            publish(run, session, :delta, delta)
+        end)
+        tracepoint(run, session, response isa ChatGPTFailure ? :provider_failed : :provider_finished,
+            (; duration_ms=elapsedms(started), result_type=string(nameof(typeof(response)))))
+        response
+    catch error
+        tracepoint(run, session, :provider_failed, (; duration_ms=elapsedms(started), failurefields(error, catch_backtrace())...))
+        rethrow()
+    end
 end
 
 function execute(run::Run, session::Session, action::ExecuteTools)
     tasks = map(action.calls) do call
-        Threads.@spawn ToolResult(call.id, perform(run, session, run.agent.plugins.tools((; catalog=run.agent.settings.tools, call))))
+        Threads.@spawn executetool(run, session, call)
     end
     ToolsCompleted(fetch.(tasks))
+end
+
+function executetool(run, session, call)
+    fields = (; call_id=call.id, tool=call.name)
+    started = time_ns()
+    tracepoint(run, session, :tool_started, fields)
+    try
+        invocation = run.agent.plugins.tools((; catalog=run.agent.settings.tools, call))
+        logging, sessionid, runid = run.agent.plugins.logging, session.id, run.id
+        trace = (kind, extra) -> rundiagnostic(logging, sessionid, runid, kind, (; fields..., extra...))
+        value = Base.ScopedValues.with(TOOL_TRACE => trace) do
+            perform(run, session, invocation)
+        end
+        failed = value isa NamedTuple && haskey(value, :error)
+        outcome = failed && call.name === :shell && get(value, :exitcode, nothing) isa Integer ?
+            (; exitcode=value.exitcode, signal=get(value, :signal, 0)) : (;)
+        tracepoint(run, session, failed ? :tool_failed : :tool_finished, (; fields..., duration_ms=elapsedms(started), outcome...))
+        ToolResult(call.id, value)
+    catch error
+        tracepoint(run, session, :tool_failed, (; fields..., duration_ms=elapsedms(started), failurefields(error, catch_backtrace())...))
+        error isa InterruptException && rethrow()
+        ToolResult(call.id, (; error=sprint(showerror, error)))
+    end
 end
 
 function perform(run::Run, session::Session, invocation::Invocation{Role}) where Role
@@ -107,20 +152,37 @@ runresult(session::Session, event::FinalResponse) = (; session=string(session.id
 
 realize(run::Run, ::StatusIntent) = lock(children -> Tuple((; run=string(id), done=istaskdone(handle.task)) for (id, handle) in children), run.children)
 
-function drive(agent, source, input, id, emit, observe, control, children, started)
-    agent.plugins.logging(started)
-    session = initialsession(source)
-    run = Run(agent, session, input, id, emit, observe, control, agent.plugins.skills(agent.settings.skills), children)
-    current = session
-    for next in run
-        current = next
+function drive(agent, source, input, id, emit, observe, control, children, checkpoint, scheduled)
+    previous = previoushandle(source)
+    logging, sessionid = agent.plugins.logging, checkpoint[].id
+    if previous !== nothing && !istaskdone(previous.task)
+        rundiagnostic(logging, sessionid, id, :run_waiting, (; predecessor=previous.id))
     end
+    session = initialsession(source)
+    checkpoint[] = session
+    rundiagnostic(logging, sessionid, id, :run_active, (; queued_ms=elapsedms(scheduled),
+        predecessor=previous === nothing ? nothing : previous.id, predecessor_failed=previous !== nothing && istaskfailed(previous.task)))
+    run = Run(agent, session, input, id, emit, observe, control, agent.plugins.skills(agent.settings.skills), children)
+    for next in run
+        checkpoint[] = next
+    end
+    current = checkpoint[]
+    outcome = !all(signal[] for signal in control) ? :stopped :
+        get(current.history, length(current.history), nothing) isa ChatGPTFailure ? :provider_error : :complete
+    tracepoint(run, current, :run_ended, (; outcome, duration_ms=elapsedms(scheduled)))
     publish(run, current, :finished, current)
     current
 end
 
 initialsession(session::Session) = session
-initialsession(handle::RunHandle) = fetch(handle)
+function initialsession(handle::RunHandle)
+    try
+        fetch(handle)
+    catch error
+        error isa TaskFailedException || rethrow()
+        handle.checkpoint[]
+    end
+end
 function initialsession(restoration::Restoration)
     session = initialsession(restoration.source)
     restore(restoration.journal(:load, session.id))
@@ -129,6 +191,10 @@ end
 initialsnapshot(session::Session) = session
 initialsnapshot(handle::RunHandle) = handle.initial
 initialsnapshot(restoration::Restoration) = initialsnapshot(restoration.source)
+previoushandle(::Session) = nothing
+previoushandle(handle::RunHandle) = handle
+previoushandle(source::Restoration) = previoushandle(source.source)
+
 childruns(::Session) = Base.Lockable(Dict{Symbol,RunHandle}())
 childruns(handle::RunHandle) = handle.children
 childruns(restoration::Restoration) = childruns(restoration.source)
@@ -139,14 +205,24 @@ function spawnrun(agent::AgentSpec, source, input::Union{Event,Nothing}=nothing;
     children = childruns(source)
     emit = notice -> (observe(notice); put!(events, notice))
     ready = Base.Event()
+    initial = initialsnapshot(source)
+    checkpoint = Ref(initial)
+    scheduled = time_ns()
     task = Threads.@spawn begin
         wait(ready)
-        Base.invokelatest(drive, agent, source, input, id, emit, observe, signals, children, notice)
+        try
+            Base.invokelatest(drive, agent, source, input, id, emit, observe, signals, children, checkpoint, scheduled)
+        catch error
+            exception = failurefields(error, catch_backtrace())
+            rundiagnostic(agent.plugins.logging, initial.id, id, :run_failed, (; duration_ms=elapsedms(scheduled), exception...))
+            Base.invokelatest(emit, Notice(initial.id, id, :failed, "Run failed ($(exception.error_type))."))
+            rethrow()
+        end
     end
     bind(events, task)
-    initial = initialsnapshot(source)
-    handle = RunHandle(initial.id, id, initial, task, events, signals, children)
+    handle = RunHandle(initial.id, id, initial, task, events, signals, children, checkpoint)
     notice = Notice(handle.session, id, :started, handle)
+    Base.invokelatest(agent.plugins.logging, notice)
     emit(notice)
     notify(ready)
     handle

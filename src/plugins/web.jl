@@ -19,6 +19,10 @@ function webprojection(previous, ::Val{:finished}, event)
     pending = filter(!isequal(event.run), previous.pending)
     merge(previous, (; events=event.value.events, title=webtitle(previous, event.value.events), streaming="", status=isempty(pending) ? "Complete" : "Queued", run=event.run, pending))
 end
+function webprojection(previous, ::Val{:failed}, event)
+    pending = filter(!isequal(event.run), previous.pending)
+    merge(previous, (; streaming="", status=isempty(pending) ? "Failed" : "Queued", run=event.run, pending))
+end
 webprojection(previous, ::Val{:usage}, event) = merge(previous, (; usage=event.value))
 webprojection(previous, ::Val{:delta}, event) = webdelta(previous, Val(Symbol(event.value.kind)), event)
 webdelta(previous, ::Val, event) = previous
@@ -78,7 +82,7 @@ function webrecord(interface, notice::Notice)
     id, event = string(notice.run), webnotice(notice, Val(notice.kind))
     lock(interface.runs) do runs
         previous = get(runs, id, (; events=(), done=false))
-        runs[id] = (; events=(previous.events..., event), done=previous.done || notice.kind === :finished)
+        runs[id] = (; events=(previous.events..., event), done=previous.done || notice.kind in (:finished, :failed))
     end
     webappend(interface, event)
 end

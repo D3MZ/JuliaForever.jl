@@ -79,7 +79,8 @@ end
     else
         fixture = joinpath(@__DIR__, "fixtures", "pi-sdk.mjs")
         withenv("JF_PI_SDK" => fixture, "JF_TEST_OAUTH" => "yes") do
-            agent = JF.appagent(; path=nothing, env=Dict{String,String}())
+            root = mktempdir()
+            agent = JF.appagent(; path=nothing, env=Dict{String,String}(), root)
             request = (; model=agent.settings.model, system="fixture", history=(UserMessage("probe"),), tools=(), headers=(), options=(;))
             deltas = StreamDelta[]
             reply = provider(request, delta -> push!(deltas, delta))
@@ -96,6 +97,8 @@ end
                 @test occursin("will not fall back to an API key", plainview(session))
                 @test last(session.history) isa JF.ChatGPTFailure
                 @test fetch(submit(host, "try again")).history[end-1].content == "try again"
+                events = map(JF.jsoninput, readlines(joinpath(root, ".juliaforever", "events.jsonl")))
+                @test count(event -> event.event == "provider_failed", events) == 2
             end
         end
     end

@@ -56,7 +56,7 @@ The FRs below describe independently replaceable implementation choices with the
 | 7 | Operate on workspace files | `files` | Read, write, list, and text search |
 | 8 | Execute a workspace command | `shell` | Native `Cmd` execution and captured output |
 | 9 | Store and recover committed state | `journal` | Append-only disk checkpoints or memory records |
-| 10 | Project diagnostic events | `logging` | Julia logging, separate from conversation storage |
+| 10 | Project diagnostic events | `logging` | Julia logger or a local structured run timeline, separate from conversation storage |
 | 11 | Discover instruction resources | `skills` | `SKILL.md` discovery and explicit selection |
 | 12 | Specify independent child work | `spawn` | Explicit history selection, child requests, explicit result retrieval |
 | 13 | Project model usage | `usage` | Reported input/output/cache/reasoning tokens; supplied-price cost calculation |
@@ -67,6 +67,12 @@ The FRs below describe independently replaceable implementation choices with the
 | 18 | Present an interactive terminal | `terminal` | Tachikoma, streaming, scrollback, session switching, command completion |
 | 19 | Present a web/JSON interface | `web` | Local HTTP UI, immediate submission, host event feed including children |
 | 20 | Present a line-oriented interface | `cli` | Input iteration and threaded observation through child completion |
+
+### Diagnose a run
+
+`jf` writes a local timeline to `.juliaforever/events.jsonl` in the launch directory. `tail -n 40 .juliaforever/events.jsonl` shows recent run, model, tool and terminal-display activity. Each line carries a Unix timestamp, process ID, session and run ID. A `provider_started` or `tool_started` with no corresponding result shows where progress stopped; `run_waiting` identifies the predecessor, and `run_failed`, `cancel_requested` and `cancel_ignored` distinguish failure from cancellation.
+
+The log contains model names, tool names and call IDs, elapsed times, shell exit codes, and exception types with stack locations. Tool call IDs link back to the saved requests in `.juliaforever/<session>.jls`, but the timeline does not copy prompts, command arguments, tool output, credentials, or response text. The file is created with owner-only permissions. A nonzero shell exit is returned to the model with its output and exit code so it can decide what to do next.
 
 ### Measured replacement influence
 

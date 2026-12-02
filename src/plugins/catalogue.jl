@@ -15,7 +15,7 @@ const COMPONENTINFO = (
     files=(name="Files", description="Read, write, list, and search workspace files.", category="Tools", tools=(:read, :write, :list, :search)),
     shell=(name="Shell", description="Run commands in the workspace.", category="Tools", tools=(:shell,)),
     journal=(name="Session history", description="Commit and restore conversation history.", category="Core"),
-    logging=(name="Event logging", description="Write diagnostic events to the Julia logger.", category="Observability"),
+    logging=(name="Event logging", description="Record run, model, tool and terminal diagnostics.", category="Observability"),
     skills=(name="Skills", description="Load selected instruction resources.", category="Tools"),
     spawn=(name="Agents", description="Start independent agents and retrieve their results.", category="Tools", tools=(:spawn, :agentresult, :agents)),
     usage=(name="Usage", description="Project provider-reported tokens and configured costs.", category="Observability"),
@@ -94,7 +94,7 @@ end
 sessionhandle(state, id) = get(filter(handle -> !istaskdone(handle.task), get(state.pending, id, ())), 1, get(state.runs, id, nothing))
 sessionstatus(state, session) = sessionstatus(sessionhandle(state, session.id))
 sessionstatus(::Nothing) = "Ready"
-sessionstatus(handle::RunHandle) = all(signal[] for signal in handle.control) ? (istaskdone(handle.task) ? "Complete" : "Running") : (istaskdone(handle.task) ? "Stopped" : "Stopping")
+sessionstatus(handle::RunHandle) = istaskfailed(handle.task) ? "Failed" : (all(signal[] for signal in handle.control) ? (istaskdone(handle.task) ? "Complete" : "Running") : (istaskdone(handle.task) ? "Stopped" : "Stopping"))
 sessionrun(::Nothing) = nothing
 sessionrun(handle::RunHandle) = string(handle.id)
 sessiontitle(session) = get([first(split(string(event.content), '\n')) for event in session.history if event isa UserMessage], 1, string(session.id))

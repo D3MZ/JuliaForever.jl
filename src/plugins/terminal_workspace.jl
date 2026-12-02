@@ -79,7 +79,13 @@ function terminalagent(agent, model, generation)
                 throw(ArgumentError("The terminal view is no longer available to this call; start a new turn to change it."))
             session = request.session
             anchor = length(terminalview(session).lines)
-            queue!(model, Notice(session.id, :display, :terminal_display, (generation, Base.invokelatest(make, anchor))))
+            update = Base.invokelatest(make, anchor)
+            trace = TOOL_TRACE[]
+            if trace !== nothing
+                trace(:display_queued, (; display_type=displaytype(update)))
+                update = traceddisplay(trace, update)
+            end
+            queue!(model, Notice(session.id, :display, :terminal_display, (generation, update, trace)))
         end
         try
             Base.ScopedValues.with(SCREEN_TARGET => target) do
@@ -91,7 +97,9 @@ function terminalagent(agent, model, generation)
             end
         catch error
             error isa InterruptException && rethrow()
-            "Julia tool error: " * Base.invokelatest(sprint, showerror, error)
+            trace = TOOL_TRACE[]
+            trace === nothing || trace(:julia_error, failurefields(error, catch_backtrace()))
+            (; error="Julia tool error: " * Base.invokelatest(sprint, showerror, error))
         finally
             active[] = false
         end
