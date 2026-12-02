@@ -1,0 +1,23 @@
+eventtext(event::UserMessage) = string(event.content)
+eventtext(event::FinalResponse) = string(event.content)
+eventtext(event::ToolRequests) = join((event.content, ("$(call.name)($(call.arguments))" for call in event.calls)...), "\n")
+eventtext(event::ToolsCompleted) = join(("$(result.id) = $(result.value)" for result in event.results), "\n")
+eventtext(event::Event) = sprint(show, event)
+
+eventlabel(::UserMessage) = "You"
+eventlabel(::FinalResponse) = "Assistant"
+eventlabel(::ToolRequests) = "Tool requests"
+eventlabel(::ToolsCompleted) = "Tool results"
+eventlabel(event::Event) = string(nameof(typeof(event)))
+
+eventlines(event::Event) = (eventlabel(event), eventtext(event), "")
+plainview(session::Session) = join(Iterators.flatten(eventlines.(session.history)), "\n")
+jsonview(session::Session) = (; session=string(session.id), events=map(event -> (; type=string(nameof(typeof(event))), content=eventtext(event)), session.history))
+terminalview(session::Session; draft="", status="Ready", usage="") = (; session=session.id, lines=Tuple(Iterators.flatten(eventlines.(session.history))), streaming="", draft=String(draft), status=String(status), usage=String(usage))
+
+noticevalue(::Val{:started}, handle) = (; session=string(handle.session), run=string(handle.id))
+noticevalue(::Val{:commit}, commit) = jsonview(restore(commit))
+noticevalue(::Val{:finished}, session) = jsonview(session)
+noticevalue(::Val{:delta}, delta) = (; kind=string(delta.kind), text=delta.text)
+noticevalue(::Val, value) = string(value)
+noticeview(notice::Notice) = (; session=string(notice.session), run=string(notice.run), kind=string(notice.kind), value=noticevalue(Val(notice.kind), notice.value))

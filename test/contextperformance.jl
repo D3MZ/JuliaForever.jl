@@ -10,8 +10,9 @@ using Test
     @test contexthistory((first, ContextChanged("First summary"), answer, ContextChanged("Last summary"), followup)) == (UserMessage("Last summary"), followup)
     @test contexthistory((ContextChanged("First summary"), ContextChanged("Last summary"))) == (UserMessage("Last summary"),)
 
+    transition(event) = event isa ContextChanged ? Returns((UserMessage(event.content),)) : prefix -> (prefix..., event)
     for history in ((), (first,), (first, answer), (first, ContextChanged("Summary"), followup), (ContextChanged("First"), answer, ContextChanged("Second"), followup))
-        composed = ∘(reverse(map(JuliaForever5.contextmap, history))..., identity)(())
+        composed = ∘(reverse(map(transition, history))..., identity)(())
         @test contexthistory(history) == composed
     end
 end

@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/D3MZ/JuliaForever.jl/actions/workflows/ci.yml/badge.svg)](https://github.com/D3MZ/JuliaForever.jl/actions/workflows/ci.yml)
 
-A Julia agent harness with a pure history algebra, native threaded runs, and twenty independent base plugin slots. Terminal, CLI, and web entry points use the same sessions, tools, providers, and spawning API. Julia 1.13+.
+A Julia agent harness with a pure history algebra, native threaded runs, and twenty independent base plugin slots. Terminal, CLI, and web entry points use the same sessions, tools, providers, and spawning API. Requires Julia 1.14.0-beta2 or later in the 1.x series, as required by [Cordis.jl](https://github.com/D3MZ/Cordis.jl).
 
 [![Tracked Julia lines, including tests, colored by when they were last edited](https://raw.githubusercontent.com/D3MZ/JuliaForever.jl/refs/heads/generated/julia-history/charts/default.svg)](https://github.com/D3MZ/JuliaForever.jl/actions/workflows/julia-history.yml)
 
@@ -43,7 +43,7 @@ P &= \prod_{i=1}^{20} P_i, & f_i &: X_i \to Y_i \\
 \end{aligned}
 ```
 
-The FRs below describe independently replaceable implementation choices with the shared kernel and event contracts fixed. Every base Components declaration has `requires=()`. Plugins receive ordinary values; none receives the registry or calls another plugin.
+The FRs below describe independently replaceable implementation choices with the shared kernel and event contracts fixed. Each base Cordis component publishes one named callback and declares no dependencies. Plugins receive ordinary values; none receives the registry or calls another plugin.
 
 | # | Functional requirement | Plugin / design parameter | Implemented behavior |
 |---:|---|---|---|
@@ -86,7 +86,7 @@ An Axiomatic Design matrix describes which design parameters affect functional r
 
 ![Behavioral contract audit](https://raw.githubusercontent.com/D3MZ/julia-forever-5/evidence/contracts.svg)
 
-Rows describe specific contract probes or reviewed limits; columns identify the participating plugin roles, kernel, and Components runtime. A row's result applies to that interaction, not to each column as a separate cause. There is no diagonal target: intended dataflow can cross several roles while preserving their contracts.
+Rows describe specific contract probes or reviewed limits; columns identify the participating plugin roles, kernel, and Cordis runtime. A row's result applies to that interaction, not to each column as a separate cause. There is no diagonal target: intended dataflow can cross several roles while preserving their contracts.
 
 | Cell | Meaning |
 |---|---|
@@ -107,25 +107,17 @@ updated = merge(plugins, (; provider=myprovider))
 agent = AgentSpec(updated, settings)
 ```
 
-Dynamic registration uses the existing Components API, with no derived interpreter/committer/agent components:
+Every host owns one Cordis-backed registry. Register, replace, or retire callbacks there, whether the host is serving the terminal, CLI, or web interface:
 
 ```julia
-runtime = Components.Runtime()
-Components.register!(runtime, components(plugins)...)
-resolved = pluginvalues(runtime, keys(plugins))
-agent = AgentSpec(resolved, settings)
+host = Host(AgentSpec(plugins, settings))
+updateplugins!(host.registry, (; provider=myprovider))
+profile = pluginprofile(host.registry)
 ```
 
-`Service{:provider}`, `Service{:journal}`, and the other role types identify callable slots. After replacing components, install the resolved profile in the running host:
+Cordis publishes and retires provisions. The adapter serializes registry batches and publishes one immutable callback profile per successful change. New submissions capture that profile; running and already-queued runs retain theirs. Children inherit the spawning run’s profile. `install!(host, agent)` replaces both callbacks and settings. An embedded standalone run can use an explicit `AgentSpec` without a host.
 
-```julia
-updated = AgentSpec(pluginvalues(runtime, keys(plugins)), settings)
-install!(host, updated)
-```
-
-`pluginvalues` resolves all requested services with Components' atomic tuple lookup before extracting their callbacks, so concurrent registry reconfiguration cannot mix generations within one acquired profile. Installation then replaces the host's profile atomically. Subsequent host submissions capture the installed profile; running and already-queued runs retain theirs. Children inherit their spawning run's profile. No registry lookup occurs inside a plugin.
-
-The base adapter registers already constructed callbacks with no-op shutdown. These captured references are not resource leases. Installing or removing a slot does not stop an already running terminal/server, drain its readers, or migrate its private state. Components can order real start/stop callbacks when supplied; ownership and draining of active users must be explicit before such cleanup is connected to retained run profiles.
+Captured callbacks are not resource leases. Retiring a role withdraws its publication but does not stop an active terminal/server, drain its readers, or migrate its private resources.
 
 ```math
 P_r=P_{\mathrm{caller}}(t_{\mathrm{submit}}),\qquad
@@ -147,7 +139,7 @@ H' &= H\mathbin{\Vert}E \\
 \end{aligned}
 ```
 
-The corresponding core functions are:
+The protocol plugin defines these history functions:
 
 ```julia
 appendhistory(session::Session, events::Tuple{Vararg{Event}}) = Session(session.id, (session.history..., events...))
@@ -218,10 +210,11 @@ Cancellation is cooperative at action boundaries. Child controls include the par
 ## Run the harness
 
 ```sh
-julia --project -e 'using Pkg; Pkg.instantiate()'
+juliaup add 1.14.0-beta2
+julia +1.14.0-beta2 --project -e 'using Pkg; Pkg.instantiate()'
 export OPENAI_API_KEY='YOUR_API_KEY'
 export JULIAFOREVER_MODEL='YOUR_MODEL_ID'
-julia --project --threads=auto,1 bin/juliaforever.jl
+julia +1.14.0-beta2 --project --threads=auto,1 bin/juliaforever.jl
 ```
 
 Select `JULIAFOREVER_PROTOCOL=chat`, `responses`, `anthropic`, or `gemini`. Endpoints are API roots, such as `https://api.openai.com/v1`. OpenAI-compatible services use the `chat` protocol with a different endpoint and credential source.
@@ -262,9 +255,9 @@ Open `http://127.0.0.1:8080`. The web component uses the terminal's dark plum, p
 
 Julia owns the page, conversation rendering, Markdown, session projections, component discovery, search, and command presentation. [HypertextLiteral.jl](https://github.com/JuliaPluto/HypertextLiteral.jl) provides escaped HTML composition; Julia's `Markdown` standard library parses messages. The renderer loads when the default web component starts. A small JavaScript bridge handles browser input, focus, clipboard access, and applying the rendered fragments; there is no frontend build or JavaScript application framework.
 
-**Components** reads the running Components registry. Search matches names, roles, descriptions, and categories. Optional components can be disabled and restored; required contracts show a disabled switch and its reason. Changes apply to new runs and future interface launches. Existing runs retain the profile captured at submission. A browser reload reads the confirmed host state; this does not imply persistence across Julia process restarts.
+**Components** reads the host’s Cordis-backed registry. Search matches names, roles, descriptions, and categories. Optional components can be disabled and restored; required contracts show a disabled switch and its reason. Changes apply to new runs and future interface launches. Existing runs retain the profile captured at submission. A browser reload reads the confirmed host state; this does not imply persistence across Julia process restarts.
 
-The host owns `ComponentController`; the web adapter receives snapshot, catalogue, and control callbacks. The adapter never receives the registry or invokes a peer plugin. A new registered `Service{:name}` appears without editing or rebuilding the frontend. Optional metadata supplies its display name, description, category, and advertised tool names. [API, component contracts, and design references](docs/web.md).
+The host owns `ComponentController`; the web adapter receives snapshot, catalogue, and control callbacks. The adapter never receives the registry or invokes a peer plugin. A newly registered role appears without editing or rebuilding the frontend. Optional metadata supplies its display name, description, category, and advertised tool names. [API, component contracts, and design references](docs/web.md).
 
 ![Web conversation from the actual Julia host](https://raw.githubusercontent.com/D3MZ/julia-forever-5/evidence/web/desktop-chat.png)
 
@@ -367,18 +360,14 @@ CI publishes logs, raw measurements, the replacement matrix, behavioral contract
 
 | File | Responsibility |
 |---|---|
-| `src/core.jl` | Shared immutable protocol and pure history functions |
-| `src/run.jl` | Native task scheduling and effect interpretation |
-| `src/components.jl` | Independent callable slot registration |
-| `src/plugins/context.jl` | Context, spawn plans, usage, limits |
-| `src/plugins/tools.jl` | Catalog, filesystem, shell, Julia workspaces |
-| `src/plugins/storage.jl` | Journals, logging, skills, configuration |
-| `src/plugins/providers.jl` | Four protocol codecs, credentials, SSE transport |
-| `src/plugins/interfaces.jl` | Shared projections and commands; Tachikoma and CLI adapters |
-| `src/plugins/web.jl`, `src/plugins/webviews.jl`, `src/plugins/web/` | Independent HTTP adapter, Julia views, and browser bridge/styles |
-| `src/webhost.jl` | Host-owned component discovery, reversible controls, and web composition |
-| `src/observers.jl` | Independent host notice subscriptions |
-| `src/defaults.jl` | Complete base profile |
-| `src/host.jl` | Session selection and command dispatch |
+| `src/JuliaForever5.jl` | Import Cordis and load the plugins |
+| `src/plugins/{load,profile,registry}.jl` | Plugin loading, default profile, and Cordis publication |
+| `src/plugins/{protocol,policy,runner,host,observers}.jl` | History, scheduling, sessions, and notice subscriptions |
+| `src/plugins/{context,spawn,usage,limits}.jl` | Context, child work, accounting, and limits |
+| `src/plugins/{tools,files,shell,code}.jl` | Tool routing and workspace capabilities |
+| `src/plugins/{journal,logging,skills,configuration}.jl` | Persistence, diagnostics, resources, and configuration |
+| `src/plugins/{provider,authentication}.jl` | Model protocols, SSE transport, and credentials |
+| `src/plugins/{commands,keybindings,presentation,terminal,cli}.jl` | Input and output adapters |
+| `src/plugins/{web,webviews,catalogue}.jl`, `src/plugins/web/` | HTTP, rendering, component controls, and browser assets |
 
 References: [MIT Axiomatic Design](https://web.mit.edu/axiom/www/introduction.shtml), [Julia thread pools and task migration](https://docs.julialang.org/en/v1/manual/multi-threading/), [Threads.@spawn](https://docs.julialang.org/en/v1/base/multi-threading/#Base.Threads.@spawn), [Events and ordering](https://docs.julialang.org/en/v1/base/parallel/#Base.Event), [World-age boundaries](https://docs.julialang.org/en/v1/base/base/#Base.invokelatest), [Tachikoma](https://github.com/kahliburke/Tachikoma.jl), [HTTP client/SSE](https://juliaweb.github.io/HTTP.jl/stable/api/client/), [Gemini token accounting](https://aistudio.google.com/api-reference/generate-content), [Gemini imported histories](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/thinking/thought-signatures), [Claude reasoning accounting](https://platform.claude.com/docs/en/build-with-claude/thinking-steering-and-cost).

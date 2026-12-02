@@ -44,7 +44,7 @@ Base.iterate(run::Run, session::Session) = advance(run, session, planned(run, se
 
 function planned(run::Run, session::Session)
     allowed = all(signal[] for signal in run.control) && run.agent.plugins.limits((; history=session.history, run.agent.settings.limits...))
-    filter(Returns(allowed), run.agent.plugins.policy(session))
+    allowed ? run.agent.plugins.policy(session) : ()
 end
 
 beginrun(run::Run, input::Event) = commitstep(run, run.initial, (input,))

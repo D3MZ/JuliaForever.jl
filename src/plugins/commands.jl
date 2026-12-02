@@ -1,0 +1,9 @@
+const SLASHCOMMANDS = Dict("/" * string(name) => name for name in (:new, :switch, :fork, :resume, :model, :skills, :agents, :cancel, :compact, :settings, :help, :quit))
+
+function command(text::AbstractString)
+    words = split(text; limit=2)
+    name = get(SLASHCOMMANDS, get(words, 1, ""), :submit)
+    (; name, argument=String(name === :submit ? text : get(words, 2, "")))
+end
+
+commandcompletions(prefix::AbstractString) = startswith(prefix, "/") ? sort!([name for name in keys(SLASHCOMMANDS) if startswith(name, prefix)]) : String[]

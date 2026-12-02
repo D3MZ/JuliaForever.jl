@@ -1,0 +1,8 @@
+nextactions(session::Session) = nextactions(session.history)
+nextactions(::Tuple{}) = ()
+nextactions(history::Tuple) = nextactions(last(history))
+nextactions(::UserMessage) = (Infer(),)
+nextactions(event::ToolRequests) = (ExecuteTools(event.calls),)
+nextactions(::ToolsCompleted) = (Infer(),)
+nextactions(::FinalResponse) = ()
+nextactions(::ContextChanged) = ()

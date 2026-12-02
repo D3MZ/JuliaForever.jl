@@ -27,18 +27,17 @@ The small browser module sends actions and query values, applies trusted server-
 
 ## Component catalogue
 
-`ComponentController` resolves registered root-scope `Service{:role}` components. Display metadata is optional; unknown roles receive a generated label and the Extensions category. The browser never contains a duplicate component catalogue.
+`ComponentController` projects the published roles in `host.registry`. Display metadata is optional; unknown roles receive a generated label and the Extensions category. The browser never contains a duplicate component catalogue.
 
 ```julia
 controller = ComponentController(host;
     metadata=(inspector=(name="Inspection", description="Inspect the current workspace.", category="Tools"),))
 server = serveweb(host; controller)
 
-using Components
-register!(controller.runtime, components((; inspector=Returns("Inspection available")))...)
+updateplugins!(host.registry, (; inspector=Returns("Inspection available")))
 ```
 
-Opening Components discovers the new role. Completed runs refresh discovery, so a registration performed through agent work also appears without a frontend build. A callback replacement is reconciled with the installed host profile by callback identity. Host-originated profile changes remain intact; reading the catalogue must not overwrite a newer installation with a stale registry snapshot.
+Opening Components discovers the new role. Completed runs refresh discovery, so a registration performed through agent work also appears without a frontend build. The web catalogue and agent submissions use the same host registry. Reading the catalogue does not reconcile or overwrite the registry.
 
 | Operation | Semantics |
 |---|---|

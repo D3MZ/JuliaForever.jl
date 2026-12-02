@@ -1,6 +1,7 @@
 module Scenarios
 
-using JuliaForever5, Components
+using JuliaForever5
+import Cordis
 
 export evidence, fixture, recordedrun, eventtrace
 
@@ -22,7 +23,7 @@ describe(event::ToolRequests) = join(("$(call.id): $(call.name)$(call.arguments)
 describe(event::ToolsCompleted) = join(("$(result.id) = $(result.value)" for result in event.results), "; ")
 describe(event::Event) = sprint(show, event)
 eventtrace(notices) = [(; session=string(notice.session), event=string(nameof(typeof(event))), content=describe(event)) for notice in notices if notice.kind === :commit for event in notice.value.events]
-componentrows(declarations) = [(; name=string(component.name), provides=join(string.(component.provides), ", "), requires=join(string.(component.requires), ", ")) for component in declarations]
+componentrows(fibers) = [(; name=string(fiber.id), provides=join(fiber.provisions, ", "), requires=join(sort!(collect(keys(fiber.dependencies))), ", ")) for fiber in fibers]
 
 const REPLYUSAGE = (input=10, output=2, cached=3, reasoning=1)
 toolresponse(::UserMessage) = ToolRequests((ToolCall(:written, :write, (path="notes.txt", content="alpha\nbeta\n")),); usage=REPLYUSAGE)
@@ -75,35 +76,22 @@ end
 function slotscenario(directory)
     agent = fixture(directory)
     names = keys(agent.plugins)
-    runtime = Runtime()
-    declarations = components(agent.plugins)
-    register!(runtime, declarations...)
-    original = pluginvalues(runtime, names)
+    registry = PluginRegistry(agent.plugins)
+    fibers = Cordis.active(registry.runtime)
+    original = pluginprofile(registry).plugins
     columns = map(names) do name
-        replacement = Returns(Val(name))
-        component = Component(name; provides=(Service{name},)) do
-            Service{name}(replacement), Returns(nothing)
-        end
-        replace!(runtime, component)
-        changed = pluginvalues(runtime, names)
-        column = Tuple(getproperty(changed, other) !== getproperty(original, other) for other in names)
-        restorecomponent = Component(name; provides=(Service{name},)) do
-            Service{name}(getproperty(original, name)), Returns(nothing)
-        end
-        replace!(runtime, restorecomponent)
-        column
+        changed = updateplugins!(registry, (; name => Returns(Val(name)))).plugins
+        updateplugins!(registry, (; name => original[name]))
+        map(other -> changed[other] !== original[other], names)
     end
     matrix = (; labels=string.(names), rows=Tuple(Tuple(column[index] for column in columns) for index in eachindex(names)))
-    observed = recordedrun(AgentSpec(; plugins=pluginvalues(runtime, names), settings=agent.settings), Session(:slots), UserMessage("Run after independent replacements."))
-    registered = length(snapshot(runtime).registered)
-    unregister!(runtime, :logging)
-    preserved = pluginvalues(runtime, Tuple(filter(!=(:logging), names)))
+    observed = recordedrun(AgentSpec(pluginprofile(registry).plugins, agent.settings), Session(:slots), UserMessage("Run after independent replacements."))
+    preserved = updateplugins!(registry; remove=(:logging,)).plugins
     checks = (
-        (; name="Independent plugin replacement", passed=all(isempty(component.requires) for component in declarations) && all(matrix.rows[index][other] == (index == other) for index in eachindex(names) for other in eachindex(names)) && last(observed.session.history).content == "Complete", detail="All 20 base Components have no service dependencies; replacing each implementation changes exactly its own slot."),
-        (; name="Independent plugin removal", passed=registered == 20 && length(snapshot(runtime).registered) == 19 && all(getproperty(preserved, name) === getproperty(original, name) for name in keys(preserved)), detail="Unregistering logging preserves every unrelated plugin instance; no derived agent or interpreter component is rebuilt.")
+        (; name="Independent plugin replacement", passed=all(fiber -> isempty(fiber.dependencies), fibers) && all(matrix.rows[index][other] == (index == other) for index in eachindex(names) for other in eachindex(names)) && last(observed.session.history).content == "Complete", detail="All 20 base Cordis components have no declared dependencies; replacing each implementation changes exactly its own slot."),
+        (; name="Independent plugin removal", passed=length(fibers) == 20 && length(Cordis.active(registry.runtime)) == 19 && all(getproperty(preserved, name) === getproperty(original, name) for name in keys(preserved)), detail="Unregistering logging preserves every unrelated plugin instance; no derived agent or interpreter component is rebuilt.")
     )
-    close(runtime)
-    (; checks, trace=eventtrace(observed.notices), components=componentrows(declarations), matrix)
+    (; checks, trace=eventtrace(observed.notices), components=componentrows(fibers), matrix)
 end
 
 extensionresponse(::UserMessage) = ToolRequests((ToolCall(:custom, :echo, (text="plugin value",)),))

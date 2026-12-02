@@ -1,4 +1,7 @@
-using JuliaForever5, Components, Test, Serialization
+using JuliaForever5, Test, Serialization
+import Cordis
+
+include("registry.jl")
 
 include("scenarios.jl")
 

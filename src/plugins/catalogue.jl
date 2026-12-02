@@ -35,61 +35,31 @@ disabledcallback(::Val{:usage}) = Returns(merge(EMPTYUSAGE, (; cost=nothing)))
 
 struct ComponentController{M}
     host::Host
-    runtime::Components.Runtime
     metadata::M
     state::Base.Lockable{Base.RefValue{NamedTuple},ReentrantLock}
 end
 
-function ComponentController(host::Host; runtime=nothing, metadata=(;))
-    agent = hoststate(host).agent
-    registry = something(runtime, Components.Runtime())
-    registered = Set(last(key) for key in Components.snapshot(registry).registered if first(key) == ())
-    additions = (; (name => callback for (name, callback) in pairs(agent.plugins) if name ∉ registered)...)
-    Components.register!(registry, components(additions)...)
-    state = (; disabled=Set{Symbol}(), saved=Dict{Symbol,Any}(), fallbacks=Dict{Symbol,Any}(), hidden=Set{Symbol}(), tools=agent.settings.tools, installed=agent.plugins, generation=-1)
-    ComponentController(host, registry, merge(COMPONENTINFO, metadata), Base.Lockable(Ref{NamedTuple}(state)))
+function ComponentController(host::Host; metadata=(;))
+    tools = hoststate(host).agent.settings.tools
+    state = (; disabled=Dict{Symbol,NamedTuple}(), hidden=Set{Symbol}(), tools)
+    ComponentController(host, merge(COMPONENTINFO, metadata), Base.Lockable(Ref{NamedTuple}(state)))
 end
 
 componentinfo(controller, name) = merge((name=titlecase(replace(string(name), '_' => ' ')), description="Registered $name capability.", category="Extensions", tools=()), get(controller.metadata, name, (;)))
 
-function registryplugins(controller)
-    names = Tuple(last(key) for key in Components.snapshot(controller.runtime).registered if first(key) == ())
-    pluginvalues(controller.runtime, names)
-end
-
-omittedtools(controller, state) = Set(Iterators.flatten(componentinfo(controller, name).tools for name in state.disabled))
-profilechanges(previous, proposed) = (; (name => callback for (name, callback) in pairs(proposed) if get(previous, name, nothing) !== callback)...)
-
-function reconcileprofile(previous, host, registry)
-    removed = setdiff(keys(previous), keys(host)) ∪ setdiff(keys(previous), keys(registry))
-    unchanged = (; (name => callback for (name, callback) in pairs(previous) if name ∉ removed)...)
-    merge(unchanged, profilechanges(previous, host), profilechanges(previous, registry))
-end
-
-function syncprofile!(runtime, previous, proposed)
-    changed = profilechanges(previous, proposed)
-    removed = setdiff(keys(previous), keys(proposed)) ∪ (keys(changed) ∩ keys(previous))
-    isempty(changed) && isempty(removed) || Components.reconfigure!(runtime, components(changed); remove=Tuple(((), name) for name in removed))
-end
-
 function synccomponents!(controller)
     lock(controller.host.state) do hostvalue
         lock(controller.state) do value
-            state = value[]
-            registered = registryplugins(controller)
+            (; disabled, hidden, tools) = value[]
+            (; plugins, generation) = pluginprofile(controller.host.registry)
             agent = hostvalue[].agent
-            plugins = reconcileprofile(state.installed, agent.plugins, registered)
-            syncprofile!(controller.runtime, registered, plugins)
-            restored = Set(name for name in state.disabled if !haskey(plugins, name) || plugins[name] !== state.fallbacks[name])
-            setdiff!(state.disabled, restored)
-            omitted = omittedtools(controller, state)
-            retained = (; (name => tool for (name, tool) in pairs(state.tools) if name ∈ (state.hidden ∪ omitted))...)
-            tools = merge(retained, agent.settings.tools)
-            state = merge(state, (; tools, hidden=omitted, installed=plugins, generation=Components.snapshot(controller.runtime).generation))
+            filter!(entry -> get(plugins, first(entry), nothing) === last(entry).fallback, disabled)
+            omitted = Set(Iterators.flatten(componentinfo(controller, name).tools for name in keys(disabled)))
+            tools = merge((; (name => tool for (name, tool) in pairs(tools) if name in hidden || name in omitted)...), agent.settings.tools)
             settings = merge(agent.settings, (; tools=(; (name => tool for (name, tool) in pairs(tools) if name ∉ omitted)...)))
-            (plugins === agent.plugins && settings === agent.settings) || install!(controller.host, AgentSpec(plugins, settings))
-            value[] = state
-            (; plugins, state)
+            (plugins === agent.plugins && settings === agent.settings) || (hostvalue[] = merge(hostvalue[], (; agent=AgentSpec(plugins, settings))))
+            value[] = (; tools, hidden=omitted, disabled)
+            (; plugins, disabled=Set(keys(disabled)), generation)
         end
     end
 end
@@ -99,39 +69,26 @@ function componentcatalog(controller::ComponentController)
     entries = map(keys(snapshot.plugins)) do name
         metadata = componentinfo(controller, name)
         required = name ∈ REQUIREDROLES
-        (; id=string(name), metadata.name, metadata.description, metadata.category, enabled=name ∉ snapshot.state.disabled, required, reason=required ? "Required by the active harness." : "Changes apply to subsequent runs and interface launches.")
+        (; id=string(name), metadata.name, metadata.description, metadata.category, enabled=name ∉ snapshot.disabled, required, reason=required ? "Required by the active harness." : "Changes apply to subsequent runs and interface launches.")
     end
-    (; components=sort(collect(entries); by=entry -> (entry.category, entry.name)), generation=snapshot.state.generation)
+    (; components=sort(collect(entries); by=entry -> (entry.category, entry.name)), snapshot.generation)
 end
 
 function setcomponent!(controller::ComponentController, name::Symbol, enabled::Bool)
-    synccomponents!(controller)
-    lock(controller.state) do value
-        state = value[]
-        plugins = registryplugins(controller)
-        haskey(plugins, name) || throw(KeyError(name))
-        enabled || name ∉ REQUIREDROLES || throw(ArgumentError("Required by the active harness."))
-        enabled == (name ∉ state.disabled) && return nothing
-        callback = componentcallback!(state, name, enabled, plugins[name])
-        Components.replace!(controller.runtime, only(components(NamedTuple{(name,)}((callback,)))))
+    lock(controller.host.state) do _
+        synccomponents!(controller)
+        lock(controller.state) do value
+            disabled = value[].disabled
+            registry = controller.host.registry
+            saved = pluginprofile(registry).plugins[name]
+            enabled || name ∉ REQUIREDROLES || throw(ArgumentError("Required by the active harness."))
+            enabled == !haskey(disabled, name) && return nothing
+            fallback = enabled ? disabled[name].saved : disabledcallback(Val(name))
+            updateplugins!(registry, (; name => fallback))
+            enabled ? delete!(disabled, name) : (disabled[name] = (; saved, fallback))
+        end
+        componentcatalog(controller)
     end
-    componentcatalog(controller)
-end
-
-function componentcallback!(state, name, enabled::Bool, callback)
-    componentcallback!(state, name, Val(enabled), callback)
-end
-
-function componentcallback!(state, name, ::Val{false}, callback)
-    state.saved[name] = callback
-    state.fallbacks[name] = disabledcallback(Val(name))
-    push!(state.disabled, name)
-    state.fallbacks[name]
-end
-
-function componentcallback!(state, name, ::Val{true}, callback)
-    delete!(state.disabled, name)
-    pop!(state.saved, name)
 end
 
 sessionhandle(state, id) = get(filter(handle -> !istaskdone(handle.task), get(state.pending, id, ())), 1, get(state.runs, id, nothing))
@@ -188,9 +145,10 @@ end
 
 function websubmit(host, text)
     lock(host.state) do value
-        parsed = Base.invokelatest(value[].agent.plugins.commands, text)
+        state = currenthost!(host, value)
+        parsed = Base.invokelatest(state.agent.plugins.commands, text)
         argument = webargument(Val(parsed.name), parsed.argument)
-        validatewebcommand(value[], Val(parsed.name), argument)
+        validatewebcommand(state, Val(parsed.name), argument)
         Base.invokelatest(dispatchcommand, host, Val(parsed.name), argument)
     end
 end

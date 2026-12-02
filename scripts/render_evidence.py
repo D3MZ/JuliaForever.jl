@@ -98,7 +98,7 @@ output = path.parent
 assert (output / "terminal.svg").is_file(), "Julia's native Tachikoma render is missing"
 assert (output / "swarm.svg").is_file(), "Julia's native swarm session render is missing"
 (output / "axiomatic.svg").write_text(replacement_svg(results["matrix"], source, sourceurl))
-contractlabels = ["Components", "kernel", *(component["name"] for component in results["components"])]
+contractlabels = ["Cordis", "kernel", *(component["name"] for component in results["components"])]
 assert all(set(contract["roles"]) <= set(contractlabels) for contract in contracts), "Unknown role in contract audit"
 (output / "contracts.svg").write_text(contract_svg(contracts, contractlabels, source, sourceurl))
 contractreport = ["# Behavioral contract audit", "", f"[Source commit]({sourceurl}) · [CI run]({runurl})", "", "Statuses distinguish executed passes, reproduced gaps, documented limits, and unverified claims. Roles identify participants, not causal blame. Passing CI does not erase known gaps or limits.", "", "| Status | Contract | Evidence | Participants |", "|---|---|---|---|"]

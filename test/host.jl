@@ -245,17 +245,12 @@ end
         started, release = Channel{Bool}(2), Channel{Bool}(2)
         original = (request, emit) -> (put!(started, true); take!(release); FinalResponse("original provider"))
         agent = Scenarios.fixture(directory; provider=original)
-        runtime = Runtime()
-        register!(runtime, components(agent.plugins)...)
-        host = Host(AgentSpec(pluginvalues(runtime, keys(agent.plugins)), agent.settings); session=Session(:profiles))
+        host = Host(agent; session=Session(:profiles))
         first = submit(host, "first")
         take!(started)
         queued = submit(host, "queued before replacement")
-        replacement = Component(:provider; provides=(Service{:provider},)) do
-            Service{:provider}((request, emit) -> FinalResponse("replacement provider")), Returns(nothing)
-        end
-        replace!(runtime, replacement)
-        updated = AgentSpec(pluginvalues(runtime, keys(agent.plugins)), agent.settings)
+        provider = (request, emit) -> FinalResponse("replacement provider")
+        updated = AgentSpec(merge(agent.plugins, (; provider)), agent.settings)
         @test JuliaForever5.install!(host, updated) === updated
         installed = submit(host, "submitted after replacement")
         put!(release, true)
@@ -268,7 +263,6 @@ end
         @test length(completed.history) == 6
         @test hoststate(host).agent.plugins.logging === agent.plugins.logging
         @test hoststate(host).agent.plugins.journal === agent.plugins.journal
-        close(runtime)
     end
 end
 

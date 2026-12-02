@@ -4,10 +4,10 @@ Use one Linux x86-64 machine and a fresh workspace/configuration per harness. Re
 
 ## Compiled Julia Forever
 
-From the repository root, with Julia 1.13:
+From the repository root, with Julia 1.14.0-beta2:
 
 ```sh
-julia --project --threads=4,1 scripts/benchmark/build.jl build/juliaforever
+julia +1.14.0-beta2 --project --threads=4,1 scripts/benchmark/build.jl build/juliaforever
 build/juliaforever/bin/juliaforever --version
 ```
 

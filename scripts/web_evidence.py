@@ -356,7 +356,7 @@ def provenance():
     assert commit == expected, f"Checked-out source {commit} does not match GITHUB_SHA {expected}"
     changed = subprocess.check_output(["git", "status", "--porcelain"], cwd=REPOSITORY, text=True).splitlines()
     sources = sorted((REPOSITORY / "src/plugins/web").glob("*"))
-    sources += [REPOSITORY / path for path in ("Project.toml", "src/plugins/web.jl", "src/plugins/webviews.jl", "src/webhost.jl", "src/observers.jl", "examples/webevidence.jl")]
+    sources += [REPOSITORY / path for path in ("Project.toml", "src/plugins/web.jl", "src/plugins/webviews.jl", "src/plugins/catalogue.jl", "src/plugins/host.jl", "src/plugins/observers.jl", "src/plugins/registry.jl", "examples/webevidence.jl")]
     sources.append(pathlib.Path(__file__).resolve())
     return {"commit": commit, "working_tree_dirty": bool(changed), "changed_paths": changed, "files": {str(path.relative_to(REPOSITORY)): hashlib.sha256(path.read_bytes()).hexdigest() for path in sources if path.is_file()}}
 

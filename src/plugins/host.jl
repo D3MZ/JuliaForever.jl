@@ -1,10 +1,22 @@
 struct Host
     state::Base.Lockable{Base.RefValue{NamedTuple},ReentrantLock}
     events::Channel{Notice}
+    registry::PluginRegistry
 end
 
-Host(agent::AgentSpec=AgentSpec(); session=Session(:main)) = Host(Base.Lockable(Ref{NamedTuple}((; agent, active=session.id, sessions=NamedTuple{(session.id,)}((session,)), runs=(;), pending=(;)))), Channel{Notice}(Inf))
-hoststate(host::Host) = lock(values -> values[], host.state)
+function Host(agent::AgentSpec=AgentSpec(); session=Session(:main), registry=PluginRegistry(agent.plugins))
+    state = (; agent, active=session.id, sessions=(; session.id => session), runs=(;), pending=(;))
+    Host(Base.Lockable(Ref{NamedTuple}(state)), Channel{Notice}(Inf), registry)
+end
+
+function currenthost!(host, value)
+    agent = value[].agent
+    plugins = pluginprofile(host.registry).plugins
+    plugins === agent.plugins || (value[] = merge(value[], (; agent=AgentSpec(plugins, agent.settings))))
+    value[]
+end
+
+hoststate(host::Host) = lock(value -> currenthost!(host, value), host.state)
 activesession(host::Host) = lock(value -> getproperty(value[].sessions, value[].active), host.state)
 
 function updatehost(host::Host, change)
@@ -14,7 +26,11 @@ function updatehost(host::Host, change)
 end
 
 function install!(host::Host, agent::AgentSpec)
-    updatehost(host, state -> merge(state, (; agent)))
+    updatehost(host, state -> begin
+        before = pluginprofile(host.registry).plugins
+        updateplugins!(host.registry, agent.plugins; remove=setdiff(keys(before), keys(agent.plugins)))
+        merge(state, (; agent))
+    end)
     agent
 end
 
@@ -44,7 +60,7 @@ end
 
 function submit(host::Host, event::Event)
     lock(host.state) do value
-        state = value[]
+        state = currenthost!(host, value)
         source = get(state.runs, state.active, getproperty(state.sessions, state.active))
         spawnrun(state.agent, source, event; observe=notice -> observehost(host, notice))
     end
@@ -77,7 +93,7 @@ end
 
 function dispatchcommand(host::Host, ::Val{:resume}, name)
     lock(host.state) do value
-        state = value[]
+        state = currenthost!(host, value)
         id = Symbol(name)
         source = get(state.runs, id, get(state.sessions, id, Session(id)))
         value[] = merge(state, (; active=id))

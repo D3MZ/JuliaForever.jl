@@ -3,7 +3,7 @@ uuid = "62de21a2-21b0-4377-90e1-12e9ec916e6d"
 version = "0.1.0"
 
 [deps]
-Components = "1f1b981e-f481-4bd5-8327-070221be6613"
+Cordis = "c64b6f1b-9a11-4bde-9a7a-41d53c21dc91"
 HTTP = "cd3eb016-35fb-5094-929b-558a96fad6f3"
 HypertextLiteral = "ac1192a8-f4b3-4bfe-ba22-af5b92cd3ab2"
 JSON = "682c06a0-de6a-54ab-a142-c8b1cf79cde6"
@@ -14,10 +14,10 @@ TOML = "fa267f1f-6049-4f14-aa54-33bafae1ed76"
 Tachikoma = "468859d6-42d8-48b7-8ad9-1d312e0e3b0a"
 
 [sources]
-Components = {rev = "a5b243134bb0176bcbb7ebd37eab3226c491db9e", url = "https://github.com/D3MZ/Components.jl"}
+Cordis = {rev = "204a24f1167dcb089a3a7e09912eb89a127cb553", url = "https://github.com/D3MZ/Cordis.jl"}
 
 [compat]
-Components = "0.1"
+Cordis = "0.1"
 HTTP = "2.16.0"
 HypertextLiteral = "1.0.0"
 JSON = "1.13.4"
@@ -26,7 +26,7 @@ Markdown = "1.11.0"
 Serialization = "1.11.0"
 TOML = "1.0.3"
 Tachikoma = "2.8.1"
-julia = "1.13"
+julia = "1.14"
 
 [extras]
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"

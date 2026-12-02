@@ -66,15 +66,6 @@ appendhistory(session::Session, events::Tuple{Vararg{Event}}) = Session(session.
 fork(session::Session, id::Symbol; select=identity) = Session(id, select(session.history))
 compact(session::Session, summary) = appendhistory(session, (ContextChanged(summary),))
 
-nextactions(session::Session) = nextactions(session.history)
-nextactions(::Tuple{}) = ()
-nextactions(history::Tuple) = nextactions(last(history))
-nextactions(::UserMessage) = (Infer(),)
-nextactions(event::ToolRequests) = (ExecuteTools(event.calls),)
-nextactions(::ToolsCompleted) = (Infer(),)
-nextactions(::FinalResponse) = ()
-nextactions(::ContextChanged) = ()
-
 struct Commit{T<:Tuple}
     run::Symbol
     previous::Session

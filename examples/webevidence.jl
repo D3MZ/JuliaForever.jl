@@ -1,6 +1,6 @@
 """Deterministic provider for browser evidence against the real web component."""
 
-using JuliaForever5, Components
+using JuliaForever5
 import HTTP, JSON
 
 const EVIDENCEPROMPTS = Dict("Stream a response" => :stream, "Coordinate a review" => :parent, "Inspect component boundaries" => :child, "Register a component" => :register)
@@ -58,7 +58,7 @@ function webevidence(readyfile; port=0)
     metadata = (evidence=(name="Evidence fixture", description="Deterministic registration tool used by browser checks.", category="Tools"), inspector=(name="Inspection", description="Discovered after a real tool registers a new component.", category="Tools"))
     controller = ComponentController(host; metadata)
     registrationtask = Threads.@spawn for _ in registrations
-        register!(controller.runtime, components((; inspector=Returns("Inspection available")))...)
+        updateplugins!(host.registry, (; inspector=Returns("Inspection available")))
         put!(registered, "Inspection component registered.")
     end
     server = serveweb(host; controller, port)
@@ -70,7 +70,6 @@ function webevidence(readyfile; port=0)
     close(control)
     close(registrations)
     wait(registrationtask)
-    close(controller.runtime)
     rm(directory; recursive=true)
 end
 

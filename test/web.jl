@@ -1,5 +1,5 @@
-using Test, Components
-import HTTP, JSON
+using Test
+import Cordis, HTTP, JSON
 
 function webfixture(; provider=(request, emit) -> FinalResponse("Web response"))
     plugins = merge(baseplugins(), (; provider, journal=MemoryJournal(), logging=Returns(nothing)))
@@ -23,7 +23,7 @@ end
     @test :shell ∉ keys(disabled.settings.tools)
     @test !only(filter(entry -> entry.id == "shell", componentcatalog(controller).components)).enabled
     @test all(disabled.plugins[name] === before[name] for name in keys(before) if name !== :shell)
-    @test controller.runtime[Service{:shell}].call === disabled.plugins.shell
+    @test Cordis.lookup(Cordis.Context(host.registry.runtime), :shell) === disabled.plugins.shell
     @test webstate(controller).tools == toolcatalog(disabled.settings.tools)
 
     setcomponent!(controller, :shell, true)
@@ -35,14 +35,14 @@ end
     @test hoststate(host).agent.plugins.provider === before.provider
 
     inspector = request -> 42
-    Components.register!(controller.runtime, components((; inspector))...)
+    updateplugins!(host.registry, (; inspector))
     @test "inspector" ∈ getproperty.(componentcatalog(controller).components, :id)
     @test hoststate(host).agent.plugins.inspector === inspector
     setcomponent!(controller, :inspector, false)
     @test hoststate(host).agent.plugins.inspector((;)).unavailable
     setcomponent!(controller, :inspector, true)
     @test hoststate(host).agent.plugins.inspector((;)) == 42
-    @test all(isempty(declaration.requires) for declaration in components(hoststate(host).agent.plugins))
+    @test all(fiber -> isempty(fiber.dependencies), Cordis.active(host.registry.runtime))
     close(host.events)
 end
 
@@ -53,18 +53,18 @@ end
     previous = hoststate(host).agent
     replacement = (request, emit) -> FinalResponse("Installed outside web")
     install!(host, AgentSpec(merge(previous.plugins, (; provider=replacement)), previous.settings))
-    Components.register!(controller.runtime, components((; inspector=Returns(42)))...)
+    updateplugins!(host.registry, (; inspector=Returns(42)))
     componentcatalog(controller)
     @test hoststate(host).agent.plugins.provider === replacement
-    @test controller.runtime[Service{:provider}].call === replacement
+    @test Cordis.lookup(Cordis.Context(host.registry.runtime), :provider) === replacement
     @test hoststate(host).agent.plugins.inspector((;)) == 42
-    stable = Components.snapshot(controller.runtime).generation
+    stable = pluginprofile(host.registry).generation
     componentcatalog(controller)
-    @test Components.snapshot(controller.runtime).generation == stable
+    @test pluginprofile(host.registry).generation == stable
 
     setcomponent!(controller, :shell, false)
     shell = Returns("Registered replacement")
-    Components.replace!(controller.runtime, only(components((; shell))))
+    updateplugins!(host.registry, (; shell))
     @test only(filter(entry -> entry.id == "shell", componentcatalog(controller).components)).enabled
     @test hoststate(host).agent.plugins.shell === shell
     @test :shell ∈ keys(hoststate(host).agent.settings.tools)
