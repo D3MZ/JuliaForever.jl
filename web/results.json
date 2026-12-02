@@ -1,21 +1,21 @@
 {
   "schema": 1,
   "source": {
-    "commit": "edb30edbc428707371c40d91bca46720e7cbd488",
+    "commit": "44c042cdf672cffca2c14f3affac1ea454933a18",
     "working_tree_dirty": false,
     "changed_paths": [],
     "files": {
-      "src/plugins/web/app.js": "cbea77058dcb194df1eb26f833d76be670fbedb517328b64e9b57909b8e95a06",
+      "src/plugins/web/app.js": "f7baa06ffd423381bd3318089a3631011350ce354ab14643605d9843d8d54f96",
       "src/plugins/web/style.css": "6715eb7c277c68b7fe3483b5d2d5a4b0f9abecaa62cd81fcba8e929a775b4e76",
       "Project.toml": "ea9b757f567eec671fe8364731e55d6cdcdc00804526a55306e3e05e83111a99",
-      "src/plugins/web.jl": "177007b2aab0d559c167bf72fa5c31a2fb5a779044963b4702a3b347f8a01b59",
-      "src/plugins/webviews.jl": "f77f4efcb0c15571de19b5ab9574e56e2c36629d114f682100f0e4cc89611f17",
-      "src/plugins/catalogue.jl": "8fb4580ab17260825c7137a0d0b97b6d3e50382d78e1a2a520cb439f7931da5a",
+      "src/plugins/web.jl": "5e3d26d08d53f3307c4e4f5d2b6e8b3e619a61cf6ec1e9649ab10d36bc58c288",
+      "src/plugins/webviews.jl": "f6ae3cc885fab29ddb8e11b76722e5726c610c83f4d6c36b77fb70cbedffcb5b",
+      "src/plugins/catalogue.jl": "585a395c68b112f6a48d94bcfd9083a63e38c0d65e6a93b119d94c09dd6454c0",
       "src/plugins/host.jl": "7edb684199327676d562034bf077b1a66bd7c656481a5b81f0c15b79ad7fbfb6",
       "src/plugins/observers.jl": "d89141eea9c872203007aff8bd5d34c8a8ed25f1cd5336674d8077a1953a10e7",
       "src/plugins/registry.jl": "f24b349cdeffbecdc0a0104dbae860e687cf44c2345b7b997d32f63b297eb8e7",
       "examples/webevidence.jl": "78c4db96a07825532c0fd97255d90f866bb6698f250ef093eff2d370bc9cd187",
-      "scripts/web_evidence.py": "6836bd3edf3c1a2ed7ed3a6280d7e1e63b7e30df86e90794a20585a291ca014b"
+      "scripts/web_evidence.py": "f60da164724a5e3e2eaf99f5690c0301e90c4cdf230ad9da712d74b421c74390"
     }
   },
   "environment": {
@@ -90,9 +90,9 @@
       "detail": "HTML-looking user input remained text and did not execute an image error handler."
     },
     {
-      "name": "Accepted submission survives view failure",
+      "name": "Submission does not wait for rendering",
       "passed": true,
-      "detail": "An intentionally malformed follow-up view response did not turn an acknowledged submission into a retry: the composer cleared, the view recovered, and the prompt appeared once in committed history."
+      "detail": "The composer cleared on POST acknowledgement while views were withheld; after a malformed poll the view recovered and showed the prompt exactly once."
     },
     {
       "name": "Browser and HTTP health",
@@ -104,7 +104,7 @@
     {
       "file": "empty-state.png",
       "description": "Initial session served by the Julia web component.",
-      "url": "http://127.0.0.1:41733/",
+      "url": "http://127.0.0.1:36217/",
       "title": "main",
       "viewport": {
         "width": 1440,
@@ -135,7 +135,7 @@
     {
       "file": "desktop-chat.png",
       "description": "Desktop conversation produced by the deterministic provider through the real host.",
-      "url": "http://127.0.0.1:41733/",
+      "url": "http://127.0.0.1:36217/",
       "title": "Review the web component.",
       "viewport": {
         "width": 1440,
@@ -166,7 +166,7 @@
     {
       "file": "components.png",
       "description": "Automatically discovered component catalogue from the live runtime.",
-      "url": "http://127.0.0.1:41733/",
+      "url": "http://127.0.0.1:36217/",
       "title": "Review the web component.",
       "viewport": {
         "width": 1440,
@@ -192,12 +192,12 @@
       "component_count": 21,
       "enabled_count": 21,
       "state_sha256": "09c5cce902106523711b5798f151029872d6dea7e50c9d2196b665ee3b8a6fa7",
-      "image_sha256": "8cd74af85980b30c37e1d3a9e67195c2b3ea55114074933256ff6ae2471a34c6"
+      "image_sha256": "e55b3b2a3727f363a512ed65630f3d9f7c7ba71e9ad61539d50db924f820f25a"
     },
     {
       "file": "components-filtered.png",
       "description": "Search and confirmed disabled Shell component.",
-      "url": "http://127.0.0.1:41733/",
+      "url": "http://127.0.0.1:36217/",
       "title": "Review the web component.",
       "viewport": {
         "width": 1440,
@@ -223,12 +223,12 @@
       "component_count": 21,
       "enabled_count": 20,
       "state_sha256": "57bc436774f389bba480be107c6b7ab0192694109bf9343b880e8ee93334255f",
-      "image_sha256": "967de6aa537d1bde910dfe203f90e7fb066c9e4dffd7913ae5686b75843a71cf"
+      "image_sha256": "d5c84852dcc93019ce9f1c21aaaf1a9013136cdb2cdbf3e857367707c9f46490"
     },
     {
       "file": "components-discovered.png",
       "description": "Inspection registered during the session and discovered in the live catalogue.",
-      "url": "http://127.0.0.1:41733/",
+      "url": "http://127.0.0.1:36217/",
       "title": "Review the web component.",
       "viewport": {
         "width": 1440,
@@ -254,12 +254,12 @@
       "component_count": 22,
       "enabled_count": 22,
       "state_sha256": "f10fa20ed96b207f606ebfdc0f68cf747d37fa8f75d416835233eba6f0b6d5ce",
-      "image_sha256": "1edef913714897f852829f63f4d9b7c0054b08b22f4f76326116dea7803e3a1b"
+      "image_sha256": "4fc80ba0d1d0669e8a7cab953b1ac6d1d5ad833cb9f6d6e355783a48d730a0cc"
     },
     {
       "file": "streaming.png",
       "description": "A provider task is blocked on a channel while the browser remains usable.",
-      "url": "http://127.0.0.1:41733/",
+      "url": "http://127.0.0.1:36217/",
       "title": "Review the web component.",
       "viewport": {
         "width": 1440,
@@ -290,7 +290,7 @@
     {
       "file": "child-session.png",
       "description": "The selected child session continues after its parent response completes.",
-      "url": "http://127.0.0.1:41733/",
+      "url": "http://127.0.0.1:36217/",
       "title": "Inspect component boundaries",
       "viewport": {
         "width": 1440,
@@ -316,12 +316,12 @@
       "component_count": 22,
       "enabled_count": 22,
       "state_sha256": "dc9590a16cbedad6094d15d27925edc13662a312ff9ae2ec5847b0f787f283b5",
-      "image_sha256": "fd4f52610a14c9f89e3e14e3d54a7e3f0238b2b786e9aa1c484c058877bed439"
+      "image_sha256": "7b12bdc9eebd15fee6c446a2cda3dcf077e8e8b7c27af704fcb28a043903b738"
     },
     {
       "file": "command-palette.png",
       "description": "Keyboard command palette over the completed child session.",
-      "url": "http://127.0.0.1:41733/",
+      "url": "http://127.0.0.1:36217/",
       "title": "Inspect component boundaries",
       "viewport": {
         "width": 1440,
@@ -352,7 +352,7 @@
     {
       "file": "mobile-chat.png",
       "description": "Mobile viewport of the same completed host session.",
-      "url": "http://127.0.0.1:41733/",
+      "url": "http://127.0.0.1:36217/",
       "title": "Inspect component boundaries",
       "viewport": {
         "width": 390,
@@ -383,7 +383,7 @@
     {
       "file": "mobile-menu.png",
       "description": "Mobile conversation navigation with the discovered child session.",
-      "url": "http://127.0.0.1:41733/",
+      "url": "http://127.0.0.1:36217/",
       "title": "Inspect component boundaries",
       "viewport": {
         "width": 390,
@@ -414,7 +414,7 @@
     {
       "file": "mobile-components.png",
       "description": "Live component catalogue at a 390-pixel mobile viewport.",
-      "url": "http://127.0.0.1:41733/",
+      "url": "http://127.0.0.1:36217/",
       "title": "Inspect component boundaries",
       "viewport": {
         "width": 390,
@@ -446,7 +446,7 @@
   "measurements": [
     {
       "name": "toggle_to_confirmed_browser_state_ms",
-      "value": 1331.4566740000373,
+      "value": 1320.9903489999988,
       "method": "Python monotonic time around Playwright click and confirmed aria-checked; includes browser automation and HTTP overhead, one sample."
     },
     {
@@ -517,8 +517,8 @@
     }
   ],
   "fixture": {
-    "url": "http://127.0.0.1:41733",
-    "control": "http://127.0.0.1:35569",
+    "url": "http://127.0.0.1:36217",
+    "control": "http://127.0.0.1:40643",
     "julia": "1.14.0-beta2",
     "provider": "deterministic-local-fixture",
     "token_accounting": "Fixed provider fixture fields; not tokenizer measurements.",
@@ -528,398 +528,410 @@
       "cached": 0,
       "reasoning": 0
     },
-    "process_ready_seconds": 5.007732095999984,
+    "process_ready_seconds": 4.808603916999971,
     "launch": [
       "/opt/hostedtoolcache/julia/1.14.0-beta2/x64/bin/julia",
       "--project",
       "--threads=4,1",
       "--color=no",
       "examples/webevidence.jl",
-      "/tmp/julia-web-evidence-zy0c1sgo/ready.json"
+      "/tmp/julia-web-evidence-1qa4dk29/ready.json"
     ],
-    "http_ready_seconds": 11.822171719999972
+    "http_ready_seconds": 11.166282513999988
   },
   "console_errors": [],
   "page_errors": [],
   "http_responses": [
     {
-      "url": "http://127.0.0.1:41733/",
+      "url": "http://127.0.0.1:36217/",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/app.js",
+      "url": "http://127.0.0.1:36217/style.css",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/style.css",
+      "url": "http://127.0.0.1:36217/app.js",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/view?sessions=&components=&filter=All&commands=",
+      "url": "http://127.0.0.1:36217/view?sessions=&components=&filter=All&commands=",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/runs",
+      "url": "http://127.0.0.1:36217/runs",
       "status": 202
     },
     {
-      "url": "http://127.0.0.1:41733/view/0?sessions=&components=&filter=All&commands=",
+      "url": "http://127.0.0.1:36217/view/0?sessions=&components=&filter=All&commands=&wait=true",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/view/0?sessions=&components=&filter=All&commands=&wait=true",
+      "url": "http://127.0.0.1:36217/view/1?sessions=&components=&filter=All&commands=&wait=true",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/view/1?sessions=&components=&filter=All&commands=&wait=true",
+      "url": "http://127.0.0.1:36217/view/6?sessions=&components=&filter=All&commands=",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/view/6?sessions=&components=&filter=All&commands=",
+      "url": "http://127.0.0.1:36217/view/6?sessions=&components=shell&filter=All&commands=",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/view/6?sessions=&components=shell&filter=All&commands=",
+      "url": "http://127.0.0.1:36217/components/shell",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/components/shell",
+      "url": "http://127.0.0.1:36217/view/6?sessions=&components=shell&filter=All&commands=",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/view/6?sessions=&components=shell&filter=All&commands=",
+      "url": "http://127.0.0.1:36217/view/6?sessions=&components=shell&filter=All&commands=&wait=true",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/view/6?sessions=&components=shell&filter=All&commands=&wait=true",
+      "url": "http://127.0.0.1:36217/",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/",
+      "url": "http://127.0.0.1:36217/style.css",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/style.css",
+      "url": "http://127.0.0.1:36217/app.js",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/app.js",
+      "url": "http://127.0.0.1:36217/view?sessions=&components=&filter=All&commands=",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/view?sessions=&components=&filter=All&commands=",
+      "url": "http://127.0.0.1:36217/view/7?sessions=&components=&filter=All&commands=",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/view/7?sessions=&components=&filter=All&commands=",
+      "url": "http://127.0.0.1:36217/view/7?sessions=&components=shell&filter=All&commands=",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/view/7?sessions=&components=shell&filter=All&commands=",
+      "url": "http://127.0.0.1:36217/components/shell",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/components/shell",
+      "url": "http://127.0.0.1:36217/view/7?sessions=&components=shell&filter=All&commands=",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/view/7?sessions=&components=shell&filter=All&commands=",
+      "url": "http://127.0.0.1:36217/view/7?sessions=&components=shell&filter=All&commands=&wait=true",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/view/7?sessions=&components=shell&filter=All&commands=&wait=true",
-      "status": 200
-    },
-    {
-      "url": "http://127.0.0.1:41733/runs",
+      "url": "http://127.0.0.1:36217/runs",
       "status": 202
     },
     {
-      "url": "http://127.0.0.1:41733/view/8?sessions=&components=shell&filter=All&commands=",
+      "url": "http://127.0.0.1:36217/view/8?sessions=&components=shell&filter=All&commands=&wait=true",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/view/8?sessions=&components=shell&filter=All&commands=&wait=true",
+      "url": "http://127.0.0.1:36217/view/9?sessions=&components=shell&filter=All&commands=&wait=true",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/view/12?sessions=&components=shell&filter=All&commands=&wait=true",
+      "url": "http://127.0.0.1:36217/view/11?sessions=&components=shell&filter=All&commands=&wait=true",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/view/13?sessions=&components=shell&filter=All&commands=&wait=true",
+      "url": "http://127.0.0.1:36217/view/13?sessions=&components=shell&filter=All&commands=&wait=true",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/view/14?sessions=&components=shell&filter=All&commands=&wait=true",
+      "url": "http://127.0.0.1:36217/view/15?sessions=&components=shell&filter=All&commands=&wait=true",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/view/18?sessions=&components=shell&filter=All&commands=",
+      "url": "http://127.0.0.1:36217/view/18?sessions=&components=shell&filter=All&commands=",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/view/18?sessions=&components=Inspection&filter=All&commands=",
+      "url": "http://127.0.0.1:36217/view/18?sessions=&components=Inspection&filter=All&commands=",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/runs",
+      "url": "http://127.0.0.1:36217/runs",
       "status": 202
     },
     {
-      "url": "http://127.0.0.1:41733/view/18?sessions=&components=Inspection&filter=All&commands=&wait=true",
+      "url": "http://127.0.0.1:36217/view/18?sessions=&components=Inspection&filter=All&commands=&wait=true",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/view/18?sessions=&components=Inspection&filter=All&commands=",
+      "url": "http://127.0.0.1:36217/view/19?sessions=&components=Inspection&filter=All&commands=&wait=true",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/view/20?sessions=&components=Inspection&filter=All&commands=&wait=true",
+      "url": "http://127.0.0.1:36217/view/20?sessions=&components=Inspection&filter=All&commands=&wait=true",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/view/21?sessions=&components=Inspection&filter=All&commands=&wait=true",
+      "url": "http://127.0.0.1:36217/view/21?sessions=&components=Inspection&filter=All&commands=&wait=true",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/view/22?sessions=&components=Inspection&filter=All&commands=",
+      "url": "http://127.0.0.1:36217/view/22?sessions=&components=Inspection&filter=All&commands=",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/",
+      "url": "http://127.0.0.1:36217/",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/style.css",
+      "url": "http://127.0.0.1:36217/style.css",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/app.js",
+      "url": "http://127.0.0.1:36217/app.js",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/view?sessions=&components=&filter=All&commands=",
+      "url": "http://127.0.0.1:36217/view?sessions=&components=&filter=All&commands=",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/view/22?sessions=&components=&filter=All&commands=&wait=true",
+      "url": "http://127.0.0.1:36217/view/22?sessions=&components=&filter=All&commands=&wait=true",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/runs",
+      "url": "http://127.0.0.1:36217/view/24?sessions=&components=&filter=All&commands=&wait=true",
+      "status": 200
+    },
+    {
+      "url": "http://127.0.0.1:36217/runs",
       "status": 202
     },
     {
-      "url": "http://127.0.0.1:41733/view/25?sessions=&components=&filter=All&commands=&wait=true",
+      "url": "http://127.0.0.1:36217/view/25?sessions=&components=&filter=All&commands=&wait=true",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/view/25?sessions=&components=&filter=All&commands=",
+      "url": "http://127.0.0.1:36217/view/26?sessions=&components=&filter=All&commands=&wait=true",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/view/28?sessions=&components=&filter=All&commands=&wait=true",
+      "url": "http://127.0.0.1:36217/view/27?sessions=&components=&filter=All&commands=&wait=true",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/view/37?sessions=&components=&filter=All&commands=&wait=true",
+      "url": "http://127.0.0.1:36217/view/28?sessions=&components=&filter=All&commands=&wait=true",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/runs",
+      "url": "http://127.0.0.1:36217/view/30?sessions=&components=&filter=All&commands=&wait=true",
+      "status": 200
+    },
+    {
+      "url": "http://127.0.0.1:36217/view/31?sessions=&components=&filter=All&commands=&wait=true",
+      "status": 200
+    },
+    {
+      "url": "http://127.0.0.1:36217/view/35?sessions=&components=&filter=All&commands=&wait=true",
+      "status": 200
+    },
+    {
+      "url": "http://127.0.0.1:36217/view/36?sessions=&components=&filter=All&commands=&wait=true",
+      "status": 200
+    },
+    {
+      "url": "http://127.0.0.1:36217/view/37?sessions=&components=&filter=All&commands=&wait=true",
+      "status": 200
+    },
+    {
+      "url": "http://127.0.0.1:36217/runs",
       "status": 202
     },
     {
-      "url": "http://127.0.0.1:41733/view/39?sessions=&components=&filter=All&commands=",
+      "url": "http://127.0.0.1:36217/view/38?sessions=&components=&filter=All&commands=",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/view/39?sessions=&components=&filter=All&commands=&wait=true",
+      "url": "http://127.0.0.1:36217/view/38?sessions=&components=&filter=All&commands=&wait=true",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/view/40?sessions=&components=&filter=All&commands=&wait=true",
+      "url": "http://127.0.0.1:36217/view/40?sessions=&components=&filter=All&commands=&wait=true",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/view/41?sessions=&components=&filter=All&commands=&wait=true",
+      "url": "http://127.0.0.1:36217/view/42?sessions=&components=&filter=All&commands=&wait=true",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/",
+      "url": "http://127.0.0.1:36217/",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/style.css",
+      "url": "http://127.0.0.1:36217/style.css",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/app.js",
+      "url": "http://127.0.0.1:36217/app.js",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/view?sessions=&components=&filter=All&commands=",
+      "url": "http://127.0.0.1:36217/view?sessions=&components=&filter=All&commands=",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/view/43?sessions=&components=&filter=All&commands=",
+      "url": "http://127.0.0.1:36217/view/43?sessions=&components=&filter=All&commands=",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/runs",
+      "url": "http://127.0.0.1:36217/runs",
       "status": 202
     },
     {
-      "url": "http://127.0.0.1:41733/view/43?sessions=&components=&filter=All&commands=",
+      "url": "http://127.0.0.1:36217/view/43?sessions=&components=&filter=All&commands=&wait=true",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/view/43?sessions=&components=&filter=All&commands=&wait=true",
+      "url": "http://127.0.0.1:36217/",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/",
+      "url": "http://127.0.0.1:36217/style.css",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/style.css",
+      "url": "http://127.0.0.1:36217/app.js",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/app.js",
+      "url": "http://127.0.0.1:36217/view?sessions=&components=&filter=All&commands=",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/view?sessions=&components=&filter=All&commands=",
-      "status": 200
-    },
-    {
-      "url": "http://127.0.0.1:41733/runs",
+      "url": "http://127.0.0.1:36217/runs",
       "status": 202
     },
     {
-      "url": "http://127.0.0.1:41733/view/44?sessions=&components=&filter=All&commands=&wait=true",
+      "url": "http://127.0.0.1:36217/view/44?sessions=&components=&filter=All&commands=&wait=true",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/view/44?sessions=&components=&filter=All&commands=&wait=true",
+      "url": "http://127.0.0.1:36217/view/44?sessions=&components=&filter=All&commands=&wait=true",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/view/45?sessions=&components=&filter=All&commands=&wait=true",
+      "url": "http://127.0.0.1:36217/view/45?sessions=&components=&filter=All&commands=&wait=true",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/view/44?sessions=&components=&filter=All&commands=",
+      "url": "http://127.0.0.1:36217/view/49?sessions=&components=&filter=All&commands=&wait=true",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/view/47?sessions=&components=&filter=All&commands=&wait=true",
+      "url": "http://127.0.0.1:36217/view/49?sessions=&components=&filter=All&commands=&wait=true",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/view/47?sessions=&components=&filter=All&commands=&wait=true",
+      "url": "http://127.0.0.1:36217/view/50?sessions=&components=&filter=All&commands=&wait=true",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/view/48?sessions=&components=&filter=All&commands=&wait=true",
-      "status": 200
-    },
-    {
-      "url": "http://127.0.0.1:41733/view/48?sessions=&components=&filter=All&commands=&wait=true",
-      "status": 200
-    },
-    {
-      "url": "http://127.0.0.1:41733/view/49?sessions=&components=&filter=All&commands=&wait=true",
-      "status": 200
-    },
-    {
-      "url": "http://127.0.0.1:41733/view/49?sessions=&components=&filter=All&commands=&wait=true",
-      "status": 200
-    },
-    {
-      "url": "http://127.0.0.1:41733/runs",
+      "url": "http://127.0.0.1:36217/runs",
       "status": 202
     },
     {
-      "url": "http://127.0.0.1:41733/view/50?sessions=&components=&filter=All&commands=&wait=true",
+      "url": "http://127.0.0.1:36217/view/50?sessions=&components=&filter=All&commands=&wait=true",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/view/50?sessions=&components=&filter=All&commands=",
+      "url": "http://127.0.0.1:36217/view/50?sessions=&components=&filter=All&commands=",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/view/50?sessions=&components=&filter=All&commands=&wait=true",
+      "url": "http://127.0.0.1:36217/view/50?sessions=&components=&filter=All&commands=&wait=true",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/view/51?sessions=&components=&filter=All&commands=",
+      "url": "http://127.0.0.1:36217/view/51?sessions=&components=&filter=All&commands=",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/runs",
+      "url": "http://127.0.0.1:36217/runs",
       "status": 202
     },
     {
-      "url": "http://127.0.0.1:41733/view/51?sessions=&components=&filter=All&commands=&wait=true",
+      "url": "http://127.0.0.1:36217/view/51?sessions=&components=&filter=All&commands=&wait=true",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/view/51?sessions=&components=&filter=All&commands=",
+      "url": "http://127.0.0.1:36217/view/51?sessions=&components=&filter=All&commands=",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/view/51?sessions=&components=&filter=All&commands=&wait=true",
+      "url": "http://127.0.0.1:36217/view/51?sessions=&components=&filter=All&commands=&wait=true",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/runs",
+      "url": "http://127.0.0.1:36217/view/52?sessions=&components=&filter=All&commands=&wait=true",
+      "status": 200
+    },
+    {
+      "url": "http://127.0.0.1:36217/runs",
       "status": 202
     },
     {
-      "url": "http://127.0.0.1:41733/view/52?sessions=&components=&filter=All&commands=&wait=true",
+      "url": "http://127.0.0.1:36217/view/52?sessions=&components=&filter=All&commands=&wait=true",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/view/52?sessions=&components=&filter=All&commands=",
+      "url": "http://127.0.0.1:36217/view/53?sessions=&components=&filter=All&commands=&wait=true",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/view/52?sessions=&components=&filter=All&commands=&wait=true",
+      "url": "http://127.0.0.1:36217/view/53?sessions=&components=&filter=All&commands=&wait=true",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/view/53?sessions=&components=&filter=All&commands=&wait=true",
+      "url": "http://127.0.0.1:36217/view/57?sessions=&components=&filter=All&commands=&wait=true",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/view/53?sessions=&components=&filter=All&commands=&wait=true",
+      "url": "http://127.0.0.1:36217/view/56?sessions=&components=&filter=All&commands=&wait=true",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/view/56?sessions=&components=&filter=All&commands=&wait=true",
+      "url": "http://127.0.0.1:36217/view/58?sessions=&components=&filter=All&commands=&wait=true",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/runs",
+      "url": "http://127.0.0.1:36217/view/61?sessions=&components=&filter=All&commands=&wait=true",
+      "status": 200
+    },
+    {
+      "url": "http://127.0.0.1:36217/view/62?sessions=&components=&filter=All&commands=&wait=true",
+      "status": 200
+    },
+    {
+      "url": "http://127.0.0.1:36217/runs",
       "status": 202
     },
     {
-      "url": "http://127.0.0.1:41733/view/58?sessions=&components=&filter=All&commands=",
+      "url": "http://127.0.0.1:36217/view/58?sessions=&components=&filter=All&commands=&wait=true",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/view/58?sessions=&components=&filter=All&commands=&wait=true",
+      "url": "http://127.0.0.1:36217/view/63?sessions=&components=&filter=All&commands=&wait=true",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/view/58?sessions=&components=&filter=All&commands=",
+      "url": "http://127.0.0.1:36217/view/61?sessions=&components=&filter=All&commands=&wait=true",
       "status": 200
     },
     {
-      "url": "http://127.0.0.1:41733/view/58?sessions=&components=&filter=All&commands=&wait=true",
+      "url": "http://127.0.0.1:36217/view/61?sessions=&components=&filter=All&commands=&wait=true",
       "status": 200
     }
   ]

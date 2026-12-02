@@ -2,21 +2,21 @@
        Added `General` registry to ~/.julia/registries
      Cloning git-repo `https://github.com/D3MZ/Cordis.jl`
     Updating git-repo `https://github.com/D3MZ/Cordis.jl`
-   Installed Tricks ───────────── v0.1.13
    Installed URIs ─────────────── v1.7.3
    Installed StructUtils ──────── v2.12.1
-   Installed CodecZlib ────────── v0.7.9
    Installed CodecZstd ────────── v0.8.7
+   Installed CodecZlib ────────── v0.7.9
    Installed TranscodingStreams ─ v0.11.3
-   Installed Parsers ──────────── v3.0.6
    Installed PrecompileTools ──── v1.4.0
-   Installed Tachikoma ────────── v2.8.1
-   Installed JSON ─────────────── v1.13.4
    Installed EnumX ────────────── v1.0.7
+   Installed Parsers ──────────── v3.0.6
+   Installed HypertextLiteral ─── v1.0.0
+   Installed JSON ─────────────── v1.13.4
    Installed Preferences ──────── v1.6.1
    Installed HTTP ─────────────── v2.17.1
+   Installed Tricks ───────────── v0.1.13
    Installed Reseau ───────────── v1.7.2
-   Installed HypertextLiteral ─── v1.0.0
+   Installed Tachikoma ────────── v2.8.1
     Updating `~/work/JuliaForever.jl/JuliaForever.jl/Project.toml`
   [c64b6f1b] + Cordis v0.1.0 `https://github.com/D3MZ/Cordis.jl#b8e8f71`
   [cd3eb016] + HTTP v2.17.1
@@ -90,27 +90,27 @@
   [8e850ede] + nghttp2_jll v1.70.0+0
   [3f19e933] + p7zip_jll v17.8.5+0
 Precompiling project...
-   0.5 s  ✓ EnumX
-   0.6 s  ✓ Tricks
-   0.8 s  ✓ URIs
+   0.4 s  ✓ EnumX
+   0.5 s  ✓ Tricks
+   0.9 s  ✓ URIs
+   1.0 s  ✓ Cordis
    1.0 s  ✓ Preferences
-   1.1 s  ✓ Cordis
-   0.5 s  ✓ HypertextLiteral
-   0.5 s  ✓ PrecompileTools
-   1.2 s  ✓ TranscodingStreams
-   1.7 s  ✓ StructUtils
-   1.1 s  ✓ CodecZlib
-   1.3 s  ✓ CodecZstd
-   5.4 s  ✓ Tachikoma
-  17.5 s  ✓ Parsers
-  29.9 s  ✓ Reseau
-  16.4 s  ✓ JSON
+   0.9 s  ✓ TranscodingStreams
+   0.6 s  ✓ HypertextLiteral
+   0.6 s  ✓ PrecompileTools
+   1.5 s  ✓ StructUtils
+   0.9 s  ✓ CodecZlib
+   1.2 s  ✓ CodecZstd
+   3.9 s  ✓ Tachikoma
+  16.3 s  ✓ Parsers
+  25.6 s  ✓ Reseau
+  13.9 s  ✓ JSON
    0.3 s  ✓ JSON → JSONSerializationExt
-  39.3 s  ✓ HTTP
-   1.7 s  ✓ JuliaForever5
-  18 dependencies successfully precompiled in 73 seconds. 33 already precompiled.
+  37.9 s  ✓ HTTP
+   1.9 s  ✓ JuliaForever5
+  18 dependencies successfully precompiled in 67 seconds. 33 already precompiled.
      Testing JuliaForever5
-      Status `/tmp/jl_QF3TXk/Project.toml`
+      Status `/tmp/jl_maz7NJ/Project.toml`
   [c64b6f1b] Cordis v0.1.0 `https://github.com/D3MZ/Cordis.jl#b8e8f71`
   [cd3eb016] HTTP v2.17.1
   [ac1192a8] HypertextLiteral v1.0.0
@@ -128,7 +128,7 @@ Precompiling project...
   [fa267f1f] TOML v1.0.3
   [8dfed614] Test v1.11.0
   [cf7118a7] UUIDs v1.11.0
-      Status `/tmp/jl_QF3TXk/Manifest.toml`
+      Status `/tmp/jl_maz7NJ/Manifest.toml`
   [944b1d66] CodecZlib v0.7.9
   [6b39b394] CodecZstd v0.8.7
   [c64b6f1b] Cordis v0.1.0 `https://github.com/D3MZ/Cordis.jl#b8e8f71`
@@ -188,23 +188,23 @@ Precompiling project...
   [3f19e933] p7zip_jll v17.8.5+0
      Testing Running tests...
 Test Summary:                                 | Pass  Total  Time
-Registry updates publish one callback profile |    8      8  2.2s
+Registry updates publish one callback profile |    8      8  2.1s
 Test Summary:                           | Pass  Total  Time
 Registry compares callbacks by identity |    2      2  0.5s
 Test Summary:                                       | Pass  Total  Time
 Installing an agent reconciles its complete profile |    7      7  0.5s
 Test Summary:          | Pass  Total   Time
-Full harness scenarios |   38     38  44.3s
+Full harness scenarios |   38     38  41.2s
 Test Summary:                                       | Pass  Total   Time
-Provider protocols preserve tool and native history |   57     57  10.8s
+Provider protocols preserve tool and native history |   57     57  10.5s
 Test Summary:                                   | Pass  Total  Time
 Protocol changes preserve portable tool history |   10     10  1.7s
 Test Summary:                                      | Pass  Total  Time
-Usage includes provider reasoning and tool prompts |    5      5  0.0s
+Usage includes provider reasoning and tool prompts |    5      5  0.1s
 Test Summary:              | Pass  Total  Time
 Independent authentication |    5      5  0.1s
 Test Summary:             | Pass  Total  Time
-Actual HTTP SSE transport |    5      5  5.4s
+Actual HTTP SSE transport |    5      5  5.2s
 Test Summary:                                      | Pass  Total  Time
 Partial TOML profiles preserve executable defaults |    9      9  0.9s
 Test Summary:                                                  | Pass  Total  Time
@@ -212,19 +212,19 @@ Final model protocol supplies endpoint and credential defaults |    8      8  0.
 Test Summary:                                                  | Pass  Total  Time
 Explicit environment and profile settings remain authoritative |    8      8  0.5s
 Test Summary:                                        | Pass  Total  Time
-ChatGPT login uses an independent OAuth registration |   31     31  6.3s
+ChatGPT login uses an independent OAuth registration |   31     31  6.1s
 Test Summary:                                                         | Pass  Total  Time
-ChatGPT refresh serializes rotation and checks the latest saved grant |   10     10  0.5s
+ChatGPT refresh serializes rotation and checks the latest saved grant |   10     10  0.6s
 Test Summary:                              | Pass  Total  Time
-Application defaults and saved preferences |   33     33  5.7s
-Test Summary:                         | Pass  Total   Time
-Browser launcher uses the app profile |    5      5  10.3s
+Application defaults and saved preferences |   33     33  5.6s
+Test Summary:                         | Pass  Total  Time
+Browser launcher uses the app profile |    5      5  9.8s
 Test Summary:                             | Pass  Total  Time
-ChatGPT response, tool history, and usage |   11     11  0.4s
+ChatGPT response, tool history, and usage |   11     11  0.5s
 Test Summary:                                               | Pass  Total  Time
-Subscription transport via the SDK bridge (offline fixture) |   14     14  3.4s
+Subscription transport via the SDK bridge (offline fixture) |   14     14  3.5s
 Test Summary:                                                          | Pass  Total  Time
-Project diagnostics record shell errors, cancellation and continuation |   22     22  4.3s
+Project diagnostics record shell errors, cancellation and continuation |   22     22  4.4s
 Test Summary:                                           | Pass  Total  Time
 Fast-model requests are isolated from regular inference |   20     20  1.2s
 Test Summary:                              | Pass  Total  Time
@@ -242,17 +242,17 @@ File read tool |   17     17  0.4s
 Test Summary:                  | Pass  Total  Time
 Input and presentation plugins |   25     25  0.9s
 Test Summary:                                     | Pass  Total  Time
-Displayed shortcuts follow effective key bindings |    6      6  0.3s
+Displayed shortcuts follow effective key bindings |    6      6  0.4s
 Test Summary:                                              | Pass  Total  Time
-Pi and Ghostty shortcuts through the terminal byte decoder |    4      4  4.5s
+Pi and Ghostty shortcuts through the terminal byte decoder |    4      4  4.3s
 Test Summary:                                      | Pass  Total  Time
-Prompt history, session movement, and hotkeys help |   10     10  0.8s
+Prompt history, session movement, and hotkeys help |   10     10  0.9s
 Test Summary:                                                       | Pass  Total  Time
-CLI EOF drains children and grandchildren through the shared source |    9      9  7.0s
+CLI EOF drains children and grandchildren through the shared source |    9      9  6.5s
 Test Summary:                               | Pass  Total  Time
 CLI retains the individual RunHandle source |    2      2  0.3s
 Test Summary:                                                 | Pass  Total  Time
-Web feed observes late children and controls the selected run |   14     14  5.1s
+Web feed observes late children and controls the selected run |   14     14  3.6s
 Test Summary:                     | Pass  Total  Time
 Tachikoma owns its view mutations |   14     14  0.1s
 Test Summary:                                             | Pass  Total  Time
@@ -264,53 +264,53 @@ Transcript follows output and supports native scrolling |    5      5  0.1s
 Test Summary:                                   | Pass  Total  Time
 UI remains responsive while a native task waits |   11     11  0.8s
 Test Summary:                  | Pass  Total  Time
-HTTP command and run endpoints |    5      5  2.4s
+HTTP command and run endpoints |    5      5  2.3s
 Test Summary:                                   | Pass  Total  Time
-Live Julia display scopes native terminal views |   28     28  7.0s
+Live Julia display scopes native terminal views |   28     28  6.9s
 Test Summary:            | Pass  Total  Time
-Pi-style terminal footer |   10     10  1.0s
+Pi-style terminal footer |   10     10  1.1s
 Test Summary:                        | Pass  Total  Time
-Cache writes and supplied API prices |    3      3  0.2s
+Cache writes and supplied API prices |    3      3  0.3s
 Test Summary:                                        | Pass  Total  Time
 Independent interfaces receive complete host streams |    6      6  0.4s
 Test Summary:                             | Pass  Total  Time
 Detached observers cannot interrupt a run |    3      3  0.3s
 Test Summary:                                   | Pass  Total  Time
-Component discovery and functional enable state |   21     21  2.7s
+Component discovery and functional enable state |   21     21  2.8s
 Test Summary:                                               | Pass  Total  Time
-Registry and host replacements preserve independent changes |    8      8  1.6s
+Registry and host replacements preserve independent changes |    8      8  1.4s
 Test Summary:                                    | Pass  Total  Time
-Component changes preserve captured run profiles |    2      2  1.4s
+Component changes preserve captured run profiles |    2      2  1.3s
 Test Summary:                             | Pass  Total  Time
-Web state, mutations, and HTTP boundaries |   28     28  7.2s
+Web state, mutations, and HTTP boundaries |   28     28  6.8s
 Test Summary:                                                    | Pass  Total  Time
-Web reload retains live text and accepts newly defined callbacks |    9      9  2.2s
+Web reload retains live text and accepts newly defined callbacks |    9      9  2.0s
 Test Summary:                                      | Pass  Total  Time
-Web cursor waiting and independent browser readers |    5      5  2.7s
+Web cursor waiting and independent browser readers |    5      5  2.6s
 Test Summary:                                             | Pass  Total  Time
 The host entry point executes the installed web component |    4      4  0.6s
 Test Summary:                                                 | Pass  Total  Time
-Browser selection is independent from terminal and other tabs |   16     16  1.2s
+Browser selection is independent from terminal and other tabs |   16     16  0.9s
 Test Summary:                                                | Pass  Total  Time
-Queued turns retain the currently executing stream on reload |    3      3  1.0s
+Queued turns retain the currently executing stream on reload |    3      3  0.9s
 Test Summary:                                       | Pass  Total  Time
-Julia renders views, filters, and new session names |   19     19  2.1s
+Julia renders views, filters, and new session names |   19     19  2.0s
 Test Summary:                                    | Pass  Total  Time
-Julia projections render legacy callback streams |    9      9  3.8s
+Julia projections render legacy callback streams |   10     10  2.9s
 Test Summary:                                                       | Pass  Total  Time
-Finished projections precede task return without losing queued work |   19     19  8.7s
+Finished projections precede task return without losing queued work |   19     19  4.1s
 Test Summary:                                  | Pass  Total  Time
-Late web attachment retains unseen queued runs |   13     13  2.7s
+Late web attachment retains unseen queued runs |   13     13  1.1s
 Test Summary:                                       | Pass  Total  Time
 Julia renders untrusted conversation content safely |   21     21  0.3s
 Test Summary:                              | Pass  Total  Time
 Julia renders the page shell and its icons |    5      5  0.0s
 Test Summary:                                               | Pass  Total  Time
-Julia projects the selected child and presentation controls |   29     29  1.1s
+Julia projects the selected child and presentation controls |   29     29  1.0s
 Test Summary:                                        | Pass  Total  Time
 Julia owns dynamic catalogue discovery and filtering |   16     16  0.2s
 Test Summary:                                          | Pass  Total  Time
-Web rendering packages remain outside terminal startup |    1      1  7.7s
+Web rendering packages remain outside terminal startup |    1      1  7.5s
 Test Summary:                                                       | Pass  Total  Time
 The browser transports Julia views without duplicating presentation |    5      5  0.0s
 Test Summary:                                          | Pass  Total  Time
@@ -322,7 +322,7 @@ Tool batch starts all tasks and preserves call order |    3      3  1.1s
 Test Summary:                                                        | Pass  Total  Time
 Spawning returns before child completion and cancellation propagates |    8      8  1.2s
 Test Summary:                                           | Pass  Total  Time
-Same-session host submissions queue inside worker tasks |    6      6  1.1s
+Same-session host submissions queue inside worker tasks |    6      6  1.0s
 Test Summary:                            | Pass  Total  Time
 Compaction queues between complete turns |    8      8  0.7s
 Test Summary:                          | Pass  Total  Time
@@ -330,17 +330,17 @@ Resume replaces a completed stale tail |    4      4  0.4s
 Test Summary:                               | Pass  Total  Time
 Resume retains an unfinished session writer |    6      6  0.8s
 Test Summary:                                                    | Pass  Total  Time
-Journal restoration leaves the host and other sessions available |   11     11  1.1s
+Journal restoration leaves the host and other sessions available |   11     11  1.0s
 Test Summary:                                          | Pass  Total  Time
-Cancellation stops the executing run and queued inputs |    6      6  0.8s
+Cancellation stops the executing run and queued inputs |    6      6  0.7s
 Test Summary:                                     | Pass  Total  Time
 Host snapshots stay stable as sessions accumulate |    4      4  0.2s
 Test Summary:                                         | Pass  Total  Time
-Child sessions use the same host tail and input queue |    9      9  1.7s
+Child sessions use the same host tail and input queue |    9      9  1.6s
 Test Summary:                                        | Pass  Total  Time
 A child is independently cancelable through the host |    5      5  0.6s
 Test Summary:                                                 | Pass  Total  Time
-A later parent turn can explicitly retrieve its earlier child |    6      6  1.6s
+A later parent turn can explicitly retrieve its earlier child |    6      6  1.5s
 Test Summary:                                                | Pass  Total  Time
 A stopped child remains retrievable after its tool completes |    7      7  1.0s
 Test Summary:                                                   | Pass  Total  Time
@@ -348,5 +348,5 @@ Run results identify stopped histories without a final response |    5      5  0
 Test Summary:                                          | Pass  Total  Time
 Installing a registry snapshot pins each submitted run |    7      7  0.6s
 Test Summary:                                      | Pass  Total  Time
-A running input task accepts newly defined plugins |    5      5  0.8s
+A running input task accepts newly defined plugins |    5      5  0.7s
      Testing JuliaForever5 tests passed 

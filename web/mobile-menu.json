@@ -2,7 +2,7 @@
   "capture": {
     "file": "mobile-menu.png",
     "description": "Mobile conversation navigation with the discovered child session.",
-    "url": "http://127.0.0.1:41733/",
+    "url": "http://127.0.0.1:36217/",
     "title": "Inspect component boundaries",
     "viewport": {
       "width": 390,

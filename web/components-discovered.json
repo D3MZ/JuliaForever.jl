@@ -2,7 +2,7 @@
   "capture": {
     "file": "components-discovered.png",
     "description": "Inspection registered during the session and discovered in the live catalogue.",
-    "url": "http://127.0.0.1:41733/",
+    "url": "http://127.0.0.1:36217/",
     "title": "Review the web component.",
     "viewport": {
       "width": 1440,
@@ -28,7 +28,7 @@
     "component_count": 22,
     "enabled_count": 22,
     "state_sha256": "f10fa20ed96b207f606ebfdc0f68cf747d37fa8f75d416835233eba6f0b6d5ce",
-    "image_sha256": "1edef913714897f852829f63f4d9b7c0054b08b22f4f76326116dea7803e3a1b"
+    "image_sha256": "4fc80ba0d1d0669e8a7cab953b1ac6d1d5ad833cb9f6d6e355783a48d730a0cc"
   },
   "state": {
     "active": "main",
