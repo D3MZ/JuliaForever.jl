@@ -178,7 +178,6 @@ function webviews(snapshot; sessionquery="", componentquery="", componentfilter=
         "sessions" => websessions(snapshot.sessions, selected.id, sessionquery), "messages" => webmessages(selected, snapshot.model), "streaming" => webstream(selected, snapshot.model),
         "component-list" => webcomponents(snapshot.components, componentquery, componentfilter), "component-filters" => webfilters(componentfilter), "command-list" => webcommands(commandquery),
         "session-title" => title, "session-id" => subtitle, "model-name" => modelname, "run-line" => webrunline(selected),
-        "composer-context" => (webisrunning(selected.status) ? "Run in progress" : "Julia Forever"),
         "model-protocol" => (isempty(snapshot.model.protocol) ? "" : "Protocol: $(snapshot.model.protocol)"),
         "component-count" => length(snapshot.components), "session-count" => length(snapshot.sessions), "catalogue-total" => length(snapshot.components),
         "enabled-count" => "$(count(component -> component.enabled, snapshot.components)) enabled",

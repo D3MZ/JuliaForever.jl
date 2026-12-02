@@ -28,6 +28,7 @@ function composer() {
   find('#send-button').disabled = !message.value.trim() || !connected || sending;
   find('#send-button').hidden = current.running && !message.value.trim();
   find('#stop-button').hidden = !current.running;
+  find('#composer-context').textContent = sending ? 'Sending…' : current.running ? 'Run in progress' : 'Julia Forever';
 }
 
 function connect(value) {
@@ -40,25 +41,28 @@ function connect(value) {
 }
 
 function apply(view) {
-  const expanded = [...document.querySelectorAll('details[open][data-event-index]')].map(detail => detail.dataset.eventIndex);
-  const focused = document.activeElement?.closest('[data-component]')?.dataset.component;
+  const switched = view.active !== current.active;
+  let scroll = switched;
   for (const [id, html] of Object.entries(view.patches)) {
-    if (patches.get(id) === html) continue;
     const target = document.getElementById(id);
-    if (target) target.innerHTML = html; // Only escaped HTML rendered by the Julia view module.
+    if (!target || patches.get(id) === html) continue;
+    const expanded = id === 'messages' && !switched ? [...target.querySelectorAll('details[open]')] : [];
+    const focused = id === 'component-list' && document.activeElement?.closest('[data-component]')?.dataset.component;
+    target.innerHTML = html; // Only escaped HTML rendered by the Julia view module.
+    for (const { dataset } of expanded) target.querySelector(`[data-event-index="${CSS.escape(dataset.eventIndex)}"]`)?.setAttribute('open', '');
+    if (focused) target.querySelector(`[data-component="${CSS.escape(focused)}"] [role=switch]`)?.focus();
+    scroll ||= id === 'messages' || id === 'streaming';
     patches.set(id, html);
   }
-  document.querySelectorAll('details[data-event-index]').forEach(detail => { detail.open = expanded.includes(detail.dataset.eventIndex); });
-  if (focused) document.querySelector(`[data-component="${CSS.escape(focused)}"] [role=switch]`)?.focus();
+  if (switched) sessionStorage.setItem('juliaforever.session', view.active);
   selected = view.active;
-  sessionStorage.setItem('juliaforever.session', selected);
   cursor = Math.max(cursor, view.cursor);
   current = view;
   document.title = view.title;
   find('#empty-state').hidden = !view.empty;
   find('#conversation-content').hidden = view.empty;
   (view.notices ?? []).forEach(text => notify(text));
-  if (following) transcript.scrollTop = transcript.scrollHeight;
+  if (following && scroll) transcript.scrollTo({ top: transcript.scrollHeight, behavior: 'instant' });
   find('#jump-bottom').hidden = following || view.empty;
   connect(true);
 }
@@ -137,7 +141,11 @@ const actions = {
       await refresh();
     } finally { button.disabled = false; button.removeAttribute('aria-busy'); }
   },
-  async filter(button) { filter = button.dataset.filter; await refresh(); },
+  filter(button) {
+    filter = button.dataset.filter;
+    for (const choice of button.parentElement.children) choice.ariaPressed = String(choice === button);
+    return refresh();
+  },
   command(button) { find('#commands-dialog').close(); message.value = button.dataset.command; resize(); message.focus(); message.setSelectionRange(message.value.length, message.value.length); },
   async copy(button) { await navigator.clipboard.writeText(button.dataset.copy); notify('Copied.'); },
 };
