@@ -2,7 +2,7 @@
   "capture": {
     "file": "desktop-chat.png",
     "description": "Desktop conversation produced by the deterministic provider through the real host.",
-    "url": "http://127.0.0.1:39989/",
+    "url": "http://127.0.0.1:41733/",
     "title": "Review the web component.",
     "viewport": {
       "width": 1440,

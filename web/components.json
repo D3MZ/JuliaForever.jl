@@ -2,7 +2,7 @@
   "capture": {
     "file": "components.png",
     "description": "Automatically discovered component catalogue from the live runtime.",
-    "url": "http://127.0.0.1:39989/",
+    "url": "http://127.0.0.1:41733/",
     "title": "Review the web component.",
     "viewport": {
       "width": 1440,
@@ -28,7 +28,7 @@
     "component_count": 21,
     "enabled_count": 21,
     "state_sha256": "09c5cce902106523711b5798f151029872d6dea7e50c9d2196b665ee3b8a6fa7",
-    "image_sha256": "e55b3b2a3727f363a512ed65630f3d9f7c7ba71e9ad61539d50db924f820f25a"
+    "image_sha256": "8cd74af85980b30c37e1d3a9e67195c2b3ea55114074933256ff6ae2471a34c6"
   },
   "state": {
     "active": "main",
