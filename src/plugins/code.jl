@@ -4,14 +4,14 @@ end
 
 CodeMode() = CodeMode(Base.Lockable(Dict{Symbol,Base.Lockable{Module,ReentrantLock}}()))
 
-function (code::CodeMode)(request)
+function withworkspace(f, code::CodeMode, session::Symbol)
     workspace = lock(code.workspaces) do workspaces
-        get!(workspaces, request.session.id) do
+        get!(workspaces, session) do
             Base.Lockable(Module(gensym(:Workspace)))
         end
     end
-    lock(workspace) do scope
-        value = Core.eval(scope, Meta.parseall(request.arguments.code))
-        sprint(show, MIME"text/plain"(), value)
-    end
+    lock(f, workspace)
 end
+
+evaluatecode(scope, source) = Base.invokelatest(sprint, show, MIME"text/plain"(), Core.eval(scope, Meta.parseall(source)))
+(code::CodeMode)(request) = withworkspace(scope -> evaluatecode(scope, request.arguments.code), code, request.session.id)

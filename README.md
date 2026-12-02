@@ -219,9 +219,27 @@ jf
 
 Install the optional local Git hooks with `git config --local core.hooksPath scripts/git-hooks`. Commits and merges on `main` then run the same install command. It builds the committed tree, not uncommitted edits, and only switches `jf` after its tests, compilation, and smoke checks pass. A failure leaves the commit and the last installed app intact; the hook prints the build log path. The installer does not overwrite an unrelated launcher. Set `git config --local jf.binDir /path/on/PATH` to choose a different bin directory. Builds and logs are kept under `${XDG_DATA_HOME:-$HOME/.local/share}/jf`; keep or delete unused releases as needed.
 
-The terminal app defaults to **(openai) gpt-6.2-sol • max**. It uses ChatGPT subscription OAuth through the local Pi SDK and never falls back to an API key in subscription mode. Install Node.js and Pi, then use `/login` in Pi to sign in to OpenAI if needed. With a non-managed Pi install, set `JF_PI_SDK` to its `dist/index.js`. `jf` itself can start without Node, Pi, or a login.
+The terminal app defaults to **(openai) gpt-6.2-sol • max** for Regular work and **gpt-6-luna • low** for Fast summaries. It uses ChatGPT subscription OAuth through the local Pi SDK and never falls back to an API key in subscription mode. Install Node.js and Pi, then use `/login` in Pi to sign in to OpenAI if needed. With a non-managed Pi install, set `JF_PI_SDK` to its `dist/index.js`. `jf` itself can start without Node, Pi, or a login.
 
-From the terminal, use `/model ID`, `/thinking LEVEL`, `/skills NAMES`, or `/settings`. Model and thinking choices are remembered per protocol; skill selection is shared. Preferences live in `${XDG_CONFIG_HOME:-$HOME/.config}/jf/preferences.toml` (override with `JF_CONFIG`), separate from builds, sessions, and credentials. Environment overrides apply to the current launch and are not saved automatically. This app has one selected model, not separate Regular and Fast slots.
+Use `/model ID` and `/thinking LEVEL` for the Regular model, `/fastmodel ID` and `/fastthinking LEVEL` for the Fast model, and `/settings` to see both. The two slots are saved independently per protocol; skill selection is shared. Preferences live in `${XDG_CONFIG_HOME:-$HOME/.config}/jf/preferences.toml` (override with `JF_CONFIG`), separate from builds, sessions, and credentials. `JULIAFOREVER_FAST_MODEL` and `JULIAFOREVER_FAST_THINKING` override the Fast slot for a launch without changing preferences.
+
+The terminal follows JF3’s compact Tachikoma layout: one header, a prompt divider, and collapsed activity cards. Click a card or press **Ctrl+O** for its input and output. The Fast model labels calls in the background, using a bounded excerpt of the tool arguments through the same provider and login; it never executes tools or blocks the Regular model. Use `/fastmodel off` for local labels and no background model requests. Fast is off by default for API-key protocols.
+
+Press **F1** or enter **`/hotkeys`** in `jf` to see its current shortcut list. The terminal uses Pi-style defaults for the features it supports:
+
+| Shortcut | Action |
+| --- | --- |
+| Enter / Shift+Enter (or Ctrl+J) | Send / insert a newline |
+| Esc | Close hotkey help or stop the selected run at its next action boundary |
+| Ctrl+C / Ctrl+D | Clear the draft (twice quickly to exit) / delete forward or exit on an empty draft |
+| Tab / Shift+Tab | Complete a slash command (next session if empty) / cycle ChatGPT thinking effort |
+| Ctrl+L / Ctrl+X | Start `/model ID` on an empty draft / copy the last assistant reply |
+| Ctrl+O | Expand or collapse tool calls |
+| Up / Down | Move in a multiline draft; browse sent prompts at its edges |
+| PgUp / PgDn, Ctrl+Home / Ctrl+End | Scroll the transcript, jump to the top or resume following output |
+| Alt+PgUp / Alt+PgDn | Previous / next session without changing the draft |
+
+On macOS with Ghostty's default bindings, **⌘←/→** moves to the start/end of the line, **⌘⌫** deletes to its start, and **⌥←/→** moves by word. Ghostty still owns **⌘C/⌘V**, window, tab and split shortcuts; copied text can be pasted into `jf` without submitting it. No Ghostty config changes are required.
 
 To run from source instead:
 
@@ -239,7 +257,7 @@ A TOML profile is provided in [`examples/profile.toml`](examples/profile.toml):
 agent = configuredagent("examples/profile.toml")
 host = Host(agent)
 bindings = agent.plugins.keybindings(agent.settings.keys)
-agent.plugins.terminal(text -> submit(host, text), activesession(host); bindings, events=host.events)
+agent.plugins.terminal(Base.Fix1(submit, host), activesession(host); bindings, events=host.events)
 ```
 
 Other entry points:
@@ -309,13 +327,30 @@ Overriding `limits.turns` preserves `limits.tokens`; overriding the model name p
 | `/skills NAMES` | Select discovered instruction resources |
 | `/agents` | Show task completion states |
 | `/cancel` | Stop further actions in the selected session's active and queued runs, including their children |
-| `/compact SUMMARY` | Append an explicit context summary; retain the original journal |
+| `/compact [SUMMARY]` | With no argument, summarize earlier context using Fast and keep the newest turn intact. A supplied summary replaces the projected context without making a model request. Both retain the original journal. |
 | `/settings` | Show model configuration |
 | `/help`, `/quit` | Commands and application exit |
 
-Enter submits. Tab switches sessions. Page Up/Down and Home/End navigate scrollback. Ctrl+X requests cancellation. Key mappings are ordinary data overrides.
+Enter submits. Tab switches sessions on an empty draft. Page Up/Down scroll the transcript. Esc requests cancellation. Key mappings are ordinary data overrides.
 
 The supplied tools are `read`, `write`, `list`, `search`, `shell`, `julia`, `spawn`, `agentresult`, and `agents`. Code workspaces are session-local and live in the current Julia process. Julia's native world-age and parallel top-level-definition rules still apply to evaluated definitions.
+
+### Live terminal styling and graphics
+
+In `jf`, ask the agent to change its palette, add a sidebar, or draw a chart directly in the conversation. The terminal's Julia tool uses the same session workspace as ordinary code and exposes the JF3-style `screen` display target and `Tachikoma` module. For example:
+
+```julia
+display(screen, Tachikoma.ALL_THEMES[2])
+display(screen, (; rows=5, draw=(buffer, area) -> begin
+    canvas = Tachikoma.Canvas(area.width, area.height)
+    Tachikoma.line!(canvas, 0, 0, 2 * area.width - 1, 4 * area.height - 1)
+    Tachikoma.render(canvas, area, buffer)
+end))
+```
+
+Use `display(screen, pixels)` for a height-by-width matrix of `Tachikoma.ColorRGBA` (native Kitty or sixel graphics with a braille fallback). For other packages' widgets or plots, supply `draw_frame(frame, area)` and render through Tachikoma's frame APIs. A named panel uses `display(screen, :name => (; layout, draw))`, where `layout(area)` returns the chat and panel rectangles; remove it with `display(screen, :name => nothing)`. An empty chat rectangle allows a full-screen view. Keep render callbacks short and draw only inside the supplied area.
+
+Changes affect only the session in the running terminal. Type `/reset-ui` and press Enter to clear them, even if a full-screen view hides the composer. Styling changes do not edit source or recompile the app. Rendered views are not persisted in the journal.
 
 ## Add or replace a capability
 

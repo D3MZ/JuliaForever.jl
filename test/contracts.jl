@@ -90,17 +90,17 @@ function commandcompletioncontract(directory)
 end
 
 function keybindingcontract(directory)
-    bindings = keybindings(((:ctrl, 'x') => :edit, (:ctrl, 'z') => :cancel))
+    bindings = keybindings(((:escape, '\0') => :edit, (:ctrl, 'z') => :cancel))
     submitted = String[]
     model = TerminalModel(text -> (push!(submitted, text); "Accepted"), Session(:bindings); bindings)
     hints = JuliaForever5.bindinghints(bindings)
     backend = terminalbuffer(model; width=120, height=20)
-    displayed = JuliaForever5.Tachikoma.find_text(backend, "Ctrl+Z stop") !== nothing && JuliaForever5.Tachikoma.find_text(backend, "Ctrl+X stop") === nothing
-    JuliaForever5.Tachikoma.update!(model, JuliaForever5.Tachikoma.KeyEvent(:ctrl, 'x'))
+    displayed = JuliaForever5.Tachikoma.find_text(backend, "Ctrl+Z stop") !== nothing && JuliaForever5.Tachikoma.find_text(backend, "Esc stop") === nothing
+    JuliaForever5.Tachikoma.update!(model, JuliaForever5.Tachikoma.KeyEvent(:escape))
     oldsubmissions = length(submitted)
     JuliaForever5.Tachikoma.update!(model, JuliaForever5.Tachikoma.KeyEvent(:ctrl, 'z'))
-    passed = displayed && occursin("Ctrl+Z stop", hints) && !occursin("Ctrl+X stop", hints) && oldsubmissions == 0 && submitted == ["/cancel"]
-    measuredcontract("effective-key-hints", "Displayed shortcuts and dispatch use the same effective bindings", ("keybindings", "terminal"), passed, "The rendered terminal showed the remapped shortcut correctly=$(displayed); hint text contains Ctrl+Z stop=$(occursin("Ctrl+Z stop", hints)). Ctrl+X produced $oldsubmissions submissions and Ctrl+Z submitted $(join(submitted, ", ")).")
+    passed = displayed && occursin("Ctrl+Z stop", hints) && !occursin("Esc stop", hints) && oldsubmissions == 0 && submitted == ["/cancel"]
+    measuredcontract("effective-key-hints", "Displayed shortcuts and dispatch use the same effective bindings", ("keybindings", "terminal"), passed, "The rendered terminal showed the remapped shortcut correctly=$(displayed); hint text contains Ctrl+Z stop=$(occursin("Ctrl+Z stop", hints)). Escape produced $oldsubmissions submissions and Ctrl+Z submitted $(join(submitted, ", ")).")
 end
 
 function callbackresourcecontract(directory)

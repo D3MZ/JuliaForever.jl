@@ -59,16 +59,34 @@ function submit(host::Host, text::AbstractString)
     Base.invokelatest(dispatchcommand, host, Val(parsed.name), parsed.argument)
 end
 
-function submit(host::Host, event::Event)
+function submit(host::Host, event::Event; adapt=identity)
     lock(host.state) do value
         state = currenthost!(host, value)
         source = get(state.runs, state.active, getproperty(state.sessions, state.active))
-        spawnrun(state.agent, source, event; observe=notice -> observehost(host, notice))
+        spawnrun(adapt(state.agent), source, event; observe=notice -> observehost(host, notice))
     end
 end
 
 dispatchcommand(host::Host, ::Val{:submit}, text) = submit(host, UserMessage(text))
-dispatchcommand(host::Host, ::Val{:compact}, summary) = submit(host, ContextChanged(summary))
+function dispatchcommand(host::Host, ::Val{:compact}, summary)
+    isempty(strip(summary)) || return submit(host, ContextChanged(summary))
+    fastenabled(hoststate(host).agent.settings) || return "Set a Fast model with /fastmodel ID, or use /compact SUMMARY."
+    submit(host, SummarizeContext())
+end
+
+function dispatchcommand(host::Host, ::Val{:fastmodel}, argument)
+    name = strip(argument)
+    (isempty(name) || any(isspace, name)) && return "Usage: /fastmodel ID|off"
+    model = name == "off" ? "" : String(name)
+    setpreferences!(host, (fast=(; model),), isempty(model) ? "Fast model disabled." : "Fast model: $model")
+end
+
+function dispatchcommand(host::Host, ::Val{:fastthinking}, argument)
+    thinking = lowercase(strip(argument))
+    thinking ∈ THINKING_LEVELS || return "Usage: /fastthinking $(join(THINKING_LEVELS, "|"))"
+    hoststate(host).agent.settings.model.protocol === :chatgpt || return "Fast thinking levels are available in ChatGPT mode."
+    setpreferences!(host, (fast=(; thinking),), "Fast thinking: $thinking")
+end
 
 function dispatchcommand(host::Host, ::Val{:switch}, name)
     updatehost(host, state -> merge(state, (; active=Symbol(name))))
@@ -131,6 +149,11 @@ end
 
 function dispatchcommand(host::Host, ::Val{:thinking}, argument)
     thinking = lowercase(strip(argument))
+    if thinking == "next"
+        model = hoststate(host).agent.settings.model
+        previous = something(findfirst(==(model.thinking), THINKING_LEVELS), 0)
+        thinking = THINKING_LEVELS[mod1(previous + 1, length(THINKING_LEVELS))]
+    end
     thinking ∈ THINKING_LEVELS || return "Usage: /thinking $(join(THINKING_LEVELS, "|"))"
     setpreferences!(host, (model=(; thinking),), "Thinking: $thinking")
 end
@@ -142,11 +165,18 @@ end
 
 dispatchcommand(host::Host, ::Val{:agents}, _) = join(("$(id): $(istaskdone(handle.task))" for (id, handle) in pairs(hoststate(host).runs)), "\n")
 dispatchcommand(host::Host, ::Val{:settings}, _) = settingsdescription(hoststate(host).agent.settings)
-dispatchcommand(host::Host, ::Val{:help}, _) = "/new NAME · /switch NAME · /fork NAME [THROUGH] · /resume NAME · /model ID · /thinking LEVEL · /skills NAMES · /agents · /cancel · /compact SUMMARY · /settings · /quit"
+dispatchcommand(host::Host, ::Val{:help}, _) = "/new NAME · /switch NAME · /fork NAME [THROUGH] · /resume NAME · /model ID · /thinking LEVEL · /fastmodel ID|off · /fastthinking LEVEL · /skills NAMES · /agents · /cancel · /compact [SUMMARY] · /settings · /hotkeys · /reset-ui · /quit"
+dispatchcommand(::Host, ::Val{Symbol("reset-ui")}, _) = "/reset-ui is only available in the interactive terminal."
+function dispatchcommand(host::Host, ::Val{:hotkeys}, _)
+    agent = hoststate(host).agent
+    join(bindinghelp(Base.invokelatest(agent.plugins.keybindings, agent.settings.keys)), '\n')
+end
 dispatchcommand(host::Host, ::Val{:quit}, _) = Val(:quit)
 
 function dispatchcommand(host::Host, ::Val{:cancel}, _)
     state = hoststate(host)
-    foreach(stop!, get(state.pending, state.active, ()))
+    running = filter(handle -> !istaskdone(handle.task), get(state.pending, state.active, ()))
+    isempty(running) && return "No active run to stop."
+    foreach(stop!, running)
     "Stopping at the next action boundary."
 end

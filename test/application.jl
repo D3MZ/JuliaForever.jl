@@ -11,11 +11,14 @@ const JF = JuliaForever5
         @test (settings.model.protocol, settings.model.model, settings.model.thinking) == (:chatgpt, "gpt-6.2-sol", "max")
         @test authheaders(settings.authentication) == ()
         @test occursin("(openai) gpt-6.2-sol • max", submit(host, "/settings"))
+        @test occursin("Fast: gpt-6-luna • low", submit(host, "/settings"))
         @test !isfile(path)
         @test submit(host, "/model") == "Usage: /model ID"
         @test startswith(submit(host, "/thinking unknown"), "Usage:")
         @test !isfile(path)
         @test submit(host, "/model openai/custom") == "Model: openai/custom"
+        @test submit(host, "/thinking next") == "Thinking: off"
+        @test hoststate(app()).agent.settings.model.thinking == "off"
         @test submit(host, "/thinking low") == "Thinking: low"
         @test submit(host, "/skills first second") == "first, second"
         fresh = app()
@@ -24,12 +27,19 @@ const JF = JuliaForever5
         @test stat(path).mode & 0o077 == 0
         @test submit(fresh, "/skills") == "No skills selected"
         @test isempty(hoststate(app()).agent.settings.skills.selected)
+        @test submit(host, "/fastmodel smaller") == "Fast model: smaller"
+        @test submit(host, "/fastthinking minimal") == "Fast thinking: minimal"
+        @test hoststate(app()).agent.settings.fast == (model="smaller", thinking="minimal")
+        @test hoststate(app()).agent.settings.model.model == "openai/custom"
+        @test submit(host, "/fastmodel off") == "Fast model disabled."
+        @test occursin("Set a Fast model", submit(app(), "/compact"))
 
         api = Dict("JULIAFOREVER_PROTOCOL" => "responses", "JULIAFOREVER_MODEL" => "api-override",
                    "JULIAFOREVER_CREDENTIAL" => "TEMP_API_VARIABLE")
         overridden = app(; environment=api)
         @test hoststate(overridden).agent.settings.authentication.environment == "TEMP_API_VARIABLE"
         @test hoststate(overridden).agent.settings.model.model == "api-override"
+        @test isempty(hoststate(overridden).agent.settings.fast.model)
         @test startswith(submit(overridden, "/thinking max"), "Use the provider")
         @test submit(overridden, "/model api-saved") == "Model: api-saved"
         delete!(api, "JULIAFOREVER_MODEL")

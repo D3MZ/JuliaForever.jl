@@ -13,7 +13,12 @@ eventlabel(event::Event) = string(nameof(typeof(event)))
 eventlines(event::Event) = (eventlabel(event), eventtext(event), "")
 plainview(session::Session) = join(Iterators.flatten(eventlines.(session.history)), "\n")
 jsonview(session::Session) = (; session=string(session.id), events=map(event -> (; type=string(nameof(typeof(event))), content=eventtext(event)), session.history))
-terminalview(session::Session; draft="", status="Ready", usage="") = (; session=session.id, lines=Tuple(Iterators.flatten(eventlines.(session.history))), streaming="", draft=String(draft), status=String(status), usage=String(usage))
+function terminalview(session::Session; draft="", status="Ready", usage="")
+    reply = findlast(event -> event isa FinalResponse, session.history)
+    (; session=session.id, terminalhistory(session.history)..., streaming="", draft=String(draft),
+       status=String(status), usage=String(usage), lastreply=reply === nothing ? "" : eventtext(session.history[reply]),
+       labels=Dict{CardKey,String}(), expanded=Set{CardKey}(), compaction=nothing)
+end
 
 noticevalue(::Val{:started}, handle) = (; session=string(handle.session), run=string(handle.id))
 noticevalue(::Val{:commit}, commit) = jsonview(restore(commit))

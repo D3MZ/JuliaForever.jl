@@ -13,7 +13,7 @@ for plugin in (
     :protocol, :policy, :registry, :runner, :context, :spawn, :usage, :limits,
     :tools, :files, :shell, :code, :journal, :logging, :skills, :configuration,
     :provider, :authentication, :commands, :keybindings, :presentation, :chatgpt,
-    :terminal, :cli, :web, :profile, :host, :observers, :catalogue, :application,
+    :summaries, :terminal_activity, :terminal_display, :terminal, :cli, :web, :profile, :host, :observers, :terminal_workspace, :catalogue, :application,
 )
     include("$plugin.jl")
 end

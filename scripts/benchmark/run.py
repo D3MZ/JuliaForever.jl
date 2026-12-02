@@ -154,7 +154,7 @@ def rss(pid):
 # Require agent-specific ready-screen evidence as well as an echoed application
 # input sentinel. No Enter is sent, so the benchmark never requests inference.
 READY = {
-    "Julia Forever": r"Julia Forever[\s\S]*Message",
+    "Julia Forever": r"Julia Forever[\s\S]*(?:❯|Message)",
     "Pi": r"(?i)(pi v?\d|/help|/settings|/model)",
     "DSH": r"(?i)(/help|/model|/settings|DeepSeek)",
     "Claude Code": r"(?i)(Claude Code[\s\S]*(\? for shortcuts|/help))",

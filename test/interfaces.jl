@@ -7,7 +7,10 @@ import Tachikoma, HTTP, JSON
     @test command("Explain this code") == (; name=:submit, argument="Explain this code")
     @test commandcompletions("/mo") == ["/model"]
     @test keycommand(Tachikoma.KeyEvent(:enter)) === :submit
-    @test keycommand(Tachikoma.KeyEvent(:ctrl, 'x')) === :cancel
+    @test keycommand(Tachikoma.KeyEvent(:escape)) === :cancel
+    @test keycommand(Tachikoma.KeyEvent(:ctrl, 'x')) === :copy
+    @test keycommand(Tachikoma.KeyEvent(:ctrl_c)) === :clear
+    @test keycommand(Tachikoma.KeyEvent(:backtab)) === :thinking
     @test keycommand(Tachikoma.KeyEvent('a')) === :edit
     @test keycommand(Tachikoma.KeyEvent(:ctrl, 'j'), keybindings(((:ctrl, 'j') => :submit,))) === :submit
     @test keycommand(Tachikoma.KeyEvent(:ctrl, 'j'), keybindings(((key="ctrl", character="j", command="submit"),))) === :submit
@@ -19,13 +22,18 @@ import Tachikoma, HTTP, JSON
     @test last(jsonview(session).events).content == "42"
     @test length(session.history) == 4
 
-    backend = terminalbuffer(snapshot; width=100, height=28)
+    model = TerminalModel(Returns(nothing), snapshot)
+    backend = terminalbuffer(model; width=100, height=28)
     @test Tachikoma.find_text(backend, "Julia Forever") !== nothing
     @test Tachikoma.find_text(backend, "What is 6 × 7?") !== nothing
     @test Tachikoma.find_text(backend, "multiply") !== nothing
-    @test Tachikoma.find_text(backend, "product = 42") !== nothing
+    @test Tachikoma.find_text(backend, "product = 42") === nothing
     @test Tachikoma.find_text(backend, "Complete") !== nothing
     @test Tachikoma.find_text(backend, "Input 18") !== nothing
+    Tachikoma.update!(model, Tachikoma.KeyEvent(:ctrl, 'o'))
+    @test Tachikoma.find_text(terminalbuffer(model; width=100, height=28), "product = 42") !== nothing
+    Tachikoma.update!(model, Tachikoma.KeyEvent(:ctrl, 'o'))
+    @test Tachikoma.find_text(terminalbuffer(model; width=100, height=28), "product = 42") === nothing
 
     mktempdir() do directory
         path = joinpath(directory, "terminal.svg")
@@ -35,18 +43,69 @@ import Tachikoma, HTTP, JSON
 end
 
 @testset "Displayed shortcuts follow effective key bindings" begin
-    bindings = keybindings(((:ctrl, 'x') => :edit, (:ctrl, 'z') => :cancel))
+    bindings = keybindings(((:escape, '\0') => :edit, (:ctrl, 'z') => :cancel))
     submitted = String[]
     model = TerminalModel(text -> (push!(submitted, text); "Accepted"), Session(:bindings); bindings)
     backend = terminalbuffer(model; width=120, height=20)
     @test Tachikoma.find_text(backend, "Ctrl+Z stop") !== nothing
-    @test Tachikoma.find_text(backend, "Ctrl+X stop") === nothing
-    Tachikoma.update!(model, Tachikoma.KeyEvent(:ctrl, 'x'))
+    @test Tachikoma.find_text(backend, "Esc stop") === nothing
+    Tachikoma.update!(model, Tachikoma.KeyEvent(:escape))
     @test isempty(submitted)
     Tachikoma.update!(model, Tachikoma.KeyEvent(:ctrl, 'z'))
     @test submitted == ["/cancel"]
     @test JuliaForever5.bindinghints(Dict(reverse(collect(bindings))...)) == JuliaForever5.bindinghints(bindings)
-    @test !occursin("stop", JuliaForever5.bindinghints(keybindings(((:ctrl, 'x') => :edit,))))
+    @test !occursin("stop", JuliaForever5.bindinghints(keybindings(((:escape, '\0') => :edit,))))
+end
+
+@testset "Pi and Ghostty shortcuts through the terminal byte decoder" begin
+    sent = String[]
+    input = IOBuffer(
+        "alpha bravo\ebX\ef\x0anext\e[13;2ulast\e[13;2:3u\r" *  # Ghostty Option-arrows, Ctrl+J, Shift+Enter
+        "discard this\x03\e[108;5u\x03" *                     # Ctrl+C, Kitty Ctrl+L, Ctrl+C
+        "prefixsuffix\x01\ef\x15\x05\r" *                    # Ghostty Cmd+Left, Option+Right, Cmd+Backspace, Cmd+Right
+        "left right\e[1;5D\e[1;3CX\r" *                      # Ctrl/Alt-arrow encodings
+        "prefix\x01\e[200~pasted\r\n\t/cancel\x03\e[201~\r" * # Bracketed multiline paste stays inert
+        "wait\e[13;3u\e[98::98;3;8747u\r" *               # Alt+Enter is inert; Option-produced text is not a word motion
+        "/mo\tlocal-id\r\e[Z\e[27u\x04")                    # Complete, think, cancel, Ctrl+D
+    screen = IOBuffer()
+    capture = Tachikoma.raw_capture_enabled()
+    launchterminal(t -> (push!(sent, t); "Accepted"), Session(:keys); input, io=screen, tty_size=(rows=24, cols=120))
+    @test sent == ["alpha Xbravo\nnext\nlast", "left rightX", "pasted\n    /cancelprefix", "wait∫", "/model local-id", "/thinking next", "/cancel", "/quit"]
+    writes = String(take!(screen))
+    @test occursin("\e[?2004h", writes)
+    @test occursin("\e[?2004l", writes)
+    @test Tachikoma.raw_capture_enabled() == capture
+end
+
+@testset "Prompt history, session movement, and hotkeys help" begin
+    sent = String[]
+    model = TerminalModel(t -> (push!(sent, t); "Accepted"), Session(:apple))
+    press(key) = Tachikoma.update!(model, key)
+    foreach(c -> press(Tachikoma.KeyEvent(c)), "one")
+    press(Tachikoma.KeyEvent(:enter))
+    foreach(c -> press(Tachikoma.KeyEvent(c)), "scratch")
+    press(Tachikoma.KeyEvent(:up))
+    @test Tachikoma.text(model.input) == "one"
+    press(Tachikoma.KeyEvent(:down))
+    @test Tachikoma.text(model.input) == "scratch"
+    put!(model.inbox, Notice(:orange, :child, :finished, Session(:orange)))
+    Tachikoma.pre_render!(model)
+    press(Tachikoma.KeyEvent(:alt_pagedown))
+    press(Tachikoma.KeyEvent(:alt_pageup))
+    @test sent == ["one", "/switch orange", "/switch apple"]
+    @test Tachikoma.text(model.input) == "scratch"
+    press(Tachikoma.KeyEvent(:f1))
+    @test Tachikoma.find_text(terminalbuffer(model; width=120, height=28), "Cycle ChatGPT thinking level") !== nothing
+    press(Tachikoma.KeyEvent(:escape))
+    @test model.hotkeys === nothing
+    @test last(sent) == "/switch apple"
+    press(Tachikoma.KeyEvent(:ctrl_c))
+    @test isempty(Tachikoma.text(model.input)) && !Tachikoma.should_quit(model)
+    press(Tachikoma.KeyEvent(:ctrl, 'l'))
+    @test Tachikoma.text(model.input) == "/model "
+    press(Tachikoma.KeyEvent(:ctrl_c))
+    press(Tachikoma.KeyEvent(:ctrl_c))
+    @test Tachikoma.should_quit(model)
 end
 
 adapterresponse(event::UserMessage, entered, release) = adapterresponse(Val(Symbol(event.content)), entered, release)
@@ -166,9 +225,10 @@ end
     @test model.selected === :child
     @test last(submitted) == "/switch child"
     @test model.views[:child].status == "Complete"
-    Tachikoma.update!(model, Tachikoma.KeyEvent(:ctrl, 'x'))
-    @test last(submitted) == "/cancel"
     Tachikoma.update!(model, Tachikoma.KeyEvent(:escape))
+    @test last(submitted) == "/cancel"
+    @test !Tachikoma.should_quit(model)
+    Tachikoma.update!(model, Tachikoma.KeyEvent(:ctrl, 'd'))
     @test Tachikoma.should_quit(model)
 end
 
@@ -184,7 +244,7 @@ end
     Tachikoma.update!(model, Tachikoma.KeyEvent(:pageup))
     @test model.panes[:long].offset < offset
     @test !model.panes[:long].following
-    Tachikoma.update!(model, Tachikoma.KeyEvent(:end_key))
+    Tachikoma.update!(model, Tachikoma.KeyEvent(:ctrl_end))
     @test model.panes[:long].following
 end
 

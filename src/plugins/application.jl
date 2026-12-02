@@ -11,8 +11,9 @@ tomlvalues(value::Tuple) = [tomlvalues(entry) for entry in value]
 
 function saveapppreferences(path, protocol, patch)
     model = haskey(patch, :model) ? (models=(; protocol => patch.model),) : (;)
+    fast = haskey(patch, :fast) ? (fastmodels=(; protocol => patch.fast),) : (;)
     skills = haskey(patch, :skills) ? (skills=patch.skills,) : (;)
-    saved = configuration(loadpreferences(path), merge(model, skills))
+    saved = configuration(loadpreferences(path), merge(model, fast, skills))
     mkpath(dirname(path); mode=0o700)
     mktemp(dirname(path)) do temporary, io
         TOML.print(io, tomlvalues(saved); sorted=true)
@@ -34,7 +35,9 @@ function appagent(; path=apppreferences(), env=ENV, plugins=merge(baseplugins(),
     defaults = defaultconfiguration(Dict{String,String}())
     model = protocol === :chatgpt ? (; protocol, model="gpt-6.2-sol", thinking="max") : (; protocol, model="")
     models = get(saved, :models, (;))
-    profile = (model=merge(model, get(models, protocol, (;))), skills=get(saved, :skills, (;)))
+    fastmodels = get(saved, :fastmodels, (;))
+    fast = (model=protocol === :chatgpt ? "gpt-6-luna" : "", thinking="low")
+    profile = (model=merge(model, get(models, protocol, (;))), fast=merge(fast, get(fastmodels, protocol, (;))), skills=get(saved, :skills, (;)))
     values = plugins.configuration((; defaults, profile, overrides))
     AgentSpec(plugins, settingsconfiguration(values))
 end
@@ -45,13 +48,20 @@ function apphost(; path=apppreferences(), options...)
 end
 
 modeldescription(model) = model.protocol === :chatgpt ? "(openai) $(model.model) • $(model.thinking)" : "($(model.protocol)) $(model.model)"
-settingsdescription(settings) = modeldescription(settings.model) * "\nSkills: " * join(settings.skills.selected, ", ")
+function settingsdescription(settings)
+    fast = fastsettings(settings)
+    fastlabel = fastenabled(settings) ? "$(fast.model) • $(fast.thinking)" : "Off"
+    "Regular: $(modeldescription(settings.model))\nFast: $fastlabel\nSkills: $(join(settings.skills.selected, ", "))"
+end
+
+terminalmodelhint(callback::Base.Fix1{typeof(submit),H}) where {H<:Host} = modeldescription(hoststate(callback.x).agent.settings.model)
 
 function appterminal(host; options...)
     agent = hoststate(host).agent
     bindings = agent.plugins.keybindings(agent.settings.keys)
-    initial = terminalview(activesession(host); status=modeldescription(agent.settings.model))
-    agent.plugins.terminal(Base.Fix1(submit, host), initial; bindings, events=host.events, options...)
+    initial = terminalview(activesession(host))
+    describe = call -> describecall(hoststate(host).agent, call)
+    agent.plugins.terminal(Base.Fix1(submit, host), initial; bindings, events=host.events, describe, options...)
 end
 
 const APP_USAGE = "Usage: jf [--help | --version | --settings]\nLaunch Julia Forever in the current directory. In the terminal, use /help for commands."
