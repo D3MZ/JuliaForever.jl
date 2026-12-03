@@ -2,43 +2,37 @@ struct FileTools
     root::String
 end
 
-(files::FileTools)(request) = fileoperation(files.root, Val(request.operation), request.arguments)
-fileoperation(root, ::Val{:list}, arguments) = readdir(joinpath(root, arguments.path))
+resolve(files::FileTools, path) = joinpath(files.root, path)
 
-function fileoperation(root, ::Val{:read}, arguments)
-    path = joinpath(root, arguments.path)
-    has_start = hasproperty(arguments, :start_line)
-    has_end = hasproperty(arguments, :end_line)
-    has_start || has_end || return read(path, String)
+(files::FileTools)(request) = files(Val(request.operation); request.arguments...)
 
-    start_line = has_start ? arguments.start_line : 1
-    end_line = has_end ? arguments.end_line : nothing
-    start_line isa Integer && !(start_line isa Bool) && start_line > 0 ||
-        throw(ArgumentError("start_line must be a positive integer"))
-    if has_end
-        end_line isa Integer && !(end_line isa Bool) && end_line >= start_line ||
-            throw(ArgumentError("end_line must be an integer at least start_line"))
-    end
+(files::FileTools)(::Val{:list}; path) = readdir(resolve(files, path))
 
-    open(path) do io
-        output = IOBuffer()
-        for (index, line) in enumerate(eachline(io; keep=true))
-            index < start_line && continue
-            write(output, line)
-            has_end && index == end_line && break
-        end
-        String(take!(output))
-    end
+function (files::FileTools)(::Val{:read}; path, start_line::Integer=1, end_line::Union{Integer,Nothing}=nothing)
+    readtext(resolve(files, path), start_line, end_line)
 end
 
-function fileoperation(root, ::Val{:write}, arguments)
-    path = joinpath(root, arguments.path)
-    mkpath(dirname(path))
-    write(path, arguments.content)
-    (; path=arguments.path, bytes=ncodeunits(arguments.content))
+readtext(path, start, stop) = readtext(path, start, stop, Val(isnothing(stop) && isone(start)))
+readtext(path, start, stop, ::Val{true}) = read(path, String)
+readtext(path, start, stop, ::Val{false}) = open(io -> join(lines(io, start, stop)), path)
+
+lines(io, start) = Iterators.drop(eachline(io; keep=true), min(start - 1, typemax(Int)))
+lines(io, start, ::Nothing) = lines(io, start)
+lines(io, start, stop) = Iterators.take(lines(io, start), min(stop - start + 1, typemax(Int)))
+
+function (files::FileTools)(::Val{:write}; path, content)
+    target = resolve(files, path)
+    mkpath(dirname(target))
+    (; path, bytes=write(target, content))
 end
 
-function fileoperation(root, ::Val{:search}, arguments)
-    directory = joinpath(root, arguments.path)
-    [(path=relpath(joinpath(folder, name), root), line=index, text=line) for (folder, _, names) in walkdir(directory) for name in names for (index, line) in enumerate(eachline(joinpath(folder, name))) if occursin(arguments.text, line)]
+paths(path) = (joinpath(directory, name) for (directory, _, names) in walkdir(path) for name in names)
+
+function scan(file, root, text)
+    path = relpath(file, root)
+    ((; path, line, text=content) for (line, content) in enumerate(eachline(file)) if occursin(text, content))
+end
+
+function (files::FileTools)(::Val{:search}; path, text)
+    [hit for file in Iterators.filter(isfile, paths(resolve(files, path))) for hit in scan(file, files.root, text)]
 end
