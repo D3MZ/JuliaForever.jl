@@ -83,12 +83,14 @@ function activityfinish!(snapshot, run, at_ns)
     snapshot
 end
 
+const ReplyCache = Dict{Tuple{String,Int,Tachikoma.Style,Tachikoma.Style},Vector{Vector{Tachikoma.Span}}}
+
 struct TerminalActivity{F}
     describe::F
     grouped::Bool
     jobs::Vector{Task}
     targets::Dict{Int,ActivityKey}
-    markdown::Dict{Tuple{String,Int},Vector{Vector{Tachikoma.Span}}}
+    replies::ReplyCache
 end
 
 function activitygrouped(style)
@@ -96,23 +98,27 @@ function activitygrouped(style)
     style === :grouped
 end
 
-TerminalActivity(describe, style) = TerminalActivity(describe, activitygrouped(style), Task[], Dict{Int,ActivityKey}(), Dict{Tuple{String,Int},Vector{Vector{Tachikoma.Span}}}())
+TerminalActivity(describe, style) = TerminalActivity(describe, activitygrouped(style), Task[], Dict{Int,ActivityKey}(), ReplyCache())
 
-function replyrows(activity, text, width, themed)
-    rail = Tachikoma.Span("│ ", jfstyle(:muted, themed))
-    width <= 2 && return [[rail]]
-    if occursin(r"\*|`|^\s*[#>]|\n\s*[-+]|\[.+\]\("m, text)
-        cache = activity.markdown
-        key = (text, width)
-        length(cache) >= 64 && !haskey(cache, key) && empty!(cache)
-        rows = get!(cache, key) do
-            rendered = sprint(Markdown.term, Markdown.parse(text), width - 2; context=:color => true)
-            lines = [Tachikoma.parse_ansi(line) for line in split(rendered, '\n')]
-            Tachikoma._wrap_content(lines, width - 2)
-        end
-        return [[rail; row] for row in rows]
+function replyrows(activity::TerminalActivity, text, width, themed)
+    rail, style = jfstyle(:muted, themed), jfstyle(:text, themed)
+    cache = activity.replies
+    get!(cache, (text, width, rail, style)) do
+        length(cache) >= 64 && pop!(cache)
+        prefix = Tachikoma.Span("│ ", rail)
+        [[prefix; row] for row in replyrows(text, width - 2, style)]
     end
-    [[rail, Tachikoma.Span(row, jfstyle(:text, themed))] for row in Tachikoma._wrap_content(String.(split(text, '\n')), width - 2)]
+end
+
+function replyrows(text, width, style)
+    if width <= 0
+        [Tachikoma.Span[]]
+    elseif occursin(r"\*|`|^\s*[#>]|\n\s*[-+]|\[.+\]\("m, text)
+        rendered = sprint(Markdown.term, Markdown.parse(text), width; context=:color => true)
+        Tachikoma._wrap_content(Tachikoma.parse_ansi.(split(rendered, '\n')), width)
+    else
+        [[Tachikoma.Span(row, style)] for row in Tachikoma._wrap_content(String.(split(text, '\n')), width)]
+    end
 end
 
 function codeparts(line, style)
@@ -133,9 +139,8 @@ function queuelabels!(model, notice, snapshot)
     activity.describe === nothing && return
     filter!(!istaskdone, activity.jobs)
     next = length(notice.value.previous.history)
-    for row in sort!(collect(keys(snapshot.cards)))
+    for row in sort!([row for (row, card) in snapshot.cards if card.key[1] > next])
         card = snapshot.cards[row]
-        card.key[1] > next || continue
         length(activity.jobs) < 4 || break
         task = Threads.@spawn begin
             label = try
@@ -199,7 +204,7 @@ function jfstyle(style, themed)
     Tachikoma.Style(; fg=color, bold=style === :card)
 end
 
-cardlabel(snapshot, card) = get(snapshot.labels, card.key, string(card.call.name))
+cardlabel(snapshot, card) = get(() -> string(card.call.name), snapshot.labels, card.key)
 cardtext(snapshot, card) = (card.result === nothing ? "· " : "• ") * cardlabel(snapshot, card)
 
 function activitysuffix(snapshot, key, count, now)
@@ -218,17 +223,7 @@ function activitycaption(snapshot, rows, width, themed, now)
     title = join(split(cardlabel(snapshot, snapshot.cards[latest === nothing ? last(rows) : rows[latest]])), ' ')
     suffix = activitysuffix(snapshot, key, length(rows), now)
     suffix = textwidth(suffix) < width ? suffix : ""
-    room = width - textwidth(suffix)
-    if textwidth(title) > room
-        text = IOBuffer()
-        used = 0
-        for glyph in Base.Unicode.graphemes(title)
-            used += textwidth(glyph)
-            used >= room && break
-            print(text, glyph)
-        end
-        title = String(take!(text)) * "…"
-    end
+    title = Tachikoma.truncate_to_width(title, width - textwidth(suffix))
     [Tachikoma.Span(title, jfstyle(:card, themed)), Tachikoma.Span(suffix, jfstyle(:muted, themed))]
 end
 
