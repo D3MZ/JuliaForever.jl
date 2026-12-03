@@ -14,21 +14,31 @@ end
 
 readtext(path, start, stop) = readtext(path, start, stop, Val(isnothing(stop) && isone(start)))
 readtext(path, start, stop, ::Val{true}) = read(path, String)
-readtext(path, start, stop, ::Val{false}) = open(io -> readtext(io, start, stop), path; lock=false)
 
-function readtext(input::IO, start, stop)
-    buffer = IOBuffer()
-    skiplines!(input, buffer, start - 1)
-    readtext(input, truncate(buffer, 0), start, stop)
+function readtext(path, start, stop, ::Val{false})
+    open(path; lock=false) do input
+        buffer = IOBuffer()
+        skiplines!(buffer, input, start - 1)
+        readtext(input, buffer, start, stop)
+    end
 end
 
 lineindices(input, count) = Iterators.takewhile(_ -> !eof(input), 1:Int(min(count, typemax(Int))))
-skiplines!(input, buffer, count) = foreach(_ -> copyline(truncate(buffer, 0), input; keep=true), lineindices(input, count))
+
+function skiplines!(buffer, input, count)
+    for _ in lineindices(input, count)
+        copyuntil(buffer, input, UInt8('\n'); keep=true)
+        truncate(buffer, 0)
+    end
+    nothing
+end
 
 readtext(input, buffer, start, ::Nothing) = read(input, String)
 
 function readtext(input, buffer, start, stop::Integer)
-    foreach(_ -> copyline(buffer, input; keep=true), lineindices(input, stop - start + 1))
+    for _ in lineindices(input, stop - start + 1)
+        copyuntil(buffer, input, UInt8('\n'); keep=true)
+    end
     takestring!(buffer)
 end
 
