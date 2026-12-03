@@ -1,6 +1,6 @@
 # Web component
 
-The web interface is the existing `web` slot. Its HTTP adapter lives in `src/plugins/web.jl`, Julia presentation in `src/plugins/webviews.jl`, and browser bridge and CSS in `src/plugins/web/`. It does not own the agent loop, credentials, model protocols, component registry, or terminal presentation.
+The web interface is the existing `web` slot. Its HTTP adapter lives in `src/plugins/Web/web.jl`, alongside `views.jl` for Julia presentation and `app.js` and `style.css` for browser assets. It does not own the agent loop, credentials, model protocols, component registry, or terminal presentation.
 
 ## Launch and composition
 

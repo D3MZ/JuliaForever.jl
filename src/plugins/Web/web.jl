@@ -1,8 +1,8 @@
 const WEBASSETS = let
     # Embed the UI files so the compiled launcher does not need a source checkout.
-    views = joinpath(@__DIR__, "webviews.jl")
-    css = joinpath(@__DIR__, "web", "style.css")
-    js = joinpath(@__DIR__, "web", "app.js")
+    views = joinpath(@__DIR__, "views.jl")
+    css = joinpath(@__DIR__, "style.css")
+    js = joinpath(@__DIR__, "app.js")
     foreach(include_dependency, (views, css, js))
     (; views=read(views, String), css=read(css, String), js=read(js, String))
 end
@@ -11,7 +11,7 @@ const WEBVIEWS = Base.Lockable(Ref(false))
 
 function loadwebviews!()
     lock(WEBVIEWS) do loaded
-        loaded[] || Base.include_string(@__MODULE__, WEBASSETS.views, joinpath(@__DIR__, "webviews.jl"))
+        loaded[] || Base.include_string(@__MODULE__, WEBASSETS.views, joinpath(@__DIR__, "views.jl"))
         loaded[] = true
     end
 end
@@ -38,7 +38,7 @@ webprojection(previous, ::Val{:delta}, event) = webdelta(previous, Val(Symbol(ev
 webdelta(previous, ::Val, event) = previous
 webdelta(previous, ::Val{:text}, event) = merge(previous, (; streaming=previous.streaming * event.value.text, status="Streaming", run=event.run))
 
-struct WebInterface{F,E,S,C,U,T}
+struct Web{F,E,S,C,U,T}
     submit::F
     events::E
     snapshot::S
@@ -51,9 +51,11 @@ struct WebInterface{F,E,S,C,U,T}
     condition::Threads.Condition
 end
 
-function WebInterface(submit; events=nothing, snapshot=Returns((active="main", sessions=(), model=(id="", protocol=""), tools=())), catalogue=Returns((components=(), generation=0)), configure=(name, enabled) -> nothing, targeted=nothing)
+const WebInterface = Web
+
+function Web(submit; events=nothing, snapshot=Returns((active="main", sessions=(), model=(id="", protocol=""), tools=())), catalogue=Returns((components=(), generation=0)), configure=(name, enabled) -> nothing, targeted=nothing)
     scoped = something(targeted, (; submit=(session, text) -> submit(text), snapshot=session -> snapshot()))
-    WebInterface(submit, events, snapshot, catalogue, configure, scoped, Base.Lockable(Dict{String,NamedTuple}()), NamedTuple[], Dict{String,NamedTuple}(), Threads.Condition())
+    Web(submit, events, snapshot, catalogue, configure, scoped, Base.Lockable(Dict{String,NamedTuple}()), NamedTuple[], Dict{String,NamedTuple}(), Threads.Condition())
 end
 
 function webappend(interface, event)
@@ -247,7 +249,7 @@ end
 
 function serveweb(submit; host="127.0.0.1", port=8080, events=nothing, snapshot=Returns((active="main", sessions=(), model=(id="", protocol=""), tools=())), catalogue=Returns((components=(), generation=0)), configure=(name, enabled) -> nothing, targeted=nothing, options...)
     loadwebviews!()
-    interface = WebInterface(submit; events, snapshot, catalogue, configure, targeted)
+    interface = Web(submit; events, snapshot, catalogue, configure, targeted)
     webobserve(interface, events)
     loopback = host in ("127.0.0.1", "localhost", "::1")
     HTTP.serve!(request -> webresponse(interface, request; loopback), host, port; invokelatest=true, options...)

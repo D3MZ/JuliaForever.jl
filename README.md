@@ -436,8 +436,10 @@ The [evidence branch](https://github.com/D3MZ/julia-forever-5/tree/evidence) pre
 | `src/plugins/{context,spawn,usage,limits}.jl` | Context, child work, accounting, and limits |
 | `src/plugins/{tools,files,shell,code}.jl` | Tool routing and workspace capabilities |
 | `src/plugins/{journal,logging,skills,configuration}.jl` | Persistence, diagnostics, resources, and configuration |
-| `src/plugins/{provider,authentication}.jl` | Model protocols, SSE transport, and credentials |
-| `src/plugins/{commands,keybindings,presentation,terminal,cli}.jl` | Input and output adapters |
-| `src/plugins/{web,webviews,catalogue}.jl`, `src/plugins/web/` | HTTP, rendering, component controls, and browser assets |
+| `src/plugins/{provider,responses,authentication}.jl` | Model protocols, SSE transport, and credentials |
+| `src/plugins/ChatGPT/`, `src/plugins/Codex/` | Subscription providers, sign-in, and Codex media |
+| `src/plugins/{commands,keybindings,presentation,cli}.jl` | Commands, shared views, and line-oriented I/O |
+| `src/plugins/Terminal/` | Tachikoma model, activity, display, usage, voice, and workspace |
+| `src/plugins/Web/`, `src/plugins/catalogue.jl` | HTTP, rendering, component controls, and browser assets |
 
 References: [MIT Axiomatic Design](https://web.mit.edu/axiom/www/introduction.shtml), [Julia thread pools and task migration](https://docs.julialang.org/en/v1/manual/multi-threading/), [Threads.@spawn](https://docs.julialang.org/en/v1/base/multi-threading/#Base.Threads.@spawn), [Events and ordering](https://docs.julialang.org/en/v1/base/parallel/#Base.Event), [World-age boundaries](https://docs.julialang.org/en/v1/base/base/#Base.invokelatest), [Tachikoma](https://github.com/kahliburke/Tachikoma.jl), [HTTP client/SSE](https://juliaweb.github.io/HTTP.jl/stable/api/client/), [Gemini token accounting](https://aistudio.google.com/api-reference/generate-content), [Gemini imported histories](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/thinking/thought-signatures), [Claude reasoning accounting](https://platform.claude.com/docs/en/build-with-claude/thinking-steering-and-cost).

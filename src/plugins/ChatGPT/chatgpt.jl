@@ -1,3 +1,7 @@
+const ChatGPT = Val{:chatgpt}
+
+include("auth.jl")
+
 # Keep the event name for serialized journals from the former Pi bridge.
 struct ChatGPTFailure <: Event
     message::String
@@ -6,17 +10,12 @@ nextactions(::ChatGPTFailure) = ()
 eventlabel(::ChatGPTFailure) = "Model error"
 eventtext(event::ChatGPTFailure) = event.message
 
-subscriptionmodelid(model) = replace(model, r"^openai/" => "")
-subscription(::Val) = false
-subscription(::Union{Val{:chatgpt},Val{:codex}}) = true
-subscription(model::Model) = subscription(Val(model.protocol))
+defaultendpoint(::ChatGPT) = ""
+requesturl(::ChatGPT, _) = CHATGPT_RESOURCE * "/responses"
+credentialname(::ChatGPT) = ""
+authheaders(::ChatGPT, ::Authentication) = ()
 
-defaultendpoint(::Val{:chatgpt}) = ""
-requesturl(::Val{:chatgpt}, _) = CHATGPT_RESOURCE * "/responses"
-credentialname(::Val{:chatgpt}) = ""
-authheaders(::Val{:chatgpt}, ::Authentication) = ()
-
-function provider(::Val{:chatgpt}, request, emit; authpath=chatgptauthpath(), post=HTTP.post, stream=HTTP.post)
+function provider(::ChatGPT, request, emit; authpath=chatgptauthpath(), post=HTTP.post, stream=HTTP.post)
     isempty(request.model.endpoint) || return ChatGPTFailure("Custom endpoints are not supported in ChatGPT subscription mode.")
     try
         credential = chatgptcredential(authpath; post)

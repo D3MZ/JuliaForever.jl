@@ -1,7 +1,9 @@
-defaultendpoint(::Val{:codex}) = ""
-requesturl(::Val{:codex}, _) = "https://chatgpt.com/backend-api/codex/responses"
-credentialname(::Val{:codex}) = ""
-authheaders(::Val{:codex}, ::Authentication) = ()
+const Codex = Val{:codex}
+
+defaultendpoint(::Codex) = ""
+requesturl(::Codex, _) = "https://chatgpt.com/backend-api/codex/responses"
+credentialname(::Codex) = ""
+authheaders(::Codex, ::Authentication) = ()
 
 struct CodexError <: Exception
     message::String
@@ -61,7 +63,7 @@ function codexcredential(; refreshToken=false)
     end
 end
 
-function provider(::Val{:codex}, request, emit)
+function provider(::Codex, request, emit)
     isempty(request.model.endpoint) || return ChatGPTFailure("Custom endpoints are not supported in Codex mode.")
     try
         headers(access) = ("Authorization" => "Bearer $access", "originator" => "julia_forever")
@@ -74,3 +76,5 @@ function provider(::Val{:codex}, request, emit)
         ChatGPTFailure(error.message)
     end
 end
+
+include("media.jl")

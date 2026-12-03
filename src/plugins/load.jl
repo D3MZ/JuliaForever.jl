@@ -10,11 +10,36 @@ export Host, hoststate, activesession, install!, submit, command, commandcomplet
 export ComponentController, componentcatalog, setcomponent!, webstate
 export subscribe, unsubscribe!
 
-for plugin in (
-    :protocol, :policy, :registry, :runner, :context, :spawn, :usage, :limits,
-    :tools, :files, :shell, :code, :journal, :logging, :skills, :configuration,
-    :provider, :authentication, :commands, :keybindings, :presentation, :chatgpt_auth, :responses, :chatgpt, :codex, :codex_media, :terminal_voice,
-    :summaries, :terminal_usage, :terminal_activity, :terminal_display, :terminal, :cli, :web, :profile, :host, :observers, :terminal_workspace, :catalogue, :application,
-)
-    include("$plugin.jl")
-end
+include("protocol.jl")
+include("policy.jl")
+include("registry.jl")
+include("runner.jl")
+include("context.jl")
+include("spawn.jl")
+include("usage.jl")
+include("limits.jl")
+include("tools.jl")
+include("files.jl")
+include("shell.jl")
+include("code.jl")
+include("journal.jl")
+include("logging.jl")
+include("skills.jl")
+include("configuration.jl")
+include("provider.jl")
+include("authentication.jl")
+include("commands.jl")
+include("keybindings.jl")
+include("presentation.jl")
+include("ChatGPT/chatgpt.jl")
+include("Codex/codex.jl")
+include("responses.jl")
+include("summaries.jl")
+include("profile.jl")
+include("host.jl")
+include("observers.jl")
+include("Terminal/terminal.jl")
+include("cli.jl")
+include("Web/web.jl")
+include("catalogue.jl")
+include("application.jl")

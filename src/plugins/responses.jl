@@ -1,6 +1,11 @@
 # These routes share a wire format, not credentials or opaque reasoning state.
-const NativeResponses = Union{Val{:openai},Val{:openrouter},Val{:chatgpt},Val{:codex}}
+const NativeResponses = Union{Val{:openai},Val{:openrouter},ChatGPT,Codex}
 supportsreasoning(model::Model) = Val(model.protocol) isa NativeResponses
+
+subscriptionmodelid(model) = replace(model, r"^openai/" => "")
+subscription(::Val) = false
+subscription(::Union{ChatGPT,Codex}) = true
+subscription(model::Model) = subscription(Val(model.protocol))
 
 defaultendpoint(::Val{:openai}) = "https://api.openai.com/v1"
 defaultendpoint(::Val{:openrouter}) = "https://openrouter.ai/api/v1"
@@ -9,11 +14,11 @@ credentialname(::Val{:openai}) = "OPENAI_API_KEY"
 credentialname(::Val{:openrouter}) = "OPENROUTER_API_KEY"
 authheaders(::Union{Val{:openai},Val{:openrouter}}, token::String) = ("Authorization" => "Bearer $token",)
 responseoptions(::Val, thinking) = thinking == "off" ? (;) : (reasoning=(effort=thinking,),)
-responseoptions(::Union{Val{:chatgpt},Val{:codex}}, thinking) = thinking == "off" ? (;) : (reasoning=(effort=thinking, summary="auto"),)
+responseoptions(::Union{ChatGPT,Codex}, thinking) = thinking == "off" ? (;) : (reasoning=(effort=thinking, summary="auto"),)
 responseinstructions(::Val, system, input) = (; instructions=system, input)
-responseinstructions(::Val{:chatgpt}, system, input) = (input=((role="developer", content=system), input...),)
+responseinstructions(::ChatGPT, system, input) = (input=((role="developer", content=system), input...),)
 responsemodel(::Val, model) = model
-responsemodel(::Union{Val{:openai},Val{:chatgpt},Val{:codex}}, model) = subscriptionmodelid(model)
+responsemodel(::Union{Val{:openai},ChatGPT,Codex}, model) = subscriptionmodelid(model)
 
 responsecallid(id) = first(split(string(id), '|'; limit=2))
 
