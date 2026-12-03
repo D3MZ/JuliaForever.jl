@@ -15,25 +15,23 @@ function withjournal(f, journal, id, mode)
     end
 end
 
-lastcheckpoint(stream) = last(map(deserialize, Iterators.takewhile(!eof, Iterators.repeated(stream))))
+lastcheckpoint(stream) = mapfoldl(deserialize, (_, checkpoint) -> checkpoint, Iterators.takewhile(!eof, Iterators.repeated(stream)))
 journaloperation(journal::Journal, ::Val{:append}, commit::Commit) = withjournal(io -> serialize(io, commit), journal, commit.previous.id, "a")
 journaloperation(journal::Journal, ::Val{:load}, id::Symbol) = withjournal(lastcheckpoint, journal, id, "r")
 
 journaloperation(journal::Journal, ::Val{:list}, _) = Tuple(Symbol(first(splitext(file))) for file in readdir(journal.directory) if endswith(file, ".jls"))
 
 struct MemoryJournal
-    records::Base.Lockable{Dict{Symbol,Tuple},ReentrantLock}
+    records::Base.Lockable{Dict{Symbol,Commit},ReentrantLock}
 end
 
-MemoryJournal() = MemoryJournal(Base.Lockable(Dict{Symbol,Tuple}()))
+MemoryJournal() = MemoryJournal(Base.Lockable(Dict{Symbol,Commit}()))
 (journal::MemoryJournal)(operation::Symbol, value) = memoryoperation(journal.records, Val(operation), value)
 
 function memoryoperation(records, ::Val{:append}, commit::Commit)
-    lock(records) do values
-        id = commit.previous.id
-        values[id] = (get(values, id, ())..., commit)
-    end
+    lock(values -> setindex!(values, commit, commit.previous.id), records)
+    nothing
 end
 
-memoryoperation(records, ::Val{:load}, id::Symbol) = lock(values -> last(values[id]), records)
+memoryoperation(records, ::Val{:load}, id::Symbol) = lock(values -> values[id], records)
 memoryoperation(records, ::Val{:list}, _) = lock(values -> Tuple(keys(values)), records)
