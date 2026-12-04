@@ -13,13 +13,13 @@ Versions are resolved at each benchmark run; measurements come from the same mac
 <!-- harness-benchmark:start -->
 | Agent | Version | On-disk payload | Cold start | Cold-start RSS | First TUI paint | Session RSS |
 |---|---|---:|---:|---:|---:|---:|
-| **Julia Forever** | 0.1.0 | 322.55 MiB | 379.43 ms | 391.00 MiB | 1,763.65 ms | 440.31 MiB |
-| [Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) | 1.7.0 | 242.12 MiB | 154.28 ms | 101.90 MiB | 337.51 ms | 134.80 MiB |
-| [DSH](https://www.npmjs.com/package/@deepseek-ai/dsh) | 0.2.2-rc.5 / TUI 0.20.2 | 1,149.31 MiB | 59.25 ms | 67.09 MiB | — | — |
-| [Claude Code](https://www.npmjs.com/package/@anthropic-ai/claude-code) | 2.1.335 | 400.61 MiB | 8.42 ms | 33.93 MiB | — | — |
-| [Codex](https://www.npmjs.com/package/@openai/codex) | 0.173.0 | 477.89 MiB | 4.86 ms | 30.17 MiB | — | — |
+| **Julia Forever** | 0.1.0 | 322.58 MiB | 421.08 ms | 390.37 MiB | 1,856.42 ms | 440.33 MiB |
+| [Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) | 1.8.0 | 240.78 MiB | 187.55 ms | 100.85 MiB | 397.59 ms | 134.02 MiB |
+| [DSH](https://www.npmjs.com/package/@deepseek-ai/dsh) | 0.2.2-rc.5 / TUI 0.20.2 | 1,147.64 MiB | 71.25 ms | 67.01 MiB | — | — |
+| [Claude Code](https://www.npmjs.com/package/@anthropic-ai/claude-code) | 2.1.336 | 406.19 MiB | 9.41 ms | 34.28 MiB | — | — |
+| [Codex](https://www.npmjs.com/package/@openai/codex) | 0.174.0 | 464.49 MiB | 5.32 ms | 30.31 MiB | — | — |
 
-Measured source: [`1c4e09ed302e`](https://github.com/D3MZ/JuliaForever.jl/commit/1c4e09ed302e4631c19928efc0105e18985e957c). [Raw trials, setup logs and terminal screens](https://github.com/D3MZ/JuliaForever.jl/actions/runs/47085729856).
+Measured source: [`db8c8bbc46f5`](https://github.com/D3MZ/JuliaForever.jl/commit/db8c8bbc46f5d260d1aafcd406f49437b2601ed7). [Raw trials, setup logs and terminal screens](https://github.com/D3MZ/JuliaForever.jl/actions/runs/47383993438).
 
 Unavailable measurements (see logs): DSH, Claude Code, Codex.
 <!-- harness-benchmark:end -->
