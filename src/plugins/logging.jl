@@ -13,6 +13,7 @@ end
 
 elapsedms(started) = (time_ns() - started) / 1e6
 const TOOL_TRACE = Base.ScopedValues.ScopedValue{Union{Nothing,Function}}(nothing)
+const RESPONSE_TRACE = Base.ScopedValues.ScopedValue{Union{Nothing,Function}}(nothing)
 
 function failurefields(error, backtrace)
     frames = Iterators.take(Iterators.filter(frame -> !frame.from_c, stacktrace(backtrace)), 12)

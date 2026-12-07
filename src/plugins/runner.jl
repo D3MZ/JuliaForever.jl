@@ -82,13 +82,16 @@ function execute(run::Run, session::Session, ::Infer)
         headers = plugins.authentication(settings.authentication)
         request = plugins.context((; history=session.history, model, system=settings.system, tools=toolcatalog(settings.tools), skills=run.skills, headers, options=settings.options))
         received = false
-        response = plugins.provider(request, delta -> begin
-            if !received
-                received = true
-                tracepoint(run, session, :provider_first_delta, (; duration_ms=elapsedms(started), kind=delta.kind))
-            end
-            publish(run, session, :delta, delta)
-        end)
+        trace = (status, code) -> tracepoint(run, session, :provider_rejected, (; status, code))
+        response = Base.ScopedValues.with(RESPONSE_TRACE => trace) do
+            plugins.provider(request, delta -> begin
+                if !received
+                    received = true
+                    tracepoint(run, session, :provider_first_delta, (; duration_ms=elapsedms(started), kind=delta.kind))
+                end
+                publish(run, session, :delta, delta)
+            end)
+        end
         tracepoint(run, session, response isa ChatGPTFailure ? :provider_failed : :provider_finished,
             (; duration_ms=elapsedms(started), result_type=string(nameof(typeof(response)))))
         response

@@ -99,6 +99,18 @@ const RESPONSE_TERMINALS = ("response.completed", "response.done", "response.inc
 const RESPONSE_RETRIES = ("server_error", "subscription_sharing_usage_unavailable", "subscription_sharing_user_unavailable")
 const RESPONSE_LIMITS = ("subscription_sharing_usage_limit_exceeded", "subscription_sharing_workplace_individual_usage_limit_exceeded")
 
+# Provider messages can quote request contents. Keep only a machine error identifier.
+responsecode(detail) = "unknown"
+function responsecode(detail::NamedTuple)
+    code = something(get(detail, :code, nothing), get(detail, :type, nothing), "unknown")
+    code isa AbstractString && occursin(r"\A[a-z][a-z0-9_]{0,79}\z", code) ? String(code) : "unknown"
+end
+
+function responseerror(chunk)
+    response = asobject(get(chunk, :response, chunk))
+    responsecode(get(response, :error, get(chunk, :error, chunk)))
+end
+
 function responsesattempt(url, body, headers, emit; post)
     streamed = false
     terminal = nothing
@@ -110,8 +122,7 @@ function responsesattempt(url, body, headers, emit; post)
         if kind in RESPONSE_TERMINALS
             terminal = chunk.response
         elseif kind in ("error", "response.failed")
-            detail = asobject(get(get(chunk, :response, chunk), :error, chunk))
-            code = get(detail, :code, "unknown")
+            code = responseerror(chunk)
         elseif terminal === nothing && code === nothing
             for delta in responsedeltas(Val(Symbol(kind)), chunk)
                 streamed = true
@@ -126,9 +137,11 @@ function responsesattempt(url, body, headers, emit; post)
         error isa InterruptException && rethrow()
         error isa HTTP.TimeoutError && return ChatGPTFailure("The model request timed out. Retry the request.")
         # A mid-stream socket failure may occur after a complete response was read.
-        terminal === nothing && !streamed && return :interrupted
+        terminal === nothing && code === nothing && !streamed && return :interrupted
         200
     end
+    trace = RESPONSE_TRACE[]
+    (code === nothing || trace === nothing) || trace(status, code)
     status == 401 && !streamed && return :unauthorized
     (status == 429 || code in RESPONSE_LIMITS) && return ChatGPTFailure("Model rate or subscription limit reached.")
     status == 403 && return ChatGPTFailure("This credential does not have access to the requested model.")
@@ -136,7 +149,7 @@ function responsesattempt(url, body, headers, emit; post)
     if code in RESPONSE_RETRIES || (code === nothing && terminal === nothing)
         return streamed ? ChatGPTFailure("The model stream was interrupted after the reply began. Retry the request.") : :interrupted
     end
-    code === nothing || return ChatGPTFailure("The provider rejected the response. Check the model and thinking level.")
+    code === nothing || return ChatGPTFailure("The provider rejected the response ($code).")
     return terminal
 end
 
