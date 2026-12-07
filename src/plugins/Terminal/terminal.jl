@@ -405,7 +405,7 @@ function drawterminalchat(model, frame, area)
     end
     status = decoration === nothing || isempty(decoration.notice) ? snapshot.status : decoration.notice
     hints = commandcompletions(Tachikoma.text(model.input))
-    label = isempty(hints) ? status : status * "  ·  " * join(hints, "  ")
+    label = isempty(hints) ? status : join(filter(!isempty, (status, join(hints, "  "))), "  ·  ")
     if separator && divider.width >= 4
         text = IOBuffer()
         cells = 0
@@ -415,7 +415,8 @@ function drawterminalchat(model, frame, area)
             cells > divider.width - 4 && break
             print(text, char)
         end
-        Tachikoma.render(Tachikoma.Separator(label=" " * String(take!(text)) * " ", style=muted, label_style=muted), divider, frame.buffer)
+        caption = String(take!(text))
+        Tachikoma.render(Tachikoma.Separator(label=isempty(caption) ? caption : " $caption ", style=muted, label_style=muted), divider, frame.buffer)
     end
     if model.voice !== nothing
         drawvoice!(model.voice, frame.buffer, inputarea)
