@@ -44,7 +44,7 @@ function appagent(; path=apppreferences(), env=ENV, root=pwd(), directory=joinpa
     profile = (model=configuration(configuration(model, globalmodel), get(models, protocol, (;))), fast=merge(fast, get(fastmodels, protocol, (;))),
         skills=get(saved, :skills, (;)), codex=get(saved, :codex, (;)))
     values = plugins.configuration((; defaults, profile, overrides))
-    composeagent(plugins, values)
+    composeagent(plugins, values; env)
 end
 
 function apphost(; path=apppreferences(), options...)

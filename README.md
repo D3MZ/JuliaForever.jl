@@ -251,7 +251,7 @@ Press **F1** or enter **`/hotkeys`** in `jf` to see its current shortcut list. T
 | Ctrl+L / Ctrl+X | Start `/model ID` on an empty draft / copy the selection or last assistant reply |
 | Ctrl+O | Expand or collapse tool calls |
 | F2 | Toggle mouse controls / native text selection |
-| Ctrl+G / Ctrl+T | With Codex enabled: dictation / live voice |
+| Ctrl+G / Ctrl+T | Dictation when Codex is available / live voice when an OpenAI API key is set |
 | Up / Down | Move in a multiline draft; browse sent prompts at its edges |
 | PgUp / PgDn, Ctrl+Home / Ctrl+End | Scroll the transcript, jump to the top or resume following output |
 | Alt+PgUp / Alt+PgDn | Previous / next session without changing the draft |
@@ -278,13 +278,13 @@ Set `JULIAFOREVER_PROTOCOL` and `JULIAFOREVER_MODEL`, or put them in the prefere
 | `openrouter` | OpenRouter Responses API; use a provider-qualified model ID such as `openai/gpt-4o-mini` | `OPENROUTER_API_KEY` |
 | `codex` | Codex Responses, with media enabled by default | `codex login` with ChatGPT |
 
-To keep your current inference provider and add Codex media, launch with `JULIAFOREVER_CODEX=1 jf`, or set `[codex]` with `enabled = true` in your profile. Set it to `false` to disable media even when using Codex for inference. Dictation and live voice use your terminal's microphone and require FFmpeg (plus FFplay for live voice).
+`jf` detects the Codex CLI on `PATH` and enables images and dictation without changing the inference provider. These tools use `codex login` with ChatGPT when invoked. Override detection with `JULIAFOREVER_CODEX=0` or `1`, or set `[codex] enabled = false` or `true` in your profile. Dictation and live voice require FFmpeg (plus FFplay for live voice).
 
 - **Images:** ask the agent to generate an image. The Codex tool saves a PNG in the session's `images/` directory, returns its path, and previews it inline in the terminal when FFmpeg is available.
 - **Dictation:** **Ctrl+G** or `/dictate` shows the recorder and a live spectrum. **Enter** transcribes through Codex and sends the result as a prompt; **Esc** discards the recording.
 - **Live voice:** **Ctrl+T** or `/voice` opens a separate audio conversation; **Esc** stops it. It also needs an OpenAI API key with Realtime access: the Codex subscription credential does not authorize Realtime. Use headphones to avoid microphone feedback. Live voice doesn't modify the text chat's history.
 
-For embedding, `openaiprofile(; subscription=true)`, `openrouterprofile()`, and `codexprofile()` are configuration layers. For example, `overrides=merge(openrouterprofile(), codexprofile(; inference=false))` selects OpenRouter and adds the three independently replaceable media plugins. Existing custom protocol configurations continue to use the lower-level provider adapter.
+For embedding, `openaiprofile(; subscription=true)`, `openrouterprofile()`, and `codexprofile()` are configuration layers. For example, `overrides=merge(openrouterprofile(), codexprofile(; inference=false))` selects OpenRouter and explicitly enables Codex images and dictation. Existing custom protocol configurations continue to use the lower-level provider adapter.
 
 A TOML profile is provided in [`examples/profile.toml`](examples/profile.toml):
 

@@ -19,6 +19,8 @@ TerminalVoice(mode, session) = TerminalVoice(mode, session, time_ns(), Threads.A
 terminalplugins(callback) = (;)
 voiceplugin(::Val{:dictate}) = :dictation
 voiceplugin(::Val{:voice}) = :live_voice
+voiceunavailable(::Val{:dictate}) = "Dictation needs Codex media: the Codex CLI on PATH, `codex login`, and Codex media enabled."
+voiceunavailable(::Val{:voice}) = "Live voice needs OPENAI_API_KEY with Realtime access. Set it before launching jf."
 voicekeys(bindings, plugins) = merge(bindings,
     Dict(key => action for (key, action, role) in (((:ctrl, 'g'), :dictate, :dictation), ((:ctrl, 't'), :voice, :live_voice))
         if haskey(plugins, role) && !haskey(bindings, key)))
@@ -99,7 +101,7 @@ function recordlivevoice(voice, plugin, update)
             resize!(audio, length(audio) & ~1)
         end
         play = audio -> begin
-            audio.sampleRate == LIVE_AUDIO_RATE && audio.numChannels == 1 || throw(CodexError("Codex sent an unsupported live audio format."))
+            audio.sampleRate == LIVE_AUDIO_RATE && audio.numChannels == 1 || throw(CodexError("OpenAI sent an unsupported live audio format."))
             speaker === nothing || write(speaker, base64decode(audio.data))
         end
         plugin(readaudio, play, (role, text) -> update(:caption, "$role: $text"), ready, voice.stop)
@@ -114,10 +116,10 @@ function recordlivevoice(voice, plugin, update)
 end
 
 function startvoice!(model, mode)
-    role = voiceplugin(Val(mode))
-    plugin = get(terminalplugins(model.submit), role, nothing)
+    action = Val(mode)
+    plugin = get(terminalplugins(model.submit), voiceplugin(action), nothing)
     if plugin === nothing || plugin isa DisabledCapability
-        return attach!(model, "Enable Codex to use $(mode === :voice ? "live voice" : "dictation").")
+        return attach!(model, voiceunavailable(action))
     end
     voice = model.voice = TerminalVoice(mode, model.selected)
     Threads.@spawn begin

@@ -51,9 +51,9 @@ codexmediatools() = (generate_image=ToolSpec(:generate_image,
     "Generate a PNG from a text prompt using Codex. Return the generated file path to the user. Do not substitute a drawing or an SVG.",
     parameters((prompt=STRINGPROPERTY,)), arguments -> Invocation{:image_generation}(:generate, arguments)),)
 
-codexmediaplugins(directory) = (; image_generation=CodexImages(joinpath(abspath(directory), "images")), dictation=codextranscribe, live_voice=codexlivevoice)
+codexmediaplugins(directory) = (; image_generation=CodexImages(joinpath(abspath(directory), "images")), dictation=codextranscribe)
 
-function codexlivevoice(readaudio, play, caption, ready, stopped; connect=HTTP.WebSockets.open)
+function livevoice(readaudio, play, caption, ready, stopped; connect=HTTP.WebSockets.open)
     # Codex app-server reports that realtime requires API-key auth. Use the
     # supported OpenAI Realtime endpoint without touching Codex's stored login.
     token = get(ENV, "OPENAI_API_KEY", "")
