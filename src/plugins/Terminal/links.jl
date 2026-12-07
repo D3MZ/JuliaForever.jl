@@ -1,0 +1,40 @@
+isweburl(url) = !isempty(url) && occursin(r"\Ahttps?://[^/?#]"i, url) && all(c -> isprint(c) && !isspace(c) && c != '\\', url)
+
+function markdownspans(line)
+    spans = Tachikoma.Span[]
+    for (text, annotations) in Base.eachregion(line)
+        index = findfirst(a -> a.label === :link, annotations)
+        url = index === nothing ? "" : string(annotations[index].value)
+        link = isweburl(url) ? url : ""
+        faces = [(; region=1:ncodeunits(text), a.label, a.value) for a in annotations if a.label === :face]
+        part = Base.AnnotatedString(String(text), faces)
+        for span in Tachikoma.parse_ansi(sprint(print, part; context=:color => true))
+            push!(spans, isempty(link) ? span : Tachikoma.Span(span.content, restyle(span.style; underline=true, hyperlink=link)))
+        end
+    end
+    spans
+end
+
+function markdownrows(text, width)
+    buffer = Base.AnnotatedIOBuffer()
+    Markdown.term(buffer, Markdown.parse(text), width)
+    rendered = read(seekstart(buffer), Base.AnnotatedString)
+    Tachikoma._wrap_content(markdownspans.(split(rendered, '\n')), width)
+end
+
+link(::Nothing, event) = nothing
+function link(terminal::Tachikoma.Terminal, event)
+    buffer = Tachikoma.previous_buf(terminal)
+    url = buffer.content[Tachikoma.buf_index(buffer, event.x, event.y)].style.hyperlink
+    isweburl(url) ? url : nothing
+end
+
+function activate!(model, url::String)
+    opener = something(Sys.which("xdg-open"), Sys.which("open"), "")
+    if isempty(opener)
+        attach!(model, "Open the link with your terminal's link shortcut.")
+    else
+        run(pipeline(ignorestatus(`$opener $url`); stdin=devnull, stdout=devnull, stderr=devnull); wait=false)
+    end
+    nothing
+end

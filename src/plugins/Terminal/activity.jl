@@ -89,7 +89,6 @@ struct TerminalActivity{F}
     describe::F
     grouped::Bool
     jobs::Vector{Task}
-    targets::Dict{Int,ActivityKey}
     replies::ReplyCache
 end
 
@@ -98,7 +97,7 @@ function activitygrouped(style)
     style === :grouped
 end
 
-TerminalActivity(describe, style) = TerminalActivity(describe, activitygrouped(style), Task[], Dict{Int,ActivityKey}(), ReplyCache())
+TerminalActivity(describe, style) = TerminalActivity(describe, activitygrouped(style), Task[], ReplyCache())
 
 function replyrows(activity::TerminalActivity, text, width, themed)
     rail, style = jfstyle(:muted, themed), jfstyle(:text, themed)
@@ -113,9 +112,8 @@ end
 function replyrows(text, width, style)
     if width <= 0
         [Tachikoma.Span[]]
-    elseif occursin(r"\*|`|^\s*[#>]|\n\s*[-+]|\[.+\]\("m, text)
-        rendered = sprint(Markdown.term, Markdown.parse(text), width; context=:color => true)
-        Tachikoma._wrap_content(Tachikoma.parse_ansi.(split(rendered, '\n')), width)
+    elseif occursin(r"\*|`|^\s*[#>]|\n\s*[-+]|\[.+\]\(|<https?://"im, text)
+        markdownrows(text, width)
     else
         [[Tachikoma.Span(row, style)] for row in Tachikoma._wrap_content(String.(split(text, '\n')), width)]
     end
@@ -167,6 +165,7 @@ function labelcard!(snapshot, (described, label))
 end
 
 function tooltoggle!(model, key)
+    viewport!(model.pointer, nothing)
     snapshot = model.views[model.selected]
     if key === nothing
         if !isempty(snapshot.expanded)
@@ -180,16 +179,6 @@ function tooltoggle!(model, key)
     else
         push!(snapshot.expanded, key)
     end
-end
-
-function transcriptclick!(model, event)
-    model.hotkeys === nothing && event.button === Tachikoma.mouse_left && event.action === Tachikoma.mouse_press || return false
-    pane = transcriptpane(model)
-    contains(pane.last_area, event.x, event.y) || return false
-    key = get(model.activity.targets, pane.offset + event.y - pane.last_area.y + 1, nothing)
-    key === nothing && return false
-    tooltoggle!(model, key)
-    true
 end
 
 # The default palette mirrors JF3; an agent-supplied theme overrides it.

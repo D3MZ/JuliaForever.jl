@@ -230,11 +230,11 @@ The Pi SDK bridge is retired. Login and inference both run in Julia; no Pi insta
 
 Use `/model ID` and `/thinking LEVEL` for the Regular model, `/fastmodel ID` and `/fastthinking LEVEL` for the Fast model, and `/settings` to see both. The two slots are saved independently per protocol; skill selection is shared. Preferences live in `${XDG_CONFIG_HOME:-$HOME/.config}/jf/preferences.toml` (override with `JF_CONFIG`), separate from builds, sessions, and credentials. `JULIAFOREVER_FAST_MODEL` and `JULIAFOREVER_FAST_THINKING` override the Fast slot for a launch without changing preferences.
 
-The terminal follows JF3’s compact Tachikoma layout: one header, a prompt divider, and one collapsed activity card per turn with tool calls. The card shows the latest available tool label, call count, and elapsed time from the first tool request until the run ends. **Ctrl+O** expands or collapses all activity. With mouse controls on, click the group to see individual calls, then click a call for input and output. Restored turns still group their calls but have no recorded timer.
+The terminal follows JF3’s compact Tachikoma layout: one header, a prompt divider, and one collapsed activity card per turn with tool calls. The card shows the latest available tool label, call count, and elapsed time from the first tool request until the run ends. **Ctrl+O** expands or collapses all activity. Click the group to see individual calls, then click a call for input and output. Restored turns still group their calls but have no recorded timer.
 
 The prompt divider shows the current run's status and how many runs are waiting in that session (e.g. `Running · 1 queued`). Follow-ups run in submission order.
 
-Drag to select visible text and copy with your terminal's usual shortcut (e.g. **⌘C** in Ghostty). **F2** hands the mouse to `jf` for wheel scrolling, scrollbar dragging, and tool-card clicks. Press **F2** again to return to native selection. **PgUp / PgDn** scroll the transcript in either mode.
+Click to expand a card or open an HTTP(S) Markdown link; drag across the transcript to select text without activating anything. **Ctrl+X** copies the selection, or the last assistant reply if nothing is selected. **F2** switches to terminal-native mouse handling if you prefer it. **PgUp / PgDn** scroll the transcript in either mode.
 
 The Fast model labels calls in the background, using a bounded excerpt of the tool arguments through the same provider and login; it never executes tools or blocks the Regular model. Use `/fastmodel off` for local labels and no background model requests. Fast is off by default for API-key protocols.
 
@@ -243,10 +243,10 @@ Press **F1** or enter **`/hotkeys`** in `jf` to see its current shortcut list. T
 | Shortcut | Action |
 | --- | --- |
 | Enter / Shift+Enter (or Ctrl+J) | Send / insert a newline |
-| Esc | Close hotkey help or stop the selected run at its next action boundary |
+| Esc | Clear selection, close hotkey help, or stop the selected run at its next action boundary |
 | Ctrl+C / Ctrl+D | Clear the draft (twice quickly to exit) / delete forward or exit on an empty draft |
 | Tab / Shift+Tab | Complete a slash command (next session if empty) / cycle thinking effort |
-| Ctrl+L / Ctrl+X | Start `/model ID` on an empty draft / copy the last assistant reply |
+| Ctrl+L / Ctrl+X | Start `/model ID` on an empty draft / copy the selection or last assistant reply |
 | Ctrl+O | Expand or collapse tool calls |
 | F2 | Toggle mouse controls / native text selection |
 | Ctrl+G / Ctrl+T | With Codex enabled: dictation / live voice |
@@ -254,7 +254,7 @@ Press **F1** or enter **`/hotkeys`** in `jf` to see its current shortcut list. T
 | PgUp / PgDn, Ctrl+Home / Ctrl+End | Scroll the transcript, jump to the top or resume following output |
 | Alt+PgUp / Alt+PgDn | Previous / next session without changing the draft |
 
-On macOS with Ghostty's default bindings, **⌘←/→** moves to the start/end of the line, **⌘⌫** deletes to its start, and **⌥←/→** moves by word. Ghostty still owns **⌘C/⌘V**, window, tab and split shortcuts; copied text can be pasted into `jf` without submitting it. Hold **Shift** before starting a drag to select text even when `jf` has mouse controls on. No Ghostty config changes are required.
+On macOS with Ghostty's default bindings, **⌘←/→** moves to the start/end of the line, **⌘⌫** deletes to its start, and **⌥←/→** moves by word. Ghostty still owns **⌘C/⌘V**, window, tab and split shortcuts; copied text can be pasted into `jf` without submitting it. Hold **Shift** before starting a drag to use Ghostty’s native selection and **⌘C** without switching with **F2**. No Ghostty config changes are required.
 
 To run from source instead:
 

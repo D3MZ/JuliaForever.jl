@@ -123,7 +123,7 @@ function decoratedterminal(drawchat, model, frame)
                 break
             end
         end
-        Tachikoma.area(chat) == 0 || drawchat(model, frame, chat)
+        Tachikoma.area(chat) == 0 ? nothing : drawchat(model, frame, chat)
     finally
         Tachikoma.set_theme!(theme)
     end
@@ -203,10 +203,10 @@ function drawfigure!(figure, frame, area, rows)
     Tachikoma.set_string!(frame.buffer, area.x, area.y, "[Inline view failed]", Tachikoma.tstyle(:text_dim); max_x=Tachikoma.right(area))
 end
 
-function drawtranscript!(pane, activity, snapshot, decoration, area, frame)
+function drawtranscript!(model, snapshot, decoration, area, frame)
+    pane, activity, pointer = transcriptpane(model), model.activity, model.pointer
     pane.scrollbar_style = Tachikoma.tstyle(:text_dim; dim=true)
     pane.scrollbar_thumb_style = Tachikoma.tstyle(:primary)
-    empty!(activity.targets)
     (area.width > 0 && area.height > 0) || return
     figures = decoration === nothing ? () : decoration.figures
     themed = decoration !== nothing && decoration.theme !== nothing
@@ -215,8 +215,8 @@ function drawtranscript!(pane, activity, snapshot, decoration, area, frame)
     if pane.show_scrollbar && length(visual) > area.height && area.width > 1
         visual, positions, targets = transcriptcontent(activity, snapshot, figures, area.width - 1, themed; now)
     end
-    merge!(activity.targets, targets)
     draw = (buffer, rect, offset) -> begin
+        viewport!(pointer, TerminalViewport(snapshot.session, rect, offset, targets))
         for (row, spans) in enumerate(view(visual, (offset + 1):min(offset + rect.height, length(visual))))
             x = rect.x
             for span in spans
@@ -224,6 +224,7 @@ function drawtranscript!(pane, activity, snapshot, decoration, area, frame)
                 x = Tachikoma.set_string!(buffer, x, rect.y + row - 1, span.content, span.style; max_x=Tachikoma.right(rect))
             end
         end
+        highlight!(buffer, rect, selection(pointer.gesture))
         for (rows, figure) in positions
             top = max(first(rows), offset + 1)
             bottom = min(last(rows), offset + rect.height)
@@ -237,5 +238,5 @@ function drawtranscript!(pane, activity, snapshot, decoration, area, frame)
     Tachikoma.render(pane, area, frame.buffer)
     # ScrollPane needs the total for key/mouse navigation, but must not keep a Frame alive.
     pane.content = (Returns(nothing), length(visual))
-    nothing
+    pointer.viewport
 end
