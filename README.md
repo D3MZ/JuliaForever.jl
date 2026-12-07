@@ -224,7 +224,7 @@ Install the optional local Git hooks with `git config --local core.hooksPath scr
 
 Run **`jf web`** to start the browser UI at **[http://127.0.0.1:8080](http://127.0.0.1:8080)**. It listens only on this machine and uses the same sign-in, model settings, and working directory as `jf`. Browser sessions run separately from the terminal and are saved under `.juliaforever/web/`. Use `jf web PORT` to choose another port, or press Ctrl+C in the server terminal to stop it.
 
-The app defaults to **(openai) gpt-6.2-sol • max** for Regular work and **gpt-6-luna • low** for Fast summaries. Run **`jf login`** and open the printed URL to sign in with your ChatGPT subscription. Sign in once even if you already use Pi: `jf` gets its own grant, stores it in `${XDG_STATE_HOME:-$HOME/.local/state}/jf/chatgpt.toml`, and refreshes it without reading or modifying Pi's credentials. The browser must be able to reach `127.0.0.1:1455` on the machine running `jf`. Use `jf logout` to remove just the local `jf` grant.
+The app defaults to **(openai sub) gpt-6.2-sol • max** for Regular work and **gpt-6-luna • low** for Fast summaries. Run **`jf login`** and open the printed URL to sign in with your ChatGPT subscription. Sign in once even if you already use Pi: `jf` gets its own grant, stores it in `${XDG_STATE_HOME:-$HOME/.local/state}/jf/chatgpt.toml`, and refreshes it without reading or modifying Pi's credentials. The browser must be able to reach `127.0.0.1:1455` on the machine running `jf`. Use `jf logout` to remove just the local `jf` grant.
 
 The Pi SDK bridge is retired. Login and inference both run in Julia; no Pi install, Node.js, or `JF_PI_SDK` is needed. The existing `jf login` grant still works, and subscription inference never falls back to an API key.
 
@@ -233,6 +233,8 @@ Use `/model ID` and `/thinking LEVEL` for the Regular model, `/fastmodel ID` and
 The terminal follows JF3’s compact Tachikoma layout: one header, a prompt divider, and one collapsed activity card per turn with tool calls. The card shows the latest available tool label, call count, and elapsed time from the first tool request until the run ends. **Ctrl+O** expands or collapses all activity. Click the group to see individual calls, then click a call for input and output. Restored turns still group their calls but have no recorded timer.
 
 The prompt divider shows the current run's status and how many runs are waiting in that session (e.g. `Running · 1 queued`). Follow-ups run in submission order.
+
+The footer shows session token totals and a Pi-style dollar estimate when prices are known. For subscription models this is the API-equivalent cost of the recorded replies, not a subscription charge.
 
 Click to expand a card or open an HTTP(S) Markdown link; drag across the transcript to select text without activating anything. **Ctrl+X** copies the selection, or the last assistant reply if nothing is selected. **F2** switches to terminal-native mouse handling if you prefer it. **PgUp / PgDn** scroll the transcript in either mode.
 

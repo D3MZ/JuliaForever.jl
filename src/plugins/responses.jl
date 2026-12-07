@@ -20,6 +20,28 @@ responseinstructions(::ChatGPT, system, input) = (input=((role="developer", cont
 responsemodel(::Val, model) = model
 responsemodel(::Union{Val{:openai},ChatGPT,Codex}, model) = subscriptionmodelid(model)
 
+# Standard API rates per million tokens, not subscription charges.
+# https://developers.openai.com/api/docs/pricing
+const OPENAIPRICES = Dict(
+    "gpt-5.6-luna" => (input=1//5, cached=1//50, output=6//5),
+    "gpt-6-luna" => (input=1//10, cached=1//100, output=1//2),
+    "gpt-6-sol" => (input=2//1, cached=1//5, output=10//1),
+    "gpt-6-astra" => (input=10//1, cached=1//1, output=50//1),
+    "gpt-6.1-terra" => (input=1//1, cached=1//20, output=5//1),
+    "gpt-6.1-sol" => (input=2//1, cached=1//10, output=10//1),
+    "gpt-6.2-sol" => (input=2//1, cached=1//10, output=10//1),
+    "gpt-6.2-astra" => (input=8//1, cached=2//5, output=40//1),
+)
+
+cost(::Val, model, usage, written) = nothing
+cost(::Union{Val{:openai_subscription},Codex}, model, usage, written) = openaicost(get(OPENAIPRICES, model, nothing), usage, written)
+openaicost(::Nothing, usage, written) = nothing
+function openaicost(prices, usage, written)
+    rates = usage.input > 272_000 ? map(*, prices, (input=2, cached=2, output=3//2)) : prices
+    # A 30-minute cache write is priced at 1.25× input. The base cost already counts it as input.
+    cost(rates, usage) + written * (1//4) * rates.input / 1_000_000
+end
+
 responsecallid(id) = first(split(string(id), '|'; limit=2))
 
 function responsesinput(request)
@@ -65,9 +87,11 @@ function responsesreply(request, response)
         item.type == "reasoning" && return item
         Base.structdiff(item, NamedTuple{(:id,)})
     end
+    reported = asobject(get(response, :usage, nothing))
+    input_details = asobject(get(reported, :input_tokens_details, nothing))
     native = (; protocol=model.protocol === :chatgpt ? :openai_subscription : model.protocol,
         source, blocks, model_id=id, context_window=get(response, :context_window, nothing),
-        usd=get(asobject(get(response, :usage, nothing)), :cost, nothing))
+        cache_write=something(get(input_details, :cache_write_tokens, nothing), 0), usd=get(reported, :cost, nothing))
     modelreply(wire.content, eventcalls(wire), wire.usage, native)
 end
 

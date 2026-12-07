@@ -54,8 +54,9 @@ end
 
 function modeldescription(model)
     route = model.protocol === :chatgpt ? :openai : model.protocol
+    mode = subscription(model) ? " sub" : ""
     effort = supportsreasoning(model) ? " • $(model.thinking)" : ""
-    "($route) $(model.model)$effort"
+    "($route$mode) $(model.model)$effort"
 end
 function settingsdescription(settings)
     fast = fastsettings(settings)

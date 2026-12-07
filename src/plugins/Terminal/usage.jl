@@ -3,13 +3,18 @@ using Printf: @sprintf
 function terminalresponseusage(event)
     native = event.native
     native isa NamedTuple || return (; cache_write=0, usd=nothing, model_id=nothing, context_window=nothing)
-    if get(native, :protocol, nothing) === :chatgpt
+    protocol = get(native, :protocol, nothing)
+    if protocol === :chatgpt
         block = first(native.blocks)
         reported = get(block, :usage, (;))
         return (; cache_write=get(reported, :cacheWrite, 0), usd=get(get(reported, :cost, (;)), :total, nothing),
             model_id=get(native, :model_id, get(block, :model, nothing)), context_window=get(native, :context_window, nothing))
     end
-    (; cache_write=get(native, :cache_write, 0), usd=get(native, :usd, nothing), model_id=get(native, :model_id, nothing), context_window=get(native, :context_window, nothing))
+    cache_write = get(native, :cache_write, 0)
+    model_id = get(native, :model_id, nothing)
+    reported = get(native, :usd, nothing)
+    usd = reported isa Real ? reported : cost(Val(protocol), model_id, event.usage, cache_write)
+    (; cache_write, usd, model_id, context_window=get(native, :context_window, nothing))
 end
 
 # Keep session totals across compaction, but don't use pre-compaction usage to
@@ -54,7 +59,6 @@ function terminalstats(snapshot, settings)
     report = snapshot.report
     totals = something(snapshot.usage, report.totals)
     model = settings === nothing ? nothing : settings.model
-    subscribed = model !== nothing && subscription(model)
     model_id = model === nothing ? report.model_id : responsemodel(Val(model.protocol), model.model)
     parts = String[]
     uncached = totals.input - totals.cached - report.cache_write
@@ -71,10 +75,7 @@ function terminalstats(snapshot, settings)
         estimate = cost(settings.prices, totals)
     end
     estimate === nothing && (estimate = report.usd)
-    if estimate !== nothing || subscribed
-        label = estimate === nothing ? "(sub)" : @sprintf("\$%.3f", estimate) * (subscribed ? " (sub)" : "")
-        push!(parts, label)
-    end
+    estimate === nothing || push!(parts, @sprintf("\$%.3f", estimate))
     window = get(report.windows, model_id, nothing)
     if window !== nothing
         tokens = model_id == report.model_id ? report.context_tokens : nothing
