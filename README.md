@@ -232,6 +232,8 @@ Use `/model ID` and `/thinking LEVEL` for the Regular model, `/fastmodel ID` and
 
 The terminal follows JF3’s compact Tachikoma layout: one header, a prompt divider, and one collapsed activity card per turn with tool calls. The card shows the latest available tool label, call count, and elapsed time from the first tool request until the run ends. **Ctrl+O** expands or collapses all activity. With mouse controls on, click the group to see individual calls, then click a call for input and output. Restored turns still group their calls but have no recorded timer.
 
+The prompt divider shows the current run's status and how many runs are waiting in that session (e.g. `Running · 1 queued`). Follow-ups run in submission order.
+
 Drag to select visible text and copy with your terminal's usual shortcut (e.g. **⌘C** in Ghostty). **F2** hands the mouse to `jf` for wheel scrolling, scrollbar dragging, and tool-card clicks. Press **F2** again to return to native selection. **PgUp / PgDn** scroll the transcript in either mode.
 
 The Fast model labels calls in the background, using a bounded excerpt of the tool arguments through the same provider and login; it never executes tools or blocks the Regular model. Use `/fastmodel off` for local labels and no background model requests. Fast is off by default for API-key protocols.

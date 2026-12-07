@@ -17,7 +17,7 @@ noticeinitial(::Val, notice) = Session(notice.session)
 
 present(snapshot, notice::Notice) = present(snapshot, notice, Val(notice.kind))
 function refreshterminal(snapshot, session, status; usage=snapshot.usage)
-    updated = merge(terminalview(session; draft=snapshot.draft, status, usage), (; snapshot.outbox))
+    updated = merge(terminalview(session; draft=snapshot.draft, status, usage), (; snapshot.outbox, snapshot.pending, snapshot.compaction))
     if haskey(snapshot, :cards)
         # Retain state only for the same calls, not a replacement session using the same ID.
         for (row, card) in updated.cards
@@ -32,16 +32,13 @@ function refreshterminal(snapshot, session, status; usage=snapshot.usage)
             haskey(snapshot.clocks, key) && (updated.clocks[key] = snapshot.clocks[key])
         end
     end
-    merge(updated, (; compaction=get(snapshot, :compaction, nothing)))
+    updated
 end
 
 function present(snapshot, ::Val{:started}, handle)
-    outbox = snapshot.outbox
-    input = handle.input
-    if input isa UserMessage && !any(entry -> first(entry) === handle.id, outbox)
-        outbox = [outbox; handle.id => userline(input)]
-    end
-    merge(snapshot, (; outbox, status=handle.queued ? "Queued" : "Running", compaction=nothing))
+    outbox = handle.input isa UserMessage ? [snapshot.outbox; handle.id => userline(handle.input)] : snapshot.outbox
+    status, compaction = isempty(snapshot.pending) ? ("Running", nothing) : (snapshot.status, snapshot.compaction)
+    merge(snapshot, (; outbox, pending=[snapshot.pending; handle.id], status, compaction))
 end
 
 clearecho(snapshot, run) = merge(snapshot, (; outbox=filter(entry -> first(entry) !== run, snapshot.outbox)))
@@ -53,16 +50,17 @@ function present(snapshot, ::Val{:commit}, commit)
     clearecho(next, commit.run)
 end
 
-function present(snapshot, ::Val{:finished}, session)
-    status = isempty(snapshot.outbox) ? something(get(snapshot, :compaction, nothing), "Complete") : "Queued"
-    refreshterminal(snapshot, session, status)
-end
+runstatus(snapshot, idle) = isempty(snapshot.pending) ? idle : "Running"
 
-present(snapshot, ::Val{:failed}, status) = merge(snapshot, (; status, streaming=""))
+present(snapshot, ::Val{:finished}, session) = refreshterminal(snapshot, session, runstatus(snapshot, something(snapshot.compaction, "Complete")))
+present(snapshot, ::Val{:failed}, status) = merge(snapshot, (; status=runstatus(snapshot, status), streaming=""))
 present(snapshot, notice::Notice, kind::Val{:commit}) =
     activitycommit!(present(snapshot, kind, notice.value), notice.value, notice.at_ns)
-present(snapshot, notice::Notice, kind::Union{Val{:failed},Val{:finished}}) =
-    activityfinish!(present(clearecho(snapshot, notice.run), kind, notice.value), notice.run, notice.at_ns)
+function present(snapshot, notice::Notice, kind::Union{Val{:failed},Val{:finished}})
+    pending = filter(!isequal(notice.run), snapshot.pending)
+    next = present(merge(clearecho(snapshot, notice.run), (; pending)), kind, notice.value)
+    activityfinish!(merge(next, (; compaction=nothing)), notice.run, notice.at_ns)
+end
 present(snapshot, notice::Notice, kind::Val) = present(snapshot, kind, notice.value)
 present(snapshot, ::Val{:delta}, delta) = delta.kind === :text ? merge(snapshot, (; streaming=snapshot.streaming * terminaltext(delta.text), status="Streaming")) : snapshot
 present(snapshot, ::Val{:compaction}, status) = merge(snapshot, (; status, compaction=status))
@@ -99,7 +97,7 @@ const TerminalModel = Terminal
 function Terminal(submit, snapshot::NamedTuple; bindings=DEFAULTKEYBINDINGS, events=nothing, describe=nothing, activity_style=:grouped)
     defaults = (; styles=fill(:text, length(snapshot.lines)), cards=Dict{Int,TerminalCard}(), groups=Dict{Int,Vector{Int}}(),
         labels=Dict{CardKey,String}(), expanded=Set{ActivityKey}(), clocks=Dict{GroupKey,ActivityClock}(),
-        outbox=Pair{Symbol,String}[], usage=nothing, report=terminalreport(()))
+        outbox=Pair{Symbol,String}[], pending=Symbol[], compaction=nothing, usage=nothing, report=terminalreport(()))
     snapshot = merge(defaults, snapshot)
     model = Terminal(submit, Dict{Symbol,NamedTuple}(snapshot.session => snapshot), snapshot.session,
         Dict{Symbol,Tachikoma.ScrollPane}(), Tachikoma.TextArea(text=snapshot.draft), String[], 1, "", UInt64(0),
@@ -133,8 +131,8 @@ end
 
 forward!(model, events::Nothing) = events
 function attach!(model::Terminal, handle::RunHandle)
-    snapshot = get!(() -> terminalview(handle.initial), model.views, handle.session)
-    model.views[handle.session] = present(snapshot, Val(:started), handle)
+    # Let the inbox apply :started in order with previous runs' notices.
+    get!(() -> terminalview(handle.initial), model.views, handle.session)
     model.selected = handle.session
     handle.input isa UserMessage && Tachikoma.handle_key!(transcriptpane(model), Tachikoma.KeyEvent(:end_key))
     attach!(model, handle, model.events)
@@ -384,6 +382,11 @@ function Tachikoma.view(model::Terminal, frame::Tachikoma.Frame)
     decoratedterminal(drawterminalchat, model, frame)
 end
 
+function queuestatus(snapshot)
+    waiting = length(snapshot.pending) - 1
+    waiting > 0 ? "$(snapshot.status) · $waiting queued" : snapshot.status
+end
+
 function drawterminalchat(model, frame, area)
     snapshot = model.views[model.selected]
     header, footer, separator = area.height > 3, area.height > 2, area.height > 1
@@ -403,7 +406,7 @@ function drawterminalchat(model, frame, area)
     else
         Tachikoma.render(model.hotkeys, transcript, frame.buffer)
     end
-    status = decoration === nothing || isempty(decoration.notice) ? snapshot.status : decoration.notice
+    status = decoration === nothing || isempty(decoration.notice) ? queuestatus(snapshot) : decoration.notice
     hints = commandcompletions(Tachikoma.text(model.input))
     label = isempty(hints) ? status : join(filter(!isempty, (status, join(hints, "  "))), "  ·  ")
     if separator && divider.width >= 4
