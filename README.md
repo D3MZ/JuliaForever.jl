@@ -247,7 +247,7 @@ Press **F1** or enter **`/hotkeys`** in `jf` to see its current shortcut list. T
 | Enter / Shift+Enter (or Ctrl+J) | Send / insert a newline |
 | Esc | Clear selection, close hotkey help, or stop the selected run at its next action boundary |
 | Ctrl+C / Ctrl+D | Clear the draft (twice quickly to exit) / delete forward or exit on an empty draft |
-| Tab / Shift+Tab | Complete a slash command (next session if empty) / cycle thinking effort |
+| Tab / Shift+Tab | Complete a slash command (e.g. `/se` → `/settings`; next session if empty) / cycle thinking effort |
 | Ctrl+L / Ctrl+X | Start `/model ID` on an empty draft / copy the selection or last assistant reply |
 | Ctrl+O | Expand or collapse tool calls |
 | F2 | Toggle mouse controls / native text selection |

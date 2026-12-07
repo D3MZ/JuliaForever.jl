@@ -314,7 +314,8 @@ function terminalaction!(model, ::Val{:complete}, event)
     for option in Iterators.drop(options, 1)
         prefix = String([a for (a, b) in Iterators.takewhile(t -> t[1] == t[2], zip(prefix, option))])
     end
-    Tachikoma.set_text!(model.input, length(options) == 1 ? prefix * " " : prefix)
+    suffix = length(options) == 1 && SLASHCOMMANDS[prefix] in COMMANDS_WITH_ARGUMENTS ? " " : ""
+    Tachikoma.set_text!(model.input, prefix * suffix)
 end
 
 editkey!(model, key) = Tachikoma.handle_key!(model.input, Tachikoma.KeyEvent(key))
@@ -437,8 +438,9 @@ function drawterminalchat(model, frame, area)
         nothing
     end
     status = decoration === nothing || isempty(decoration.notice) ? queuestatus(snapshot) : decoration.notice
-    hints = commandcompletions(Tachikoma.text(model.input))
-    label = isempty(hints) ? status : join(filter(!isempty, (status, join(hints, "  "))), "  ·  ")
+    draft = Tachikoma.text(model.input)
+    hints = join((name for name in commandcompletions(draft) if name != draft), "  ")
+    label = isempty(hints) ? status : join(filter(!isempty, (status, hints)), "  ·  ")
     if separator && divider.width >= 4
         text = IOBuffer()
         cells = 0
