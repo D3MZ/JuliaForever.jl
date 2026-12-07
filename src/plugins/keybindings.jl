@@ -7,6 +7,7 @@ const KEYCOMMANDS = (
     (:pageup, '\0') => :scroll, (:pagedown, '\0') => :scroll,
     (:ctrl_home, '\0') => :top, (:ctrl_end, '\0') => :bottom,
     (:ctrl, 'l') => :model, (:ctrl, 'o') => :tool_details, (:ctrl, 'x') => :copy, (:f1, '\0') => :hotkeys,
+    (:f2, '\0') => :mouse,
     (:ctrl, 'b') => :left, (:ctrl, 'f') => :right,
     (:home, '\0') => :line_start, (:ctrl, 'a') => :line_start,
     (:end_key, '\0') => :line_end, (:ctrl, 'e') => :line_end,
@@ -75,6 +76,7 @@ const KEYHELP = (
     :cancel => "Stop active run / close help", :clear => "Clear draft / press twice to exit", :exit => "Exit on empty draft / delete forward",
     :dictate => "Record dictation", :voice => "Start or stop live voice",
     :tool_details => "Expand or collapse tool calls", :thinking => "Cycle thinking level", :model => "Enter a model ID when draft is empty", :copy => "Copy last assistant reply",
+    :mouse => "Toggle mouse controls / native terminal selection",
     :previous => "Previous session", :next => "Next session", :history => "Move up/down / browse sent prompts at the edges",
     :scroll => "Scroll transcript", :top => "Top of transcript", :bottom => "Follow current output", :hotkeys => "Show this list",
     :left => "Move left", :right => "Move right", :line_start => "Start of line", :line_end => "End of line",
@@ -91,8 +93,8 @@ function bindinglabels(bindings, options)
     (join(Iterators.take((keylabel(key) for key in ordered if get(mapping, key, :edit) === action), count), "/") => label for (action, label, count) in options)
 end
 
-function bindinghints(bindings; width=typemax(Int))
-    groups = ((:submit, "send", 1), (:cancel, "stop", 1), (:tool_details, "tools", 1), (:dictate, "dictate", 1), (:voice, "voice", 1), (:hotkeys, "keys", 1), (:scroll, "scroll", 2), (:complete, "complete", 1), (:exit, "exit", 1))
+function bindinghints(bindings; mouse=false, width=typemax(Int))
+    groups = ((:submit, "send", 1), (:cancel, "stop", 1), (:tool_details, "tools", 1), (:dictate, "dictate", 1), (:voice, "voice", 1), (:hotkeys, "keys", 1), (:mouse, mouse ? "select" : "mouse", 1), (:scroll, "scroll", 1), (:complete, "complete", 1), (:exit, "exit", 1))
     hints = String[]
     for (chords, label) in bindinglabels(bindings, groups)
         isempty(chords) && continue

@@ -5,6 +5,11 @@ include("usage.jl")
 include("activity.jl")
 include("display.jl")
 
+# Keep bracketed paste, but don't let alternate-screen scrolling masquerade as
+# Up/Down (draft history) when the terminal owns the mouse. Restore its mode on exit.
+const TERMINAL_INPUT_ON = "\e[?2004h\e[?1007s\e[?1007l"
+const TERMINAL_INPUT_OFF = "\e[?2004l\e[?1007r"
+
 keycommand(event::Tachikoma.KeyEvent, bindings=DEFAULTKEYBINDINGS) = keycommand((event.key, event.char), bindings)
 noticeinitial(notice::Notice) = noticeinitial(Val(notice.kind), notice)
 noticeinitial(::Val{:started}, notice) = notice.value.initial
@@ -185,9 +190,9 @@ function Tachikoma.update!(model::Terminal, event::Tachikoma.KeyEvent)
     end
     key = terminalkey((event.key, event.char), raw)
     action = keycommand(key, model.bindings)
-    voicekey!(model, action) && return
+    action !== :mouse && voicekey!(model, action) && return
     action === :clear || (model.lastclear = 0)
-    if model.hotkeys !== nothing && action ∉ (:cancel, :hotkeys, :history, :scroll, :top, :bottom, :line_start, :line_end, :clear)
+    if model.hotkeys !== nothing && action ∉ (:cancel, :hotkeys, :history, :scroll, :top, :bottom, :line_start, :line_end, :clear, :mouse)
         return
     end
     terminalaction!(model, Val(action), Tachikoma.KeyEvent(key..., event.action))
@@ -195,7 +200,20 @@ end
 
 function Tachikoma.update!(model::Terminal, event::Tachikoma.MouseEvent)
     model.paste === nothing || return write(model.paste, Tachikoma.last_event_raw())
-    transcriptclick!(model, event) || Tachikoma.handle_mouse!(activepane(model), event)
+    if model.terminal === nothing || model.terminal.mouse_enabled
+        Tachikoma.handle_mouse!(activepane(model), event) || transcriptclick!(model, event)
+    end
+end
+
+function terminalaction!(model, ::Val{:mouse}, event)
+    terminal = model.terminal
+    if terminal !== nothing && (!terminal.kitty_keyboard || event.action === Tachikoma.key_press)
+        # A scrollbar drag won't receive button-up once mouse reporting is off.
+        release = Tachikoma.MouseEvent(0, 0, Tachikoma.mouse_left, Tachikoma.mouse_release, false, false, false)
+        Tachikoma.handle_mouse!(activepane(model), release)
+        Tachikoma.toggle_mouse!(terminal)
+    end
+    nothing
 end
 
 terminalaction!(model, ::Val{:dictate}, event) = startvoice!(model, :dictate)
@@ -414,19 +432,21 @@ function drawterminalchat(model, frame, area)
     end
     if footer
         stats = terminalfooter(snapshot, terminalsettings(model.submit))
-        shortcuts = bindinghints(model.bindings; width=max(0, foot.width - textwidth(stats) - 2))
+        mouse = model.terminal !== nothing && model.terminal.mouse_enabled
+        shortcuts = bindinghints(model.bindings; mouse, width=max(0, foot.width - textwidth(stats) - 2))
         Tachikoma.render(Tachikoma.StatusBar(left=[Tachikoma.Span(stats, muted)], right=[Tachikoma.Span(shortcuts, muted)]), foot, frame.buffer)
     end
 end
 
-function launchterminal(submit, initial=Session(:main); bindings=DEFAULTKEYBINDINGS, events=nothing, describe=nothing, activity_style=:grouped, on_terminal=nothing, tty_out=nothing, options...)
+function launchterminal(submit, initial=Session(:main); bindings=DEFAULTKEYBINDINGS, events=nothing, describe=nothing, activity_style=:grouped, mouse::Bool=false, on_terminal=nothing, tty_out=nothing, options...)
     model = Terminal(submit, initial; bindings, events, describe, activity_style)
     captured = Tachikoma.raw_capture_enabled()
     try
         Tachikoma.enable_raw_capture!()
         Tachikoma.app(model; default_bindings=false, tty_out, options..., on_terminal=t -> begin
             model.terminal = t
-            print(t.io, "\e[?2004h")
+            print(t.io, TERMINAL_INPUT_ON)
+            t.mouse_enabled == mouse || Tachikoma.toggle_mouse!(t)
             flush(t.io)
             on_terminal === nothing || on_terminal(t)
         end)
@@ -436,11 +456,11 @@ function launchterminal(submit, initial=Session(:main); bindings=DEFAULTKEYBINDI
         if terminal !== nothing
             try
                 if isopen(terminal.io)
-                    print(terminal.io, "\e[?2004l")
+                    print(terminal.io, TERMINAL_INPUT_OFF)
                     flush(terminal.io)
                 else
                     # Tachikoma has already closed its tty writer on unwind.
-                    open(io -> print(io, "\e[?2004l"), something(tty_out, "/dev/tty"), "w")
+                    open(io -> print(io, TERMINAL_INPUT_OFF), something(tty_out, "/dev/tty"), "w")
                 end
             catch error
                 error isa Base.IOError || error isa SystemError || rethrow()
