@@ -2,13 +2,7 @@
 
 [![CI](https://github.com/D3MZ/JuliaForever.jl/actions/workflows/ci.yml/badge.svg)](https://github.com/D3MZ/JuliaForever.jl/actions/workflows/ci.yml)
 
-A Julia agent harness with a pure history algebra, native threaded runs, and twenty independent base plugin slots. Terminal, CLI, and web entry points use the same sessions, tools, providers, and spawning API. Requires Julia 1.14.0-beta2 or later in the 1.x series, as required by [Cordis.jl](https://github.com/D3MZ/Cordis.jl).
-
-[![Tracked Julia lines colored by when they were last edited](https://raw.githubusercontent.com/D3MZ/JuliaForever.jl/refs/heads/generated/julia-history/charts/default.svg)](https://github.com/D3MZ/JuliaForever.jl/actions/workflows/julia-history.yml)
-
-## Harness performance
-
-Versions are resolved at each benchmark run; measurements come from the same machine and protocol. Initial release check: 2026-11-28. The Julia Forever entry is the compiled application, not a Julia source invocation or the launcher executable alone.
+A Julia agent harness designed with [Cordis.jl](https://github.com/D3MZ/Cordis.jl), and leverages the [Information Hiding](https://en.wikipedia.org/wiki/Information_hiding) and [Axiomatic design](https://en.wikipedia.org/wiki/Axiomatic_design), pure history algebra, native threaded runs and some with-batteries plugins (TUI, Web, etc). Requires Julia 1.14.0-beta2 or later.
 
 <!-- harness-benchmark:start -->
 | Agent | Version | On-disk payload | Cold start | Cold-start RSS | First TUI paint | Session RSS |
@@ -24,75 +18,9 @@ Measured source: [`36a2373d939a`](https://github.com/D3MZ/JuliaForever.jl/commit
 Unavailable measurements (see logs): DSH, Claude Code, Codex.
 <!-- harness-benchmark:end -->
 
-— = not yet measured. ¹ DSH's official distribution has no bundled TUI. Benchmark the separately versioned [DSH TUI](https://github.com/ccch1mneyyy/dsh-TUI) when compatible; otherwise report unavailable TUI measurements.
-
-Build the full application using [PackageCompiler's application API](https://julialang.github.io/PackageCompiler.jl/stable/apps.html), a non-incremental app sysimage, native CPU targeting for the benchmark host, and [Julia 1.13 sysimage compression](https://julialang.github.io/PackageCompiler.jl/stable/refs.html). Include the complete installed runtime and support libraries in the payload. Report compressed archive size separately; neither a compressed archive nor the small launcher is the installed application.
-
-Cold start measures a fresh process executing `--version` (warm filesystem cache), including maximum RSS. First TUI paint is measured from process launch to the first visible ready screen in a 120×36 PTY. Session RSS is the idle process-tree RSS after the screen is ready, not an onboarding screen or a model request. Record raw trials, exact installed versions, OS, CPU, runtime versions, and source commit; report medians. No cross-machine or inferred timings.
-
-[Benchmark implementation and build instructions](scripts/benchmark/README.md) · [Benchmark workflow and raw results](https://github.com/D3MZ/julia-forever-5/actions/workflows/benchmark.yml).
-
-## Plugin contracts and replacement isolation
-
-A plugin is a function over its own input values. The profile is their product:
-
-```math
-\begin{aligned}
-P &= \prod_{i=1}^{20} P_i, & f_i &: X_i \to Y_i \\
-\mathrm{replace}_j(P,g)_i &= \begin{cases}g&i=j\\P_i&i\ne j\end{cases}
-\end{aligned}
-```
-
-The FRs below describe independently replaceable implementation choices with the shared kernel and event contracts fixed. Each base Cordis component publishes one named callback and declares no dependencies. Plugins receive ordinary values; none receives the registry or calls another plugin.
-
-| # | Functional requirement | Plugin / design parameter | Implemented behavior |
-|---:|---|---|---|
-| 1 | Choose the next action sequence | `policy` | Event dispatch to an ordered action tuple |
-| 2 | Choose the model's context | `context` | Stable history prefix, instruction assembly, explicit compaction |
-| 3 | Encode and stream the selected model protocol | `provider` | OpenAI Chat, Responses, Anthropic Messages, Gemini; native continuation |
-| 4 | Supply credentials | `authentication` | Environment variables or injected tokens; protocol-specific headers |
-| 5 | Resolve a named tool to an operation | `tools` | Tool schemas and pure invocation plans; extensible catalog |
-| 6 | Evaluate Julia in a session workspace | `code` | Persistent modules with a separate lock per session |
-| 7 | Operate on workspace files | `files` | Read, write, list, and text search |
-| 8 | Execute a workspace command | `shell` | Native `Cmd` execution and captured output |
-| 9 | Store and recover committed state | `journal` | Append-only disk checkpoints or memory records |
-| 10 | Project diagnostic events | `logging` | Julia logger or a local structured run timeline, separate from conversation storage |
-| 11 | Discover instruction resources | `skills` | `SKILL.md` discovery and explicit selection |
-| 12 | Specify independent child work | `spawn` | Explicit history selection, child requests, explicit result retrieval |
-| 13 | Project model usage | `usage` | Reported input/output/cache/reasoning tokens; supplied-price cost calculation |
-| 14 | Restrict further execution | `limits` | Configured turn and reported-token limits |
-| 15 | Resolve configuration | `configuration` | Recursive defaults/profile/override composition; final protocol defaults |
-| 16 | Resolve key mappings | `keybindings` | Finite-map overrides into semantic input actions |
-| 17 | Parse user commands | `commands` | Session, model, skills, compaction, cancellation, and settings commands |
-| 18 | Present an interactive terminal | `terminal` | Tachikoma, streaming, scrollback, session switching, command completion |
-| 19 | Present a web/JSON interface | `web` | Local HTTP UI, immediate submission, host event feed including children |
-| 20 | Present a line-oriented interface | `cli` | Input iteration and threaded observation through child completion |
-
-### Diagnose a run
-
-`jf` writes a local timeline to `.juliaforever/events.jsonl` in the launch directory. `tail -n 40 .juliaforever/events.jsonl` shows recent run, model, tool and terminal-display activity. Each line carries a Unix timestamp, process ID, session and run ID. A `provider_started` or `tool_started` with no corresponding result shows where progress stopped; `run_waiting` identifies the predecessor, and `run_failed`, `cancel_requested` and `cancel_ignored` distinguish failure from cancellation.
-
-The log contains model names, tool names and call IDs, elapsed times, shell exit codes, and exception types with stack locations. Tool call IDs link back to the saved requests in `.juliaforever/<session>.jls`, but the timeline does not copy prompts, command arguments, tool output, credentials, or response text. The file is created with owner-only permissions. A nonzero shell exit is returned to the model with its output and exit code so it can decide what to do next.
-
-### Measured replacement influence
-
-The archived replacement measurements registered the actual components, replaced each one, and recorded which registered callback values changed:
-
-```math
-R_{ij}=[P_i^{\mathrm{after\ replace}_j}\ne P_i^{\mathrm{before\ replace}_j}]
-```
-
-![Measured component replacement influence](https://raw.githubusercontent.com/D3MZ/julia-forever-5/evidence/axiomatic.svg)
-
-The image comes from the archived measurements in `results.toml`. The probe installed a marker callback in each slot, recorded callback identity, restored the original, and executed the restored profile. It measured registration and replacement isolation, not arbitrary replacements' behavior.
-
-An Axiomatic Design matrix describes which design parameters affect functional requirements. Assigning one owner to each requirement does not measure that influence. The replacement matrix above is a narrower implementation measurement; neither a diagonal identity matrix nor an empty `requires` tuple proves information hiding, behavioral substitution, or resource isolation.
-
-### Behavioral contract audit
-
+[![Tracked Julia lines colored by when they were last edited](https://raw.githubusercontent.com/D3MZ/JuliaForever.jl/refs/heads/generated/julia-history/charts/default.svg)](https://github.com/D3MZ/JuliaForever.jl/actions/workflows/julia-history.yml)
+![DSM](https://raw.githubusercontent.com/D3MZ/julia-forever-5/evidence/axiomatic.svg)
 ![Behavioral contract audit](https://raw.githubusercontent.com/D3MZ/julia-forever-5/evidence/contracts.svg)
-
-Rows describe specific contract probes or reviewed limits; columns identify the participating plugin roles, kernel, and Cordis runtime. A row's result applies to that interaction, not to each column as a separate cause. There is no diagonal target: intended dataflow can cross several roles while preserving their contracts.
 
 | Cell | Meaning |
 |---|---|
@@ -101,8 +29,6 @@ Rows describe specific contract probes or reviewed limits; columns identify the 
 | **L — documented limit** | The row identifies an explicitly scoped limitation, with execution or source-review evidence. |
 | **? — not verified** | No verification of this claim is provided. |
 | **· — not assessed** | This row makes no contract assertion for this role; the cell is not proof of isolation. |
-
-Each archived record in `results.toml` includes its observed and expected status, participants, evidence method, and detail. The audit covered coherent profile acquisition, active and queued run replacement, stopped-child result retrieval, effective shortcut presentation, and command discovery. Its passing probes cover their stated cases, not all implementations, schedules, or inputs. The report is historical and is no longer a CI gate. [Detailed report](https://github.com/D3MZ/julia-forever-5/blob/evidence/contracts.md) · [Raw observations](https://github.com/D3MZ/julia-forever-5/blob/evidence/results.toml).
 
 Pure profile replacement uses Julia directly:
 
