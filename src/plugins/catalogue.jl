@@ -12,8 +12,10 @@ const COMPONENTINFO = (
     authentication=(name="Authentication", description="Supply credentials to the selected provider.", category="Core"),
     tools=(name="Tool routing", description="Resolve tool calls to component operations.", category="Core"),
     image_generation=(name="Image generation", description="Generate a PNG using the Codex sign-in.", category="Tools", tools=(:generate_image,)),
-    dictation=(name="Dictation", description="Transcribe terminal microphone recordings through Codex.", category="Interfaces"),
-    live_voice=(name="Live voice", description="Start a separate OpenAI Realtime voice session from the terminal.", category="Interfaces"),
+    dictation=(name="Dictation", description="Transcribe speech into an editable draft.", category="Interfaces"),
+    live_voice=(name="Live voice", description="Open a separate realtime audio conversation.", category="Interfaces"),
+    screen=(name="Screen", description="Let the agent display inline output or mount a workspace view.", category="Interfaces"),
+    assets=(name="Attachments", description="Store sent files and workspace media as session assets.", category="Interfaces"),
     code=(name="Julia workspace", description="Evaluate Julia in a persistent session workspace.", category="Tools", tools=(:julia,)),
     files=(name="Files", description="Read, write, list, and search workspace files.", category="Tools", tools=(:read, :write, :list, :search)),
     shell=(name="Shell", description="Run commands in the workspace.", category="Tools", tools=(:shell,)),
@@ -74,7 +76,7 @@ function componentcatalog(controller::ComponentController)
         required = name ∈ REQUIREDROLES
         (; id=string(name), metadata.name, metadata.description, metadata.category, enabled=name ∉ snapshot.disabled, required, reason=required ? "Required by the active harness." : "Changes apply to subsequent runs and interface launches.")
     end
-    (; components=sort(collect(entries); by=entry -> (entry.category, entry.name)), snapshot.generation)
+    (; components=sort(collect(entries); by=entry -> (entry.category, entry.name)), interactions=interactions(snapshot.plugins), snapshot.generation)
 end
 
 function setcomponent!(controller::ComponentController, name::Symbol, enabled::Bool)
@@ -101,20 +103,23 @@ sessionstatus(handle::RunHandle) = istaskfailed(handle.task) ? "Failed" : (all(s
 sessionrun(::Nothing) = nothing
 sessionrun(handle::RunHandle) = string(handle.id)
 
-function webstate(controller::ComponentController)
+function webstate(controller::ComponentController; workspace=nothing)
     synccomponents!(controller)
     state = hoststate(controller.host)
     sessions = map(sort(collect(values(state.sessions)); by=session -> string(session.id))) do session
         pending = Tuple(string(handle.id) for handle in get(state.pending, session.id, ()) if !istaskdone(handle.task))
         id, events = jsonview(session)
-        (; id, title=webtitle(events, id), events, status=sessionstatus(state, session), run=sessionrun(sessionhandle(state, session.id)), pending, usage=state.agent.plugins.usage((; history=session.history, prices=state.agent.settings.prices)))
+        files = Dict(index => attachments(event) for (index, event) in enumerate(session.history) if !isempty(attachments(event)))
+        display = workspace === nothing ? nothing : scene(workspace, session.id)
+        (; id, title=webtitle(events, id), events, files, display, status=sessionstatus(state, session), run=sessionrun(sessionhandle(state, session.id)), pending, usage=state.agent.plugins.usage((; history=session.history, prices=state.agent.settings.prices)))
     end
+    plugins = state.agent.plugins
     model = state.agent.settings.model
-    (; active=string(state.active), sessions, model=(id=model.model, protocol=string(model.protocol)), tools=toolcatalog(state.agent.settings.tools))
+    (; active=string(state.active), sessions, model=(id=model.model, protocol=string(model.protocol), thinking=model.thinking, fast=fastsettings(state.agent.settings)), tools=toolcatalog(state.agent.settings.tools), screen=get(plugins, :screen, nothing) isa Screen, assets=get(plugins, :assets, nothing) isa Assets)
 end
 
-function webstate(controller::ComponentController, selected::Symbol)
-    snapshot = webstate(controller)
+function webstate(controller::ComponentController, selected::Symbol; workspace=nothing)
+    snapshot = webstate(controller; workspace)
     any(session -> session.id == string(selected), snapshot.sessions) || throw(ArgumentError("Choose an existing session."))
     merge(snapshot, (; active=string(selected)))
 end
@@ -146,26 +151,53 @@ function validatewebcommand(state, ::Val{:fork}, argument)
     through !== nothing && through >= 0 || throw(ArgumentError("History length must be a non-negative integer."))
 end
 
-function websubmit(host, text)
+function websubmit(host, text::AbstractString, workspace, signal)
     lock(host.state) do value
         state = currenthost!(host, value)
         parsed = Base.invokelatest(state.agent.plugins.commands, text)
-        argument = webargument(Val(parsed.name), parsed.argument)
-        validatewebcommand(state, Val(parsed.name), argument)
-        Base.invokelatest(dispatchcommand, host, Val(parsed.name), argument)
+        action = Val(parsed.name)
+        argument = webargument(action, parsed.argument)
+        validatewebcommand(state, action, argument)
+        Base.invokelatest(dispatchweb, host, action, argument, workspace, signal)
     end
 end
 
 webargument(::Val, argument) = argument
-webargument(::Val{:new}, argument) = isempty(strip(argument)) ? string("session-", gensym(:web)) : argument
+webargument(::Val{:new}, argument) = isempty(strip(argument)) ? string("session-", uuid4()) : argument
 
-websubmit(host, selected::Symbol, text) = withsession(() -> websubmit(host, text), host, selected)
+dispatchweb(host, action, argument, workspace, signal) = dispatchcommand(host, action, argument)
+dispatchweb(host, ::Val{:submit}, text, workspace, signal) = webprompt(host, text, workspace, signal)
+websubmit(host, message::AttachedMessage, workspace, signal) = webprompt(host, message, workspace, signal)
+
+function webprompt(host, message, workspace, signal)
+    session = activesession(host).id
+    submit(host, UserMessage(message); adapt=agent -> webagent(agent, workspace, session, signal))
+end
+
+function dispatchweb(host, ::Val{Symbol("reset-ui")}, argument, workspace, signal)
+    session = activesession(host).id
+    reset!(workspace, session)
+    signal(session)
+    "Workspace reset."
+end
+
+function webfindasset(harness, workspace, id, uuid)
+    session = get(hoststate(harness).sessions, id, Session(id))
+    found = Iterators.filter(asset -> asset.id == uuid, Iterators.flatten((attachments(session), outputassets(scene(workspace, id)))))
+    firstitem = iterate(found)
+    firstitem === nothing ? nothing : first(firstitem)
+end
 
 function serveweb(harness::Host; controller=ComponentController(harness), events=nothing, options...)
     stream = events === nothing ? subscribe(harness) : events
-    targeted = (; submit=(session, text) -> websubmit(harness, session, text), snapshot=session -> webstate(controller, session))
+    workspace = WebWorkspace()
+    signal = session -> publishhost(harness, Notice(session, :display, :workspace, nothing))
+    submit = payload -> websubmit(harness, payload, workspace, signal)
+    targeted = (; submit=(session, payload) -> withsession(() -> submit(payload), harness, session), snapshot=session -> webstate(controller, session; workspace),
+        asset=(session, id) -> webfindasset(harness, workspace, session, id), exists=session -> haskey(hoststate(harness).sessions, session))
     adapter = hoststate(harness).agent.plugins.web
-    server = Base.invokelatest(adapter, text -> websubmit(harness, text); events=stream, snapshot=() -> webstate(controller), catalogue=() -> componentcatalog(controller), configure=(name, enabled) -> setcomponent!(controller, name, enabled), targeted, options...)
+    service = name -> get(pluginprofile(harness.registry).plugins, name, nothing)
+    server = Base.invokelatest(adapter, submit; events=stream, snapshot=() -> webstate(controller; workspace), catalogue=() -> componentcatalog(controller), configure=(name, enabled) -> setcomponent!(controller, name, enabled), targeted, service, options...)
     Threads.@spawn begin
         wait(server)
         events === nothing && unsubscribe!(harness, stream)

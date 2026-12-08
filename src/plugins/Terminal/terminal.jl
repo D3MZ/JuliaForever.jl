@@ -200,11 +200,6 @@ activepane(model) = model.hotkeys === nothing ? transcriptpane(model) : model.ho
 terminalsubmit(callback, model, text) = callback(text)
 terminalsettings(callback) = nothing
 
-function submitdictated!(model, text)
-    attach!(model, terminalprompt(model.submit, model, text))
-    push!(model.history, text)
-    model.historyindex = length(model.history) + 1
-end
 terminalprompt(callback, model, text) = callback(text)
 function Tachikoma.view(model::Terminal, frame::Tachikoma.Frame)
     painted = decoratedterminal(drawterminalchat, model, frame)
@@ -242,8 +237,9 @@ function drawterminalchat(model, frame, area)
         tags = isempty(names) ? "  ·  $(snapshot.session)" : "  ·  $(snapshot.session)   [$names]"
         Tachikoma.render(Tachikoma.StatusBar(left=[Tachikoma.Span("Julia Forever", accent), Tachikoma.Span(tags, muted)]), title, frame.buffer)
     end
+    panel = takeover(decoration)
     painted = if model.hotkeys === nothing
-        drawtranscript!(model, snapshot, decoration, transcript, frame)
+        panel === nothing ? drawtranscript!(model, snapshot, decoration, transcript, frame) : drawworkspace!(model, decoration, panel, frame, transcript)
     else
         Tachikoma.render(model.hotkeys, transcript, frame.buffer)
         pane = transcript.width > 2 && transcript.height > 2 ? model.hotkeys : nothing

@@ -7,10 +7,13 @@ export context, contexthistory, spawnplan, usage, limits, toolplan, toolcatalog,
 export Journal, MemoryJournal, Skill, discoverskills, loadskills, configuration, readconfig, baseplugins, defaultsettings, configuredagent, terminalactivityprofile
 export Host, hoststate, activesession, install!, submit, command, commandcompletions, keybindings, keycommand, terminalview, plainview, jsonview, TerminalModel, launchterminal, launchcli, serveweb, terminalbuffer, renderterminal
 
-export ComponentController, componentcatalog, setcomponent!, webstate
+export ComponentController, componentcatalog, setcomponent!, webstate, DraftAction, SessionLauncher, Screen, Assets, Asset, AttachedMessage
 export subscribe, unsubscribe!
 
+include("interaction.jl")
+include("Dictation/dictation.jl")
 include("protocol.jl")
+include("assets.jl")
 include("policy.jl")
 include("registry.jl")
 include("runner.jl")
@@ -22,6 +25,7 @@ include("tools.jl")
 include("files.jl")
 include("shell.jl")
 include("code.jl")
+include("screen.jl")
 include("journal.jl")
 include("logging.jl")
 include("skills.jl")
@@ -33,6 +37,7 @@ include("keybindings.jl")
 include("presentation.jl")
 include("ChatGPT/chatgpt.jl")
 include("Codex/codex.jl")
+include("LiveVoice/livevoice.jl")
 include("responses.jl")
 include("summaries.jl")
 include("profile.jl")

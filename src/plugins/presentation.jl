@@ -1,4 +1,5 @@
 eventtext(event::UserMessage) = string(event.content)
+eventtext(event::UserMessage{AttachedMessage}) = event.content.text
 eventtext(event::FinalResponse) = string(event.content)
 eventtext(event::ToolRequests) = join((event.content, ("$(call.name)($(call.arguments))" for call in event.calls)...), "\n")
 eventtext(event::ToolsCompleted) = join(("$(result.id) = $(result.value)" for result in event.results), "\n")

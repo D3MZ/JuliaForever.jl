@@ -317,6 +317,14 @@ function insertdraft!(input, draft)
     input.cursor_col = length(lines) == 1 ? col + tail : tail
 end
 
+function insertdictation!(input, text)
+    line, column = cursorline(input), input.cursor_col
+    before = column > 0 && !isspace(line[column]) ? " " : ""
+    after = column < length(line) && !isspace(line[column + 1]) ? " " : ""
+    insertdraft!(input, before * text * after)
+    nothing
+end
+
 function switchsession!(model, shift)
     names = sort!(collect(keys(model.views)))
     length(names) > 1 || return
@@ -328,11 +336,7 @@ function terminalaction!(model, ::Val{:submit}, event)
     draft = Tachikoma.text(model.input)
     isempty(strip(draft)) && return
     viewport!(model.pointer, nothing)
-    if strip(draft) == "/dictate"
-        startvoice!(model, :dictate)
-    elseif strip(draft) == "/voice"
-        startvoice!(model, :voice)
-    elseif strip(draft) == "/hotkeys"
+    if strip(draft) == "/hotkeys"
         terminalaction!(model, Val(:hotkeys), event)
     elseif strip(draft) == "/reset-ui"
         attach!(model, resetdisplay!(model))

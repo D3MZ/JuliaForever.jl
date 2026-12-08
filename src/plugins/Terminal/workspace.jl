@@ -1,20 +1,20 @@
-struct TerminalScreen <: AbstractDisplay end
-const SCREEN_TARGET = Base.ScopedValues.ScopedValue{Union{Nothing,Function}}(nothing)
+struct TerminalScreen{F} <: AbstractDisplay
+    publish::F
+end
 
 const TERMINAL_DISPLAY_INSTRUCTIONS = """
 In this live terminal, use the provided `screen` display target and `Tachikoma` module when asked for visuals or restyling. Do not print terminal escape sequences.
 - `display(screen, (; rows=6, draw))` inserts a view in the transcript; `draw(buffer, area)` renders a Tachikoma widget or anything that can draw to its buffer.
 - Use `draw_frame(frame, area)` instead of `draw` for native graphics (e.g. `Tachikoma.render(image, area, frame)`). It may also accept a third argument: the visible 1-based range of the requested rows. Or pass `display(screen, pixels)` with a height-by-width matrix of `Tachikoma.ColorRGBA` for native inline images and a braille fallback.
 - `display(screen, :name => (; layout, draw))` mounts or replaces a named panel. `layout(area)` returns nonoverlapping `(chat, panel)` rectangles inside the available area; use `Tachikoma.Rect()` for an empty rectangle. Pass `:name => nothing` to remove it. Panels also accept `draw_frame`.
+- `display(screen, "text")` appends plain text. `:workspace => view` replaces the transcript area without hiding the composer.
 - `display(screen, theme)` applies a `Tachikoma.Theme` to this session. Use `Tachikoma.ALL_THEMES` to discover the palettes.
 Compute data in the tool, not in render callbacks. Draw only inside the supplied rectangle. View changes are local to this running terminal and can be cleared with /reset-ui.
 """
 
-function screentarget(update, message)
-    target = SCREEN_TARGET[]
-    target === nothing && throw(ArgumentError("The screen is only available during a Julia tool call from the live terminal."))
-    target(update)
-    message
+function screentarget(screen::TerminalScreen, update, message)
+    result = screen.publish(update)
+    result === nothing ? message : result
 end
 
 function screendraw(spec)
@@ -26,21 +26,45 @@ function screendraw(spec)
     end
 end
 
-function Base.display(::TerminalScreen, spec::NamedTuple)
+function Base.display(screen::TerminalScreen, spec::NamedTuple)
     rows = get(spec, :rows, 6)
-    rows isa Integer && !(rows isa Bool) && 1 <= rows <= 200 || throw(ArgumentError("Inline views need 1–200 rows."))
     draw = screendraw(spec)
-    screentarget(anchor -> TerminalFigure(anchor, Int(rows), draw, false), "Queued inline view.")
+    rows isa Integer && rows > 0 ? screentarget(screen, anchor -> TerminalFigure(anchor, Int(rows), draw, false), "Queued inline view.") : (; error="Supply a positive number of rows.")
 end
 
-function Base.display(::TerminalScreen, (name, spec)::Pair{Symbol,<:NamedTuple})
+function Base.display(screen::TerminalScreen, (name, spec)::Pair{Symbol,<:NamedTuple})
     draw = screendraw(spec)
-    panel = TerminalPanel(spec.layout, (frame, area) -> draw(frame, area, 1:area.height))
-    screentarget(Returns(name => panel), "Queued panel :$name.")
+    panel = TerminalPanel(get(spec, :layout, area -> (Tachikoma.Rect(), area)), (frame, area) -> draw(frame, area, 1:area.height))
+    screentarget(screen, Returns(name => panel), "Queued panel :$name.")
 end
 
-Base.display(::TerminalScreen, entry::Pair{Symbol,Nothing}) = screentarget(Returns(entry), "Removed panel :$(first(entry)).")
-Base.display(::TerminalScreen, theme::Tachikoma.Theme) = screentarget(Returns(theme), "Queued theme $(theme.name).")
+Base.display(screen::TerminalScreen, entry::Pair{Symbol,Nothing}) = screentarget(screen, Returns(entry), "Removed panel :$(first(entry)).")
+Base.display(screen::TerminalScreen, theme::Tachikoma.Theme) = screentarget(screen, Returns(theme), "Queued theme $(theme.name).")
+
+function Base.display(screen::TerminalScreen, text::AbstractString)
+    lines = split(terminaltext(text), '\n')
+    display(screen, (; rows=length(lines), draw_frame=(frame, area, visible) -> drawscreenlines!(frame.buffer, area, @view(lines[visible]))))
+end
+
+function Base.display(screen::TerminalScreen, (name, text)::Pair{Symbol,<:AbstractString})
+    lines = split(terminaltext(text), '\n')
+    layout = area -> begin
+        height = min(length(lines), area.height ÷ 2)
+        chat, panel = Tachikoma.split_layout(Tachikoma.Layout(Tachikoma.Vertical, [Tachikoma.Fill(), Tachikoma.Fixed(height)]), area)
+        (chat, panel)
+    end
+    display(screen, name => (; layout, draw=(buffer, area) -> drawscreenlines!(buffer, area, lines)))
+end
+
+function drawscreenlines!(buffer, area, lines)
+    for (i, line) in enumerate(Iterators.take(lines, area.height))
+        Tachikoma.set_string!(buffer, area.x, area.y + i - 1, line, Tachikoma.tstyle(:text), area)
+    end
+    nothing
+end
+
+Base.display(screen::TerminalScreen, (name, value)::Pair{Symbol}) = display(screen, name => sprint(show, MIME"text/plain"(), value))
+Base.display(screen::TerminalScreen, value) = display(screen, sprint(show, MIME"text/plain"(), value))
 
 function Base.display(screen::TerminalScreen, pixels::AbstractMatrix{Tachikoma.ColorRGBA})
     isempty(pixels) && throw(ArgumentError("The pixel matrix must not be empty."))
@@ -69,18 +93,21 @@ end
 
 function withterminalscreentarget(operation, model, generation, session)
     active = Threads.Atomic{Bool}(true)
-    target = make -> begin
-        active[] && model.display.open[] && model.display.generation[] == generation ||
-            throw(ArgumentError("The terminal view is no longer available to this call; start a new turn to change it."))
-        anchor = length(terminalhistory(session.history).lines)
-        update = Base.invokelatest(make, anchor)
-        trace = TOOL_TRACE[]
-        if trace !== nothing
-            trace(:display_queued, (; display_type=displaytype(update)))
-            update = traceddisplay(trace, update)
+    target = TerminalScreen(make -> begin
+        if active[] && model.display.open[] && model.display.generation[] == generation
+            anchor = length(terminalhistory(session.history).lines)
+            update = Base.invokelatest(make, anchor)
+            trace = TOOL_TRACE[]
+            if trace !== nothing
+                trace(:display_queued, (; display_type=displaytype(update)))
+                update = traceddisplay(trace, update)
+            end
+            queue!(model, Notice(session.id, :display, :terminal_display, (generation, update, trace)))
+            nothing
+        else
+            (; error="This turn's terminal display is no longer active.")
         end
-        queue!(model, Notice(session.id, :display, :terminal_display, (generation, update, trace)))
-    end
+    end)
     try
         Base.ScopedValues.with(operation, SCREEN_TARGET => target)
     finally
@@ -106,7 +133,7 @@ end
 
 function terminalmedia(agent, model, generation)
     images = get(agent.plugins, :image_generation, nothing)
-    images isa CodexImages || return agent
+    (images isa CodexImages && get(agent.plugins, :screen, nothing) isa Screen) || return agent
     callback = function (request)
         result = images(request)
         haskey(result, :path) || return result
@@ -114,7 +141,7 @@ function terminalmedia(agent, model, generation)
             pixels = terminalimage(result.path)
             if pixels !== nothing
                 withterminalscreentarget(model, generation, request.session) do
-                    display(TerminalScreen(), pixels)
+                    display(Screen(), pixels)
                 end
             end
         catch error
@@ -127,31 +154,8 @@ function terminalmedia(agent, model, generation)
 end
 
 function terminalagent(agent, model, generation)
-    agent = terminalmedia(agent, model, generation)
-    code = get(agent.plugins, :code, nothing)
-    tool = get(agent.settings.tools, :julia, nothing)
-    (tool === nothing || !(code isa CodeMode)) && return agent
-    description = tool.description * " Use `screen` and Tachikoma to render inline graphics, panels, and themes in the live terminal."
-    julia = ToolSpec(tool.name, description, tool.parameters, tool.plan)
-    tools = merge(agent.settings.tools, (; julia))
-    system = agent.settings.system * "\n\n" * TERMINAL_DISPLAY_INSTRUCTIONS
-    callback = function (request)
-        try
-            withterminalscreentarget(model, generation, request.session) do
-                withworkspace(code, request.session.id) do scope
-                    isdefined(scope, :screen) || Core.eval(scope, :(const screen = $(TerminalScreen())))
-                    isdefined(scope, :Tachikoma) || Core.eval(scope, :(const Tachikoma = $Tachikoma))
-                    evaluatecode(scope, request.arguments.code)
-                end
-            end
-        catch error
-            error isa InterruptException && rethrow()
-            trace = TOOL_TRACE[]
-            trace === nothing || trace(:julia_error, failurefields(error, catch_backtrace()))
-            (; error="Julia tool error: " * Base.invokelatest(sprint, showerror, error))
-        end
-    end
-    AgentSpec(merge(agent.plugins, (; code=callback)), merge(agent.settings, (; system, tools)))
+    adapter = (operation, session) -> withterminalscreentarget(operation, model, generation, session)
+    screenagent(terminalmedia(agent, model, generation), adapter, TERMINAL_DISPLAY_INSTRUCTIONS; bindings=(; Tachikoma))
 end
 
 function terminalsubmit(callback::Base.Fix1{typeof(submit),H}, model, text) where {H<:Host}

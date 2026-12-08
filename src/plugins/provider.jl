@@ -62,6 +62,44 @@ wiremessages(::Val{:anthropic}, event::ToolsCompleted, history) = ((role="user",
 geminiparts(content::AbstractString) = ((text=content,),)
 geminiparts(content::Tuple) = content
 wiremessages(::Val{:gemini}, event::UserMessage, history) = ((role="user", parts=geminiparts(event.content)),)
+
+wiretext(::Val, text) = (; type="text", text)
+wiretext(::Val{:responses}, text) = (; type="input_text", text)
+wiretext(::Val{:gemini}, text) = (; text)
+
+dataurl(mime, bytes) = "data:$mime;base64,$(base64encode(bytes))"
+wireimage(::Val{:chat}, mime, bytes) = (type="image_url", image_url=(url=dataurl(mime, bytes),))
+wireimage(::Val{:responses}, mime, bytes) = (type="input_image", image_url=dataurl(mime, bytes))
+wireimage(::Val{:anthropic}, mime, bytes) = (type="image", source=(type="base64", media_type=mime, data=base64encode(bytes)))
+wireimage(::Val{:gemini}, mime, bytes) = (inlineData=(mimeType=mime, data=base64encode(bytes)),)
+
+function wireasset(protocol, asset)
+    bytes = assetbytes(ASSET_SOURCE[], asset)
+    label = "Attachment: $(asset.name) ($(asset.mime), ID $(asset.id))"
+    if bytes === nothing
+        (wiretext(protocol, label),)
+    elseif isimage(asset)
+        (wiretext(protocol, label), wireimage(protocol, asset.mime, bytes))
+    elseif asset.mime == "text/plain"
+        (wiretext(protocol, label * "\n" * String(bytes)),)
+    else
+        (wiretext(protocol, label),)
+    end
+end
+
+function wireasset(protocol::Val{:responses}, asset, ::Val{:openai})
+    bytes = asset.mime == "application/pdf" ? assetbytes(ASSET_SOURCE[], asset) : nothing
+    bytes === nothing ? wireasset(protocol, asset) : ((type="input_file", filename=asset.name, file_data=dataurl(asset.mime, bytes)),)
+end
+wireasset(protocol, asset, route) = wireasset(protocol, asset)
+
+function assetparts(protocol, message, route=protocol)
+    parts = isempty(message.text) ? () : (wiretext(protocol, message.text),)
+    (parts..., Iterators.flatten(wireasset(protocol, asset, route) for asset in message.files)...)
+end
+
+wiremessages(protocol, event::UserMessage{AttachedMessage}, history) = ((role="user", content=assetparts(protocol, event.content)),)
+wiremessages(protocol::Val{:gemini}, event::UserMessage{AttachedMessage}, history) = ((role="user", parts=assetparts(protocol, event.content)),)
 synthesized(::Val{:gemini}, event::FinalResponse) = ((role="model", parts=((text=event.content,),)),)
 # Imported tool history has no native signature: https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/thinking/thought-signatures
 geminicall(call) = (functionCall=(id=string(call.id), name=string(call.name), args=call.arguments), thoughtSignature="skip_thought_signature_validator")

@@ -62,6 +62,8 @@ function responsesinput(request)
                 delete!(pending, result.id)
                 push!(items, (type="function_call_output", call_id=responsecallid(result.id), output=tooloutput(result.value)))
             end
+        elseif event isa UserMessage{AttachedMessage}
+            push!(items, (role="user", content=assetparts(Val(:responses), event.content, Val(model.protocol))))
         else
             append!(items, wiremessages(Val(:responses), event, history))
         end

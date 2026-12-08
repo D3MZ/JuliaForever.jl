@@ -7,6 +7,7 @@ const WEBICONS = (
     command="M6 6V4a2 2 0 1 0-2 2h8a2 2 0 1 0-2-2v8a2 2 0 1 0 2-2H4a2 2 0 1 0 2 2V6", chevron="m5 7 4 4 4-4",
     up="M9 14V4m-5 5 5-5 5 5", down="M9 4v10m-5-5 5 5 5-5", stop="M4 4h10v10H4z", chat="M3 3h12v9H7l-4 3V3Z",
     copy="M6 6h9v9H6zM12 6V3H3v9h3", tool="m6 5-4 4 4 4m6-8 4 4-4 4M10 3 8 15", check="m4 9 3 3 7-7",
+    attach="m7 11 5-5a1.5 1.5 0 0 1 2 2l-6 6a3 3 0 1 1-4-4l7-7a1 1 0 0 1 2 0", mic="M7 4a2 2 0 0 1 4 0v5a2 2 0 0 1-4 0zM4 8v1a5 5 0 0 0 10 0V8M9 14v3m-3 0h6", voice="M2 8v2m3-5v8m4-11v14m4-11v8m3-5v2", reset="M3 10a6 6 0 1 0 1-5L2 7m0-4v4h4",
 )
 const WEBCATEGORIES = ("Tools", "Extensions", "Interfaces", "Observability", "Core")
 const WEBCOMMANDS = (
@@ -16,7 +17,8 @@ const WEBCOMMANDS = (
     (name="/skills", description="Select instruction resources", value="/skills "),
     (name="/agents", description="Inspect running agents", value="/agents"), (name="/cancel", description="Stop the selected run", value="/cancel"),
     (name="/compact", description="Append a context summary", value="/compact "), (name="/settings", description="Inspect model configuration", value="/settings"),
-    (name="/help", description="Show available commands", value="/help"),
+    (name="/fastmodel", description="Set the Fast model", value="/fastmodel "), (name="/fastthinking", description="Set Fast thinking effort", value="/fastthinking "),
+    (name="/reset-ui", description="Restore the default workspace", value="/reset-ui"), (name="/help", description="Show available commands", value="/help"),
 )
 
 webhtml(value) = sprint(show, MIME"text/html"(), @htl("$value"))
@@ -102,27 +104,73 @@ function websessions(sessions, active, query)
     isempty(visible) ? @htl("<p class='no-sessions'>No sessions found.</p>") : [websession(session, active) for session in visible]
 end
 
-function webmessage(event, model; streaming=false)
+function webmessage(event, model; files=(), session="")
     isuser = event.type == "UserMessage"
     name, avatar = isuser ? ("You", "Y") : ("Julia Forever", @htl("<span>jf</span>"))
     style = isuser ? "message user" : "message assistant"
     label = isuser ? "Copy your message" : "Copy response"
     metadata = isuser || isempty(model.id) ? nothing : @htl("<span class='message-meta'>$(model.id)</span>")
-    cursor = streaming ? @htl("<span class='streaming-cursor' aria-label='Streaming'></span>") : nothing
-    id = streaming ? "streaming-message" : nothing
-    @htl("<article id=$id class=$style data-message-type=$(event.type)><div class='message-avatar' aria-hidden='true'>$avatar</div><div class='message-main'><div class='message-heading'>$name$metadata$(webcopy(event.content, "message-copy", label))</div><div class='content-body'>$(webmarkdown(string(event.content)))$cursor</div></div></article>")
+    copy = webcopy(event.content, "message-copy", label)
+    body = isempty(event.content) ? nothing : webmarkdown(string(event.content))
+    @htl("<article class=$style data-message-type=$(event.type)><div class='message-avatar' aria-hidden='true'>$avatar</div><div class='message-main'><div class='message-heading'>$name$metadata$copy</div><div class='content-body'>$body$(webfiles(files, session))</div></div></article>")
 end
 
-webmessage(::Val{:UserMessage}, event, model, index) = webmessage(event, model)
-webmessage(::Val{:FinalResponse}, event, model, index) = webmessage(event, model)
+webmessage(::Val{:UserMessage}, event, model, index, session) = webmessage(event, model; files=get(get(session, :files, Dict()), index, ()), session=session.id)
+webmessage(::Val{:FinalResponse}, event, model, index, session) = webmessage(event, model)
 
-function webmessage(::Val, event, model, index)
+function webmessage(::Val, event, model, index, session)
     label = get((ToolRequests="Tool activity", ToolsCompleted="Tool results", ContextChanged="Context updated"), Symbol(event.type), event.type)
     @htl("<details class='tool-message' data-event-index=$index><summary>$(webicon(:tool))$label<span class='tool-count'>View details</span></summary><pre>$(string(event.content))</pre></details>")
 end
 
-webmessages(session, model) = [webmessage(Val(Symbol(event.type)), event, model, index) for (index, event) in enumerate(session.events)]
-webstream(session, model) = isempty(get(session, :streaming, "")) ? nothing : webmessage((type="FinalResponse", content=session.streaming), model; streaming=true)
+asseturl(session, asset) = "/assets/$(HTTP.escapeuri(session))/$(asset.id)"
+
+function webfiles(files, session)
+    isempty(files) ? nothing : @htl("<div class='sent-files'>$([webfile(file, session) for file in files])</div>")
+end
+
+function webfile(asset, session)
+    url = asseturl(session, asset)
+    preview = isimage(asset) ? @htl("<img src=$url alt=$(asset.name) loading='lazy' decoding='async'>") : nothing
+    @htl("<a class='sent-file' href=$url target='_blank' rel='noopener'>$preview<span>$(asset.name)</span></a>")
+end
+
+function weboutput(asset::Asset, session)
+    if asset.mime == "text/html"
+        @htl("<iframe class='agent-view' sandbox='allow-scripts' src=$(asseturl(session, asset)) loading='lazy' referrerpolicy='no-referrer' title='Agent workspace view'></iframe>")
+    elseif isimage(asset)
+        @htl("<img class='agent-image' src=$(asseturl(session, asset)) alt=$(asset.name) loading='lazy' decoding='async'>")
+    else
+        webfile(asset, session)
+    end
+end
+weboutput(text::String, session) = webmarkdown(text)
+
+function webtimeline(session, model, display)
+    items = Pair{String,String}[]
+    outputs = sort(display.inline; by=output -> output.anchor)
+    position = 1
+    for index in 0:length(session.events)
+        if index > 0
+            event = session.events[index]
+            push!(items, "message-$index" => webhtml(webmessage(Val(Symbol(event.type)), event, model, index, session)))
+        end
+        while position <= length(outputs) && (outputs[position].anchor <= index || index == length(session.events))
+            output = outputs[position]
+            html = @htl("<section class='inline-output content-body' aria-label='Workspace output'>$(weboutput(output.content, session.id))</section>")
+            push!(items, string(output.id) => webhtml(html))
+            position += 1
+        end
+    end
+    [(; id, html) for (id, html) in items]
+end
+
+function webpanels(display, session)
+    map(display.panels) do (name, output)
+        html = @htl("<section class='screen-panel content-body' aria-label=$name><h2>$name</h2>$(weboutput(output.content, session))</section>")
+        (; id=string(output.id), name=string(name), html=webhtml(html))
+    end
+end
 
 webcomponentfilter(::Val, component) = true
 webcomponentfilter(::Val{:Enabled}, component) = component.enabled
@@ -174,15 +222,20 @@ function webviews(snapshot; sessionquery="", componentquery="", componentfilter=
     title = webtitle(selected)
     subtitle = title == selected.id || startswith(selected.id, "session-") ? "" : selected.id
     modelname = isempty(snapshot.model.id) ? "Choose model" : snapshot.model.id
+    display = something(get(selected, :display, nothing), (; inline=BrowserOutput[], panels=Pair{Symbol,BrowserOutput}[]))
+    timeline = webtimeline(selected, snapshot.model, display)
+    panels = webpanels(display, selected.id)
+    streaming = selected.streaming isa String ? selected.streaming : ""
     patches = (
-        "sessions" => websessions(snapshot.sessions, selected.id, sessionquery), "messages" => webmessages(selected, snapshot.model), "streaming" => webstream(selected, snapshot.model),
+        "sessions" => websessions(snapshot.sessions, selected.id, sessionquery),
         "component-list" => webcomponents(snapshot.components, componentquery, componentfilter), "component-filters" => webfilters(componentfilter), "command-list" => webcommands(commandquery),
         "session-title" => title, "session-id" => subtitle, "model-name" => modelname, "run-line" => webrunline(selected),
         "model-protocol" => (isempty(snapshot.model.protocol) ? "" : "Protocol: $(snapshot.model.protocol)"),
         "component-count" => length(snapshot.components), "session-count" => length(snapshot.sessions), "catalogue-total" => length(snapshot.components),
         "enabled-count" => "$(count(component -> component.enabled, snapshot.components)) enabled",
     )
-    (; active=selected.id, running=webisrunning(selected.status), title, model=snapshot.model, empty=isempty(selected.events) && isempty(get(selected, :streaming, "")), patches=Dict(id => webhtml(content) for (id, content) in patches))
+    (; active=selected.id, running=webisrunning(selected.status), title, model=snapshot.model, timeline, panels, streaming,
+        screen=get(snapshot, :screen, false), assets=get(snapshot, :assets, false), interactions=get(snapshot, :interactions, ()), patches=Dict(id => webhtml(content) for (id, content) in patches))
 end
 
 function webpage()
@@ -196,6 +249,9 @@ function webpage()
   <title>Julia Forever</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='10' fill='%23191627'/%3E%3Ctext x='7' y='28' font-family='monospace' font-size='25' fill='%23ff5fd2'%3Ejf%3C/text%3E%3C/svg%3E">
   <link rel="stylesheet" href="/style.css">
+  <link rel="modulepreload" href="/composer.js">
+  <link rel="modulepreload" href="/workspace.js">
+  <link rel="modulepreload" href="/audio.js">
   <script type="module" src="/app.js"></script>
 </head>
 <body>
@@ -221,14 +277,20 @@ function webpage()
         <div class="topbar-actions"><button id="model-button" class="model-button" aria-label="Model settings"><span class="model-dot"></span><span id="model-name">Model</span><span>$(webicon(:chevron))</span></button><button class="icon-button mobile-only" id="mobile-components" aria-label="Components">$(webicon(:components))</button></div>
       </header>
       <div class="notice-bar" id="notice-bar" role="status" hidden></div>
+      <div id="workspace-tools" class="workspace-tools" hidden><span>Agent workspace</span><button id="reset-workspace" type="button">$(webicon(:reset)) Reset view</button></div>
+      <section class="live-call" id="live-call" aria-label="Live voice" hidden>
+        <div class="live-header"><span class="live-symbol">$(webicon(:voice))</span><div><strong>Live voice</strong><span id="call-status" role="status">Opening microphone…</span></div><button type="button" id="enable-audio" hidden>Enable audio</button><button type="button" id="mute-call" aria-pressed="false" disabled>Mute</button><button type="button" id="end-call">End call</button></div>
+        <div id="call-captions" class="call-captions" role="log" aria-live="polite"></div>
+      </section>
       <section class="transcript" id="transcript" aria-label="Conversation" tabindex="0">
-        <div class="messages" id="conversation-content"><div id="messages"></div><div id="streaming"></div></div>
+        <div class="messages" id="conversation-content" hidden><div id="messages"></div><div id="streaming" class="message assistant" hidden><div class="message-avatar" aria-hidden="true">jf</div><div class="message-main"><div class="message-heading">Julia Forever</div><div class="stream-text content-body"><span id="stream-text"></span><span class="streaming-cursor" aria-label="Streaming"></span></div></div></div><div id="outbox" aria-live="polite"></div></div>
         <div class="empty-state" id="empty-state">
           <div class="empty-mark" aria-hidden="true">jf<span>_</span></div>
           <h2>What are we working on?</h2>
           <p>Start a conversation or choose a command.</p>
           <div class="empty-actions"><button id="empty-components"><span>$(webicon(:components))</span>Browse components</button><button id="empty-commands"><span>$(webicon(:command))</span>Commands</button></div>
         </div>
+        <div class="screen-panels" id="screen-panels" hidden></div>
       </section>
       <button class="jump-bottom" id="jump-bottom" aria-label="Jump to latest message" hidden><span>$(webicon(:down))</span>Latest</button>
       <footer class="composer-area">
@@ -236,9 +298,17 @@ function webpage()
         <form class="composer" id="composer">
           <label class="visually-hidden" for="message">Message</label>
           <textarea id="message" name="prompt" rows="1" placeholder="Message or /command" spellcheck="false" autocomplete="off"></textarea>
-          <div class="composer-toolbar"><button class="composer-command" id="composer-commands" type="button" aria-label="Open commands"><span>$(webicon(:command))</span><span>Commands</span></button><span class="input-hint">Enter to send <span>·</span> Shift + Enter for a new line</span><button class="send-button" id="send-button" type="submit" aria-label="Send message" disabled><span>$(webicon(:up))</span></button><button class="stop-button" id="stop-button" type="button" aria-label="Stop run" hidden><span>$(webicon(:stop))</span></button></div>
+          <input id="attachment-input" type="file" multiple hidden>
+          <ul id="draft-files" class="draft-files" aria-label="Draft attachments" hidden></ul>
+          <div class="composer-toolbar">
+            <button class="composer-command" id="composer-commands" type="button" aria-label="Open commands" title="Commands"><span>$(webicon(:command))</span><span>Commands</span></button>
+            <button class="composer-control" id="attach-file" type="button" aria-label="Attach files" title="Attach files" hidden>$(webicon(:attach))</button>
+            <button class="composer-control" id="dictate-button" type="button" aria-label="Dictate" title="Dictate" aria-pressed="false" hidden>$(webicon(:mic))<span>Dictate</span></button>
+            <button class="composer-control" id="voice-button" type="button" aria-label="Live voice" title="Live voice" aria-pressed="false" hidden>$(webicon(:voice))<span>Live</span></button>
+            <div class="send-controls"><button class="stop-button" id="stop-button" type="button" aria-label="Stop run" hidden>$(webicon(:stop))</button><button class="send-button" id="send-button" type="submit" aria-label="Send message" disabled>$(webicon(:up))</button></div>
+          </div>
         </form>
-        <div class="composer-caption"><span id="composer-context">Julia Forever</span><span class="shortcut-hint">/ commands</span></div>
+        <div class="composer-caption"><span id="composer-context" role="status">Julia Forever</span><button id="cancel-dictation" type="button" hidden>Cancel dictation</button></div>
       </footer>
     </main>
   </div>
@@ -254,6 +324,9 @@ function webpage()
   </dialog>
   <dialog class="settings-dialog" id="model-dialog" aria-labelledby="model-title">
     <form id="model-form"><header class="dialog-header"><div><div class="eyebrow">Configuration</div><h2 id="model-title">Model</h2></div><button class="icon-button" id="close-model" type="button" aria-label="Close model settings">$(webicon(:close))</button></header><div class="settings-body"><label for="model-input">Model ID</label><input id="model-input" name="model" placeholder="Enter a model ID" autocomplete="off" required><p id="model-protocol"></p><p>Applies to new runs. Running agents keep their current model.</p></div><footer class="settings-footer"><button class="primary-button" type="submit">Save model</button></footer></form>
+  </dialog>
+  <dialog class="settings-dialog attachment-dialog" id="attachment-dialog" aria-labelledby="attachment-title">
+    <header class="dialog-header"><h2 id="attachment-title">Attachment</h2><button type="button" class="icon-button" id="close-attachment" aria-label="Close preview">$(webicon(:close))</button></header><div id="attachment-preview"></div>
   </dialog>
   <div class="toast" id="toast" role="status" hidden></div>
   <div class="visually-hidden" id="announcements" role="status" aria-live="polite"></div>

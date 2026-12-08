@@ -88,7 +88,8 @@ function execute(run::Run, session::Session, ::Infer)
         request = plugins.context((; history=session.history, model, system=settings.system, tools=toolcatalog(settings.tools), skills=run.skills, headers, options=settings.options))
         received = false
         trace = (status, code) -> tracepoint(run, session, :provider_rejected, (; status, code))
-        response = Base.ScopedValues.with(RESPONSE_TRACE => trace) do
+        assets = assetsource(get(plugins, :assets, nothing))
+        response = Base.ScopedValues.with(RESPONSE_TRACE => trace, ASSET_SOURCE => assets) do
             plugins.provider(request, delta -> begin
                 if !received
                     received = true

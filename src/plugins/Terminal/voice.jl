@@ -1,6 +1,5 @@
 import Tachikoma
 
-const DICTATION_RATE = 16_000
 const SPECTRUM_COLUMNS = 96
 const DICTATION_BANDS = reshape(2 .* cospi.(2 .* exp.(range(log(100), log(5800); length=24)) ./ DICTATION_RATE), :, 4)
 
@@ -33,15 +32,6 @@ function microphone(rate)
     format = Sys.isapple() ? "avfoundation" : Sys.islinux() ? "pulse" : throw(CodexError("Microphone capture is supported on macOS and Linux."))
     device = Sys.isapple() ? ":default" : "default"
     open(pipeline(ignorestatus(`$ffmpeg -nostdin -v error -f $format -i $device -ac 1 -ar $rate -f s16le pipe:1`); stderr=devnull), "r")
-end
-
-function wave(audio)
-    bytes = UInt32(length(audio))
-    rate = UInt32(DICTATION_RATE)
-    io = IOBuffer()
-    write(io, "RIFF", htol(bytes + UInt32(36)), "WAVEfmt ", htol(UInt32(16)), htol(UInt16(1)), htol(UInt16(1)),
-        htol(rate), htol(rate * UInt32(2)), htol(UInt16(2)), htol(UInt16(16)), "data", htol(bytes), audio)
-    take!(io)
 end
 
 function audible(samples, coefficient)
@@ -83,7 +73,7 @@ end
 function recorddictation(voice, plugin, update)
     audio = capture(voice, update)
     if voice.send[]
-        isempty(audio) ? update(:error, "No audio recorded. Check your microphone permissions.") : update(:done, plugin(wave(audio)))
+        isempty(audio) ? update(:error, "No audio recorded. Check your microphone permissions.") : update(:done, plugin(wave(audio, DICTATION_RATE)))
     elseif !voice.stop[]
         update(:error, "Microphone capture stopped before dictation was submitted.")
     end
@@ -135,7 +125,7 @@ function startvoice!(model, mode)
             mode === :voice ? update(:done, recordlivevoice(voice, plugin, update)) : recorddictation(voice, plugin, update)
         catch error
             error isa InterruptException && rethrow()
-            update(:error, error isa CodexError ? error.message : "Voice session could not finish.")
+            update(:error, voicemessage(error, "Voice session could not finish."))
         end
     end
     nothing
@@ -167,7 +157,7 @@ function acceptvoice!(model, notice)
             if value === nothing || isempty(strip(value))
                 attach!(model, "No speech recognized.")
             else
-                submitdictated!(model, value)
+                insertdictation!(model.input, value)
             end
         else
             attach!(model, "Live voice ended.")
@@ -215,7 +205,7 @@ function drawvoice!(voice, buffer, area, themed)
     label = voicelabel(voice, time_ns() - voice.started)
     x = Tachikoma.set_string!(buffer, area.x, area.y, label, style, area) + 2
     content = Tachikoma.margin(area; left=x - area.x)
-    hint = voice.mode === :dictate && !voice.stop[] ? "Enter sends · Esc cancels" : "Esc stops"
+    hint = voice.mode === :dictate && !voice.stop[] ? "Enter transcribes · Esc cancels" : "Esc stops"
     columns = textwidth(hint)
     if columns < content.width
         slot = Tachikoma.anchor(content, columns, 1; h=:right)

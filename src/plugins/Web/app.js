@@ -1,34 +1,47 @@
-// Browser bridge: Julia owns views, Markdown, filtering, and run/session state.
+import { composer, submission } from './composer.js';
+import { workspace } from './workspace.js';
+import { audio } from './audio.js';
+
 const find = selector => document.querySelector(selector);
 const message = find('#message');
 const transcript = find('#transcript');
 const dialogs = [...document.querySelectorAll('dialog')];
-const patches = new Map();
+const patches = new Map(), outbox = new Map();
 let selected = sessionStorage.getItem('juliaforever.session') ?? '';
-let cursor = 0, revision = 0, filter = 'All', connected = false, sending = false, closing = false, following = true;
-let current = { running: false, model: {} }, subscription, toastTimer;
+let cursor = 0, revision = 0, filter = 'All', connected = false, closing = false, following = true, switching = false;
+let current = { running: false, model: {}, interactions: [] }, subscription, toastTimer;
+let streamFrame = 0, pendingDelta = '';
+const drafts = composer(find('#composer'), message, controls, notify, open);
+const screen = workspace(transcript);
+const sound = audio(request, drafts, notify, controls);
+drafts.select(selected);
 
 async function request(path, options = {}, target = selected) {
-  const response = await fetch(path, { ...options, headers: { 'X-JuliaForever': 'web', ...(target ? { 'X-JuliaForever-Session': target } : {}), ...options.headers } });
-  const result = await response.json();
-  if (!response.ok) throw Object.assign(new Error(result.error ?? `Request failed (${response.status}).`), { status: response.status });
-  return result;
+  const response = await fetch(path, { ...options, headers: { 'X-JuliaForever': 'web', ...(target ? { 'X-JuliaForever-Session': encodeURIComponent(target) } : {}), ...options.headers } });
+  if (!response.ok) {
+    const result = await response.json().catch(() => ({}));
+    throw Object.assign(new Error(result.error ?? `Request failed (${response.status}).`), { status: response.status });
+  }
+  return response.json();
 }
 
-function notify(text, isError = false) {
+function notify(text, error = false) {
   const toast = find('#toast');
   toast.textContent = text;
-  toast.dataset.error = String(isError);
+  toast.dataset.error = String(error);
   toast.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { toast.hidden = true; }, isError ? 6000 : 3000);
+  toastTimer = setTimeout(() => { toast.hidden = true; }, error ? 6000 : 2600);
 }
 
-function composer() {
-  find('#send-button').disabled = !message.value.trim() || !connected || sending;
-  find('#send-button').hidden = current.running && !message.value.trim();
-  find('#stop-button').hidden = !current.running;
-  find('#composer-context').textContent = sending ? 'Sending…' : current.running ? 'Run in progress' : 'Julia Forever';
+function controls() {
+  const draft = drafts.value(selected);
+  const pending = outbox.get(selected);
+  const running = current.active === selected && current.running;
+  find('#send-button').disabled = !(draft.text.trim() || draft.files.length) || !connected || switching || Boolean(pending) || (draft.files.length > 0 && !current.assets);
+  find('#stop-button').hidden = !running;
+  find('#attach-file').hidden = !current.assets;
+  find('#composer-context').textContent = sound.status || (pending ? (pending.files.length ? 'Uploading attachments…' : 'Sending…') : running ? 'Run in progress' : 'Julia Forever');
 }
 
 function connect(value) {
@@ -36,34 +49,61 @@ function connect(value) {
   find('#connection-label').textContent = value ? 'Connected' : 'Reconnecting';
   find('#connection-dot').dataset.status = value ? 'connected' : 'reconnecting';
   find('#notice-bar').hidden = value;
-  find('#notice-bar').textContent = 'Connection lost. Reconnecting… Your draft is preserved.';
-  composer();
+  find('#notice-bar').textContent = 'Reconnecting… Your draft is preserved.';
+  sound.configure(current.interactions, value);
+}
+
+function scrolldown() { if (following) transcript.scrollTop = transcript.scrollHeight; }
+
+function applyDelta(view) {
+  if (view.active !== current.active) return;
+  cursor = view.cursor;
+  if (!view.delta) return;
+  pendingDelta += view.delta;
+  if (!streamFrame) streamFrame = requestAnimationFrame(() => {
+    streamFrame = 0;
+    screen.append(pendingDelta);
+    pendingDelta = '';
+    const status = find('#run-status');
+    if (status && status.textContent !== 'Stopping') {
+      status.textContent = 'Streaming';
+      find('#run-dot').dataset.status = 'Streaming';
+    }
+    scrolldown();
+  });
+  if (!connected) connect(true);
 }
 
 function apply(view) {
+  if ('delta' in view) { applyDelta(view); return; }
   const switched = view.active !== current.active;
-  let scroll = switched;
+  const initial = current.active === undefined;
+  if (streamFrame) cancelAnimationFrame(streamFrame);
+  streamFrame = 0;
+  pendingDelta = '';
   for (const [id, html] of Object.entries(view.patches)) {
     const target = document.getElementById(id);
     if (!target || patches.get(id) === html) continue;
-    const expanded = id === 'messages' && !switched ? [...target.querySelectorAll('details[open]')] : [];
     const focused = id === 'component-list' && document.activeElement?.closest('[data-component]')?.dataset.component;
-    target.innerHTML = html; // Only escaped HTML rendered by the Julia view module.
-    for (const { dataset } of expanded) target.querySelector(`[data-event-index="${CSS.escape(dataset.eventIndex)}"]`)?.setAttribute('open', '');
+    target.innerHTML = html;
     if (focused) target.querySelector(`[data-component="${CSS.escape(focused)}"] [role=switch]`)?.focus();
-    scroll ||= id === 'messages' || id === 'streaming';
     patches.set(id, html);
   }
-  if (switched) sessionStorage.setItem('juliaforever.session', view.active);
   selected = view.active;
-  cursor = Math.max(cursor, view.cursor);
+  cursor = view.cursor;
   current = view;
-  document.title = view.title;
-  find('#empty-state').hidden = !view.empty;
-  find('#conversation-content').hidden = view.empty;
-  (view.notices ?? []).forEach(text => notify(text));
-  if (following && scroll) transcript.scrollTo({ top: transcript.scrollHeight, behavior: 'instant' });
-  find('#jump-bottom').hidden = following || view.empty;
+  switching = false;
+  transcript.removeAttribute('aria-busy');
+  transcript.removeAttribute('data-switching');
+  sessionStorage.setItem('juliaforever.session', selected);
+  document.title = view.title || 'Julia Forever';
+  drafts.enable(view.assets);
+  drafts.select(selected, initial);
+  const changed = screen.show(view);
+  screen.pending(outbox.get(selected));
+  for (const notice of view.notices ?? []) notify(notice);
+  if (switched || changed) scrolldown();
+  find('#jump-bottom').hidden = following;
   connect(true);
 }
 
@@ -90,27 +130,48 @@ async function bootstrap() {
   }
 }
 
-async function send(text) {
+async function select(session) {
+  if (session === selected) return;
+  selected = session;
+  switching = following = true;
+  transcript.setAttribute('aria-busy', 'true');
+  transcript.dataset.switching = '';
+  drafts.select(session);
+  controls();
+  try { await refresh(); }
+  catch (error) { notify(error.message, true); await bootstrap(); }
+}
+
+async function send(command) {
   const target = selected;
-  const { session } = await request('/runs', { method: 'POST', headers: { 'Content-Type': 'text/plain; charset=utf-8' }, body: text });
-  if (session && session !== target) { selected = session; refresh().catch(() => {}); }
+  const { session } = await request('/runs', { method: 'POST', ...submission({ text: command, files: [] }) }, target);
+  if (selected === target && session && session !== target) await select(session);
 }
 
 async function submit(event) {
   event?.preventDefault();
-  const text = message.value.trim();
-  if (!text || sending || !connected) return;
-  sending = following = true;
-  composer();
+  if (find('#send-button').disabled) return;
+  const target = selected;
+  const staged = drafts.stage(target);
+  outbox.set(target, staged);
+  following = true;
+  controls();
+  screen.pending(staged);
+  scrolldown();
   try {
-    await send(text);
-    if (message.value.trim() === text) message.value = '';
-    resize();
-  } catch (error) { notify(error.message, true); }
-  finally { sending = false; composer(); message.focus(); }
+    const { session } = await request('/runs', { method: 'POST', ...submission(staged) }, target);
+    drafts.release(staged);
+    if (selected === target && session && session !== target) await select(session).catch(error => notify(error.message, true));
+  } catch (error) {
+    drafts.restore(target, staged);
+    notify(error.message, true);
+  } finally {
+    outbox.delete(target);
+    if (selected === target) screen.pending(null);
+    controls();
+  }
 }
 
-function resize() { message.style.height = 'auto'; message.style.height = `${Math.min(message.scrollHeight, 180)}px`; composer(); }
 function sidebar(open) {
   find('#sidebar').dataset.open = String(open);
   find('#sidebar-scrim').hidden = !open;
@@ -122,23 +183,27 @@ function open(dialog) {
   dialogs.filter(other => other !== dialog && other.open).forEach(other => other.close());
   if (!dialog.open) dialog.showModal();
 }
-async function catalogue() { open(find('#components-dialog')); find('#component-search').focus(); await refresh(); }
-async function commands() { find('#command-search').value = ''; open(find('#commands-dialog')); find('#command-search').focus(); await refresh(); }
-async function newSession() { await send('/new'); following = true; sidebar(false); message.focus(); }
-function model() {
-  find('#model-input').value = current.model.id || '';
-  open(find('#model-dialog'));
-}
+function catalogue() { open(find('#components-dialog')); find('#close-components').focus(); }
+function commands() { open(find('#commands-dialog')); find('#command-search').focus(); }
+function newSession() { sidebar(false); notify('Creating session…'); return send('/new'); }
+function model() { find('#model-input').value = current.model.id || ''; open(find('#model-dialog')); }
 
 const actions = {
-  async session(button) { following = true; await send(`/switch ${button.dataset.session}`); sidebar(false); },
+  session(button) { sidebar(false); return select(button.dataset.session); },
   async component(button) {
     const row = button.closest('[data-component]');
-    button.disabled = true;
+    const before = row.dataset.enabled;
+    row.dataset.enabled = String(before !== 'true');
+    button.setAttribute('aria-checked', row.dataset.enabled);
     button.setAttribute('aria-busy', 'true');
+    button.disabled = true;
     try {
-      await request(`/components/${encodeURIComponent(row.dataset.component)}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: row.dataset.enabled !== 'true' }) });
+      await request(`/components/${encodeURIComponent(row.dataset.component)}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: row.dataset.enabled === 'true' }) });
       await refresh();
+    } catch (error) {
+      row.dataset.enabled = before;
+      button.setAttribute('aria-checked', before);
+      throw error;
     } finally { button.disabled = false; button.removeAttribute('aria-busy'); }
   },
   filter(button) {
@@ -146,31 +211,36 @@ const actions = {
     for (const choice of button.parentElement.children) choice.ariaPressed = String(choice === button);
     return refresh();
   },
-  command(button) { find('#commands-dialog').close(); message.value = button.dataset.command; resize(); message.focus(); message.setSelectionRange(message.value.length, message.value.length); },
-  async copy(button) { await navigator.clipboard.writeText(button.dataset.copy); notify('Copied.'); },
+  command(button) { find('#commands-dialog').close(); drafts.replace(button.dataset.command); message.focus(); message.setSelectionRange(message.value.length, message.value.length); },
+  async copy(button) { button.setAttribute('aria-busy', 'true'); try { await navigator.clipboard.writeText(button.dataset.copy); notify('Copied.'); } finally { button.removeAttribute('aria-busy'); } },
 };
 const buttons = {
-  'new-session': newSession, 'stop-button': () => send('/cancel'),
+  'new-session': newSession,
+  'stop-button': () => { find('#run-status').textContent = 'Stopping'; notify('Stop requested…'); return send('/cancel'); },
+  'reset-workspace': () => { screen.reset(); notify('Restoring conversation…'); return send('/reset-ui'); },
   'open-sidebar': () => sidebar(true), 'close-sidebar': () => sidebar(false), 'sidebar-scrim': () => sidebar(false),
   'components-button': catalogue, 'mobile-components': catalogue, 'empty-components': catalogue, 'close-components': () => find('#components-dialog').close(),
   'commands-button': commands, 'empty-commands': commands, 'composer-commands': commands, 'close-commands': () => find('#commands-dialog').close(),
   'model-button': model, 'close-model': () => find('#model-dialog').close(),
-  'jump-bottom': () => { following = true; transcript.scrollTop = transcript.scrollHeight; find('#jump-bottom').hidden = true; },
+  'attach-file': () => drafts.pick(), 'close-attachment': () => find('#attachment-dialog').close(),
+  'dictate-button': () => sound.record(selected), 'voice-button': () => sound.start(selected),
+  'jump-bottom': () => { following = true; scrolldown(); find('#jump-bottom').hidden = true; },
 };
 document.addEventListener('click', async event => {
   const button = event.target.closest('button');
   if (!button || button.disabled) return;
   try { await (actions[button.dataset.action] ?? buttons[button.id])?.(button); }
-  catch (error) { notify(error.message, true); await refresh().catch(() => connect(false)); }
+  catch (error) { notify(error.message, true); refresh().catch(() => connect(false)); }
 });
 find('#composer').onsubmit = submit;
-message.oninput = resize;
 message.onkeydown = event => { if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); submit(); } };
 for (const id of ['session-search', 'component-search', 'command-search']) find(`#${id}`).oninput = () => refresh().catch(error => notify(error.message, true));
 find('#command-search').onkeydown = event => { if (['ArrowDown', 'Enter'].includes(event.key)) { event.preventDefault(); find('.command-option')?.focus(); } };
 find('#model-form').onsubmit = async event => {
   event.preventDefault();
-  try { await send(`/model ${find('#model-input').value.trim()}`); find('#model-dialog').close(); }
+  find('#model-dialog').close();
+  notify('Saving model…');
+  try { await send(`/model ${find('#model-input').value.trim()}`); }
   catch (error) { notify(error.message, true); }
 };
 transcript.onscroll = () => { following = transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 80; find('#jump-bottom').hidden = following; };
@@ -180,14 +250,19 @@ document.addEventListener('keydown', event => {
     if (dialog) { event.preventDefault(); dialog.close(); return; }
     sidebar(false);
   }
-  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); commands().catch(error => notify(error.message, true)); }
+  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); commands(); }
   if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'n' && !event.shiftKey) { event.preventDefault(); newSession().catch(error => notify(error.message, true)); }
 });
 dialogs.forEach(dialog => dialog.addEventListener('click', event => {
   const bounds = dialog.getBoundingClientRect();
   if (event.target === dialog && (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom)) dialog.close();
 }));
+const viewport = window.visualViewport;
+viewport?.addEventListener('resize', () => {
+  if (viewport.scale === 1) document.documentElement.style.setProperty('--app-height', `${viewport.height}px`);
+});
 window.addEventListener('pagehide', () => { closing = true; subscription?.abort(); });
+window.addEventListener('pageshow', event => { if (event.persisted) { closing = false; start(); } });
 
 async function follow() {
   let delay = 300;
@@ -209,6 +284,6 @@ async function follow() {
 }
 async function start() {
   try { await bootstrap(); follow(); }
-  catch (error) { connect(false); notify(error.message, true); setTimeout(start, 1500); }
+  catch (error) { connect(false); notify(error.message, true); if (!closing) setTimeout(start, 1500); }
 }
 start();

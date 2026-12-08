@@ -109,11 +109,12 @@ function decoratedterminal(drawchat, model, frame)
         decoration.theme === nothing || Tachikoma.set_theme!(decoration.theme)
         chat = frame.area
         for (name, panel) in Iterators.reverse(decoration.panels)
+            name === :workspace && continue
             Tachikoma.area(chat) == 0 && break
             try
                 next, area = Base.invokelatest(panel.layout, chat)
-                fitsdisplay(chat, next) && fitsdisplay(chat, area) && !overlapdisplay(next, area) ||
-                    throw(ArgumentError("panel and chat must fit without overlapping"))
+                fitsdisplay(chat, next) && fitsdisplay(chat, area) && !overlapdisplay(next, area) && next.height >= min(chat.height, 4) ||
+                    throw(ArgumentError("panel and chat must fit without hiding the composer"))
                 Tachikoma.area(area) == 0 || Base.invokelatest(panel.draw, frame, area)
                 chat = next
             catch error
@@ -132,6 +133,24 @@ function decoratedterminal(drawchat, model, frame)
     finally
         Tachikoma.set_theme!(theme)
     end
+end
+
+takeover(::Nothing) = nothing
+function takeover(decoration::TerminalDecoration)
+    position = findfirst(panel -> first(panel) === :workspace, decoration.panels)
+    position === nothing ? nothing : last(decoration.panels[position])
+end
+
+function drawworkspace!(model, decoration, panel, frame, area)
+    reset!(model.pointer)
+    try
+        Tachikoma.area(area) > 0 && Base.invokelatest(panel.draw, frame, area)
+    catch error
+        error isa InterruptException && rethrow()
+        applydisplay!(decoration, :workspace => nothing)
+        decoration.notice = "Workspace view stopped; restored chat."
+    end
+    nothing
 end
 
 mutable struct TranscriptRows
