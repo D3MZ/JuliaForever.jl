@@ -1,4 +1,4 @@
-"""Same-host Linux startup and terminal benchmarks. No model requests or credentials."""
+"""Same-host startup and terminal benchmarks. No model requests or credentials."""
 import argparse
 import errno
 import fcntl
@@ -21,7 +21,8 @@ import time
 import psutil
 import pyte
 
-SENTINEL = "benchmarkinput4729"
+SENTINEL = "benchprobe"
+OFFLINE_URL = "http://127.0.0.1:1"
 ROWS, COLUMNS = 36, 120
 PACKAGES = {
     "Pi": "@earendil-works/pi-coding-agent",
@@ -47,6 +48,7 @@ def latest(package):
 def setup(command, environment, log, cwd):
     with log.open("ab") as stream:
         stream.write(("\n$ " + " ".join(map(str, command)) + "\n").encode())
+        stream.flush()
         subprocess.run(command, env=environment, cwd=cwd, stdout=stream,
                        stderr=subprocess.STDOUT, check=True, timeout=600)
 
@@ -54,7 +56,7 @@ def environment(home, workspace):
     home.mkdir()
     workspace.mkdir()
     return {
-        "PATH": os.environ["PATH"], "HOME": str(home), "LANG": "C.UTF-8",
+        "PATH": os.environ["PATH"], "HOME": str(home), "LANG": "en_US.UTF-8" if platform.system() == "Darwin" else "C.UTF-8",
         "TERM": "xterm-256color", "COLORTERM": "truecolor",
         "XDG_CONFIG_HOME": str(home / ".config"),
         "XDG_CACHE_HOME": str(home / ".cache"),
@@ -63,60 +65,73 @@ def environment(home, workspace):
         "JULIAFOREVER_MODEL": "benchmark-offline", "NODE_ENV": "production",
     }
 
-def payload(paths):
-    # GNU du counts hard-linked files once and reports apparent bytes.
-    return sum(int(line.split("\t", 1)[0]) for line in
-               output(["du", "-sb", *map(str, paths)]).splitlines())
-
-def prepare(name, app, root, log, version, environment, workspace):
-    home = Path(environment["HOME"])
+def install(name, app, root, log, version, env, workspace):
+    if name == "Julia Forever":
+        return [str(app / "bin/juliaforever")]
+    home = Path(env["HOME"])
     prefix = root / "install"
     prefix.mkdir()
-    if name == "Julia Forever":
-        command = [str(app / "bin/juliaforever")]
-        return command, command, [app], version, ""
     if name in ("Pi", "DSH"):
-        package = PACKAGES[name]
         setup(["npm", "install", "--prefix", str(prefix), "--save-exact",
-               package + "@" + version], environment, log, workspace)
+               PACKAGES[name] + "@" + version], env, log, workspace)
         runtime = str(Path(shutil.which("node")).resolve())
-        cli = str((prefix / "node_modules/.bin" / ("pi" if name == "Pi" else "dsh")).resolve())
-        command = [runtime, cli]
-        paths = [prefix, Path(runtime)]
+        cli = (prefix / "node_modules/.bin" / ("pi" if name == "Pi" else "dsh")).resolve(strict=True)
         shutil.copy(prefix / "package-lock.json", log.with_suffix(".package-lock.json"))
-        if name == "Pi":
-            return command, command, paths, version, ""
-        plugin = "@deepseek-harness-tui/dsh-tui"
-        try:
-            pluginversion = latest(plugin)
-            setup(command + ["plugin", "--profile", "dsh-tui", "add", plugin + "@" + pluginversion],
-                  environment, log, workspace)
-            profile = home / ".dsh/profiles/dsh-tui"
-            installed = json.loads((profile / "node_modules" / plugin / "package.json").read_text())
-            assert installed["version"] == pluginversion
-            paths.append(profile)
-            lock = profile / "pnpm-lock.yaml"
-            if lock.exists():
-                shutil.copy(lock, log.with_suffix(".pnpm-lock.yaml"))
-            return command, command + ["--profile", "dsh-tui"], paths, version + " / TUI " + pluginversion, ""
-        except Exception as error:
-            return command, None, paths, version, "DSH TUI installation failed: " + str(error)
+        return [runtime, str(cli)]
     installer = root / "install.sh"
-    url = ("https://claude.ai/install.sh" if name == "Claude Code"
-           else "https://chatgpt.com/codex/install.sh")
-    setup(["curl", "-fsSL", url, "-o", str(installer)], environment, log, workspace)
     if name == "Claude Code":
-        setup(["bash", str(installer), version], environment, log, workspace)
-        executable = (home / ".local/bin/claude").resolve(strict=True)
-        return [str(executable)], [str(executable)], [executable], version, ""
-    environment["CODEX_INSTALL_DIR"] = str(prefix)
-    environment["CODEX_HOME"] = str(home / ".codex")
-    environment["CODEX_NON_INTERACTIVE"] = "1"
-    setup(["sh", str(installer), "--release", version], environment, log, workspace)
-    executable = (prefix / "codex").resolve(strict=True)
-    release = home / ".codex/packages/standalone/current"
-    paths = [release.resolve(strict=True)] if release.exists() else [executable.parent]
-    return [str(executable)], [str(executable)], paths, version, ""
+        setup(["curl", "-fsSL", "https://claude.ai/install.sh", "-o", str(installer)], env, log, workspace)
+        setup(["bash", str(installer), version], env, log, workspace)
+        return [str((home / ".local/bin/claude").resolve(strict=True))]
+    setup(["curl", "-fsSL", "https://chatgpt.com/codex/install.sh", "-o", str(installer)], env, log, workspace)
+    env.update(CODEX_INSTALL_DIR=str(prefix), CODEX_HOME=str(home / ".codex"), CODEX_NON_INTERACTIVE="1")
+    setup(["sh", str(installer), "--release", version], env, log, workspace)
+    return [str((prefix / "codex").resolve(strict=True))]
+
+def session(name, command, env, workspace, log):
+    home = Path(env["HOME"])
+    if name == "DSH":
+        plugin = "@deepseek-harness-tui/dsh-tui"
+        version = latest(plugin)
+        setup(command + ["plugin", "--profile", "dsh-tui", "add", plugin + "@" + version], env, log, workspace)
+        profile = home / ".dsh/profiles/dsh-tui"
+        installed = json.loads((profile / "node_modules" / plugin / "package.json").read_text())
+        assert installed["version"] == version
+        lock = profile / "pnpm-lock.yaml"
+        if lock.exists():
+            shutil.copy(lock, log.with_suffix(".pnpm-lock.yaml"))
+        prefs = home / ".dsh-tui"
+        prefs.mkdir(exist_ok=True)
+        (prefs / "onboarding.json").write_text(json.dumps({"completed": True, "version": 1}))
+        env["DSH_TUI_WORKSPACE_TARGET"] = str(workspace)
+        return command + ["--profile", "dsh-tui"], " / TUI " + version
+    if name == "Claude Code":
+        # Use the supported gateway path with a placeholder, never a real key.
+        env.update(ANTHROPIC_BASE_URL=OFFLINE_URL, ANTHROPIC_AUTH_TOKEN="benchmark-offline",
+                   CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1")
+        (home / ".claude.json").write_text(json.dumps({
+            "theme": "auto", "hasCompletedOnboarding": True,
+            "projects": {str(workspace): {"hasTrustDialogAccepted": True}},
+        }))
+    if name == "Codex":
+        config = Path(env["CODEX_HOME"]) / "config.toml"
+        config.parent.mkdir(exist_ok=True)
+        config.write_text(f'''model = "gpt-5.4"
+model_provider = "benchmark"
+check_for_update_on_startup = false
+
+[model_providers.benchmark]
+name = "Benchmark"
+base_url = "{OFFLINE_URL}/v1"
+wire_api = "responses"
+requires_openai_auth = false
+
+[projects.{json.dumps(str(workspace))}]
+trust_level = "trusted"
+''')
+        # Include the app server in each sample, with no shared daemon to reuse.
+        return command + ["--no-daemon"], ""
+    return command, ""
 
 def alarm_handler(signum, frame):
     raise TimeoutError("version invocation exceeded 30 seconds")
@@ -129,12 +144,11 @@ def cold(command, environment, workspace):
                                stderr=subprocess.DEVNULL, start_new_session=True)
     try:
         signal.alarm(30)
-        _, status, usage = os.wait4(process.pid, 0)
+        status = process.wait()
         elapsed = (time.perf_counter_ns() - start) / 1e6
-        process.returncode = os.waitstatus_to_exitcode(status)
-        if process.returncode != 0:
-            raise RuntimeError("version command exited " + str(process.returncode))
-        return {"milliseconds": elapsed, "rss_bytes": usage.ru_maxrss * 1024}
+        if status != 0:
+            raise RuntimeError("version command exited " + str(status))
+        return {"milliseconds": elapsed}
     finally:
         signal.alarm(0)
         if process.returncode is None:
@@ -151,25 +165,25 @@ def rss(pid):
             pass
     return sum(sizes)
 
-# Require agent-specific ready-screen evidence as well as an echoed application
-# input sentinel. No Enter is sent, so the benchmark never requests inference.
+# Look for the normal composer, then verify it accepts and removes text.
+# No Enter is sent, so the benchmark never requests inference.
 READY = {
-    "Julia Forever": r"Julia Forever[\s\S]*(?:❯|Message)",
-    "Pi": r"(?i)(pi v?\d|/help|/settings|/model)",
-    "DSH": r"(?i)(/help|/model|/settings|DeepSeek)",
-    "Claude Code": r"(?i)(Claude Code[\s\S]*(\? for shortcuts|/help))",
-    "Codex": r"(?i)(Codex[\s\S]*(\? for shortcuts|/help|context left))",
+    "Julia Forever": r"(?m)^Julia Forever[\s\S]*^ *❯",
+    "Pi": r"/ commands[\s\S]*─{10}",
+    "DSH": r"(?m)^ *│ *❯[^\n]*\n[\s\S]*dsh-tui v\d",
+    "Claude Code": r"(?m)Claude Code v\d[\s\S]*^ *❯",
+    "Codex": r"(?m)OpenAI Codex \(v\d[^)\n]*\) *\n[^\n]*\bworkspace\b[\s\S]*^ *›",
 }
-ONBOARDING = re.compile(r"(?i)(choose (a|your) theme|select (a|your) theme|"
-                        r"select (a|your) login method|sign in with chatgpt|"
-                        r"do you trust (the files|this folder)|select authentication method|"
-                        r"choose (a|your) provider|select (a|your) provider)")
+ONBOARDING = re.compile(r"(?i)(Welcome to dsh-TUI\s+Step|Choose the text style|"
+                        r"Choose how you want to use Codex|Sign in with ChatGPT|"
+                        r"Do you trust (the files|this folder)|Accessing workspace)")
 
 def terminal(name, command, environment, workspace, screenpath):
     screen = pyte.Screen(COLUMNS, ROWS)
     stream = pyte.ByteStream(screen)
-    first, sent, ready, idle = None, False, False, None
-    start = time.perf_counter_ns()
+    first, erased, idle = None, False, None
+    display = ""
+    start = time.monotonic()
     pid, descriptor = pty.fork()
     if pid == 0:
         try:
@@ -180,7 +194,7 @@ def terminal(name, command, environment, workspace, screenpath):
             os._exit(127)
     try:
         fcntl.ioctl(descriptor, termios.TIOCSWINSZ, struct.pack("HHHH", ROWS, COLUMNS, 0, 0))
-        while (time.perf_counter_ns() - start) / 1e9 < 15:
+        while time.monotonic() - start < 15:
             if select.select([descriptor], [], [], 0.01)[0]:
                 try:
                     data = os.read(descriptor, 65536)
@@ -191,32 +205,35 @@ def terminal(name, command, environment, workspace, screenpath):
                 if not data:
                     break
                 stream.feed(data)
-            display = "\n".join(screen.display)
-            elapsed = (time.perf_counter_ns() - start) / 1e6
-            if first is None and re.search(READY[name], display) and not ONBOARDING.search(display):
-                first = elapsed
-            if not sent and re.search(READY[name], display) and not ONBOARDING.search(display):
+                display = "\n".join(screen.display)
+            if not re.search(READY[name], display) or ONBOARDING.search(display):
+                idle = None
+                continue
+            now = time.monotonic()
+            if first is None and not termios.tcgetattr(descriptor)[3] & termios.ECHO:
                 # A PTY's kernel echo alone must not satisfy the readiness test.
-                if not termios.tcgetattr(descriptor)[3] & termios.ECHO:
-                    os.write(descriptor, SENTINEL.encode())
-                    sent = True
-            if sent and not ready and SENTINEL in display and not ONBOARDING.search(display):
+                first = (now - start) * 1000
+                os.write(descriptor, SENTINEL.encode())
+            elif first is not None and not erased and SENTINEL in display:
                 os.write(descriptor, b"\x7f" * len(SENTINEL))
-                ready = True
-                idle = time.monotonic() + 2
-            if ready and time.monotonic() >= idle and SENTINEL not in display:
-                return {"first_paint_ms": first, "rss_bytes": rss(pid)}
-        return {"error": "No verified input-ready terminal within 15 seconds"}
+                erased = True
+            elif erased and SENTINEL not in display:
+                if idle is None:
+                    idle = now
+                elif now - idle >= 2:
+                    return {"first_paint_ms": first, "rss_bytes": rss(pid)}
+        return {"error": "No verified input-ready terminal", "paint_seen": first is not None, "input_seen": erased}
     except (OSError, psutil.Error) as error:
         return {"error": str(error)}
     finally:
-        screenpath.write_text("\n".join(screen.display))
-        os.close(descriptor)
         try:
             os.killpg(pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
-        os.waitpid(pid, 0)
+        finally:
+            os.close(descriptor)
+            os.waitpid(pid, 0)
+            screenpath.write_text("\n".join(screen.display))
 
 def med(trials, key):
     values = [trial[key] for trial in trials if key in trial]
@@ -227,15 +244,13 @@ def formatted(value, divisor, unit):
     return "—" if value is None else f"{value / divisor:,.2f} {unit}"
 
 def table(results):
-    lines = ["| Agent | Version | On-disk payload | Cold start | Cold-start RSS | First TUI paint | Session RSS |",
-             "|---|---|---:|---:|---:|---:|---:|"]
+    lines = ["| Agent | Version | Cold start | First TUI paint | Session RSS |",
+             "|---|---|---:|---:|---:|"]
     for row in results:
         name = row["name"]
         title = "**Julia Forever**" if name == "Julia Forever" else f"[{name}]({LINKS[name]})"
         coldtrials, tuitrials = row.get("cold", []), row.get("tui", [])
-        values = [formatted(row.get("payload_bytes"), 2**20, "MiB"),
-                  formatted(med(coldtrials, "milliseconds"), 1, "ms"),
-                  formatted(med(coldtrials, "rss_bytes"), 2**20, "MiB"),
+        values = [formatted(med(coldtrials, "milliseconds"), 1, "ms"),
                   formatted(med(tuitrials, "first_paint_ms"), 1, "ms"),
                   formatted(med(tuitrials, "rss_bytes"), 2**20, "MiB")]
         lines.append("| " + " | ".join([title, row.get("version", "—"), *values]) + " |")
@@ -251,25 +266,19 @@ def run(name, app, outputdir, directory, count):
     try:
         version = output([str(app / "bin/juliaforever"), "--version"]) if name == "Julia Forever" else latest(PACKAGES[name])
         row["version"] = version
-        command, tui, paths, label, issue = prepare(name, app, root, log, version, env, workspace)
-        row.update(version=label, version_argv=command + ["--version"], tui_argv=tui, setup_issue=issue)
-        actual = output(command + ["--version"], env=env, cwd=workspace, stderr=subprocess.STDOUT)
-        assert version in actual, (version, actual)
+        command = install(name, app, root, log, version, env, workspace)
+        row["version_argv"] = command + ["--version"]
+        actual = output(row["version_argv"], env=env, cwd=workspace, stderr=subprocess.STDOUT)
+        assert re.search(r"(?<![\w.-])" + re.escape(version) + r"(?![\w.-])", actual), (version, actual)
         row["actual_version_output"] = actual
-        row["payload_bytes"] = payload(paths)
-        # One unrecorded invocation primes filesystem cache.
-        cold(command, env, workspace)
         row["cold"] = [cold(command, env, workspace) for _ in range(count)]
-        if tui:
-            # Prime application-side setup outside the timed runs. If there is
-            # no usable session, retain the evidence rather than invent metrics.
-            warm = terminal(name, tui, env, workspace, outputdir / (root.name + ".warm.txt"))
-            row["tui_warmup"] = warm
-            if "error" not in warm:
-                row["tui"] = [terminal(name, tui, env, workspace,
-                                       outputdir / f"{root.name}.{index}.screen.txt")
-                              for index in range(count)]
-        row["payload_bytes"] = payload(paths)
+        tui, suffix = session(name, command, env, workspace, log)
+        row.update(version=version + suffix, tui_argv=tui)
+        warm = terminal(name, tui, env, workspace, outputdir / (root.name + ".warm.txt"))
+        row["tui_warmup"] = warm
+        if "error" not in warm:
+            row["tui"] = [terminal(name, tui, env, workspace, outputdir / f"{root.name}.{index}.screen.txt")
+                          for index in range(count)]
     except Exception as error:
         row["error"] = str(error)
     return row
@@ -280,24 +289,33 @@ def main():
     parser.add_argument("output", type=Path)
     parser.add_argument("--trials", type=int, default=10)
     arguments = parser.parse_args()
+    if arguments.trials < 1:
+        parser.error("--trials must be positive")
     app, outputdir = arguments.app.resolve(), arguments.output.resolve()
     outputdir.mkdir(parents=True, exist_ok=True)
+    metadata = {
+        "source": os.environ.get("GITHUB_SHA") or output(["git", "rev-parse", "HEAD"]),
+        "platform": platform.platform(),
+        "cpu": output(["sysctl", "-n", "machdep.cpu.brand_string"] if platform.system() == "Darwin" else ["lscpu"]),
+        "node": output(["node", "--version"]), "julia": output(["julia", "--version"]),
+        "trials": arguments.trials,
+    }
     with tempfile.TemporaryDirectory(prefix="harness-benchmark-") as temporary:
+        directory = Path(temporary).resolve()
         results = []
         for name in ["Julia Forever", *PACKAGES]:
-            row = run(name, app, outputdir, Path(temporary), arguments.trials)
+            row = run(name, app, outputdir, directory, arguments.trials)
             results.append(row)
             print(json.dumps(row), flush=True)
             (outputdir / "table.md").write_text(table(results))
-            (outputdir / "results.json").write_text(json.dumps({
-                "source": os.environ.get("GITHUB_SHA", output(["git", "rev-parse", "HEAD"])),
-                "platform": platform.platform(), "cpu": output(["lscpu"]),
-                "node": output(["node", "--version"]),
-                "julia": output(["julia", "--version"]),
-                "trials": arguments.trials, "results": results,
-            }, indent=2))
-        assert len(results[0].get("cold", [])) == arguments.trials and med(results[0]["cold"], "milliseconds") is not None, "Compiled app did not complete the version benchmark"
-        assert len(results[0].get("tui", [])) == arguments.trials and med(results[0]["tui"], "first_paint_ms") is not None, "Compiled app did not complete the interactive benchmark"
+            (outputdir / "results.json").write_text(json.dumps(dict(metadata, results=results), indent=2))
+        incomplete = [row["name"] for row in results
+                      if not (len(row.get("cold", [])) == len(row.get("tui", [])) == arguments.trials
+                              and med(row["cold"], "milliseconds") is not None
+                              and med(row["tui"], "first_paint_ms") is not None
+                              and med(row["tui"], "rss_bytes") is not None)]
+        if incomplete:
+            raise SystemExit("Incomplete benchmark for " + ", ".join(incomplete) + "; see artifacts")
 
 if __name__ == "__main__":
     main()

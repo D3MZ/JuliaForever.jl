@@ -5,13 +5,15 @@
 A Julia agent harness designed with [Cordis.jl](https://github.com/D3MZ/Cordis.jl), and leverages the [Information Hiding](https://en.wikipedia.org/wiki/Information_hiding) and [Axiomatic design](https://en.wikipedia.org/wiki/Axiomatic_design), pure history algebra, native threaded runs and some with-batteries plugins (TUI, Web, etc). Requires Julia 1.14.0-beta2 or later.
 
 <!-- harness-benchmark:start -->
-| Agent | Version | On-disk payload | Cold start | Cold-start RSS | First TUI paint | Session RSS |
-|---|---|---:|---:|---:|---:|---:|
-| **[Julia Forever](https://github.com/D3MZ/JuliaForever.jl/actions/runs/47986358557 "Benchmark run")** | 0.1.0 | 323.43 MiB | 417.14 ms | 393.01 MiB | 1,855.20 ms | 441.60 MiB |
-| [Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) | 1.8.0 | 240.78 MiB | 188.28 ms | 102.25 MiB | 392.55 ms | 135.89 MiB |
-| [DSH](https://www.npmjs.com/package/@deepseek-ai/dsh) | 0.2.2-rc.5 / TUI 0.20.2 | 1,140.86 MiB | 68.33 ms | 67.26 MiB | — | — |
-| [Claude Code](https://www.npmjs.com/package/@anthropic-ai/claude-code) | 2.1.337 | 408.47 MiB | 8.70 ms | 30.46 MiB | — | — |
-| [Codex](https://www.npmjs.com/package/@openai/codex) | 0.174.0 | 464.49 MiB | 4.98 ms | 30.46 MiB | — | — |
+| Agent | Version | Cold start | First TUI paint | Session RSS |
+|---|---|---:|---:|---:|
+| **Julia Forever** | 0.1.0 | 300.76 ms | 1,701.56 ms | 419.01 MiB |
+| [Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) | 1.8.0 | 164.51 ms | 324.51 ms | 158.77 MiB |
+| [DSH](https://www.npmjs.com/package/@deepseek-ai/dsh) | 0.2.2-rc.5 / TUI 0.20.2 | 64.99 ms | 2,869.35 ms | 483.32 MiB |
+| [Claude Code](https://www.npmjs.com/package/@anthropic-ai/claude-code) | 2.1.337 | 20.68 ms | 224.77 ms | 227.95 MiB |
+| [Codex](https://www.npmjs.com/package/@openai/codex) | 0.174.0 | 17.29 ms | 303.82 ms | 149.67 MiB |
+
+*10-trial medians on Apple M1 Max (macOS/arm64); Julia Forever built from `c1ccc31`. [Benchmark method](scripts/benchmark/README.md).*
 <!-- harness-benchmark:end -->
 
 [![Tracked Julia lines colored by when they were last edited](https://raw.githubusercontent.com/D3MZ/JuliaForever.jl/refs/heads/generated/julia-history/charts/default.svg)](https://github.com/D3MZ/JuliaForever.jl/actions/workflows/julia-history.yml)
