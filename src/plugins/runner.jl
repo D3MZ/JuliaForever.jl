@@ -3,7 +3,7 @@ struct AgentSpec{P,S}
     settings::S
 end
 
-struct Run{A,I,E,O,C,K,J}
+struct Run{A,I,E,O,C,K,J,U}
     agent::A
     initial::Session
     input::I
@@ -13,9 +13,10 @@ struct Run{A,I,E,O,C,K,J}
     control::C
     skills::K
     children::J
+    account::U
 end
 
-struct RunHandle{C,J}
+struct RunHandle{C,J,U}
     session::Symbol
     id::Symbol
     initial::Session
@@ -26,6 +27,7 @@ struct RunHandle{C,J}
     control::C
     children::J
     checkpoint::Base.RefValue{Session}
+    account::U
 end
 
 struct Restoration{S,J}
@@ -64,7 +66,10 @@ end
 function commitstep(run::Run, session::Session, events::Tuple{Event,Vararg{Event}})
     commit = Commit(run.id, session, events)
     next = restore(commit)
-    run.agent.plugins.journal(:append, commit)
+    journal = run.agent.plugins.journal
+    # Inherited history is context, not a charge against this branch.
+    charge!(journal, run.account, recordedcost(run.agent.settings.prices, events))
+    savecheckpoint(journal, commit, run.account)
     publish(run, next, :commit, commit)
     publish(run, next, :usage, run.agent.plugins.usage((; history=next.history, prices=run.agent.settings.prices)))
     (next, next)
@@ -139,7 +144,7 @@ end
 realize(::Run, value) = value
 
 function realize(run::Run, intent::SpawnIntent)
-    child = spawnrun(run.agent, intent.session, intent.input; id=intent.id, control=run.control, observe=run.observe)
+    child = spawnrun(run.agent, intent.session, intent.input; id=intent.id, control=run.control, observe=run.observe, account=Ref(branch(run.account)))
     lock(run.children) do children
         children[intent.id] = child
     end
@@ -157,17 +162,19 @@ runresult(session::Session, event::FinalResponse) = (; session=string(session.id
 
 realize(run::Run, ::StatusIntent) = lock(children -> Tuple((; run=string(id), done=istaskdone(handle.task)) for (id, handle) in children), run.children)
 
-function drive(agent, source, input, id, emit, observe, control, children, checkpoint, scheduled)
+function drive(agent, source, input, id, emit, observe, control, children, checkpoint, account, scheduled)
     previous = previoushandle(source)
     logging, sessionid = agent.plugins.logging, checkpoint[].id
     if previous !== nothing && !istaskdone(previous.task)
         rundiagnostic(logging, sessionid, id, :run_waiting, (; predecessor=previous.id))
     end
-    session = initialsession(source)
+    session = initialsession(source, account, agent.settings.prices)
+    isassigned(account) || (account[] = costaccount(agent.plugins.journal))
     checkpoint[] = session
     rundiagnostic(logging, sessionid, id, :run_active, (; queued_ms=elapsedms(scheduled),
         predecessor=previous === nothing ? nothing : previous.id, predecessor_failed=previous !== nothing && istaskfailed(previous.task)))
-    run = Run(agent, session, input, id, emit, observe, control, agent.plugins.skills(agent.settings.skills), children)
+    run = Run(agent, session, input, id, emit, observe, control, agent.plugins.skills(agent.settings.skills), children, account[])
+    publish(run, session, :account, run.account)
     for next in run
         checkpoint[] = next
     end
@@ -188,9 +195,12 @@ function initialsession(handle::RunHandle)
         handle.checkpoint[]
     end
 end
-function initialsession(restoration::Restoration)
+initialsession(source, account, prices) = initialsession(source)
+function initialsession(restoration::Restoration, account, prices)
     session = initialsession(restoration.source)
-    restore(restoration.journal(:load, session.id))
+    record = journalcheckpoint(restoration.journal, session.id)
+    restoreaccount!(account, restoration.journal, record, prices)
+    restore(checkpoint(record))
 end
 
 initialsnapshot(session::Session) = session
@@ -204,7 +214,11 @@ childruns(::Session) = Base.Lockable(Dict{Symbol,RunHandle}())
 childruns(handle::RunHandle) = handle.children
 childruns(restoration::Restoration) = childruns(restoration.source)
 
-function spawnrun(agent::AgentSpec, source, input::Union{Event,Nothing}=nothing; id::Symbol=gensym(:run), control=(), observe=Returns(nothing))
+accountref(::Session) = Ref{CostAccount{USD}}()
+accountref(handle::RunHandle) = handle.account
+accountref(restoration::Restoration) = accountref(restoration.source)
+
+function spawnrun(agent::AgentSpec, source, input::Union{Event,Nothing}=nothing; id::Symbol=gensym(:run), control=(), observe=Returns(nothing), account=accountref(source))
     events = Channel{Notice}(Inf)
     signals = (control..., Threads.Atomic{Bool}(true))
     children = childruns(source)
@@ -218,7 +232,7 @@ function spawnrun(agent::AgentSpec, source, input::Union{Event,Nothing}=nothing;
     task = Threads.@spawn begin
         wait(ready)
         try
-            Base.invokelatest(drive, agent, source, input, id, emit, observe, signals, children, checkpoint, scheduled)
+            Base.invokelatest(drive, agent, source, input, id, emit, observe, signals, children, checkpoint, account, scheduled)
         catch error
             exception = failurefields(error, catch_backtrace())
             rundiagnostic(agent.plugins.logging, initial.id, id, :run_failed, (; duration_ms=elapsedms(scheduled), exception...))
@@ -227,7 +241,7 @@ function spawnrun(agent::AgentSpec, source, input::Union{Event,Nothing}=nothing;
         end
     end
     bind(events, task)
-    handle = RunHandle(initial.id, id, initial, input, queued, task, events, signals, children, checkpoint)
+    handle = RunHandle(initial.id, id, initial, input, queued, task, events, signals, children, checkpoint, account)
     notice = Notice(handle.session, id, :started, handle)
     Base.invokelatest(agent.plugins.logging, notice)
     emit(notice)

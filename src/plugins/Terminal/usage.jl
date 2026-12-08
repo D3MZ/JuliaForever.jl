@@ -1,22 +1,5 @@
 using Printf: @sprintf
 
-function terminalresponseusage(event)
-    native = event.native
-    native isa NamedTuple || return (; cache_write=0, usd=nothing, model_id=nothing, context_window=nothing)
-    protocol = get(native, :protocol, nothing)
-    if protocol === :chatgpt
-        block = first(native.blocks)
-        reported = get(block, :usage, (;))
-        return (; cache_write=get(reported, :cacheWrite, 0), usd=get(get(reported, :cost, (;)), :total, nothing),
-            model_id=get(native, :model_id, get(block, :model, nothing)), context_window=get(native, :context_window, nothing))
-    end
-    cache_write = get(native, :cache_write, 0)
-    model_id = get(native, :model_id, nothing)
-    reported = get(native, :usd, nothing)
-    usd = reported isa Real ? reported : cost(Val(protocol), model_id, event.usage, cache_write)
-    (; cache_write, usd, model_id, context_window=get(native, :context_window, nothing))
-end
-
 # Keep session totals across compaction, but don't use pre-compaction usage to
 # estimate the size of the new context. The next reply provides a fresh count.
 Base.@nospecializeinfer function terminalreport(@nospecialize(history::Tuple))
@@ -25,7 +8,7 @@ Base.@nospecializeinfer function terminalreport(@nospecialize(history::Tuple))
     windows = Dict{String,Int}()
     for event in history
         if event isa Union{ToolRequests,FinalResponse}
-            details = terminalresponseusage(event)
+            details = responseusage(event)
             latest = event.usage
             prompt, reply, read = get(latest, :input, 0), get(latest, :output, 0), get(latest, :cached, 0)
             input += prompt
@@ -54,6 +37,18 @@ function formattokens(n)
     "$(round(Int, n / 1_000_000, RoundNearestTiesUp))M"
 end
 
+present(snapshot, ::Val{:account}, account) = merge(snapshot, (; account))
+
+function terminalcost(::Nothing, snapshot, settings, totals)
+    estimate = get(totals, :cost, nothing)
+    if snapshot.usage === nothing && settings !== nothing
+        estimate = cost(settings.prices, totals)
+    end
+    estimate === nothing ? snapshot.report.usd : estimate
+end
+
+terminalcost(account::CostAccount, snapshot, settings, totals) = cost(account)
+
 function terminalstats(snapshot, settings)
     snapshot.usage isa AbstractString && return snapshot.usage
     report = snapshot.report
@@ -70,11 +65,7 @@ function terminalstats(snapshot, settings)
         prompt = get(latest, :input, 0)
         prompt > 0 && push!(parts, @sprintf("CH%.1f%%", 100 * get(latest, :cached, 0) / prompt))
     end
-    estimate = get(totals, :cost, nothing)
-    if snapshot.usage === nothing && settings !== nothing
-        estimate = cost(settings.prices, totals)
-    end
-    estimate === nothing && (estimate = report.usd)
+    estimate = terminalcost(get(snapshot, :account, nothing), snapshot, settings, totals)
     estimate === nothing || push!(parts, @sprintf("\$%.3f", estimate))
     window = get(report.windows, model_id, nothing)
     if window !== nothing

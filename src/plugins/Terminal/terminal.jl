@@ -13,7 +13,8 @@ noticeinitial(::Val, notice) = Session(notice.session)
 
 present(snapshot, notice::Notice) = present(snapshot, notice, Val(notice.kind))
 function refreshterminal(snapshot, session, status; usage=snapshot.usage)
-    updated = merge(terminalview(session; draft=snapshot.draft, status, usage), (; snapshot.outbox, snapshot.pending, snapshot.compaction))
+    account = get(snapshot, :account, nothing)
+    updated = merge(terminalview(session; draft=snapshot.draft, status, usage, account), (; snapshot.outbox, snapshot.pending, snapshot.compaction))
     if haskey(snapshot, :cards)
         # Retain state only for the same calls, not a replacement session using the same ID.
         for (row, card) in updated.cards
