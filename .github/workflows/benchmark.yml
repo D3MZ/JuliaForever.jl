@@ -106,19 +106,18 @@ jobs:
           table = Path("benchmark-results/table.md").read_text()
           assert table.count("\n| ") == 5 and len(table) < 5000
           assert "<!--" not in table
+          server = os.environ["GITHUB_SERVER_URL"]
+          repository = os.environ["GITHUB_REPOSITORY"]
+          run = os.environ["GITHUB_RUN_ID"]
+          label = "| **Julia Forever** |"
+          assert table.count(label) == 1
+          table = table.replace(label, f'| **[Julia Forever]({server}/{repository}/actions/runs/{run} "Benchmark run")** |')
           readme = Path("README.md")
           start = "<!-- harness-benchmark:start -->"
           end = "<!-- harness-benchmark:end -->"
           before, after = readme.read_text().split(start, 1)
           _, suffix = after.split(end, 1)
-          source = os.environ["GITHUB_SHA"]
-          repository = os.environ["GITHUB_REPOSITORY"]
-          run = os.environ["GITHUB_RUN_ID"]
-          evidence = f"\nMeasured source: [`{source[:12]}`](https://github.com/{repository}/commit/{source}). [Raw trials, setup logs and terminal screens](https://github.com/{repository}/actions/runs/{run}).\n"
-          incomplete = [row["name"] for row in results["results"] if len(row.get("cold", [])) != results["trials"] or len(row.get("tui", [])) != results["trials"] or any("error" in trial for trial in row.get("tui", []))]
-          if incomplete:
-              evidence += "\nUnavailable measurements (see logs): " + ", ".join(incomplete) + ".\n"
-          readme.write_text(before + start + "\n" + table + evidence + end + suffix)
+          readme.write_text(before + start + "\n" + table + end + suffix)
           PY
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'

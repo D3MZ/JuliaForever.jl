@@ -7,31 +7,18 @@ A Julia agent harness designed with [Cordis.jl](https://github.com/D3MZ/Cordis.j
 <!-- harness-benchmark:start -->
 | Agent | Version | On-disk payload | Cold start | Cold-start RSS | First TUI paint | Session RSS |
 |---|---|---:|---:|---:|---:|---:|
-| **Julia Forever** | 0.1.0 | 323.43 MiB | 417.14 ms | 393.01 MiB | 1,855.20 ms | 441.60 MiB |
+| **[Julia Forever](https://github.com/D3MZ/JuliaForever.jl/actions/runs/47986358557 "Benchmark run")** | 0.1.0 | 323.43 MiB | 417.14 ms | 393.01 MiB | 1,855.20 ms | 441.60 MiB |
 | [Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) | 1.8.0 | 240.78 MiB | 188.28 ms | 102.25 MiB | 392.55 ms | 135.89 MiB |
 | [DSH](https://www.npmjs.com/package/@deepseek-ai/dsh) | 0.2.2-rc.5 / TUI 0.20.2 | 1,140.86 MiB | 68.33 ms | 67.26 MiB | — | — |
 | [Claude Code](https://www.npmjs.com/package/@anthropic-ai/claude-code) | 2.1.337 | 408.47 MiB | 8.70 ms | 30.46 MiB | — | — |
 | [Codex](https://www.npmjs.com/package/@openai/codex) | 0.174.0 | 464.49 MiB | 4.98 ms | 30.46 MiB | — | — |
-
-Measured source: [`b8337d892746`](https://github.com/D3MZ/JuliaForever.jl/commit/b8337d8927462de5c6619455a22c963ecb9d7fb7). [Raw trials, setup logs and terminal screens](https://github.com/D3MZ/JuliaForever.jl/actions/runs/47986358557).
-
-Unavailable measurements (see logs): DSH, Claude Code, Codex.
 <!-- harness-benchmark:end -->
 
 [![Tracked Julia lines colored by when they were last edited](https://raw.githubusercontent.com/D3MZ/JuliaForever.jl/refs/heads/generated/julia-history/charts/default.svg)](https://github.com/D3MZ/JuliaForever.jl/actions/workflows/julia-history.yml)
 
-GitHub Actions refresh the benchmark table and line-history chart. The matrices and web captures are a [manual evidence snapshot](https://github.com/D3MZ/JuliaForever.jl/tree/0ffe4b85bd8c8dd7153d54f3158e58055d38bec5/readme) of [`b8337d8`](https://github.com/D3MZ/JuliaForever.jl/commit/b8337d8927462de5c6619455a22c963ecb9d7fb7). The replacement matrix measures callback identity, not functional independence.
+[![Measured callback replacement matrix](https://raw.githubusercontent.com/D3MZ/JuliaForever.jl/0ffe4b85bd8c8dd7153d54f3158e58055d38bec5/readme/axiomatic.svg)](https://github.com/D3MZ/JuliaForever.jl/blob/0ffe4b85bd8c8dd7153d54f3158e58055d38bec5/readme/README.md#component-replacement)
 
-![Measured callback replacement matrix](https://raw.githubusercontent.com/D3MZ/JuliaForever.jl/0ffe4b85bd8c8dd7153d54f3158e58055d38bec5/readme/axiomatic.svg)
-![Behavioral contract audit](https://raw.githubusercontent.com/D3MZ/JuliaForever.jl/0ffe4b85bd8c8dd7153d54f3158e58055d38bec5/readme/contracts.svg)
-
-| Cell | Meaning |
-|---|---|
-| **P — passed probe** | The named executed scenario preserved its asserted contract. |
-| **F — reproduced gap** | The named executed scenario exposed a known missing behavior. |
-| **L — documented limit** | The row identifies an explicitly scoped limitation, with execution or source-review evidence. |
-| **? — not verified** | No verification of this claim is provided. |
-| **· — not assessed** | This row makes no contract assertion for this role; the cell is not proof of isolation. |
+[![Behavioral contract audit](https://raw.githubusercontent.com/D3MZ/JuliaForever.jl/0ffe4b85bd8c8dd7153d54f3158e58055d38bec5/readme/contracts.svg)](https://github.com/D3MZ/JuliaForever.jl/blob/0ffe4b85bd8c8dd7153d54f3158e58055d38bec5/readme/README.md#behavioral-contracts)
 
 Pure profile replacement uses Julia directly:
 
