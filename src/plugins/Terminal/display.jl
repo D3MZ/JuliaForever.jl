@@ -32,6 +32,7 @@ TerminalDisplay() = TerminalDisplay(Dict{Symbol,TerminalDecoration}(), Threads.A
 function resetdisplay!(model)
     Threads.atomic_add!(model.display.generation, UInt(1))
     delete!(model.display.sessions, model.selected)
+    empty!(model.transcript)
     "Restored the default terminal view."
 end
 
@@ -69,6 +70,7 @@ function acceptdisplay!(model, notice)
     end
     decoration = get!(TerminalDecoration, model.display.sessions, notice.session)
     applydisplay!(decoration, update)
+    notice.session === model.selected && update isa TerminalFigure && empty!(model.transcript)
     trace === nothing || Base.invokelatest(trace, :display_applied, (; display_type=displaytype(update)))
 end
 
@@ -129,14 +131,37 @@ function decoratedterminal(drawchat, model, frame)
     end
 end
 
-function transcriptcontent(activity, snapshot, figures, width, themed; now=time_ns())
+mutable struct TranscriptRows
+    lines::Vector{Vector{Tachikoma.Span}}
+    figures::Vector{Pair{UnitRange{Int},TerminalFigure}}
+    targets::Dict{Int,ActivityKey}
+    clocks::Vector{Pair{Int,Vector{Int}}}
+    committed::Int
+    streaming::String
+    outbox::Vector{Pair{Symbol,String}}
+end
+
+mutable struct TerminalTranscript
+    key::Union{Nothing,Tuple{Symbol,Int,Bool,Tachikoma.Theme}}
+    layouts::Dict{Int,TranscriptRows}
+end
+TerminalTranscript() = TerminalTranscript(nothing, Dict{Int,TranscriptRows}())
+Base.empty!(transcript::TerminalTranscript) = (empty!(transcript.layouts); transcript)
+
+function wrap!(visual, text, width, style)
+    for line in Tachikoma._wrap_content(String.(split(text, '\n')), width)
+        push!(visual, [Tachikoma.Span(line, style)])
+    end
+    nothing
+end
+
+function TranscriptRows(activity, snapshot, figures, width, themed)
     visual = Vector{Tachikoma.Span}[]
     positions = Pair{UnitRange{Int},TerminalFigure}[]
     targets = Dict{Int,ActivityKey}()
-    function insert(text, style)
-        appearance = jfstyle(style, themed)
-        append!(visual, ([Tachikoma.Span(line, appearance)] for line in Tachikoma._wrap_content(String.(split(text, '\n')), width)))
-    end
+    clocks = Pair{Int,Vector{Int}}[]
+    now = time_ns()
+    insert(text, style) = wrap!(visual, text, width, jfstyle(style, themed))
     function insertcard(card, indent)
         firstrow = length(visual) + 1
         insert(indent * cardtext(snapshot, card), :card)
@@ -160,7 +185,13 @@ function transcriptcontent(activity, snapshot, figures, width, themed; now=time_
             elseif haskey(snapshot.groups, row)
                 calls = snapshot.groups[row]
                 key = groupkey(snapshot, row)
-                push!(visual, activitycaption(snapshot, calls, width, themed, now))
+                clock = get(snapshot.clocks, key, nothing)
+                if clock !== nothing && clock.stopped === nothing
+                    push!(visual, Tachikoma.Span[])
+                    push!(clocks, length(visual) => calls)
+                else
+                    push!(visual, activitycaption(snapshot, calls, width, themed, now))
+                end
                 targets[length(visual)] = key
                 if key in snapshot.expanded
                     foreach(callrow -> insertcard(snapshot.cards[callrow], "  "), calls)
@@ -179,12 +210,28 @@ function transcriptcontent(activity, snapshot, figures, width, themed; now=time_
         position = anchor
     end
     insertlines((position + 1):length(snapshot.lines))
-    isempty(snapshot.streaming) || insert("│ " * replace(snapshot.streaming, '\n' => "\n│ "), :text)
-    for (_, line) in snapshot.outbox
-        insert(line, :user)
-        insert("", :text)
+    TranscriptRows(visual, positions, targets, clocks, length(visual), "", Pair{Symbol,String}[])
+end
+
+function tail!(rows, streaming, outbox, width, themed)
+    if rows.streaming !== streaming || rows.outbox !== outbox
+        rows.streaming = streaming
+        rows.outbox = outbox
+        resize!(rows.lines, rows.committed)
+        style = jfstyle(:text, themed)
+        isempty(streaming) || wrap!(rows.lines, "│ " * replace(streaming, '\n' => "\n│ "), width, style)
+        for (_, line) in outbox
+            wrap!(rows.lines, line, width, jfstyle(:user, themed))
+            wrap!(rows.lines, "", width, style)
+        end
     end
-    visual, positions, targets
+    nothing
+end
+
+function transcriptrows!(cache, activity, snapshot, figures, width, themed)
+    rows = get!(() -> TranscriptRows(activity, snapshot, figures, width, themed), cache.layouts, width)
+    tail!(rows, snapshot.streaming, snapshot.outbox, width, themed)
+    rows
 end
 
 function drawfigure!(figure, frame, area, rows)
@@ -203,40 +250,54 @@ function drawfigure!(figure, frame, area, rows)
     Tachikoma.set_string!(frame.buffer, area.x, area.y, "[Inline view failed]", Tachikoma.tstyle(:text_dim); max_x=Tachikoma.right(area))
 end
 
+function drawclocks!(frame, rect, offset, clocks, snapshot, themed)
+    now = time_ns()
+    for (row, calls) in clocks
+        offset < row <= offset + rect.height || continue
+        x = rect.x
+        for span in activitycaption(snapshot, calls, rect.width, themed, now)
+            x = Tachikoma.set_string!(frame.buffer, x, rect.y + row - offset - 1, span.content, span.style; max_x=Tachikoma.right(rect))
+        end
+    end
+    nothing
+end
+
+function drawfigures!(frame, rect, offset, figures)
+    for (rows, figure) in figures
+        top = max(first(rows), offset + 1)
+        bottom = min(last(rows), offset + rect.height)
+        top > bottom && continue
+        slot = Tachikoma.Rect(rect.x, rect.y + top - offset - 1, rect.width, bottom - top + 1)
+        drawfigure!(figure, frame, slot, (top:bottom) .- (first(rows) - 1))
+    end
+    nothing
+end
+
 function drawtranscript!(model, snapshot, decoration, area, frame)
-    pane, activity, pointer = transcriptpane(model), model.activity, model.pointer
-    pane.scrollbar_style = Tachikoma.tstyle(:text_dim; dim=true)
-    pane.scrollbar_thumb_style = Tachikoma.tstyle(:primary)
+    pane, activity, pointer, cache = transcriptpane(model), model.activity, model.pointer, model.transcript
     (area.width > 0 && area.height > 0) || return
     figures = decoration === nothing ? () : decoration.figures
     themed = decoration !== nothing && decoration.theme !== nothing
-    now = time_ns()
-    visual, positions, targets = transcriptcontent(activity, snapshot, figures, area.width, themed; now)
-    if pane.show_scrollbar && length(visual) > area.height && area.width > 1
-        visual, positions, targets = transcriptcontent(activity, snapshot, figures, area.width - 1, themed; now)
+    key = (snapshot.session, area.width, themed, Tachikoma.theme())
+    if cache.key !== key
+        empty!(cache)
+        cache.key = key
     end
-    draw = (buffer, rect, offset) -> begin
-        viewport!(pointer, TerminalViewport(snapshot.session, rect, offset, targets))
-        for (row, spans) in enumerate(view(visual, (offset + 1):min(offset + rect.height, length(visual))))
-            x = rect.x
-            for span in spans
-                x > Tachikoma.right(rect) && break
-                x = Tachikoma.set_string!(buffer, x, rect.y + row - 1, span.content, span.style; max_x=Tachikoma.right(rect))
-            end
-        end
-        highlight!(buffer, rect, selection(pointer.gesture))
-        for (rows, figure) in positions
-            top = max(first(rows), offset + 1)
-            bottom = min(last(rows), offset + rect.height)
-            top > bottom && continue
-            slot = Tachikoma.Rect(rect.x, rect.y + top - offset - 1, rect.width, bottom - top + 1)
-            drawfigure!(figure, frame, slot, (top:bottom) .- (first(rows) - 1))
-        end
-    end
-    pane.word_wrap = false
-    pane.content = (draw, length(visual))
+    # Match ScrollPane's scrollbar gutter, but wrap only when the content changes.
+    rows = transcriptrows!(cache, activity, snapshot, figures, area.width, themed)
+    gutter = pane.show_scrollbar && length(rows.lines) > area.height && area.width > 1
+    width = area.width - gutter
+    gutter && (rows = transcriptrows!(cache, activity, snapshot, figures, width, themed))
+    Tachikoma.set_content!(pane, rows.lines)
+    pane.scrollbar_style = Tachikoma.tstyle(:text_dim; dim=true)
+    pane.scrollbar_thumb_style = Tachikoma.tstyle(:primary)
+    # The widget follows content growth, not changes in viewport height.
+    pane.following && pane.last_area.height != area.height && (pane.offset = max(0, length(rows.lines) - area.height))
     Tachikoma.render(pane, area, frame.buffer)
-    # ScrollPane needs the total for key/mouse navigation, but must not keep a Frame alive.
-    pane.content = (Returns(nothing), length(visual))
+    rect = Tachikoma.Rect(area.x, area.y, width, area.height)
+    paint!(pointer, pane, TerminalViewport(snapshot.session, rect, pane.offset, rows.targets))
+    drawclocks!(frame, rect, pane.offset, rows.clocks, snapshot, themed)
+    highlight!(frame.buffer, rect, selection(pointer.gesture))
+    drawfigures!(frame, rect, pane.offset, rows.figures)
     pointer.viewport
 end

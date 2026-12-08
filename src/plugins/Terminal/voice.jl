@@ -22,7 +22,7 @@ voiceplugin(::Val{:voice}) = :live_voice
 voiceunavailable(::Val{:dictate}) = "Dictation needs Codex media: the Codex CLI on PATH, `codex login`, and Codex media enabled."
 voiceunavailable(::Val{:voice}) = "Live voice needs OPENAI_API_KEY with Realtime access. Set it before launching jf."
 voicekeys(bindings, plugins) = merge(bindings,
-    Dict(key => action for (key, action, role) in (((:ctrl, 'g'), :dictate, :dictation), ((:ctrl, 't'), :voice, :live_voice))
+    Dict{Tuple{Symbol,Char},Symbol}(key => action for (key, action, role) in (((:ctrl, 'g'), :dictate, :dictation), ((:ctrl, 't'), :voice, :live_voice))
         if haskey(plugins, role) && !haskey(bindings, key)))
 
 function microphone(rate)

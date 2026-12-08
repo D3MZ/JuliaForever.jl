@@ -23,10 +23,30 @@ struct TerminalViewport
 end
 
 mutable struct TerminalPointer
+    pane::Union{Nothing,Tachikoma.ScrollPane}
     viewport::Union{Nothing,TerminalViewport}
     gesture::Union{Nothing,PointerPress,PointerDrag,CellSelection}
 end
-TerminalPointer() = TerminalPointer(nothing, nothing)
+TerminalPointer() = TerminalPointer(nothing, nothing, nothing)
+
+release!(::Nothing) = nothing
+function release!(pane::Tachikoma.ScrollPane)
+    # A pane that loses the mouse won't receive a real button-up.
+    Tachikoma.handle_mouse!(pane, Tachikoma.MouseEvent(0, 0, Tachikoma.mouse_left, Tachikoma.mouse_release, false, false, false))
+    nothing
+end
+
+function reset!(pointer::TerminalPointer)
+    release!(pointer.pane)
+    pointer.pane = nothing
+    viewport!(pointer, nothing)
+end
+
+function paint!(pointer::TerminalPointer, pane, viewport)
+    pointer.pane === pane || release!(pointer.pane)
+    pointer.pane = pane
+    viewport!(pointer, viewport)
+end
 
 sameview(a, b) = a === b
 sameview(a::TerminalViewport, b::TerminalViewport) = (a.session, a.area, a.offset) === (b.session, b.area, b.offset)
@@ -55,11 +75,25 @@ end
 
 point(event) = (event.y, event.x)
 
+mouse!(model, ::Nothing, event) = nothing
+function mouse!(model, pane::Tachikoma.ScrollPane, event)
+    pointer = model.pointer
+    if event.shift || event.alt || event.ctrl
+        release!(pane)
+        pointer.gesture = nothing
+    elseif Tachikoma.handle_mouse!(pane, event)
+        viewport!(pointer, nothing)
+    else
+        gesture!(model, pointer.viewport, event)
+    end
+    nothing
+end
+
 function gesture!(model, viewport::TerminalViewport, event)
     if event.button === Tachikoma.mouse_left
         pointer = model.pointer
         inside = contains(viewport.area, event.x, event.y)
-        if event.shift || event.alt || event.ctrl || (!inside && event.action === Tachikoma.mouse_press)
+        if !inside && event.action === Tachikoma.mouse_press
             pointer.gesture = nothing
         else
             target = inside && event.action in (Tachikoma.mouse_press, Tachikoma.mouse_release) ? hit(model.terminal, viewport, event) : nothing

@@ -166,6 +166,7 @@ end
 
 function tooltoggle!(model, key)
     viewport!(model.pointer, nothing)
+    empty!(model.transcript)
     snapshot = model.views[model.selected]
     if key === nothing
         if !isempty(snapshot.expanded)

@@ -238,6 +238,8 @@ The footer shows session token totals and a Pi-style dollar estimate when prices
 
 Click to expand a card or open an HTTP(S) Markdown link; drag across the transcript to select text without activating anything. **Ctrl+X** copies the selection, or the last assistant reply if nothing is selected. **F2** switches to terminal-native mouse handling if you prefer it. **PgUp / PgDn** scroll the transcript in either mode.
 
+See the [Tachikoma architecture audit](evidence/tachikoma-architecture/README.md) for input routing, frame timings, and a recording.
+
 The Fast model labels calls in the background, using a bounded excerpt of the tool arguments through the same provider and login; it never executes tools or blocks the Regular model. Use `/fastmodel off` for local labels and no background model requests. Fast is off by default for API-key protocols.
 
 Press **F1** or enter **`/hotkeys`** in `jf` to see its current shortcut list. The terminal uses Pi-style defaults for the features it supports:

@@ -29,48 +29,6 @@ keylabel(::Val{:char}, character) = string(character)
 keylabel(::Val{:ctrl}, character) = "Ctrl+$(uppercase(character))"
 keylabel(::Val{:alt}, character) = "Alt+$(uppercase(character))"
 
-# Tachikoma's KeyEvent drops modifiers on most navigation keys and Enter.
-# Recover only chords we use from its per-event raw-byte capture. Default Ghostty
-# encodes Option+Left/Right as the legacy Meta+B/F sequences even in Kitty mode.
-function terminalkey(key::Tuple, raw::AbstractString)
-    raw == "\eb" && return (:alt, 'b')
-    raw == "\ef" && return (:alt, 'f')
-    raw == "\ed" && return (:alt, 'd')
-    raw in ("\e\x7f", "\e\x08") && return (:alt_backspace, '\0')
-    startswith(raw, "\e[") || return key
-    raw == "\e[27;2;13~" && return (:shift_enter, '\0')
-    chord = match(r"^\e\[(\d+)(?::[\d:]*)?;(\d+)(?::[123])?(?:;([\d:]+))?([A-Za-z~])$", raw)
-    chord === nothing && return key
-    code, mod, text, final = chord.captures
-    modifiers = something(tryparse(Int, mod), 1) - 1
-    # Caps Lock and Num Lock may be included in the Kitty modifier field.
-    modifiers &= 0x3f
-    if final == "u" && code == "13"
-        modifiers == 1 && return (:shift_enter, '\0')
-        modifiers != 0 && return (:unknown, '\0')  # Don't send a prompt on an unsupported chord.
-    end
-    (code, modifiers, final) == ("127", 2, "u") && return (:alt_backspace, '\0')
-    if modifiers == 2
-        if final == "u" && text === nothing
-            code == "98" && return (:alt, 'b')
-            code == "102" && return (:alt, 'f')
-            code == "100" && return (:alt, 'd')
-        end
-        final == "~" && code == "3" && return (:alt_delete, '\0')
-        final == "~" && code == "5" && return (:alt_pageup, '\0')
-        final == "~" && code == "6" && return (:alt_pagedown, '\0')
-    end
-    if modifiers in (2, 4)
-        final == "D" && return (:alt, 'b')
-        final == "C" && return (:alt, 'f')
-    end
-    if modifiers == 4
-        final == "H" && return (:ctrl_home, '\0')
-        final == "F" && return (:ctrl_end, '\0')
-    end
-    key
-end
-
 const KEYHELP = (
     :submit => "Send message", :newline => "Insert newline", :complete => "Complete slash command / next session if empty",
     :cancel => "Clear selection / close help / stop active run", :clear => "Clear draft / press twice to exit", :exit => "Exit on empty draft / delete forward",
@@ -93,19 +51,32 @@ function bindinglabels(bindings, options)
     (join(Iterators.take((keylabel(key) for key in ordered if get(mapping, key, :edit) === action), count), "/") => label for (action, label, count) in options)
 end
 
-function bindinghints(bindings; mouse=false, selecting=false, width=typemax(Int))
+const KeyHints = Vector{Pair{String,Int}}
+
+keyhints(bindings) = ntuple(i -> keyhints(bindings, iseven(i), i > 2), 4)
+function keyhints(bindings, mouse, selecting)
     groups = ((:submit, "send", 1), (:cancel, selecting ? "deselect" : "stop", 1), (:tool_details, "tools", 1), (:dictate, "dictate", 1), (:voice, "voice", 1), (:hotkeys, "keys", 1), (:mouse, mouse ? "native" : "mouse", 1), (:scroll, "scroll", 1), (:complete, "complete", 1), (:exit, "exit", 1))
     selecting && (groups = ((:copy, "copy", 1), groups...))
-    hints = String[]
+    hints = KeyHints()
     for (chords, label) in bindinglabels(bindings, groups)
-        isempty(chords) && continue
-        hint = "$chords $label"
-        cells = textwidth(hint) + (isempty(hints) ? 0 : 2)
-        cells > width && continue
-        width -= cells
-        push!(hints, hint)
+        if !isempty(chords)
+            hint = "$chords $label"
+            push!(hints, hint => textwidth(hint))
+        end
     end
-    join(hints, "  ")
+    hints
+end
+
+function fit(hints::KeyHints, width)
+    visible = String[]
+    for (hint, cells) in hints
+        columns = cells + (isempty(visible) ? 0 : 2)
+        if columns <= width
+            width -= columns
+            push!(visible, hint)
+        end
+    end
+    join(visible, "  ")
 end
 
 function bindinghelp(bindings)
