@@ -7,11 +7,11 @@ A Julia agent harness designed with [Cordis.jl](https://github.com/D3MZ/Cordis.j
 <!-- harness-benchmark:start -->
 | Agent | Version | On-disk payload | Cold start | Cold-start RSS | First TUI paint | Session RSS |
 |---|---|---:|---:|---:|---:|---:|
-| **[Julia Forever](https://github.com/D3MZ/JuliaForever.jl/actions/runs/47986358557 "Benchmark run")** | 0.1.0 | 323.43 MiB | 417.14 ms | 393.01 MiB | 1,855.20 ms | 441.60 MiB |
-| [Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) | 1.8.0 | 240.78 MiB | 188.28 ms | 102.25 MiB | 392.55 ms | 135.89 MiB |
-| [DSH](https://www.npmjs.com/package/@deepseek-ai/dsh) | 0.2.2-rc.5 / TUI 0.20.2 | 1,140.86 MiB | 68.33 ms | 67.26 MiB | — | — |
-| [Claude Code](https://www.npmjs.com/package/@anthropic-ai/claude-code) | 2.1.337 | 408.47 MiB | 8.70 ms | 30.46 MiB | — | — |
-| [Codex](https://www.npmjs.com/package/@openai/codex) | 0.174.0 | 464.49 MiB | 4.98 ms | 30.46 MiB | — | — |
+| **[Julia Forever](https://github.com/D3MZ/JuliaForever.jl/actions/runs/47991292989 "Benchmark run")** | 0.1.0 | 323.37 MiB | 504.02 ms | 393.50 MiB | 1,994.76 ms | 441.95 MiB |
+| [Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) | 1.8.0 | 240.78 MiB | 245.23 ms | 100.02 MiB | 501.50 ms | 133.43 MiB |
+| [DSH](https://www.npmjs.com/package/@deepseek-ai/dsh) | 0.2.2-rc.5 / TUI 0.20.2 | 1,140.86 MiB | 98.38 ms | 67.24 MiB | — | — |
+| [Claude Code](https://www.npmjs.com/package/@anthropic-ai/claude-code) | 2.1.337 | 408.47 MiB | 11.25 ms | 30.45 MiB | — | — |
+| [Codex](https://www.npmjs.com/package/@openai/codex) | 0.174.0 | 464.49 MiB | 6.00 ms | 30.45 MiB | — | — |
 <!-- harness-benchmark:end -->
 
 [![Tracked Julia lines colored by when they were last edited](https://raw.githubusercontent.com/D3MZ/JuliaForever.jl/refs/heads/generated/julia-history/charts/default.svg)](https://github.com/D3MZ/JuliaForever.jl/actions/workflows/julia-history.yml)
