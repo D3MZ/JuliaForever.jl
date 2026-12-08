@@ -110,33 +110,32 @@ activate!(model, key::ActivityKey) = tooltoggle!(model, key)
 
 clip(cell, area) = (clamp(first(cell), area.y, Tachikoma.bottom(area)), clamp(last(cell), area.x, Tachikoma.right(area)))
 
-function cellindices(buffer, area, row, columns)
-    left, right = first(columns), last(columns)
-    start = Tachikoma.buf_index(buffer, left, row)
-    stop = Tachikoma.buf_index(buffer, right, row)
-    # A selection endpoint may land on either cell of a wide grapheme.
-    start -= left > area.x && buffer.content[start].char === Tachikoma.WIDE_CHAR_PAD
-    stop += right < Tachikoma.right(area) && buffer.content[stop + 1].char === Tachikoma.WIDE_CHAR_PAD
-    start:stop
+function selectionrow(buffer, area, row, left, right)
+    # Include both cells when an endpoint lands on a wide glyph.
+    start, stop = Tachikoma.buf_index(buffer, left, row), Tachikoma.buf_index(buffer, right, row)
+    left -= left > area.x && buffer.content[start].char === Tachikoma.WIDE_CHAR_PAD
+    right += right < Tachikoma.right(area) && buffer.content[stop + 1].char === Tachikoma.WIDE_CHAR_PAD
+    Tachikoma.Rect(left, row, right - left + 1, 1)
 end
 
-function cellrows(buffer, area, range)
+function selectionrows(buffer, area, range)
     start, stop = minmax(clip(range.anchor, area), clip(range.extent, area))
-    columns(row) = (row == first(start) ? last(start) : area.x):(row == first(stop) ? last(stop) : Tachikoma.right(area))
-    (cellindices(buffer, area, row, columns(row)) for row in first(start):first(stop))
+    left(row) = row == first(start) ? last(start) : area.x
+    right(row) = row == first(stop) ? last(stop) : Tachikoma.right(area)
+    (selectionrow(buffer, area, row, left(row), right(row)) for row in first(start):first(stop))
 end
 
-selectiontext(cells) = rstrip(join(Tachikoma.cell_glyph(cell) for cell in cells if cell.char !== Tachikoma.WIDE_CHAR_PAD))
-selectiontext(buffer, area, range) = join((selectiontext(@view buffer.content[indices]) for indices in cellrows(buffer, area, range)), '\n')
+selectiontext(buffer, area, range) = join((Tachikoma.buffer_to_text(buffer, row) for row in selectionrows(buffer, area, range)), '\n')
 
 function restyle(style; fg=style.fg, bg=style.bg, underline=style.underline, hyperlink=style.hyperlink)
-    Tachikoma.Style(fg, bg, style.bold, style.dim, style.italic, underline, style.strikethrough, hyperlink)
+    Tachikoma.Style(; fg, bg, style.bold, style.dim, style.italic, underline, style.strikethrough, hyperlink)
 end
 
 highlight!(buffer, area, ::Nothing) = nothing
 function highlight!(buffer, area, range::CellSelection)
     theme = Tachikoma.theme()
-    for indices in cellrows(buffer, area, range), index in indices
+    for row in selectionrows(buffer, area, range), x in row.x:Tachikoma.right(row)
+        index = Tachikoma.buf_index(buffer, x, row.y)
         cell = buffer.content[index]
         buffer.content[index] = Tachikoma.Cell(cell.char, restyle(cell.style; fg=theme.bg, bg=theme.primary), cell.suffix)
     end

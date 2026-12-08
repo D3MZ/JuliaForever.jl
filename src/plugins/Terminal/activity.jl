@@ -88,7 +88,7 @@ const ReplyCache = Dict{Tuple{String,Int,Tachikoma.Style,Tachikoma.Style},Vector
 struct TerminalActivity{F}
     describe::F
     grouped::Bool
-    jobs::Vector{Task}
+    jobs::Tachikoma.TaskQueue
     replies::ReplyCache
 end
 
@@ -97,7 +97,12 @@ function activitygrouped(style)
     style === :grouped
 end
 
-TerminalActivity(describe, style) = TerminalActivity(describe, activitygrouped(style), Task[], ReplyCache())
+TerminalActivity(describe, style) = TerminalActivity(describe, activitygrouped(style), Tachikoma.TaskQueue(capacity=typemax(Int)), ReplyCache())
+
+spanrows(text, style) = [[Tachikoma.Span(row, style)] for row in split(text, '\n')]
+# The span wrapper makes progress even when a glyph is wider than the pane.
+wraprows(rows, width) = Tachikoma._wrap_content(rows, width)
+wraprows(text, width, style) = wraprows(spanrows(text, style), width)
 
 function replyrows(activity::TerminalActivity, text, width, themed)
     rail, style = jfstyle(:muted, themed), jfstyle(:text, themed)
@@ -115,7 +120,7 @@ function replyrows(text, width, style)
     elseif occursin(r"\*|`|^\s*[#>]|\n\s*[-+]|\[.+\]\(|<https?://"im, text)
         markdownrows(text, width)
     else
-        [[Tachikoma.Span(row, style)] for row in Tachikoma._wrap_content(String.(split(text, '\n')), width)]
+        wraprows(text, width, style)
     end
 end
 
@@ -132,27 +137,19 @@ function codeparts(line, style)
     spans
 end
 
-function queuelabels!(model, notice, snapshot)
-    activity = model.activity
-    activity.describe === nothing && return
-    filter!(!istaskdone, activity.jobs)
+queuelabels!(::TerminalActivity{Nothing}, notice, snapshot) = nothing
+function queuelabels!(activity::TerminalActivity, notice, snapshot)
+    available = max(0, 4 - activity.jobs.active[])
     next = length(notice.value.previous.history)
-    for row in sort!([row for (row, card) in snapshot.cards if card.key[1] > next])
+    rows = sort!([row for (row, card) in snapshot.cards if card.key[1] > next])
+    for row in Iterators.take(rows, available)
         card = snapshot.cards[row]
-        length(activity.jobs) < 4 || break
-        task = Threads.@spawn begin
-            label = try
-                Base.invokelatest(activity.describe, card.call)
-            catch error
-                error isa InterruptException && rethrow()
-                nothing
-            end
-            if label !== nothing && model.display.open[]
-                queue!(model, Notice(notice.session, notice.run, :tool_label, (card, label)))
-            end
+        Tachikoma.spawn_task!(activity.jobs, :tool_label) do
+            label = Base.invokelatest(activity.describe, card.call)
+            label === nothing ? nothing : Notice(notice.session, notice.run, :tool_label, (card, label))
         end
-        push!(activity.jobs, task)
     end
+    nothing
 end
 
 function labelcard!(snapshot, (described, label))
@@ -229,7 +226,7 @@ function carddetails(card, width, themed)
     end
     if card.result !== nothing
         result = terminaltext("  $(card.result.id) = $(firstchars(tooloutput(card.result.value), 12_000))")
-        append!(lines, [[Tachikoma.Span(part, muted)] for part in split(result, '\n')])
+        append!(lines, spanrows(result, muted))
     end
-    Tachikoma._wrap_content(lines, width)
+    wraprows(lines, width)
 end

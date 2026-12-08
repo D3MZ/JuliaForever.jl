@@ -20,6 +20,9 @@ mutable struct TerminalDecoration
 end
 TerminalDecoration() = TerminalDecoration(TerminalFigure[], Pair{Symbol,TerminalPanel}[], nothing, "")
 
+isthemed(::Nothing) = Tachikoma.theme() !== Tachikoma.KOKAKU
+isthemed(decoration::TerminalDecoration) = decoration.theme !== nothing || isthemed(nothing)
+
 # Only the terminal task mutates decorations. The generation protects a user's
 # reset from late display requests issued by an already running turn.
 struct TerminalDisplay
@@ -149,9 +152,7 @@ TerminalTranscript() = TerminalTranscript(nothing, Dict{Int,TranscriptRows}())
 Base.empty!(transcript::TerminalTranscript) = (empty!(transcript.layouts); transcript)
 
 function wrap!(visual, text, width, style)
-    for line in Tachikoma._wrap_content(String.(split(text, '\n')), width)
-        push!(visual, [Tachikoma.Span(line, style)])
-    end
+    append!(visual, wraprows(text, width, style))
     nothing
 end
 
@@ -254,10 +255,8 @@ function drawclocks!(frame, rect, offset, clocks, snapshot, themed)
     now = time_ns()
     for (row, calls) in clocks
         offset < row <= offset + rect.height || continue
-        x = rect.x
-        for span in activitycaption(snapshot, calls, rect.width, themed, now)
-            x = Tachikoma.set_string!(frame.buffer, x, rect.y + row - offset - 1, span.content, span.style; max_x=Tachikoma.right(rect))
-        end
+        area = Tachikoma.Rect(rect.x, rect.y + row - offset - 1, rect.width, 1)
+        Tachikoma.render(Tachikoma.Paragraph(activitycaption(snapshot, calls, rect.width, themed, now)), area, frame.buffer)
     end
     nothing
 end
@@ -268,7 +267,7 @@ function drawfigures!(frame, rect, offset, figures)
         bottom = min(last(rows), offset + rect.height)
         top > bottom && continue
         slot = Tachikoma.Rect(rect.x, rect.y + top - offset - 1, rect.width, bottom - top + 1)
-        drawfigure!(figure, frame, slot, (top:bottom) .- (first(rows) - 1))
+        drawfigure!(figure, frame, slot, (top - first(rows) + 1):(bottom - first(rows) + 1))
     end
     nothing
 end
@@ -277,7 +276,7 @@ function drawtranscript!(model, snapshot, decoration, area, frame)
     pane, activity, pointer, cache = transcriptpane(model), model.activity, model.pointer, model.transcript
     (area.width > 0 && area.height > 0) || return
     figures = decoration === nothing ? () : decoration.figures
-    themed = decoration !== nothing && decoration.theme !== nothing
+    themed = isthemed(decoration)
     key = (snapshot.session, area.width, themed, Tachikoma.theme())
     if cache.key !== key
         empty!(cache)
@@ -294,7 +293,7 @@ function drawtranscript!(model, snapshot, decoration, area, frame)
     # The widget follows content growth, not changes in viewport height.
     pane.following && pane.last_area.height != area.height && (pane.offset = max(0, length(rows.lines) - area.height))
     Tachikoma.render(pane, area, frame.buffer)
-    rect = Tachikoma.Rect(area.x, area.y, width, area.height)
+    rect = Tachikoma.margin(area; right=Int(gutter))
     paint!(pointer, pane, TerminalViewport(snapshot.session, rect, pane.offset, rows.targets))
     drawclocks!(frame, rect, pane.offset, rows.clocks, snapshot, themed)
     highlight!(frame.buffer, rect, selection(pointer.gesture))

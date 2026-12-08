@@ -11,7 +11,6 @@ function Tachikoma.init!(model::Terminal, terminal::Tachikoma.Terminal)
     print(terminal.io, TERMINAL_INPUT_ON)
     terminal.mouse_enabled == model.mouse || Tachikoma.toggle_mouse!(terminal)
     flush(terminal.io)
-    model.on_terminal(terminal)
     nothing
 end
 

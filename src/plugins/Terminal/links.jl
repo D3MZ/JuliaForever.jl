@@ -19,7 +19,7 @@ function markdownrows(text, width)
     buffer = Base.AnnotatedIOBuffer()
     Markdown.term(buffer, Markdown.parse(text), width)
     rendered = read(seekstart(buffer), Base.AnnotatedString)
-    Tachikoma._wrap_content(markdownspans.(split(rendered, '\n')), width)
+    wraprows(markdownspans.(split(rendered, '\n')), width)
 end
 
 link(::Nothing, event) = nothing

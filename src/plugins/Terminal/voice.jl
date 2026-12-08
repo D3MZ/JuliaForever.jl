@@ -2,6 +2,7 @@ import Tachikoma
 
 const DICTATION_RATE = 16_000
 const DICTATION_SECONDS = 60
+const SPECTRUM_COLUMNS = 96
 const DICTATION_BANDS = reshape(2 .* cospi.(2 .* exp.(range(log(100), log(5800); length=24)) ./ DICTATION_RATE), :, 4)
 
 mutable struct TerminalVoice
@@ -12,9 +13,11 @@ mutable struct TerminalVoice
     send::Threads.Atomic{Bool}
     listening::Bool
     spectrum::Vector{NTuple{4,Bool}}
+    canvas::Tachikoma.Canvas
     caption::String
 end
-TerminalVoice(mode, session) = TerminalVoice(mode, session, time_ns(), Threads.Atomic{Bool}(false), Threads.Atomic{Bool}(false), false, NTuple{4,Bool}[], "")
+TerminalVoice(mode, session) = TerminalVoice(mode, session, time_ns(), Threads.Atomic{Bool}(false), Threads.Atomic{Bool}(false),
+    false, sizehint!(NTuple{4,Bool}[], SPECTRUM_COLUMNS), Tachikoma.Canvas(cld(SPECTRUM_COLUMNS, 2), 1), "")
 
 terminalplugins(callback) = (;)
 voiceplugin(::Val{:dictate}) = :dictation
@@ -149,7 +152,7 @@ function acceptvoice!(model, notice)
     if kind === :listening
         voice.listening = true
     elseif kind === :spectrum
-        length(voice.spectrum) >= 96 && popfirst!(voice.spectrum)
+        length(voice.spectrum) >= SPECTRUM_COLUMNS && popfirst!(voice.spectrum)
         push!(voice.spectrum, value)
     elseif kind === :caption
         voice.caption = value
@@ -181,32 +184,45 @@ function voicekey!(model, action)
     true
 end
 
-function drawvoice!(voice, buffer, area)
-    width = area.width
-    width < 1 && return
-    elapsed = max(0, div(Int(time_ns() - voice.started), 1_000_000_000))
-    clock = string(div(elapsed, 60), ':', lpad(mod(elapsed, 60), 2, '0'))
-    label = voice.stop[] ? "⠋ Transcribing…" : voice.mode === :voice ?
-        (voice.listening ? "● Live voice $clock" : "⠋ Connecting to OpenAI…") :
-        (voice.listening ? "● Recording $clock" : "⠋ Opening microphone…")
-    style = Tachikoma.Style(fg=Tachikoma.ColorRGB(231, 154, 243))
-    edge = Tachikoma.right(area)
-    x = Tachikoma.set_string!(buffer, area.x, area.y, label, style; max_x=edge) + 2
+function voicelabel(voice, elapsed)
+    minutes, seconds = divrem(elapsed ÷ 1_000_000_000, 60)
+    clock = string(minutes, ':', lpad(seconds, 2, '0'))
+    frames = Tachikoma.SPINNER_BRAILLE
+    tick = Tachikoma.animations_enabled() ? elapsed ÷ 100_000_000 : 0
+    spinner = frames[mod(tick, length(frames)) + 1]
+    voice.stop[] ? "$spinner Transcribing…" : voice.mode === :voice ?
+        (voice.listening ? "● Live voice $clock" : "$spinner Connecting to OpenAI…") :
+        (voice.listening ? "● Recording $clock" : "$spinner Opening microphone…")
+end
+
+function drawspectrum!(voice, buffer, area, style)
+    canvas, spectrum = voice.canvas, voice.spectrum
+    firstcolumn = max(1, length(spectrum) - 2area.width + 1)
+    Tachikoma.clear!(canvas)
+    canvas.style = style
+    for (i, column) in enumerate(@view spectrum[firstcolumn:end]), (band, on) in enumerate(column)
+        on && Tachikoma.set_point!(canvas, i - 1, 4 - band)
+    end
+    Tachikoma.render(canvas, area, buffer)
+    nothing
+end
+
+function drawvoice!(voice, buffer, area, themed)
+    style = themed ? Tachikoma.tstyle(:accent) : Tachikoma.Style(fg=Tachikoma.ColorRGB(231, 154, 243))
+    label = voicelabel(voice, time_ns() - voice.started)
+    x = Tachikoma.set_string!(buffer, area.x, area.y, label, style, area) + 2
+    content = Tachikoma.margin(area; left=x - area.x)
     hint = voice.mode === :dictate && !voice.stop[] ? "Enter sends · Esc cancels" : "Esc stops"
-    if edge - x >= textwidth(hint)
-        at = edge - textwidth(hint) + 1
-        Tachikoma.set_string!(buffer, at, area.y, hint, Tachikoma.tstyle(:text_dim); max_x=edge)
-        edge = at - 2
+    columns = textwidth(hint)
+    if columns < content.width
+        slot = Tachikoma.anchor(content, columns, 1; h=:right)
+        Tachikoma.set_string!(buffer, slot.x, slot.y, hint, Tachikoma.tstyle(:text_dim), slot)
+        content = Tachikoma.margin(content; right=columns + 1)
     end
-    remaining = edge - x + 1
-    if voice.mode === :voice && remaining > 0
-        Tachikoma.set_string!(buffer, x, area.y, terminaltext(voice.caption), Tachikoma.tstyle(:text_dim); max_x=edge)
-    elseif !voice.stop[] && remaining > 0 && !isempty(voice.spectrum)
-        columns = last(voice.spectrum, min(length(voice.spectrum), 2remaining))
-        canvas = Tachikoma.Canvas(cld(length(columns), 2), 1; style=Tachikoma.Style(fg=Tachikoma.ColorRGB(153, 138, 239)))
-        for (i, column) in enumerate(columns), (band, on) in enumerate(column)
-            on && Tachikoma.set_point!(canvas, i - 1, 4 - band)
-        end
-        Tachikoma.render(canvas, Tachikoma.Rect(x, area.y, cld(length(columns), 2), 1), buffer)
+    if voice.mode === :voice
+        Tachikoma.set_string!(buffer, content.x, content.y, terminaltext(voice.caption), Tachikoma.tstyle(:text_dim), content)
+    elseif !voice.stop[]
+        drawspectrum!(voice, buffer, content, jfstyle(:user, themed))
     end
+    nothing
 end

@@ -45,6 +45,7 @@ Base.display(::TerminalScreen, theme::Tachikoma.Theme) = screentarget(Returns(th
 function Base.display(screen::TerminalScreen, pixels::AbstractMatrix{Tachikoma.ColorRGBA})
     isempty(pixels) && throw(ArgumentError("The pixel matrix must not be empty."))
     image = Matrix(pixels)
+    map!(pixel -> iszero(pixel.a) ? Tachikoma.TRANSPARENT : pixel, image, image)
     cell = Tachikoma.cell_pixels()
     rows = clamp(cld(size(image, 1), cell.h), 1, 18)
     cache = Ref{Union{Nothing,Tuple{Tuple{Int,UnitRange{Int}},Tachikoma.PixelImage}}}(nothing)
@@ -53,13 +54,15 @@ function Base.display(screen::TerminalScreen, pixels::AbstractMatrix{Tachikoma.C
         width = clamp(round(Int, rows * cell.h * size(image, 2) / (cell.w * size(image, 1))), 1, area.width)
         key = (width, visible)
         if cache[] === nothing || first(cache[]) != key
-            widget = Tachikoma.PixelImage(width, length(visible))
+            widget = Tachikoma.PixelImage(width, length(visible); bg=Tachikoma.TRANSPARENT)
             top = (first(visible) - 1) * size(image, 1) ÷ rows + 1
             bottom = cld(last(visible) * size(image, 1), rows)
             Tachikoma.load_pixels!(widget, image[top:bottom, :])
             cache[] = (key, widget)
         end
-        Tachikoma.render(last(cache[]), Tachikoma.Rect(area.x, area.y, width, area.height), frame)
+        widget = last(cache[])
+        widget.style = Tachikoma.tstyle(:primary)
+        Tachikoma.render(widget, Tachikoma.anchor(area, width, area.height; h=:left), frame)
     end
     display(screen, (; rows, draw_frame))
 end
