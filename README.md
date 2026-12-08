@@ -19,8 +19,11 @@ Unavailable measurements (see logs): DSH, Claude Code, Codex.
 <!-- harness-benchmark:end -->
 
 [![Tracked Julia lines colored by when they were last edited](https://raw.githubusercontent.com/D3MZ/JuliaForever.jl/refs/heads/generated/julia-history/charts/default.svg)](https://github.com/D3MZ/JuliaForever.jl/actions/workflows/julia-history.yml)
-![DSM](https://raw.githubusercontent.com/D3MZ/julia-forever-5/evidence/axiomatic.svg)
-![Behavioral contract audit](https://raw.githubusercontent.com/D3MZ/julia-forever-5/evidence/contracts.svg)
+
+GitHub Actions refresh the benchmark table and line-history chart. The matrices and web captures are a [manual evidence snapshot](https://github.com/D3MZ/JuliaForever.jl/tree/0ffe4b85bd8c8dd7153d54f3158e58055d38bec5/readme) of [`b8337d8`](https://github.com/D3MZ/JuliaForever.jl/commit/b8337d8927462de5c6619455a22c963ecb9d7fb7). The replacement matrix measures callback identity, not functional independence.
+
+![Measured callback replacement matrix](https://raw.githubusercontent.com/D3MZ/JuliaForever.jl/0ffe4b85bd8c8dd7153d54f3158e58055d38bec5/readme/axiomatic.svg)
+![Behavioral contract audit](https://raw.githubusercontent.com/D3MZ/JuliaForever.jl/0ffe4b85bd8c8dd7153d54f3158e58055d38bec5/readme/contracts.svg)
 
 | Cell | Meaning |
 |---|---|
@@ -254,9 +257,9 @@ Julia owns the page, conversation rendering, Markdown, session projections, comp
 
 The host owns `ComponentController`; the web adapter receives snapshot, catalogue, and control callbacks. The adapter never receives the registry or invokes a peer plugin. A newly registered role appears without editing or rebuilding the frontend. Optional metadata supplies its display name, description, category, and advertised tool names. [API, component contracts, and design references](docs/web.md).
 
-![Web conversation from the actual Julia host](https://raw.githubusercontent.com/D3MZ/julia-forever-5/evidence/web/desktop-chat.png)
+![Live web conversation with a file read, a Julia tool result, and the completed reply](https://raw.githubusercontent.com/D3MZ/JuliaForever.jl/0ffe4b85bd8c8dd7153d54f3158e58055d38bec5/readme/desktop-chat.png)
 
-[Component catalogue](https://github.com/D3MZ/julia-forever-5/blob/evidence/web/components.png) · [Disabled component](https://github.com/D3MZ/julia-forever-5/blob/evidence/web/components-filtered.png) · [Live registration](https://github.com/D3MZ/julia-forever-5/blob/evidence/web/components-discovered.png) · [Mobile conversation](https://github.com/D3MZ/julia-forever-5/blob/evidence/web/mobile-chat.png) · [All web evidence](https://github.com/D3MZ/julia-forever-5/tree/evidence/web)
+[Component catalogue](https://github.com/D3MZ/JuliaForever.jl/blob/0ffe4b85bd8c8dd7153d54f3158e58055d38bec5/readme/components.png) · [Disabled component](https://github.com/D3MZ/JuliaForever.jl/blob/0ffe4b85bd8c8dd7153d54f3158e58055d38bec5/readme/components-filtered.png) · [Live registration](https://github.com/D3MZ/JuliaForever.jl/blob/0ffe4b85bd8c8dd7153d54f3158e58055d38bec5/readme/components-discovered.png) · [Mobile conversation](https://github.com/D3MZ/JuliaForever.jl/blob/0ffe4b85bd8c8dd7153d54f3158e58055d38bec5/readme/mobile-chat.png)
 
 ### Configuration composition
 
@@ -359,7 +362,7 @@ Core functions assume valid inputs. The HTTP boundary validates browser requests
 
 Run `jf` in an isolated workspace using a live ChatGPT subscription and the latest Luna model at `max` thinking. Exercise the behavior in the app and capture screenshots or video with [Tachikoma recording](https://kahliburke.github.io/Tachikoma.jl/dev/recording). For `jf web`, use an isolated browser and capture the equivalent interaction there. Record the build, the steps taken, and what was actually observed. CI precompiles the package; it does not run the manual checks.
 
-The [evidence branch](https://github.com/D3MZ/julia-forever-5/tree/evidence) preserves older measurements, reports, and screenshots for reference. Those artifacts describe their recorded builds, not the current one.
+[Archived evidence](https://github.com/D3MZ/JuliaForever.jl/tree/b90cb5c8f86f274e7840f32734c4ea5f6685148f) preserves older measurements, reports, and screenshots. Those artifacts describe their recorded builds.
 
 ## Source layout
 
