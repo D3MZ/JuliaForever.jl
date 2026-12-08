@@ -1,7 +1,6 @@
 import Tachikoma
 
 const DICTATION_RATE = 16_000
-const DICTATION_SECONDS = 60
 const SPECTRUM_COLUMNS = 96
 const DICTATION_BANDS = reshape(2 .* cospi.(2 .* exp.(range(log(100), log(5800); length=24)) ./ DICTATION_RATE), :, 4)
 
@@ -66,24 +65,29 @@ function voicecapture(f, voice, rate)
     end
 end
 
-function recorddictation(voice, plugin, update)
-    audio = voicecapture(voice, DICTATION_RATE) do mic
+function capture(voice, update)
+    voicecapture(voice, DICTATION_RATE) do mic
         io = IOBuffer()
         update(:listening, true)
-        while !voice.stop[] && position(io) < 2 * DICTATION_RATE * DICTATION_SECONDS
+        while !voice.stop[] && !eof(mic)
             chunk = read(mic, 1280)
             resize!(chunk, length(chunk) & ~1)
-            isempty(chunk) && break
             write(io, chunk)
             samples = reinterpret(Int16, chunk)
             update(:spectrum, ntuple(band -> any(coefficient -> audible(samples, coefficient), view(DICTATION_BANDS, :, band)), 4))
         end
         take!(io)
     end
-    voice.stop[] && !voice.send[] && return nothing
-    isempty(audio) && throw(CodexError("No audio recorded. Check your microphone permissions."))
-    voice.send[] || throw(CodexError("Dictation stopped. Press Ctrl+G to record again (60-second limit)."))
-    plugin(wave(audio))
+end
+
+function recorddictation(voice, plugin, update)
+    audio = capture(voice, update)
+    if voice.send[]
+        isempty(audio) ? update(:error, "No audio recorded. Check your microphone permissions.") : update(:done, plugin(wave(audio)))
+    elseif !voice.stop[]
+        update(:error, "Microphone capture stopped before dictation was submitted.")
+    end
+    nothing
 end
 
 function recordlivevoice(voice, plugin, update)
@@ -128,8 +132,7 @@ function startvoice!(model, mode)
     Threads.@spawn begin
         update = (kind, value) -> (!voice.stop[] || kind ∈ (:done, :error)) ? queue!(model, Notice(voice.session, :voice, :terminal_voice, (voice, kind, value))) : nothing
         try
-            text = (mode === :voice ? recordlivevoice : recorddictation)(voice, plugin, update)
-            update(:done, text)
+            mode === :voice ? update(:done, recordlivevoice(voice, plugin, update)) : recorddictation(voice, plugin, update)
         catch error
             error isa InterruptException && rethrow()
             update(:error, error isa CodexError ? error.message : "Voice session could not finish.")
