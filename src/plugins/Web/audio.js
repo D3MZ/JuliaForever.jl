@@ -34,7 +34,6 @@ export function audio(request, drafts, notify, changed) {
     mute.hidden = Boolean(call?.awaitingAudio);
     mute.disabled = !call?.stream;
     mute.ariaPressed = String(Boolean(call?.muted));
-    mute.textContent = call?.muted ? 'Unmute' : 'Mute';
     changed();
   }
 
@@ -152,7 +151,7 @@ export function audio(request, drafts, notify, changed) {
   }
 
   async function start(session) {
-    if (call) { end('Live voice ended.'); return; }
+    if (call) { end(); return; }
     if (!navigator.mediaDevices?.getUserMedia || !Audio || !window.AudioWorkletNode) {
       notify('Live voice needs a secure browser with microphone and audio worklet support.', true);
       return;
@@ -205,13 +204,13 @@ export function audio(request, drafts, notify, changed) {
       render();
     }
   };
-  document.querySelector('#end-call').onclick = () => end('Live voice ended.');
-  cancel.onclick = () => { stopRecording(); notify('Dictation canceled.'); };
+  document.querySelector('#end-call').onclick = () => end();
+  cancel.onclick = stopRecording;
   window.addEventListener('pagehide', () => { stopRecording(); end(); });
 
   return {
     record, start,
     configure(contributions, online) { actions = contributions; connected = online; render(); },
-    get status() { return recording?.stage === 'Recording' ? 'Recording · tap mic to transcribe' : recording?.stage ?? ''; },
+    get status() { return recording?.stage ?? ''; },
   };
 }

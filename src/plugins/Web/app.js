@@ -41,7 +41,9 @@ function controls() {
   find('#send-button').disabled = !(draft.text.trim() || draft.files.length) || !connected || switching || Boolean(pending) || (draft.files.length > 0 && !current.assets);
   find('#stop-button').hidden = !running;
   find('#attach-file').hidden = !current.assets;
-  find('#composer-context').textContent = sound.status || (pending ? (pending.files.length ? 'Uploading attachments…' : 'Sending…') : running ? 'Run in progress' : 'Julia Forever');
+  const context = find('#composer-context');
+  const status = sound.status || (pending ? (pending.files.length ? 'Uploading attachments…' : 'Sending…') : '');
+  if (context.textContent !== status) context.textContent = status;
 }
 
 function connect(value) {
@@ -49,7 +51,7 @@ function connect(value) {
   find('#connection-label').textContent = value ? 'Connected' : 'Reconnecting';
   find('#connection-dot').dataset.status = value ? 'connected' : 'reconnecting';
   find('#notice-bar').hidden = value;
-  find('#notice-bar').textContent = 'Reconnecting… Your draft is preserved.';
+  find('#notice-bar').textContent = 'Reconnecting…';
   sound.configure(current.interactions, value);
 }
 
@@ -216,11 +218,11 @@ const actions = {
 };
 const buttons = {
   'new-session': newSession,
-  'stop-button': () => { find('#run-status').textContent = 'Stopping'; notify('Stop requested…'); return send('/cancel'); },
-  'reset-workspace': () => { screen.reset(); notify('Restoring conversation…'); return send('/reset-ui'); },
+  'stop-button': () => { find('#run-status').textContent = 'Stopping'; return send('/cancel'); },
+  'reset-workspace': () => { screen.reset(); return send('/reset-ui'); },
   'open-sidebar': () => sidebar(true), 'close-sidebar': () => sidebar(false), 'sidebar-scrim': () => sidebar(false),
-  'components-button': catalogue, 'mobile-components': catalogue, 'empty-components': catalogue, 'close-components': () => find('#components-dialog').close(),
-  'commands-button': commands, 'empty-commands': commands, 'composer-commands': commands, 'close-commands': () => find('#commands-dialog').close(),
+  'components-button': catalogue, 'mobile-components': catalogue, 'close-components': () => find('#components-dialog').close(),
+  'commands-button': commands, 'composer-commands': commands, 'close-commands': () => find('#commands-dialog').close(),
   'model-button': model, 'close-model': () => find('#model-dialog').close(),
   'attach-file': () => drafts.pick(), 'close-attachment': () => find('#attachment-dialog').close(),
   'dictate-button': () => sound.record(selected), 'voice-button': () => sound.start(selected),

@@ -4,9 +4,8 @@ export function workspace(transcript) {
   const stream = transcript.querySelector('#streaming');
   const text = stream.querySelector('#stream-text').appendChild(document.createTextNode(''));
   const conversation = transcript.querySelector('#conversation-content');
-  const empty = transcript.querySelector('#empty-state');
   const outbox = transcript.querySelector('#outbox');
-  const toolbar = document.querySelector('#workspace-tools');
+  const resetView = document.querySelector('#reset-workspace');
   let session, timeline = [], panelViews = [];
 
   window.addEventListener('message', event => {
@@ -43,8 +42,7 @@ export function workspace(transcript) {
     panels.hidden = !panelViews.length;
     panels.dataset.takeover = String(takeover);
     conversation.hidden = takeover || !populated;
-    empty.hidden = takeover || populated || Boolean(panelViews.length);
-    toolbar.hidden = !panelViews.length && !timeline.some(item => !item.id.startsWith('message-'));
+    resetView.hidden = !panelViews.length && !timeline.some(item => !item.id.startsWith('message-'));
     stream.hidden = !text.length;
   }
 
@@ -68,7 +66,6 @@ export function workspace(transcript) {
       text.appendData(delta);
       stream.hidden = false;
       conversation.hidden = panels.dataset.takeover === 'true';
-      empty.hidden = true;
     },
     pending(staged) {
       outbox.replaceChildren();

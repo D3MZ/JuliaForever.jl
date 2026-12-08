@@ -8,6 +8,9 @@ const WEBICONS = (
     up="M9 14V4m-5 5 5-5 5 5", down="M9 4v10m-5-5 5 5 5-5", stop="M4 4h10v10H4z", chat="M3 3h12v9H7l-4 3V3Z",
     copy="M6 6h9v9H6zM12 6V3H3v9h3", tool="m6 5-4 4 4 4m6-8 4 4-4 4M10 3 8 15", check="m4 9 3 3 7-7",
     attach="m7 11 5-5a1.5 1.5 0 0 1 2 2l-6 6a3 3 0 1 1-4-4l7-7a1 1 0 0 1 2 0", mic="M7 4a2 2 0 0 1 4 0v5a2 2 0 0 1-4 0zM4 8v1a5 5 0 0 0 10 0V8M9 14v3m-3 0h6", voice="M2 8v2m3-5v8m4-11v14m4-11v8m3-5v2", reset="M3 10a6 6 0 1 0 1-5L2 7m0-4v4h4",
+    muted="M7 4a2 2 0 0 1 4 0v3M7 7v2a2 2 0 0 0 2 2M4 8v1a5 5 0 0 0 8 4m2-4V8M9 14v3m-3 0h6M2 2l14 14",
+    speaker="M2 7h3l4-3v10l-4-3H2zM12 6a4 4 0 0 1 0 6m2-8a7 7 0 0 1 0 10", hangup="M2 10a9 9 0 0 1 14 0v2a1 1 0 0 1-1 1h-2a1 1 0 0 1-1-1v-2a10 10 0 0 0-6 0v2a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1Z",
+    user="M12 5a3 3 0 1 1-6 0 3 3 0 0 1 6 0ZM3.5 16v-1a5.5 5.5 0 0 1 11 0v1", assistant="M9 2q1 6 7 7-6 1-7 7-1-6-7-7 6-1 7-7Z",
 )
 const WEBCATEGORIES = ("Tools", "Extensions", "Interfaces", "Observability", "Core")
 const WEBCOMMANDS = (
@@ -18,7 +21,7 @@ const WEBCOMMANDS = (
     (name="/agents", description="Inspect running agents", value="/agents"), (name="/cancel", description="Stop the selected run", value="/cancel"),
     (name="/compact", description="Append a context summary", value="/compact "), (name="/settings", description="Inspect model configuration", value="/settings"),
     (name="/fastmodel", description="Set the Fast model", value="/fastmodel "), (name="/fastthinking", description="Set Fast thinking effort", value="/fastthinking "),
-    (name="/reset-ui", description="Restore the default workspace", value="/reset-ui"), (name="/help", description="Show available commands", value="/help"),
+    (name="/reset-ui", description="Clear display overrides", value="/reset-ui"), (name="/help", description="Show available commands", value="/help"),
 )
 
 webhtml(value) = sprint(show, MIME"text/html"(), @htl("$value"))
@@ -106,13 +109,12 @@ end
 
 function webmessage(event, model; files=(), session="")
     isuser = event.type == "UserMessage"
-    name, avatar = isuser ? ("You", "Y") : ("Julia Forever", @htl("<span>jf</span>"))
-    style = isuser ? "message user" : "message assistant"
-    label = isuser ? "Copy your message" : "Copy response"
-    metadata = isuser || isempty(model.id) ? nothing : @htl("<span class='message-meta'>$(model.id)</span>")
-    copy = webcopy(event.content, "message-copy", label)
+    role = isuser ? :user : :assistant
+    speaker = isuser ? "Your message" : "Assistant response"
+    copy = webcopy(event.content, "message-copy", isuser ? "Copy your message" : "Copy response")
+    metadata = isuser ? "You" : @htl("<span class='message-meta'>$(model.id)</span>")
     body = isempty(event.content) ? nothing : webmarkdown(string(event.content))
-    @htl("<article class=$style data-message-type=$(event.type)><div class='message-avatar' aria-hidden='true'>$avatar</div><div class='message-main'><div class='message-heading'>$name$metadata$copy</div><div class='content-body'>$body$(webfiles(files, session))</div></div></article>")
+    @htl("<article class=$("message $role") aria-label=$speaker data-message-type=$(event.type)><div class='message-avatar'>$(webicon(role))</div><div class='message-main'><div class='message-heading'>$metadata$copy</div><div class='content-body'>$body$(webfiles(files, session))</div></div></article>")
 end
 
 webmessage(::Val{:UserMessage}, event, model, index, session) = webmessage(event, model; files=get(get(session, :files, Dict()), index, ()), session=session.id)
@@ -137,7 +139,7 @@ end
 
 function weboutput(asset::Asset, session)
     if asset.mime == "text/html"
-        @htl("<iframe class='agent-view' sandbox='allow-scripts' src=$(asseturl(session, asset)) loading='lazy' referrerpolicy='no-referrer' title='Agent workspace view'></iframe>")
+        @htl("<iframe class='agent-view' sandbox='allow-scripts' src=$(asseturl(session, asset)) loading='lazy' referrerpolicy='no-referrer' title='Agent view'></iframe>")
     elseif isimage(asset)
         @htl("<img class='agent-image' src=$(asseturl(session, asset)) alt=$(asset.name) loading='lazy' decoding='async'>")
     else
@@ -157,7 +159,7 @@ function webtimeline(session, model, display)
         end
         while position <= length(outputs) && (outputs[position].anchor <= index || index == length(session.events))
             output = outputs[position]
-            html = @htl("<section class='inline-output content-body' aria-label='Workspace output'>$(weboutput(output.content, session.id))</section>")
+            html = @htl("<section class='inline-output content-body' aria-label='Output'>$(weboutput(output.content, session.id))</section>")
             push!(items, string(output.id) => webhtml(html))
             position += 1
         end
@@ -167,7 +169,7 @@ end
 
 function webpanels(display, session)
     map(display.panels) do (name, output)
-        html = @htl("<section class='screen-panel content-body' aria-label=$name><h2>$name</h2>$(weboutput(output.content, session))</section>")
+        html = @htl("<section class='content-body' aria-label=$name>$(weboutput(output.content, session))</section>")
         (; id=string(output.id), name=string(name), html=webhtml(html))
     end
 end
@@ -260,70 +262,72 @@ function webpage()
     <aside class="sidebar" id="sidebar" aria-label="Sessions">
       <div class="brand"><span class="brand-mark" aria-hidden="true">jf<span>_</span></span><span>Julia Forever</span><button class="icon-button mobile-only" id="close-sidebar" aria-label="Close sessions">$(webicon(:close))</button></div>
       <button class="new-session" id="new-session" aria-label="New session"><span>$(webicon(:plus))</span><span>New session</span><kbd>⌘ N</kbd></button>
-      <label class="session-search"><span>$(webicon(:search))</span><input id="session-search" type="search" placeholder="Search sessions" aria-label="Search sessions" autocomplete="off"></label>
+      <label class="session-search"><span>$(webicon(:search))</span><input id="session-search" type="search" aria-label="Search sessions" autocomplete="off"></label>
       <div class="section-label"><span>Sessions</span><span id="session-count">0</span></div>
       <nav class="session-list" id="sessions" aria-label="Conversations"></nav>
       <div class="sidebar-bottom">
         <button class="navigation-button" id="components-button" aria-label="Components"><span>$(webicon(:components))</span><span>Components</span><span class="count-badge" id="component-count">—</span></button>
         <button class="navigation-button" id="commands-button"><span>$(webicon(:command))</span><span>Commands</span><kbd>⌘ K</kbd></button>
-        <div class="connection"><span class="status-dot" id="connection-dot"></span><span id="connection-label">Connecting</span><span class="connection-kind">local</span></div>
+        <div class="connection"><span class="status-dot" id="connection-dot" data-status="connecting"></span><span id="connection-label">Connecting</span></div>
       </div>
     </aside>
     <button id="sidebar-scrim" class="sidebar-scrim" aria-label="Close sessions" hidden></button>
     <main class="workspace" id="main">
       <header class="topbar">
         <button class="icon-button mobile-only" id="open-sidebar" aria-label="Open sessions">$(webicon(:sidebar))</button>
-        <div class="session-heading"><h1 id="session-title">New session</h1><span class="session-id" id="session-id"></span></div>
-        <div class="topbar-actions"><button id="model-button" class="model-button" aria-label="Model settings"><span class="model-dot"></span><span id="model-name">Model</span><span>$(webicon(:chevron))</span></button><button class="icon-button mobile-only" id="mobile-components" aria-label="Components">$(webicon(:components))</button></div>
+        <div class="session-heading"><h1 id="session-title"></h1><span class="session-id" id="session-id"></span></div>
+        <div class="topbar-actions">
+          <button id="model-button" class="model-button" aria-label="Model settings"><span class="model-dot"></span><span id="model-name"></span><span>$(webicon(:chevron))</span></button>
+          <button id="reset-workspace" class="icon-button" type="button" aria-label="Reset view" title="Reset view" hidden>$(webicon(:reset))</button>
+          <button class="icon-button mobile-only" id="mobile-components" aria-label="Components">$(webicon(:components))</button>
+        </div>
       </header>
       <div class="notice-bar" id="notice-bar" role="status" hidden></div>
-      <div id="workspace-tools" class="workspace-tools" hidden><span>Agent workspace</span><button id="reset-workspace" type="button">$(webicon(:reset)) Reset view</button></div>
       <section class="live-call" id="live-call" aria-label="Live voice" hidden>
-        <div class="live-header"><span class="live-symbol">$(webicon(:voice))</span><div><strong>Live voice</strong><span id="call-status" role="status">Opening microphone…</span></div><button type="button" id="enable-audio" hidden>Enable audio</button><button type="button" id="mute-call" aria-pressed="false" disabled>Mute</button><button type="button" id="end-call">End call</button></div>
+        <div class="live-header">
+          <span class="live-symbol">$(webicon(:voice))</span><span id="call-status" role="status"></span>
+          <button type="button" id="enable-audio" aria-label="Enable audio" title="Enable audio" hidden>$(webicon(:speaker))</button>
+          <button type="button" id="mute-call" aria-label="Mute microphone" title="Mute microphone" aria-pressed="false" disabled>$(webicon(:mic))$(webicon(:muted))</button>
+          <button type="button" id="end-call" aria-label="End call" title="End call">$(webicon(:hangup))</button>
+        </div>
         <div id="call-captions" class="call-captions" role="log" aria-live="polite"></div>
       </section>
       <section class="transcript" id="transcript" aria-label="Conversation" tabindex="0">
-        <div class="messages" id="conversation-content" hidden><div id="messages"></div><div id="streaming" class="message assistant" hidden><div class="message-avatar" aria-hidden="true">jf</div><div class="message-main"><div class="message-heading">Julia Forever</div><div class="stream-text content-body"><span id="stream-text"></span><span class="streaming-cursor" aria-label="Streaming"></span></div></div></div><div id="outbox" aria-live="polite"></div></div>
-        <div class="empty-state" id="empty-state">
-          <div class="empty-mark" aria-hidden="true">jf<span>_</span></div>
-          <h2>What are we working on?</h2>
-          <p>Start a conversation or choose a command.</p>
-          <div class="empty-actions"><button id="empty-components"><span>$(webicon(:components))</span>Browse components</button><button id="empty-commands"><span>$(webicon(:command))</span>Commands</button></div>
-        </div>
+        <div class="messages" id="conversation-content" hidden><div id="messages"></div><article id="streaming" class="message assistant" aria-label="Assistant response" hidden><div class="message-avatar">$(webicon(:assistant))</div><div class="stream-text content-body"><span id="stream-text"></span><span class="streaming-cursor" aria-label="Streaming"></span></div></article><div id="outbox" aria-live="polite"></div></div>
         <div class="screen-panels" id="screen-panels" hidden></div>
       </section>
-      <button class="jump-bottom" id="jump-bottom" aria-label="Jump to latest message" hidden><span>$(webicon(:down))</span>Latest</button>
+      <button class="jump-bottom" id="jump-bottom" aria-label="Jump to latest message" title="Jump to latest message" hidden>$(webicon(:down))</button>
       <footer class="composer-area">
-        <div class="run-line" id="run-line"><span class="run-state"><span class="status-dot" id="run-dot"></span><span id="run-status">Ready</span></span><span id="usage" class="usage"></span></div>
+        <div class="run-line" id="run-line"></div>
         <form class="composer" id="composer">
           <label class="visually-hidden" for="message">Message</label>
-          <textarea id="message" name="prompt" rows="1" placeholder="Message or /command" spellcheck="false" autocomplete="off"></textarea>
+          <textarea id="message" name="prompt" rows="1" spellcheck="false" autocomplete="off"></textarea>
           <input id="attachment-input" type="file" multiple hidden>
           <ul id="draft-files" class="draft-files" aria-label="Draft attachments" hidden></ul>
           <div class="composer-toolbar">
-            <button class="composer-command" id="composer-commands" type="button" aria-label="Open commands" title="Commands"><span>$(webicon(:command))</span><span>Commands</span></button>
+            <button class="composer-control" id="composer-commands" type="button" aria-label="Open commands" title="Commands">$(webicon(:command))</button>
             <button class="composer-control" id="attach-file" type="button" aria-label="Attach files" title="Attach files" hidden>$(webicon(:attach))</button>
-            <button class="composer-control" id="dictate-button" type="button" aria-label="Dictate" title="Dictate" aria-pressed="false" hidden>$(webicon(:mic))<span>Dictate</span></button>
-            <button class="composer-control" id="voice-button" type="button" aria-label="Live voice" title="Live voice" aria-pressed="false" hidden>$(webicon(:voice))<span>Live</span></button>
+            <button class="composer-control" id="dictate-button" type="button" aria-label="Dictate" title="Dictate" aria-pressed="false" hidden>$(webicon(:mic))</button>
+            <button class="composer-control" id="voice-button" type="button" aria-label="Live voice" title="Live voice" aria-pressed="false" hidden>$(webicon(:voice))</button>
             <div class="send-controls"><button class="stop-button" id="stop-button" type="button" aria-label="Stop run" hidden>$(webicon(:stop))</button><button class="send-button" id="send-button" type="submit" aria-label="Send message" disabled>$(webicon(:up))</button></div>
           </div>
         </form>
-        <div class="composer-caption"><span id="composer-context" role="status">Julia Forever</span><button id="cancel-dictation" type="button" hidden>Cancel dictation</button></div>
+        <div class="composer-caption"><span id="composer-context" role="status"></span><button class="icon-button" id="cancel-dictation" type="button" aria-label="Cancel dictation" title="Cancel dictation" hidden>$(webicon(:close))</button></div>
       </footer>
     </main>
   </div>
   <dialog class="component-dialog" id="components-dialog" aria-labelledby="components-title">
-    <header class="dialog-header"><div><div class="eyebrow">Workspace</div><h2 id="components-title">Components <span id="catalogue-total"></span></h2></div><button class="icon-button" id="close-components" aria-label="Close components">$(webicon(:close))</button></header>
-    <div class="catalogue-controls"><label class="catalogue-search"><span>$(webicon(:search))</span><input id="component-search" type="search" placeholder="Search components" aria-label="Search components" autocomplete="off"></label><div class="catalogue-filters" id="component-filters" aria-label="Filter components"></div></div>
+    <header class="dialog-header"><h2 id="components-title">Components <span id="catalogue-total"></span></h2><button class="icon-button" id="close-components" aria-label="Close components">$(webicon(:close))</button></header>
+    <div class="catalogue-controls"><label class="catalogue-search"><span>$(webicon(:search))</span><input id="component-search" type="search" aria-label="Search components" autocomplete="off"></label><div class="catalogue-filters" id="component-filters" aria-label="Filter components"></div></div>
     <div class="catalogue-list" id="component-list" aria-live="polite"></div>
     <footer class="catalogue-footer"><span class="status-dot"></span><span>Changes apply to new runs.</span><span id="enabled-count"></span></footer>
   </dialog>
   <dialog class="command-dialog" id="commands-dialog" aria-labelledby="commands-title">
-    <header class="palette-search"><span>$(webicon(:search))</span><label class="visually-hidden" for="command-search" id="commands-title">Commands</label><input id="command-search" placeholder="Find a command…" aria-label="Search commands" autocomplete="off"><button class="escape-button" id="close-commands" aria-label="Close commands">esc</button></header>
-    <div class="command-list" id="command-list"></div><footer class="palette-footer">Select a command to edit its arguments.</footer>
+    <header class="palette-search"><span>$(webicon(:search))</span><label class="visually-hidden" for="command-search" id="commands-title">Commands</label><input id="command-search" aria-label="Search commands" autocomplete="off"><button class="icon-button" id="close-commands" aria-label="Close commands">$(webicon(:close))</button></header>
+    <div class="command-list" id="command-list"></div>
   </dialog>
   <dialog class="settings-dialog" id="model-dialog" aria-labelledby="model-title">
-    <form id="model-form"><header class="dialog-header"><div><div class="eyebrow">Configuration</div><h2 id="model-title">Model</h2></div><button class="icon-button" id="close-model" type="button" aria-label="Close model settings">$(webicon(:close))</button></header><div class="settings-body"><label for="model-input">Model ID</label><input id="model-input" name="model" placeholder="Enter a model ID" autocomplete="off" required><p id="model-protocol"></p><p>Applies to new runs. Running agents keep their current model.</p></div><footer class="settings-footer"><button class="primary-button" type="submit">Save model</button></footer></form>
+    <form id="model-form"><header class="dialog-header"><h2 id="model-title">Model</h2><button class="icon-button" id="close-model" type="button" aria-label="Close model settings">$(webicon(:close))</button></header><div class="settings-body"><label for="model-input">Model ID</label><input id="model-input" name="model" autocomplete="off" required><p id="model-protocol"></p><p>Applies to new runs.</p></div><footer class="settings-footer"><button class="primary-button" type="submit">Save model</button></footer></form>
   </dialog>
   <dialog class="settings-dialog attachment-dialog" id="attachment-dialog" aria-labelledby="attachment-title">
     <header class="dialog-header"><h2 id="attachment-title">Attachment</h2><button type="button" class="icon-button" id="close-attachment" aria-label="Close preview">$(webicon(:close))</button></header><div id="attachment-preview"></div>
