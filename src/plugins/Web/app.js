@@ -58,6 +58,7 @@ function scrolldown() { if (following) transcript.scrollTop = transcript.scrollH
 function applyDelta(view) {
   if (view.active !== current.active) return;
   cursor = view.cursor;
+  if (!connected) connect(true);
   if (!view.delta) return;
   pendingDelta += view.delta;
   if (!streamFrame) streamFrame = requestAnimationFrame(() => {
@@ -71,7 +72,6 @@ function applyDelta(view) {
     }
     scrolldown();
   });
-  if (!connected) connect(true);
 }
 
 function apply(view) {
@@ -261,6 +261,7 @@ const viewport = window.visualViewport;
 viewport?.addEventListener('resize', () => {
   if (viewport.scale === 1) document.documentElement.style.setProperty('--app-height', `${viewport.height}px`);
 });
+window.addEventListener('online', () => { if (!connected && !closing) refresh().catch(() => connect(false)); });
 window.addEventListener('pagehide', () => { closing = true; subscription?.abort(); });
 window.addEventListener('pageshow', event => { if (event.persisted) { closing = false; start(); } });
 

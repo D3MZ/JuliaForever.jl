@@ -19,7 +19,8 @@ function assetresponse(assets, asset)
     path = pathofasset(assets, asset)
     if isfile(path)
         inline = isimage(asset) || asset.mime == "text/html"
-        headers = ["Content-Type" => (inline ? asset.mime : "application/octet-stream"), "Cache-Control" => "private, no-store", "X-Content-Type-Options" => "nosniff",
+        mime = asset.mime == "text/html" ? "text/html; charset=utf-8" : inline ? asset.mime : "application/octet-stream"
+        headers = ["Content-Type" => mime, "Cache-Control" => "private, no-store", "X-Content-Type-Options" => "nosniff",
             "Content-Disposition" => (inline ? "inline" : "attachment; filename*=UTF-8''$(HTTP.escapeuri(asset.name))"),
             "Content-Security-Policy" => WORKSPACE_CSP]
         io = open(path)

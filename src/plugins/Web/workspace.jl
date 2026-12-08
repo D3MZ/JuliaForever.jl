@@ -79,9 +79,10 @@ browsercontent(::Nothing, value) = sprint(show, MIME"text/plain"(), value)
 browsercontent(::Nothing, text::AbstractString) = String(text)
 
 const FRAME_SHELL = """
-<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="dark light">
-<style>body{margin:0;font-family:system-ui,sans-serif}</style>
+<!doctype html><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<style>:root{background:#191627;color:#ebe4f4}body{margin:0;font-family:system-ui,sans-serif}</style>
 <script>
 addEventListener('DOMContentLoaded', () => {
     const resize = () => parent.postMessage({jfViewHeight: Math.ceil(document.body.getBoundingClientRect().height)}, '*');
