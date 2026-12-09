@@ -3,12 +3,10 @@ const ChatGPT = Val{:chatgpt}
 include("auth.jl")
 
 # Keep the event name for serialized journals from the former Pi bridge.
-struct ChatGPTFailure <: Event
+struct ChatGPTFailure <: Failure
     message::String
 end
-nextactions(::ChatGPTFailure) = ()
 eventlabel(::ChatGPTFailure) = "Model error"
-eventtext(event::ChatGPTFailure) = event.message
 
 defaultendpoint(::ChatGPT) = ""
 requesturl(::ChatGPT, _) = CHATGPT_RESOURCE * "/responses"

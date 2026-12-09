@@ -1,6 +1,17 @@
 abstract type Event end
 abstract type Action end
 
+abstract type Failure <: Event end
+
+struct RunFailure <: Failure
+    message::String
+end
+
+struct ActionResult{T} <: Event
+    id::Symbol
+    value::T
+end
+
 struct UserMessage{T} <: Event
     content::T
 end

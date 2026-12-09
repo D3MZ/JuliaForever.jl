@@ -1,5 +1,7 @@
 import HTTP, JSON
 
+modelfailure(error::HTTP.StatusError) = RunFailure("The model request failed (HTTP $(error.status)).")
+
 # Protocol references: https://developers.openai.com/api/reference/resources/chat
 # https://developers.openai.com/api/reference/resources/responses
 # https://platform.claude.com/docs/en/build-with-claude/streaming
@@ -37,6 +39,7 @@ asitems(value) = value
 
 wiremessages(protocol, event::Event, history) = ()
 wiremessages(protocol, event::UserMessage, history) = ((role="user", content=event.content),)
+wiremessages(protocol, event::ActionLog, history) = wiremessages(protocol, UserMessage(event.text), history)
 wiremessages(protocol, event::Union{FinalResponse,ToolRequests}, history) = assistantmessages(protocol, event, event.native)
 assistantmessages(protocol, event, ::Nothing) = synthesized(protocol, event)
 assistantmessages(protocol, event, native::NamedTuple) = nativeblocks(protocol, Val(native.protocol), native.blocks, event)

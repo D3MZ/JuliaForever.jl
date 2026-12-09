@@ -3,6 +3,27 @@ struct AgentSpec{P,S}
     settings::S
 end
 
+struct ActionInbox
+    pending::Base.Lockable{Vector{ActionResult},ReentrantLock}
+end
+
+ActionInbox() = ActionInbox(Base.Lockable(ActionResult[]))
+Base.isempty(inbox::ActionInbox) = lock(isempty, inbox.pending)
+Base.put!(inbox::ActionInbox, result::ActionResult) = (lock(events -> push!(events, result), inbox.pending); result)
+Base.take!(inbox::ActionInbox) = lock(inbox.pending) do events
+    results = Tuple(events)
+    empty!(events)
+    results
+end
+
+struct RunResult{T}
+    run::Symbol
+    session::Symbol
+    status::Symbol
+    response::T
+    error::Union{Nothing,String}
+end
+
 struct Run{A,I,E,O,C,K,J,U}
     agent::A
     initial::Session
@@ -14,6 +35,7 @@ struct Run{A,I,E,O,C,K,J,U}
     skills::K
     children::J
     account::U
+    inbox::ActionInbox
 end
 
 struct RunHandle{C,J,U}
@@ -28,6 +50,8 @@ struct RunHandle{C,J,U}
     children::J
     checkpoint::Base.RefValue{Session}
     account::U
+    inbox::ActionInbox
+    result::Channel{RunResult}
 end
 
 struct Restoration{S,J}
@@ -37,15 +61,19 @@ end
 
 Base.fetch(handle::RunHandle) = fetch(handle.task)
 Base.wait(handle::RunHandle) = wait(handle.task)
+Base.put!(target::Union{Run,RunHandle}, result::ActionResult) = put!(target.inbox, result)
 stop!(handle::RunHandle) = (last(handle.control)[] = false)
 
 Base.IteratorSize(::Type{<:Run}) = Base.SizeUnknown()
 Base.IteratorEltype(::Type{<:Run}) = Base.HasEltype()
 Base.eltype(::Type{<:Run}) = Session
 Base.isdone(::Run) = false
-Base.isdone(run::Run, session::Session) = planned(run, session) === ()
+Base.isdone(run::Run, session::Session) = isempty(run.inbox) && planned(run, session) === ()
 Base.iterate(run::Run) = beginrun(run, run.input)
-Base.iterate(run::Run, session::Session) = advance(run, session, planned(run, session))
+Base.iterate(run::Run, session::Session) = receive(run, session, take!(run.inbox))
+
+receive(run::Run, session::Session, ::Tuple{}) = advance(run, session, planned(run, session))
+receive(run::Run, session::Session, events::Tuple{ActionResult,Vararg{ActionResult}}) = commitstep(run, session, events)
 
 function planned(run::Run, session::Session)
     allowed = all(signal[] for signal in run.control) && run.agent.plugins.limits((; history=session.history, run.agent.settings.limits...))
@@ -76,6 +104,9 @@ function commitstep(run::Run, session::Session, events::Tuple{Event,Vararg{Event
 end
 
 tracepoint(run::Run, session, kind, fields=(;)) = rundiagnostic(run.agent.plugins.logging, session.id, run.id, kind, fields)
+providerend(::Event) = :provider_finished
+providerend(::Failure) = :provider_failed
+modelfailure(error) = RunFailure("The model request failed ($(nameof(typeof(error))).")
 
 function execute(run::Run, session::Session, ::Infer)
     settings, plugins = run.agent.settings, run.agent.plugins
@@ -98,12 +129,12 @@ function execute(run::Run, session::Session, ::Infer)
                 publish(run, session, :delta, delta)
             end)
         end
-        tracepoint(run, session, response isa ChatGPTFailure ? :provider_failed : :provider_finished,
-            (; duration_ms=elapsedms(started), result_type=string(nameof(typeof(response)))))
+        tracepoint(run, session, providerend(response), (; duration_ms=elapsedms(started), result_type=string(nameof(typeof(response)))))
         response
     catch error
         tracepoint(run, session, :provider_failed, (; duration_ms=elapsedms(started), failurefields(error, catch_backtrace())...))
-        rethrow()
+        error isa InterruptException && rethrow()
+        modelfailure(error)
     end
 end
 
@@ -138,32 +169,38 @@ function executetool(run, session, call)
 end
 
 function perform(run::Run, session::Session, invocation::Invocation{Role}, call_id=nothing) where Role
-    request = (; session, invocation.operation, invocation.arguments, call_id, result_bytes=resultbudget(run.agent.settings))
-    realize(run, getproperty(run.agent.plugins, Role)(request))
+    reply = replyto(run.inbox, call_id)
+    request = (; session, invocation.operation, invocation.arguments, call_id, reply, result_bytes=resultbudget(run.agent.settings))
+    realize(run, getproperty(run.agent.plugins, Role)(request), reply)
 end
 
-realize(::Run, value) = value
+realize(::Run, value, reply) = value
+replyto(inbox::ActionInbox, ::Nothing) = replyto(inbox, gensym(:action))
+replyto(inbox::ActionInbox, id::Symbol) = value -> put!(inbox, ActionResult(id, value))
 
-function realize(run::Run, intent::SpawnIntent)
-    child = spawnrun(run.agent, intent.session, intent.input; id=intent.id, control=run.control, observe=run.observe, account=Ref(branch(run.account)))
+function realize(run::Run, intent::SpawnIntent, reply)
+    child = spawnrun(run.agent, intent.session, intent.input; id=intent.id, control=run.control, observe=run.observe, account=Ref(branch(run.account)), onresult=reply)
     lock(run.children) do children
         children[intent.id] = child
     end
     (; run=string(intent.id), session=string(intent.session.id))
 end
 
-function realize(run::Run, intent::ResultIntent)
+function realize(run::Run, intent::ResultIntent, reply)
     child = lock(children -> children[intent.id], run.children)
-    runresult(fetch(child))
+    fetch(child.result)
 end
 
-runresult(session::Session) = runresult(session, get(session.history, lastindex(session.history), nothing))
-runresult(session::Session, ::Union{Event,Nothing}) = (; session=string(session.id), response=nothing, status=:stopped, history=session.history)
-runresult(session::Session, event::FinalResponse) = (; session=string(session.id), response=event.content)
+runresult(id, session::Session) = runresult(id, session.id, step(session.history))
+runresult(id, session, ::Union{Event,Nothing}) = RunResult(id, session, :stopped, nothing, nothing)
+runresult(id, session, event::FinalResponse) = RunResult(id, session, :complete, event.content, nothing)
+runresult(id, session, event::Failure) = RunResult(id, session, :failed, nothing, eventtext(event))
+runend(::Union{Event,Nothing}) = :complete
+runend(::Failure) = :provider_error
 
-realize(run::Run, ::StatusIntent) = lock(children -> Tuple((; run=string(id), done=istaskdone(handle.task)) for (id, handle) in children), run.children)
+realize(run::Run, ::StatusIntent, reply) = lock(children -> Tuple((; run=string(id), done=istaskdone(handle.task)) for (id, handle) in children), run.children)
 
-function drive(agent, source, input, id, emit, observe, control, children, checkpoint, account, scheduled)
+function drive(agent, source, input, id, emit, observe, control, children, checkpoint, account, inbox, scheduled)
     previous = previoushandle(source)
     logging, sessionid = agent.plugins.logging, checkpoint[].id
     if previous !== nothing && !istaskdone(previous.task)
@@ -174,14 +211,13 @@ function drive(agent, source, input, id, emit, observe, control, children, check
     checkpoint[] = session
     rundiagnostic(logging, sessionid, id, :run_active, (; queued_ms=elapsedms(scheduled),
         predecessor=previous === nothing ? nothing : previous.id, predecessor_failed=previous !== nothing && istaskfailed(previous.task)))
-    run = Run(agent, session, input, id, emit, observe, control, agent.plugins.skills(agent.settings.skills), children, account[])
+    run = Run(agent, session, input, id, emit, observe, control, agent.plugins.skills(agent.settings.skills), children, account[], inbox)
     publish(run, session, :account, run.account)
     for next in run
         checkpoint[] = next
     end
     current = checkpoint[]
-    outcome = !all(signal[] for signal in control) ? :stopped :
-        get(current.history, length(current.history), nothing) isa ChatGPTFailure ? :provider_error : :complete
+    outcome = all(signal[] for signal in control) ? runend(step(current.history)) : :stopped
     tracepoint(run, current, :run_ended, (; outcome, duration_ms=elapsedms(scheduled)))
     publish(run, current, :finished, current)
     current
@@ -219,11 +255,18 @@ accountref(::Session) = Ref{CostAccount{USD}}()
 accountref(handle::RunHandle) = handle.account
 accountref(restoration::Restoration) = accountref(restoration.source)
 
-function spawnrun(agent::AgentSpec, source, input::Union{Event,Nothing}=nothing; id::Symbol=gensym(:run), control=(), observe=Returns(nothing), account=accountref(source))
+actioninbox(::Session) = ActionInbox()
+actioninbox(handle::RunHandle) = handle.inbox
+actioninbox(restoration::Restoration) = actioninbox(restoration.source)
+
+function spawnrun(agent::AgentSpec, source, input::Union{Event,Nothing}=nothing; id::Symbol=gensym(:run), control=(), observe=Returns(nothing), account=accountref(source), onresult=Returns(nothing))
     events = Channel{Notice}(Inf)
+    result = Channel{RunResult}(1)
     signals = (control..., Threads.Atomic{Bool}(true))
     children = childruns(source)
+    inbox = actioninbox(source)
     emit = notice -> (observe(notice); put!(events, notice))
+    complete = outcome -> (onresult(outcome); put!(result, outcome))
     ready = Base.Event()
     initial = initialsnapshot(source)
     checkpoint = Ref(initial)
@@ -232,17 +275,22 @@ function spawnrun(agent::AgentSpec, source, input::Union{Event,Nothing}=nothing;
     queued = previous !== nothing && !istaskdone(previous.task)
     task = Threads.@spawn begin
         wait(ready)
-        try
-            Base.invokelatest(drive, agent, source, input, id, emit, observe, signals, children, checkpoint, account, scheduled)
+        session = try
+            Base.invokelatest(drive, agent, source, input, id, emit, observe, signals, children, checkpoint, account, inbox, scheduled)
         catch error
             exception = failurefields(error, catch_backtrace())
             rundiagnostic(agent.plugins.logging, initial.id, id, :run_failed, (; duration_ms=elapsedms(scheduled), exception...))
-            Base.invokelatest(emit, Notice(initial.id, id, :failed, "Run failed ($(exception.error_type))."))
+            failure = RunFailure("Run failed ($(exception.error_type)).")
+            Base.invokelatest(complete, runresult(id, initial.id, failure))
+            Base.invokelatest(emit, Notice(initial.id, id, :failed, failure.message))
             rethrow()
         end
+        Base.invokelatest(complete, runresult(id, session))
+        session
     end
     bind(events, task)
-    handle = RunHandle(initial.id, id, initial, input, queued, task, events, signals, children, checkpoint, account)
+    bind(result, task)
+    handle = RunHandle(initial.id, id, initial, input, queued, task, events, signals, children, checkpoint, account, inbox, result)
     notice = Notice(handle.session, id, :started, handle)
     Base.invokelatest(agent.plugins.logging, notice)
     emit(notice)
