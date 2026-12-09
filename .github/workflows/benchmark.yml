@@ -102,6 +102,7 @@ jobs:
           assert all(len(row["cold"]) == len(row["tui"]) == results["trials"]
                      for row in results["results"]), "Incomplete benchmark"
           table = Path("benchmark-results/table.md").read_text()
+          assert table.startswith("| Agent | Commit |")
           assert table.count("\n| ") == 5 and len(table) < 5000
           assert "—" not in table and "<!--" not in table
           server = os.environ["GITHUB_SERVER_URL"]
@@ -115,7 +116,10 @@ jobs:
           end = "<!-- harness-benchmark:end -->"
           before, after = readme.read_text().split(start, 1)
           _, suffix = after.split(end, 1)
-          readme.write_text(before + start + "\n" + table + end + suffix)
+          note = (f"\n*{results['trials']}-trial medians on Ubuntu x86-64. "
+                  "Third-party commits come from public release tags (DSH: CLI / TUI). "
+                  "[Benchmark method](scripts/benchmark/README.md).*\n")
+          readme.write_text(before + start + "\n" + table + note + end + suffix)
           PY
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'

@@ -30,11 +30,12 @@ PACKAGES = {
     "Claude Code": "@anthropic-ai/claude-code",
     "Codex": "@openai/codex",
 }
-LINKS = {
-    "Pi": "https://www.npmjs.com/package/@earendil-works/pi-coding-agent",
-    "DSH": "https://www.npmjs.com/package/@deepseek-ai/dsh",
-    "Claude Code": "https://www.npmjs.com/package/@anthropic-ai/claude-code",
-    "Codex": "https://www.npmjs.com/package/@openai/codex",
+RELEASE_TAGS = {
+    "Pi": ("earendil-works/pi", "v"),
+    "DSH": ("deepseek-ai/deepseek-harness", "dsh-v"),
+    "DSH TUI": ("ccch1mneyyy/dsh-TUI", "v"),
+    "Claude Code": ("anthropics/claude-code", "v"),
+    "Codex": ("openai/codex", "rust-v"),
 }
 
 def output(command, **options):
@@ -44,6 +45,18 @@ def latest(package):
     version = output(["npm", "view", package + "@latest", "version"])
     assert re.fullmatch(r"\d+\.\d+\.\d+(?:[-.][\w.-]+)?", version), version
     return version
+
+def commit(repository, sha):
+    assert re.fullmatch(r"[0-9a-f]{40}", sha), (repository, sha)
+    return {"sha": sha, "url": f"https://github.com/{repository}/commit/{sha}"}
+
+def release_commit(name, version):
+    repository, prefix = RELEASE_TAGS[name]
+    tag = f"refs/tags/{prefix}{version}"
+    peeled = tag + "^{}"
+    lines = output(["git", "ls-remote", "--exit-code", f"https://github.com/{repository}.git", tag, peeled])
+    refs = {ref: sha for sha, ref in map(str.split, lines.splitlines())}
+    return commit(repository, refs.get(peeled, refs[tag]))
 
 def setup(command, environment, log, cwd):
     with log.open("ab") as stream:
@@ -104,7 +117,7 @@ def session(name, command, env, workspace, log):
         prefs.mkdir(exist_ok=True)
         (prefs / "onboarding.json").write_text(json.dumps({"completed": True, "version": 1}))
         env["DSH_TUI_WORKSPACE_TARGET"] = str(workspace)
-        return command + ["--profile", "dsh-tui"], " / TUI " + version
+        return command + ["--profile", "dsh-tui"], version
     if name == "Claude Code":
         # Use the supported gateway path with a placeholder, never a real key.
         env.update(ANTHROPIC_BASE_URL=OFFLINE_URL, ANTHROPIC_AUTH_TOKEN="benchmark-offline",
@@ -130,8 +143,8 @@ requires_openai_auth = false
 trust_level = "trusted"
 ''')
         # Include the app server in each sample, with no shared daemon to reuse.
-        return command + ["--no-daemon"], ""
-    return command, ""
+        return command + ["--no-daemon"], None
+    return command, None
 
 def alarm_handler(signum, frame):
     raise TimeoutError("version invocation exceeded 30 seconds")
@@ -244,19 +257,20 @@ def formatted(value, divisor, unit):
     return "—" if value is None else f"{value / divisor:,.2f} {unit}"
 
 def table(results):
-    lines = ["| Agent | Version | Cold start | First TUI paint | Session RSS |",
+    lines = ["| Agent | Commit | Cold start | First TUI paint | Session RSS |",
              "|---|---|---:|---:|---:|"]
     for row in results:
         name = row["name"]
-        title = "**Julia Forever**" if name == "Julia Forever" else f"[{name}]({LINKS[name]})"
+        title = "**Julia Forever**" if name == "Julia Forever" else f"[{name}](https://www.npmjs.com/package/{PACKAGES[name]})"
+        commits = " / ".join(f"[`{ref['sha'][:7]}`]({ref['url']})" for ref in row.get("commits", []))
         coldtrials, tuitrials = row.get("cold", []), row.get("tui", [])
         values = [formatted(med(coldtrials, "milliseconds"), 1, "ms"),
                   formatted(med(tuitrials, "first_paint_ms"), 1, "ms"),
                   formatted(med(tuitrials, "rss_bytes"), 2**20, "MiB")]
-        lines.append("| " + " | ".join([title, row.get("version", "—"), *values]) + " |")
+        lines.append("| " + " | ".join([title, commits or "—", *values]) + " |")
     return "\n".join(lines) + "\n"
 
-def run(name, app, outputdir, directory, count):
+def run(name, app, outputdir, directory, count, source):
     root = directory / name.lower().replace(" ", "-")
     root.mkdir()
     log = outputdir / (root.name + ".setup.log")
@@ -272,13 +286,21 @@ def run(name, app, outputdir, directory, count):
         assert re.search(r"(?<![\w.-])" + re.escape(version) + r"(?![\w.-])", actual), (version, actual)
         row["actual_version_output"] = actual
         row["cold"] = [cold(command, env, workspace) for _ in range(count)]
-        tui, suffix = session(name, command, env, workspace, log)
-        row.update(version=version + suffix, tui_argv=tui)
+        tui, tui_version = session(name, command, env, workspace, log)
+        row["tui_argv"] = tui
+        if tui_version:
+            row["tui_version"] = tui_version
         warm = terminal(name, tui, env, workspace, outputdir / (root.name + ".warm.txt"))
         row["tui_warmup"] = warm
         if "error" not in warm:
             row["tui"] = [terminal(name, tui, env, workspace, outputdir / f"{root.name}.{index}.screen.txt")
                           for index in range(count)]
+        if name == "Julia Forever":
+            row["commits"] = [commit(os.environ.get("GITHUB_REPOSITORY", "D3MZ/JuliaForever.jl"), source)]
+        else:
+            row["commits"] = [release_commit(name, version)]
+            if tui_version:
+                row["commits"].append(release_commit("DSH TUI", tui_version))
     except Exception as error:
         row["error"] = str(error)
     return row
@@ -304,13 +326,14 @@ def main():
         directory = Path(temporary).resolve()
         results = []
         for name in ["Julia Forever", *PACKAGES]:
-            row = run(name, app, outputdir, directory, arguments.trials)
+            row = run(name, app, outputdir, directory, arguments.trials, metadata["source"])
             results.append(row)
             print(json.dumps(row), flush=True)
             (outputdir / "table.md").write_text(table(results))
             (outputdir / "results.json").write_text(json.dumps(dict(metadata, results=results), indent=2))
         incomplete = [row["name"] for row in results
-                      if not (len(row.get("cold", [])) == len(row.get("tui", [])) == arguments.trials
+                      if not ("error" not in row and len(row["commits"]) == (2 if row["name"] == "DSH" else 1)
+                              and len(row.get("cold", [])) == len(row.get("tui", [])) == arguments.trials
                               and med(row["cold"], "milliseconds") is not None
                               and med(row["tui"], "first_paint_ms") is not None
                               and med(row["tui"], "rss_bytes") is not None)]

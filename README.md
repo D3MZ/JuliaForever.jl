@@ -5,15 +5,15 @@
 A Julia agent harness designed with [Cordis.jl](https://github.com/D3MZ/Cordis.jl), and leverages the [Information Hiding](https://en.wikipedia.org/wiki/Information_hiding) and [Axiomatic design](https://en.wikipedia.org/wiki/Axiomatic_design), pure history algebra, native threaded runs and some with-batteries plugins (TUI, Web, etc). Requires Julia 1.14.0-beta2 or later.
 
 <!-- harness-benchmark:start -->
-| Agent | Version | Cold start | First TUI paint | Session RSS |
+| Agent | Commit | Cold start | First TUI paint | Session RSS |
 |---|---|---:|---:|---:|
-| **Julia Forever** | 0.1.0 | 300.76 ms | 1,701.56 ms | 419.01 MiB |
-| [Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) | 1.8.0 | 164.51 ms | 324.51 ms | 158.77 MiB |
-| [DSH](https://www.npmjs.com/package/@deepseek-ai/dsh) | 0.2.2-rc.5 / TUI 0.20.2 | 64.99 ms | 2,869.35 ms | 483.32 MiB |
-| [Claude Code](https://www.npmjs.com/package/@anthropic-ai/claude-code) | 2.1.337 | 20.68 ms | 224.77 ms | 227.95 MiB |
-| [Codex](https://www.npmjs.com/package/@openai/codex) | 0.174.0 | 17.29 ms | 303.82 ms | 149.67 MiB |
+| **Julia Forever** | [`ec095ad`](https://github.com/D3MZ/JuliaForever.jl/commit/ec095ad16e88779951ff1597db1e06fce02c1deb) | 306.76 ms | 515.07 ms | 453.72 MiB |
+| [Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) | [`1a6ac0b`](https://github.com/earendil-works/pi/commit/1a6ac0bd5f435e21e35f1f9314ac24765664820d) | 167.49 ms | 341.69 ms | 160.02 MiB |
+| [DSH](https://www.npmjs.com/package/@deepseek-ai/dsh) | [`9c2670d`](https://github.com/deepseek-ai/deepseek-harness/commit/9c2670d3bce5275e0d1610272958121af87787bb) / [`55b33ae`](https://github.com/ccch1mneyyy/dsh-TUI/commit/55b33aea793f34e3cab48a5579f3e7595031e72e) | 67.48 ms | 2,797.23 ms | 484.72 MiB |
+| [Claude Code](https://www.npmjs.com/package/@anthropic-ai/claude-code) | [`b7726e0`](https://github.com/anthropics/claude-code/commit/b7726e05be241ee866a4f396997003165854854e) | 20.27 ms | 228.37 ms | 228.20 MiB |
+| [Codex](https://www.npmjs.com/package/@openai/codex) | [`e238de1`](https://github.com/openai/codex/commit/e238de1bcd1053af0d24da373a37391f5dd4df63) | 20.10 ms | 303.90 ms | 154.70 MiB |
 
-*10-trial medians on Apple M1 Max (macOS/arm64); Julia Forever built from `c1ccc31`. [Benchmark method](scripts/benchmark/README.md).*
+*10-trial medians on Apple M1 Max (macOS/arm64). Third-party commits come from public release tags (DSH: CLI / TUI). [Benchmark method](scripts/benchmark/README.md).*
 <!-- harness-benchmark:end -->
 
 [![Tracked Julia lines colored by when they were last edited](https://raw.githubusercontent.com/D3MZ/JuliaForever.jl/refs/heads/generated/julia-history/charts/default.svg)](https://github.com/D3MZ/JuliaForever.jl/actions/workflows/julia-history.yml)
