@@ -121,6 +121,7 @@ end
 
 webmessage(::Val{:UserMessage}, event, model, index, session) = webmessage(event, model; files=get(get(session, :files, Dict()), index, ()), session=session.id)
 webmessage(::Val{:FinalResponse}, event, model, index, session) = webmessage(event, model)
+webmessage(::Val{:ActionResult}, event, model, index, session) = webpanel(event.content, session.id)
 
 function webmessage(::Val, event, model, index, session)
     label = get((ToolRequests="Tool activity", ToolsCompleted="Tool results", ContextChanged="Context updated"), Symbol(event.type), event.type)
@@ -149,6 +150,7 @@ function weboutput(asset::Asset, session)
     end
 end
 weboutput(text::String, session) = webmarkdown(text)
+webpanel(content, session) = @htl("<section class='inline-output content-body' aria-label='Output'>$(weboutput(content, session))</section>")
 
 function webtimeline(session, model, display)
     items = Pair{String,String}[]
@@ -161,7 +163,7 @@ function webtimeline(session, model, display)
         end
         while position <= length(outputs) && (outputs[position].anchor <= index || index == length(session.events))
             output = outputs[position]
-            html = @htl("<section class='inline-output content-body' aria-label='Output'>$(weboutput(output.content, session.id))</section>")
+            html = webpanel(output.content, session.id)
             push!(items, string(output.id) => webhtml(html))
             position += 1
         end

@@ -1,8 +1,7 @@
 eventtext(event::UserMessage) = string(event.content)
 eventtext(event::UserMessage{AttachedMessage}) = event.content.text
 eventtext(event::FinalResponse) = string(event.content)
-eventtext(event::ActionResult) = "$(event.id): $(tooloutput(event.value))"
-eventtext(event::ActionResult{<:RunResult}) = "$(event.value.run): $(something(event.value.error, event.value.response, event.value.status))"
+eventtext(event::ActionResult) = tooloutput(replyvalue(event.value))
 eventtext(event::Failure) = event.message
 eventtext(event::ToolRequests) = join((event.content, ("$(call.name)($(call.arguments))" for call in event.calls)...), "\n")
 eventtext(event::ToolsCompleted) = join(("$(result.id) = $(result.value)" for result in event.results), "\n")
@@ -10,13 +9,14 @@ eventtext(event::Event) = sprint(show, event)
 
 eventlabel(::UserMessage) = "You"
 eventlabel(::FinalResponse) = "Assistant"
-eventlabel(::ActionResult) = "Action result"
 eventlabel(::Failure) = "Run error"
 eventlabel(::ToolRequests) = "Tool requests"
 eventlabel(::ToolsCompleted) = "Tool results"
 eventlabel(event::Event) = string(nameof(typeof(event)))
 
-eventlines(event::Event) = (eventlabel(event), eventtext(event), "")
+eventparts(event::Event) = (eventlabel(event), eventtext(event))
+eventparts(event::ActionResult) = (eventtext(event),)
+eventlines(event::Event) = (eventparts(event)..., "")
 plainview(session::Session) = join(Iterators.flatten(eventlines.(session.history)), "\n")
 const JSONEvent = @NamedTuple{type::String,content::String}
 jsonevent(event::Event) = (; type=string(nameof(typeof(event))), content=eventtext(event))

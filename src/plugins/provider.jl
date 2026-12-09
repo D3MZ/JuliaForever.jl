@@ -39,7 +39,9 @@ asitems(value) = value
 
 wiremessages(protocol, event::Event, history) = ()
 wiremessages(protocol, event::UserMessage, history) = ((role="user", content=event.content),)
-wiremessages(protocol, event::ActionLog, history) = wiremessages(protocol, UserMessage(event.text), history)
+replydata(event::ActionResult) = (; call_id=event.id, response=replyvalue(event.value))
+replydata(event::Failure) = (; error=eventtext(event))
+wiremessages(protocol, event::Union{ActionResult,Failure}, history) = wiremessages(protocol, UserMessage(tooloutput(replydata(event))), history)
 wiremessages(protocol, event::Union{FinalResponse,ToolRequests}, history) = assistantmessages(protocol, event, event.native)
 assistantmessages(protocol, event, ::Nothing) = synthesized(protocol, event)
 assistantmessages(protocol, event, native::NamedTuple) = nativeblocks(protocol, Val(native.protocol), native.blocks, event)

@@ -57,7 +57,8 @@ Base.@nospecializeinfer function terminalhistory(@nospecialize(history::Tuple))
         elseif event isa Union{ContextChanged,ContextSummary}
             line("Earlier context compacted", :muted)
         else
-            line("$(eventlabel(event)): $(eventtext(event))", :muted)
+            group = Int[]
+            line(join(eventparts(event), ": "), :muted)
         end
     end
     (; lines, styles, cards, groups)
