@@ -1,7 +1,6 @@
 import Tachikoma
 
-const SPECTRUM_COLUMNS = 96
-const DICTATION_BANDS = reshape(2 .* cospi.(2 .* exp.(range(log(100), log(5800); length=24)) ./ DICTATION_RATE), :, 4)
+const DICTATION_COLUMNS = 96
 
 mutable struct TerminalVoice
     mode::Symbol
@@ -10,12 +9,11 @@ mutable struct TerminalVoice
     stop::Threads.Atomic{Bool}
     send::Threads.Atomic{Bool}
     listening::Bool
-    spectrum::Vector{NTuple{4,Bool}}
-    canvas::Tachikoma.Canvas
+    levels::Vector{UInt8}
     caption::String
 end
 TerminalVoice(mode, session) = TerminalVoice(mode, session, time_ns(), Threads.Atomic{Bool}(false), Threads.Atomic{Bool}(false),
-    false, sizehint!(NTuple{4,Bool}[], SPECTRUM_COLUMNS), Tachikoma.Canvas(cld(SPECTRUM_COLUMNS, 2), 1), "")
+    false, sizehint!(UInt8[], DICTATION_COLUMNS), "")
 
 terminalplugins(callback) = (;)
 voiceplugin(::Val{:dictate}) = :dictation
@@ -34,13 +32,10 @@ function microphone(rate)
     open(pipeline(ignorestatus(`$ffmpeg -nostdin -v error -f $format -i $device -ac 1 -ar $rate -f s16le pipe:1`); stderr=devnull), "r")
 end
 
-function audible(samples, coefficient)
-    previous = before = 0.0
-    for sample in samples
-        next = ltoh(sample) / 32768 + coefficient * previous - before
-        before, previous = previous, next
-    end
-    sqrt(max(0, previous^2 + before^2 - coefficient * previous * before)) / length(samples) >= 0.005
+function dictationlevel(samples)
+    power = sum(abs2 ∘ Int64 ∘ ltoh, samples) / (length(samples) * abs2(Int64(typemin(Int16))))
+    # Give speech room to vary in one row: about 6 dB per glyph step from −60 dBFS.
+    round(UInt8, clamp((10log10(power) + 60) / 6, 0, length(Tachikoma.BARS_V)))
 end
 
 function voicecapture(f, voice, rate)
@@ -55,25 +50,27 @@ function voicecapture(f, voice, rate)
     end
 end
 
-function capture(voice, update)
-    voicecapture(voice, DICTATION_RATE) do mic
-        io = IOBuffer()
-        update(:listening, true)
-        while !voice.stop[] && !eof(mic)
-            chunk = read(mic, 1280)
-            resize!(chunk, length(chunk) & ~1)
-            write(io, chunk)
-            samples = reinterpret(Int16, chunk)
-            update(:spectrum, ntuple(band -> any(coefficient -> audible(samples, coefficient), view(DICTATION_BANDS, :, band)), 4))
-        end
-        take!(io)
+function capture(mic, voice, update)
+    io = IOBuffer()
+    while !voice.stop[] && !eof(mic)
+        chunk = read(mic, 1280) # 40 ms of mono s16le at DICTATION_RATE
+        resize!(chunk, length(chunk) & ~1)
+        isempty(chunk) && break
+        iszero(position(io)) && update(:listening, true)
+        write(io, chunk)
+        update(:level, dictationlevel(reinterpret(Int16, chunk)))
     end
+    take!(io)
 end
 
 function recorddictation(voice, plugin, update)
-    audio = capture(voice, update)
-    if voice.send[]
-        isempty(audio) ? update(:error, "No audio recorded. Check your microphone permissions.") : update(:done, plugin(wave(audio, DICTATION_RATE)))
+    audio = voicecapture(voice, DICTATION_RATE) do mic
+        capture(mic, voice, update)
+    end
+    if isempty(audio) && (voice.send[] || !voice.stop[])
+        update(:error, "No audio recorded. Check your microphone permissions.")
+    elseif voice.send[]
+        update(:done, plugin(wave(audio, DICTATION_RATE)))
     elseif !voice.stop[]
         update(:error, "Microphone capture stopped before dictation was submitted.")
     end
@@ -144,9 +141,9 @@ function acceptvoice!(model, notice)
     model.voice === voice || return
     if kind === :listening
         voice.listening = true
-    elseif kind === :spectrum
-        length(voice.spectrum) >= SPECTRUM_COLUMNS && popfirst!(voice.spectrum)
-        push!(voice.spectrum, value)
+    elseif kind === :level
+        length(voice.levels) == DICTATION_COLUMNS && popfirst!(voice.levels)
+        push!(voice.levels, value)
     elseif kind === :caption
         voice.caption = value
     else
@@ -188,34 +185,38 @@ function voicelabel(voice, elapsed)
         (voice.listening ? "● Recording $clock" : "$spinner Opening microphone…")
 end
 
-function drawspectrum!(voice, buffer, area, style)
-    canvas, spectrum = voice.canvas, voice.spectrum
-    firstcolumn = max(1, length(spectrum) - 2area.width + 1)
-    Tachikoma.clear!(canvas)
-    canvas.style = style
-    for (i, column) in enumerate(@view spectrum[firstcolumn:end]), (band, on) in enumerate(column)
-        on && Tachikoma.set_point!(canvas, i - 1, 4 - band)
+function drawenvelope!(levels, buffer, area, style, muted)
+    width = min(DICTATION_COLUMNS, area.width)
+    offset = length(levels) - width
+    bars = map(glyph -> Tachikoma.Cell(glyph, style), Tachikoma.BARS_V)
+    baseline = Tachikoma.Cell(first(Tachikoma.BARS_V), muted)
+    # These single-width glyphs go in the untouched plot slot.
+    for column in 1:width
+        level = get(levels, offset + column, 0x00)
+        Tachikoma.set!(buffer, area.x + column - 1, area.y, iszero(level) ? baseline : bars[level])
     end
-    Tachikoma.render(canvas, area, buffer)
     nothing
 end
 
 function drawvoice!(voice, buffer, area, themed)
+    Tachikoma.area(area) > 0 || return
     style = themed ? Tachikoma.tstyle(:accent) : Tachikoma.Style(fg=Tachikoma.ColorRGB(231, 154, 243))
+    muted = Tachikoma.tstyle(:text_dim)
     label = voicelabel(voice, time_ns() - voice.started)
     x = Tachikoma.set_string!(buffer, area.x, area.y, label, style, area) + 2
     content = Tachikoma.margin(area; left=x - area.x)
-    hint = voice.mode === :dictate && !voice.stop[] ? "Enter transcribes · Esc cancels" : "Esc stops"
+    recording = voice.mode === :dictate && voice.listening && !voice.stop[]
+    hint = voice.mode === :dictate && !voice.stop[] ? (recording ? "Enter transcribes · Esc cancels" : "Esc cancels") : "Esc stops"
     columns = textwidth(hint)
-    if columns < content.width
+    if columns < content.width && (!recording || 2columns <= content.width)
         slot = Tachikoma.anchor(content, columns, 1; h=:right)
-        Tachikoma.set_string!(buffer, slot.x, slot.y, hint, Tachikoma.tstyle(:text_dim), slot)
+        Tachikoma.set_string!(buffer, slot.x, slot.y, hint, muted, slot)
         content = Tachikoma.margin(content; right=columns + 1)
     end
     if voice.mode === :voice
-        Tachikoma.set_string!(buffer, content.x, content.y, terminaltext(voice.caption), Tachikoma.tstyle(:text_dim), content)
-    elseif !voice.stop[]
-        drawspectrum!(voice, buffer, content, jfstyle(:user, themed))
+        Tachikoma.set_string!(buffer, content.x, content.y, terminaltext(voice.caption), muted, content)
+    elseif recording
+        drawenvelope!(voice.levels, buffer, content, jfstyle(:user, themed), muted)
     end
     nothing
 end

@@ -201,7 +201,7 @@ Set `JULIAFOREVER_PROTOCOL` and `JULIAFOREVER_MODEL`, or put them in the prefere
 `jf` detects the Codex CLI on `PATH` and enables images and dictation without changing the inference provider. These tools use `codex login` with ChatGPT when invoked. Override detection with `JULIAFOREVER_CODEX=0` or `1`, or set `[codex] enabled = false` or `true` in your profile. Dictation and live voice require FFmpeg (plus FFplay for live voice).
 
 - **Images:** ask the agent to generate an image. The Codex tool saves a PNG in the session's `images/` directory, returns its path, and previews it inline in the terminal when FFmpeg is available.
-- **Dictation:** **Ctrl+G** or `/dictate` shows the recorder and a live spectrum. **Enter** transcribes through Codex and sends the result as a prompt; **Esc** discards the recording.
+- **Dictation:** **Ctrl+G** shows a scrolling microphone level waveform, with taller bars for louder speech and a flat line in silence. **Enter** transcribes through Codex into the draft; **Esc** discards the recording.
 - **Live voice:** **Ctrl+T** or `/voice` opens a separate audio conversation; **Esc** stops it. It also needs an OpenAI API key with Realtime access: the Codex subscription credential does not authorize Realtime. Use headphones to avoid microphone feedback. Live voice doesn't modify the text chat's history.
 
 For embedding, `openaiprofile(; subscription=true)`, `openrouterprofile()`, and `codexprofile()` are configuration layers. For example, `overrides=merge(openrouterprofile(), codexprofile(; inference=false))` selects OpenRouter and explicitly enables Codex images and dictation. Existing custom protocol configurations continue to use the lower-level provider adapter.
