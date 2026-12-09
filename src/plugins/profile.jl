@@ -51,7 +51,7 @@ function environmentconfiguration(env)
 end
 
 function defaultconfiguration(env=ENV)
-    defaults = (; model=(protocol=:chat, model=""), fast=(model="", thinking="low"), authentication=(;), system="You are Julia Forever. Use tools for external work. Spawn independent agents with explicit context when useful.", tools=basetools(), skills=(roots=(), selected=()), prices=nothing, limits=(turns=Inf, tokens=Inf), options=(;), keys=())
+    defaults = (; model=(protocol=:chat, model=""), fast=(model="", thinking="low"), authentication=(;), system="You are Julia Forever. Use tools for external work. Spawn independent agents with explicit context when useful.", tools=basetools(), tool_results=(inline_bytes=2048,), skills=(roots=(), selected=()), prices=nothing, limits=(turns=Inf, tokens=Inf), options=(;), keys=())
     configuration(defaults, environmentconfiguration(env))
 end
 
@@ -65,6 +65,8 @@ function configuredagent(path; plugins=baseplugins(), overrides=(;))
 end
 
 function settingsconfiguration(values)
+    bytes = resultbudget(values)
+    bytes === nothing || (bytes isa Int && bytes >= 0) || throw(ArgumentError("tool_results.inline_bytes must be a nonnegative integer."))
     model = modelconfiguration(values.model)
     authentication = authenticationconfiguration(values.authentication, model.protocol)
     merge(values, (; model, authentication))

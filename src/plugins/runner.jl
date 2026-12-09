@@ -85,7 +85,7 @@ function execute(run::Run, session::Session, ::Infer)
     tracepoint(run, session, :provider_started, fields)
     try
         headers = plugins.authentication(settings.authentication)
-        request = plugins.context((; history=session.history, model, system=settings.system, tools=toolcatalog(settings.tools), skills=run.skills, headers, options=settings.options))
+        request = plugins.context((; history=session.history, model, system=settings.system, tools=toolcatalog(settings.tools), skills=run.skills, headers, options=settings.options, result_bytes=resultbudget(settings)))
         received = false
         trace = (status, code) -> tracepoint(run, session, :provider_rejected, (; status, code))
         assets = assetsource(get(plugins, :assets, nothing))
@@ -123,7 +123,7 @@ function executetool(run, session, call)
         logging, sessionid, runid = run.agent.plugins.logging, session.id, run.id
         trace = (kind, extra) -> rundiagnostic(logging, sessionid, runid, kind, (; fields..., extra...))
         value = Base.ScopedValues.with(TOOL_TRACE => trace) do
-            perform(run, session, invocation)
+            perform(run, session, invocation, call.id)
         end
         failed = value isa NamedTuple && haskey(value, :error)
         outcome = failed && call.name === :shell && get(value, :exitcode, nothing) isa Integer ?
@@ -137,8 +137,8 @@ function executetool(run, session, call)
     end
 end
 
-function perform(run::Run, session::Session, invocation::Invocation{Role}) where Role
-    request = (; session, invocation.operation, invocation.arguments)
+function perform(run::Run, session::Session, invocation::Invocation{Role}, call_id=nothing) where Role
+    request = (; session, invocation.operation, invocation.arguments, call_id, result_bytes=resultbudget(run.agent.settings))
     realize(run, getproperty(run.agent.plugins, Role)(request))
 end
 

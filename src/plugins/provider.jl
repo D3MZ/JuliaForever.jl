@@ -150,7 +150,7 @@ end
 
 function responseevent(protocol::Val{:gemini}, response)
     content = first(response.candidates).content
-    calls = Tuple(ToolCall(Symbol(get(part.functionCall, :id, "call_$index")), Symbol(part.functionCall.name), get(part.functionCall, :args, (;))) for (index, part) in enumerate(content.parts) if haskey(part, :functionCall))
+    calls = Tuple(ToolCall(Symbol(get(() -> "call_$(uuid4())", part.functionCall, :id)), Symbol(part.functionCall.name), get(part.functionCall, :args, (;))) for part in content.parts if haskey(part, :functionCall))
     text = join(get(part, :text, "") for part in content.parts if !get(part, :thought, false))
     modelreply(text, calls, normalizedusage(protocol, get(response, :usageMetadata, (;))), (protocol=:gemini, blocks=(content,)))
 end

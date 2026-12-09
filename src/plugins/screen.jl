@@ -17,7 +17,7 @@ function screenagent(agent, screen::Screen, code::CodeMode, tool::ToolSpec, adap
             for (name, value) in pairs(bindings)
                 isdefined(scope, name) || Core.eval(scope, :(const $name = $value))
             end
-            evaluatecode(scope, request.arguments.code)
+            evaluatecode(scope, request)
         end
     end
     settings = merge(agent.settings, (; system=agent.settings.system * "\n\n" * instructions, tools=merge(agent.settings.tools, (; julia))))

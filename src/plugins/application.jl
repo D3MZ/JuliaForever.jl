@@ -42,7 +42,7 @@ function appagent(; path=apppreferences(), env=ENV, root=pwd(), directory=joinpa
     globalmodel = get(saved, :model, (;))
     globalmodel = Symbol(get(globalmodel, :protocol, protocol)) === protocol ? globalmodel : (;)
     profile = (model=configuration(configuration(model, globalmodel), get(models, protocol, (;))), fast=merge(fast, get(fastmodels, protocol, (;))),
-        skills=get(saved, :skills, (;)), codex=get(saved, :codex, (;)))
+        skills=get(saved, :skills, (;)), codex=get(saved, :codex, (;)), tool_results=get(saved, :tool_results, (;)))
     values = plugins.configuration((; defaults, profile, overrides))
     composeagent(plugins, values; env)
 end
@@ -61,7 +61,9 @@ end
 function settingsdescription(settings)
     fast = fastsettings(settings)
     fastlabel = fastenabled(settings) ? "$(fast.model) • $(fast.thinking)" : "Off"
-    "Regular: $(modeldescription(settings.model))\nFast: $fastlabel\nSkills: $(join(settings.skills.selected, ", "))"
+    bytes = resultbudget(settings)
+    results = bytes === nothing ? "inline" : "up to $bytes bytes inline"
+    "Regular: $(modeldescription(settings.model))\nFast: $fastlabel\nTool results: $results\nSkills: $(join(settings.skills.selected, ", "))"
 end
 
 terminalsettings(callback::Base.Fix1{typeof(submit),H}) where {H<:Host} = hoststate(callback.x).agent.settings

@@ -35,6 +35,12 @@ struct ToolResult{T}
     value::T
 end
 
+struct ToolReference{M}
+    ref::String
+    type::String
+    metadata::M
+end
+
 struct ToolsCompleted{T<:Tuple} <: Event
     results::T
 end

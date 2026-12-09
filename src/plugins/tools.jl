@@ -4,6 +4,7 @@ toolcatalog(tools::NamedTuple) = map(toolschema, values(tools))
 
 const STRINGPROPERTY = (type="string",)
 const INTEGERPROPERTY = (type="integer",)
+const BOOLEANPROPERTY = (type="boolean",)
 parameters(properties; required=Tuple(keys(properties))) = (type="object", properties, required=String.(required))
 
 function basetools()
@@ -13,7 +14,7 @@ function basetools()
         list=ToolSpec(:list, "List files in a directory.", parameters((path=STRINGPROPERTY,)), arguments -> Invocation{:files}(:list, arguments)),
         search=ToolSpec(:search, "Find text in UTF-8 files under a directory.", parameters((path=STRINGPROPERTY, text=STRINGPROPERTY)), arguments -> Invocation{:files}(:search, arguments)),
         shell=ToolSpec(:shell, "Run a shell command in the workspace.", parameters((command=STRINGPROPERTY,)), arguments -> Invocation{:shell}(:run, arguments)),
-        julia=ToolSpec(:julia, "Evaluate Julia in this session's persistent workspace; return the last value.", parameters((code=STRINGPROPERTY,)), arguments -> Invocation{:code}(:evaluate, arguments)),
+        julia=ToolSpec(:julia, "Evaluate Julia in this session's persistent workspace. Use `toolresult(id)` with an earlier tool's `ref` to get its original value. Collections return references; use `display=true` to show a small value or slice.", parameters((code=STRINGPROPERTY, display=BOOLEANPROPERTY); required=(:code,)), arguments -> Invocation{:code}(:evaluate, arguments)),
         spawn=ToolSpec(:spawn, "Start an independent agent with a unique name identifying its session and run; inherit only the first through events when explicitly supplied, otherwise start with empty history. Return its handle ID immediately.", parameters((name=STRINGPROPERTY, prompt=STRINGPROPERTY, through=INTEGERPROPERTY); required=(:name, :prompt)), arguments -> Invocation{:spawn}(:spawn, arguments)),
         agentresult=ToolSpec(:agentresult, "Read a spawned agent's result explicitly.", parameters((name=STRINGPROPERTY,)), arguments -> Invocation{:spawn}(:result, arguments)),
         agents=ToolSpec(:agents, "List this run's child task states.", parameters((;)), arguments -> Invocation{:spawn}(:status, arguments)),
