@@ -10,7 +10,7 @@ const WEBICONS = (
     attach="m7 11 5-5a1.5 1.5 0 0 1 2 2l-6 6a3 3 0 1 1-4-4l7-7a1 1 0 0 1 2 0", mic="M7 4a2 2 0 0 1 4 0v5a2 2 0 0 1-4 0zM4 8v1a5 5 0 0 0 10 0V8M9 14v3m-3 0h6", voice="M2 8v2m3-5v8m4-11v14m4-11v8m3-5v2", reset="M3 10a6 6 0 1 0 1-5L2 7m0-4v4h4",
     muted="M7 4a2 2 0 0 1 4 0v3M7 7v2a2 2 0 0 0 2 2M4 8v1a5 5 0 0 0 8 4m2-4V8M9 14v3m-3 0h6M2 2l14 14",
     speaker="M2 7h3l4-3v10l-4-3H2zM12 6a4 4 0 0 1 0 6m2-8a7 7 0 0 1 0 10", hangup="M2 10a9 9 0 0 1 14 0v2a1 1 0 0 1-1 1h-2a1 1 0 0 1-1-1v-2a10 10 0 0 0-6 0v2a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1Z",
-    user="M12 5a3 3 0 1 1-6 0 3 3 0 0 1 6 0ZM3.5 16v-1a5.5 5.5 0 0 1 11 0v1", assistant="M9 2q1 6 7 7-6 1-7 7-1-6-7-7 6-1 7-7Z",
+    key="M11.5 3a3.5 3.5 0 0 0-3.2 5L3 13.3V16h2.7v-2.2H8v-2.2l2-2A3.5 3.5 0 1 0 11.5 3Z", user="M12 5a3 3 0 1 1-6 0 3 3 0 0 1 6 0ZM3.5 16v-1a5.5 5.5 0 0 1 11 0v1", assistant="M9 2q1 6 7 7-6 1-7 7-1-6-7-7 6-1 7-7Z",
 )
 const WEBCATEGORIES = ("Tools", "Extensions", "Interfaces", "Observability", "Core")
 const WEBCOMMANDS = (
@@ -237,7 +237,7 @@ function webviews(snapshot; sessionquery="", componentquery="", componentfilter=
         "enabled-count" => "$(count(component -> component.enabled, snapshot.components)) enabled",
     )
     (; active=selected.id, running=webisrunning(selected.status), title, model=snapshot.model, timeline, panels, streaming,
-        screen=get(snapshot, :screen, false), assets=get(snapshot, :assets, false), interactions=get(snapshot, :interactions, ()), patches=Dict(id => webhtml(content) for (id, content) in patches))
+        screen=get(snapshot, :screen, false), assets=get(snapshot, :assets, false), keychain=get(snapshot, :keychain, nothing), interactions=get(snapshot, :interactions, ()), patches=Dict(id => webhtml(content) for (id, content) in patches))
 end
 
 function webpage()
@@ -308,6 +308,7 @@ function webpage()
             <button class="composer-control" id="composer-commands" type="button" aria-label="Open commands" title="Commands">$(webicon(:command))</button>
             <button class="composer-control" id="attach-file" type="button" aria-label="Attach files" title="Attach files" hidden>$(webicon(:attach))</button>
             <button class="composer-control" id="dictate-button" type="button" aria-label="Dictate" title="Dictate" aria-pressed="false" hidden>$(webicon(:mic))</button>
+            <button class="composer-control" id="keychain-button" type="button" aria-label="Keychain" title="Keychain" hidden>$(webicon(:key))</button>
             <button class="composer-control" id="voice-button" type="button" aria-label="Live voice" title="Live voice" aria-pressed="false" hidden>$(webicon(:voice))</button>
             <div class="send-controls"><button class="stop-button" id="stop-button" type="button" aria-label="Stop run" hidden>$(webicon(:stop))</button><button class="send-button" id="send-button" type="submit" aria-label="Send message" disabled>$(webicon(:up))</button></div>
           </div>
@@ -331,6 +332,32 @@ function webpage()
   </dialog>
   <dialog class="settings-dialog attachment-dialog" id="attachment-dialog" aria-labelledby="attachment-title">
     <header class="dialog-header"><h2 id="attachment-title">Attachment</h2><button type="button" class="icon-button" id="close-attachment" aria-label="Close preview">$(webicon(:close))</button></header><div id="attachment-preview"></div>
+  </dialog>
+  <dialog class="settings-dialog keychain-dialog" id="keychain-dialog" aria-labelledby="keychain-title">
+    <header class="dialog-header"><h2 id="keychain-title">$(webicon(:key)) Keychain</h2><button type="button" class="icon-button" id="close-keychain" aria-label="Close Keychain">$(webicon(:close))</button></header>
+    <form method="dialog" id="keychain-form" autocomplete="off">
+      <fieldset id="keychain-content">
+        <div class="settings-body">
+          <section id="keychain-details">
+            <h3 id="keychain-name"></h3><code id="keychain-operation"></code><div id="keychain-target" dir="ltr"></div><p id="keychain-purpose"></p>
+          </section>
+          <label id="keychain-unlock">Approval code<input type="password" id="keychain-code" autocomplete="off" spellcheck="false"></label>
+          <div id="keychain-fields" hidden>
+            <label id="keychain-username">Username<input id="keychain-account" autocomplete="off" spellcheck="false"></label>
+            <label>Secret<input type="password" id="keychain-secret" autocomplete="new-password" spellcheck="false"></label>
+            <label>Lifetime<select id="keychain-lifetime"><option value="once">Once (not saved)</option><option value="expires">Expires</option><option value="forever">Forever</option></select></label>
+            <label id="keychain-duration" hidden>Expires in minutes<input id="keychain-minutes" type="number" min="1" inputmode="numeric"></label>
+            <button type="submit" value="new" class="primary-button">Approve</button>
+          </div>
+          <div id="keychain-manage" hidden><label>Saved credential label<input id="keychain-label" spellcheck="false"></label><button type="submit" value="forget" class="secondary-button">Forget</button></div>
+        </div>
+        <footer class="settings-footer" id="keychain-actions">
+          <button type="submit" value="deny" class="secondary-button">Deny</button>
+          <button type="submit" value="saved" class="secondary-button">Use saved</button>
+          <button type="button" id="keychain-enter" class="primary-button">Enter secret</button>
+        </footer>
+      </fieldset>
+    </form>
   </dialog>
   <div class="toast" id="toast" role="status" hidden></div>
   <div class="visually-hidden" id="announcements" role="status" aria-live="polite"></div>

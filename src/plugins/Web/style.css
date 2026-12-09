@@ -59,4 +59,21 @@ dialog{color:var(--text);background:var(--background);border:1px solid var(--bor
 .call-captions p strong{color:var(--violet);padding-right:5px}
 .toast{bottom:max(12px,env(safe-area-inset-bottom));width:max-content;pointer-events:none}
 @media(max-width:760px){.topbar{padding-inline:max(8px,env(safe-area-inset-left)) max(8px,env(safe-area-inset-right))}.composer-area{padding-inline:max(12px,env(safe-area-inset-left)) max(12px,env(safe-area-inset-right))}.composer-toolbar{gap:2px}.settings-body input{font-size:16px}.jump-bottom{bottom:160px}.inline-output{margin-left:0}.live-call{margin-block:5px}}
+#keychain-button[data-pending=true]{color:var(--pink);background:var(--raised);box-shadow:inset 0 0 0 1px var(--border)}
+.keychain-dialog{width:min(486px,calc(100vw - 28px));max-height:calc(var(--app-height,100dvh) - 28px);overflow:auto}
+.keychain-dialog h2{display:flex;align-items:center;gap:9px}.keychain-dialog h2 svg{color:var(--pink)}
+.keychain-dialog fieldset{border:0;padding:0;margin:0;min-width:0}
+.keychain-dialog .settings-body{display:grid;gap:14px}
+#keychain-details{background:var(--surface);border:1px solid var(--line);border-radius:9px;padding:13px;overflow-wrap:anywhere}
+#keychain-details h3{margin:0 0 7px;font-size:16px}#keychain-operation{color:var(--cyan);font:11px var(--mono)}
+#keychain-target{font:12px var(--mono);margin-top:6px;unicode-bidi:isolate;white-space:pre-wrap}
+#keychain-purpose{margin:10px 0 0;color:var(--muted);white-space:pre-wrap}
+.keychain-dialog label{display:grid;gap:5px;color:var(--muted);font:12px var(--mono)}
+.keychain-dialog input,.keychain-dialog select{width:100%;min-height:44px;padding:7px 10px;border:1px solid var(--border);border-radius:7px;background:var(--raised);color:var(--text);font:16px var(--mono)}
+.keychain-dialog :is(input,select):focus-visible{outline:2px solid var(--violet);outline-offset:2px}
+#keychain-fields,#keychain-manage{display:grid;gap:10px}#keychain-fields button,#keychain-manage button{justify-self:end}
+.keychain-dialog .settings-footer{display:flex;gap:7px;flex-wrap:wrap}
+.keychain-dialog .secondary-button{min-height:44px;padding:0 10px;border-radius:7px;color:var(--text);background:var(--raised)}
+.keychain-dialog .primary-button{min-height:44px}
+.keychain-dialog [hidden]{display:none}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}

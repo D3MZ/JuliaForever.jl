@@ -1,5 +1,5 @@
 function baseplugins(; root=pwd(), directory=joinpath(root, ".juliaforever"))
-    (; policy=nextactions, context, provider, authentication=authheaders, tools=toolplan, code=CodeMode(), screen=Screen(), assets=Assets(joinpath(directory, "assets")), files=FileTools(root), shell=ShellTools(root), journal=Journal(directory), logging=lognotice, skills=loadskills, spawn=spawnplan, usage, limits, configuration, keybindings, commands=command, terminal=launchterminal, web=serveweb, cli=launchcli)
+    (; policy=nextactions, context, provider, authentication=authheaders, tools=toolplan, code=CodeMode(), keychain=Keychain(), screen=Screen(), assets=Assets(joinpath(directory, "assets")), files=FileTools(root), shell=ShellTools(root), journal=Journal(directory), logging=lognotice, skills=loadskills, spawn=spawnplan, usage, limits, configuration, keybindings, commands=command, terminal=launchterminal, web=serveweb, cli=launchcli)
 end
 
 """A plugin layer selecting grouped turn activity or flat tool cards in the terminal."""
@@ -51,7 +51,7 @@ function environmentconfiguration(env)
 end
 
 function defaultconfiguration(env=ENV)
-    defaults = (; model=(protocol=:chat, model=""), fast=(model="", thinking="low"), authentication=(;), system="You are Julia Forever. Use tools for external work. Spawn independent agents with explicit context when useful.", tools=basetools(), skills=(roots=(), selected=()), prices=nothing, limits=(turns=Inf, tokens=Inf), options=(;), keys=())
+    defaults = (; model=(protocol=:chat, model=""), fast=(model="", thinking="low"), authentication=(;), system="You are Julia Forever. Use tools for external work. Spawn independent agents with explicit context when useful.", tools=basetools(), keychain=KEYCHAIN_SETTINGS, skills=(roots=(), selected=()), prices=nothing, limits=(turns=Inf, tokens=Inf), options=(;), keys=())
     configuration(defaults, environmentconfiguration(env))
 end
 

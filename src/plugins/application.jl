@@ -42,7 +42,7 @@ function appagent(; path=apppreferences(), env=ENV, root=pwd(), directory=joinpa
     globalmodel = get(saved, :model, (;))
     globalmodel = Symbol(get(globalmodel, :protocol, protocol)) === protocol ? globalmodel : (;)
     profile = (model=configuration(configuration(model, globalmodel), get(models, protocol, (;))), fast=merge(fast, get(fastmodels, protocol, (;))),
-        skills=get(saved, :skills, (;)), codex=get(saved, :codex, (;)))
+        skills=get(saved, :skills, (;)), codex=get(saved, :codex, (;)), keychain=get(saved, :keychain, (;)))
     values = plugins.configuration((; defaults, profile, overrides))
     composeagent(plugins, values; env)
 end
@@ -61,7 +61,8 @@ end
 function settingsdescription(settings)
     fast = fastsettings(settings)
     fastlabel = fastenabled(settings) ? "$(fast.model) • $(fast.thinking)" : "Off"
-    "Regular: $(modeldescription(settings.model))\nFast: $fastlabel\nSkills: $(join(settings.skills.selected, ", "))"
+    keychain = get(settings, :keychain, KEYCHAIN_SETTINGS)
+    "Regular: $(modeldescription(settings.model))\nFast: $fastlabel\nSkills: $(join(settings.skills.selected, ", "))\nKeychain: $(keychain.approval_seconds)s to approve · $(keychain.https_timeout_seconds)s HTTPS timeout · sudo aliases: $(join(keys(keychain.admin), ", "))"
 end
 
 terminalsettings(callback::Base.Fix1{typeof(submit),H}) where {H<:Host} = hoststate(callback.x).agent.settings
@@ -76,8 +77,10 @@ function appterminal(host; options...)
 end
 
 function appweb(harness=apphost(; directory=joinpath(pwd(), ".juliaforever", "web")); port=8080, output=stdout)
-    server = serveweb(harness; host="127.0.0.1", port)
+    access = keychainavailable(get(hoststate(harness).agent.plugins, :keychain, nothing)) ? uuid4(RandomDevice()) : nothing
+    server = serveweb(harness; host="127.0.0.1", port, keychain_code=access)
     println(output, "Julia Forever is listening at http://127.0.0.1:$(HTTP.port(server)) (Ctrl+C to stop).")
+    access === nothing || println(output, "Keychain approval code: ", access)
     flush(output)
     server
 end

@@ -8,6 +8,7 @@ parameters(properties; required=Tuple(keys(properties))) = (type="object", prope
 
 function basetools()
     (
+        (Sys.isapple() ? keychaintools() : (;))...,
         read=ToolSpec(:read, "Read a UTF-8 file. Optional line bounds are one-based and inclusive, defaulting to line 1 and EOF.", parameters((path=STRINGPROPERTY, start_line=INTEGERPROPERTY, end_line=INTEGERPROPERTY); required=(:path,)), arguments -> Invocation{:files}(:read, arguments)),
         write=ToolSpec(:write, "Write a UTF-8 file.", parameters((path=STRINGPROPERTY, content=STRINGPROPERTY)), arguments -> Invocation{:files}(:write, arguments)),
         list=ToolSpec(:list, "List files in a directory.", parameters((path=STRINGPROPERTY,)), arguments -> Invocation{:files}(:list, arguments)),

@@ -6,7 +6,7 @@ destination = abspath(get(ARGS, 1, joinpath(root, "build", "juliaforever")))
 mktempdir() do staging
     app = joinpath(staging, "app")
     mkpath(app)
-    for name in ("Project.toml", "src", "bin", "skills")
+    for name in ("Project.toml", "src", "ext", "bin", "skills")
         cp(joinpath(root, name), joinpath(app, name))
     end
     manifest = joinpath(root, "Manifest.toml")

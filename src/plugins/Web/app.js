@@ -1,6 +1,7 @@
 import { composer, submission } from './composer.js';
 import { workspace } from './workspace.js';
 import { audio } from './audio.js';
+import { keychain } from './keychain.js';
 
 const find = selector => document.querySelector(selector);
 const message = find('#message');
@@ -14,6 +15,7 @@ let streamFrame = 0, pendingDelta = '';
 const drafts = composer(find('#composer'), message, controls, notify, open);
 const screen = workspace(transcript);
 const sound = audio(request, drafts, notify, controls);
+const configureKeychain = keychain(request, notify, open);
 drafts.select(selected);
 
 async function request(path, options = {}, target = selected) {
@@ -94,6 +96,7 @@ function apply(view) {
   selected = view.active;
   cursor = view.cursor;
   current = view;
+  configureKeychain(view.keychain, selected);
   switching = false;
   transcript.removeAttribute('aria-busy');
   transcript.removeAttribute('data-switching');

@@ -16,6 +16,7 @@ const COMPONENTINFO = (
     live_voice=(name="Live voice", description="Open a separate realtime audio conversation.", category="Interfaces"),
     screen=(name="Screen", description="Let the agent display inline output or mount a workspace view.", category="Interfaces"),
     assets=(name="Attachments", description="Store sent files and workspace media as session assets.", category="Interfaces"),
+    keychain=(name="Keychain", description="Approve scoped credential use without sending secrets to the model.", category="Tools", tools=(:keychain,)),
     code=(name="Julia workspace", description="Evaluate Julia in a persistent session workspace.", category="Tools", tools=(:julia,)),
     files=(name="Files", description="Read, write, list, and search workspace files.", category="Tools", tools=(:read, :write, :list, :search)),
     shell=(name="Shell", description="Run commands in the workspace.", category="Tools", tools=(:shell,)),

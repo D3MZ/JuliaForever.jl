@@ -1,13 +1,14 @@
 include("workspace.jl")
 include("assets.jl")
 include("voice.jl")
+include("keychain.jl")
 
 const WEBASSETS = Dict(name => begin
     path = joinpath(@__DIR__, name)
     include_dependency(path)
     content = read(path, String)
     (; content, etag="\"$(bytes2hex(sha256(content)))\"")
-end for name in ("views.jl", "style.css", "app.js", "composer.js", "workspace.js", "audio.js", "capture.js"))
+end for name in ("views.jl", "style.css", "app.js", "composer.js", "workspace.js", "audio.js", "capture.js", "keychain.js"))
 const WEBVIEWS = Base.Lockable(Ref(false))
 
 function loadwebviews!()
@@ -50,6 +51,7 @@ struct Web{F,E,S,C,U,T,P}
     configure::U
     targeted::T
     service::P
+    keychain_code::Union{Nothing,UUID}
     runs::Base.Lockable{Dict{String,NamedTuple},ReentrantLock}
     feed::Vector{NamedTuple}
     projections::Dict{String,NamedTuple}
@@ -58,10 +60,10 @@ end
 
 const WebInterface = Web
 
-function Web(submit; events=nothing, snapshot=Returns((active="main", sessions=(), model=(id="", protocol=""), tools=())), catalogue=Returns((components=(), generation=0)), configure=(name, enabled) -> nothing, targeted=nothing, service=Returns(nothing))
+function Web(submit; events=nothing, snapshot=Returns((active="main", sessions=(), model=(id="", protocol=""), tools=())), catalogue=Returns((components=(), generation=0)), configure=(name, enabled) -> nothing, targeted=nothing, service=Returns(nothing), keychain_code=nothing)
     fallback = (; submit=(session, text) -> submit(text), snapshot=session -> snapshot(), asset=(session, id) -> nothing, exists=Returns(true))
     scoped = merge(fallback, something(targeted, (;)))
-    Web(submit, events, snapshot, catalogue, configure, scoped, service, Base.Lockable(Dict{String,NamedTuple}()), NamedTuple[], Dict{String,NamedTuple}(), Threads.Condition())
+    Web(submit, events, snapshot, catalogue, configure, scoped, service, keychain_code, Base.Lockable(Dict{String,NamedTuple}()), NamedTuple[], Dict{String,NamedTuple}(), Threads.Condition())
 end
 
 function webappend(interface, event)
@@ -84,6 +86,7 @@ webnotice(notice, ::Val{:usage}) = (; session=string(notice.session), run=string
 
 webrecord(interface, notice::Notice) = webrecord(interface, notice, Val(notice.kind))
 webrecord(interface, notice, ::Val{:workspace}) = webappend(interface, (; kind="workspace", session=string(notice.session)))
+webrecord(interface, notice, ::Val{:keychain}) = webappend(interface, (; kind="keychain", session=string(notice.session)))
 
 function webrecord(interface, notice, ::Val)
     id, event = string(notice.run), webnotice(notice, Val(notice.kind))
@@ -168,7 +171,7 @@ function websnapshot(interface, selected="")
         end
         active = isempty(selected) ? snapshot.active : selected
         haskey(sources, active) || (active = isempty(sessions) ? snapshot.active : first(sessions).id)
-        merge(snapshot, interface.catalogue(), (; active, sessions, cursor=length(interface.feed)))
+        merge(snapshot, interface.catalogue(), (; active, sessions, keychain=webkeychain(interface, Symbol(active)), cursor=length(interface.feed)))
     end
 end
 
@@ -316,11 +319,11 @@ function webupgrade(interface, stream, loopback)
     nothing
 end
 
-function serveweb(submit; host="127.0.0.1", port=8080, events=nothing, snapshot=Returns((active="main", sessions=(), model=(id="", protocol=""), tools=())), catalogue=Returns((components=(), generation=0)), configure=(name, enabled) -> nothing, targeted=nothing, service=Returns(nothing), max_body_bytes=nothing, options...)
+function serveweb(submit; host="127.0.0.1", port=8080, events=nothing, snapshot=Returns((active="main", sessions=(), model=(id="", protocol=""), tools=())), catalogue=Returns((components=(), generation=0)), configure=(name, enabled) -> nothing, targeted=nothing, service=Returns(nothing), keychain_code=nothing, max_body_bytes=nothing, options...)
     loadwebviews!()
-    interface = Web(submit; events, snapshot, catalogue, configure, targeted, service)
-    webobserve(interface, events)
     loopback = host in ("127.0.0.1", "localhost", "::1")
+    interface = Web(submit; events, snapshot, catalogue, configure, targeted, service, keychain_code=loopback ? keychain_code : nothing)
+    webobserve(interface, events)
     respond = request -> webresponse(interface, request; loopback)
     buffered = max_body_bytes === nothing ? HTTP.streamhandler(respond) : HTTP.streamhandler(respond; max_body_bytes)
     HTTP.listen!(host, port; invokelatest=true, options...) do stream

@@ -47,9 +47,13 @@ function paste!(model, raw)
         model.paste = IOBuffer()
         model.lastclear = 0
     elseif raw == PASTE_END
-        draft = String(take!(model.paste))
+        bytes = take!(model.paste)
         model.paste = nothing
-        model.hotkeys === nothing && insertdraft!(model.input, draft)
+        if model.credential !== nothing
+            credentialpaste!(model.credential, bytes)
+        elseif model.hotkeys === nothing
+            insertdraft!(model.input, String(bytes))
+        end
     else
         write(model.paste, raw)
     end
@@ -88,6 +92,7 @@ const PRESS_ACTIONS = (:clear, :submit, :hotkeys, :mouse, :tool_details, :dictat
 const HELP_ACTIONS = (:cancel, :hotkeys, :history, :scroll, :top, :bottom, :line_start, :line_end, :clear, :mouse)
 
 function dispatchkey!(model, event)
+    model.credential === nothing || return keychainkey!(model, model.credential, event)
     action = keycommand(event, model.bindings)
     if !(action in PRESS_ACTIONS && event.action === Tachikoma.key_repeat) && (action === :mouse || !voicekey!(model, action))
         action === :clear || (model.lastclear = 0)
@@ -102,7 +107,7 @@ function Tachikoma.update!(model::Terminal, event::Tachikoma.MouseEvent)
     if !model.quit
         if model.paste !== nothing
             paste!(model, rawinput(model.terminal))
-        elseif ismouse(model.terminal)
+        elseif model.credential === nothing && ismouse(model.terminal)
             mouse!(model, model.pointer.pane, event)
         end
     end
@@ -337,7 +342,10 @@ function terminalaction!(model, ::Val{:submit}, event)
     draft = Tachikoma.text(model.input)
     isempty(strip(draft)) && return
     viewport!(model.pointer, nothing)
-    if strip(draft) == "/hotkeys"
+    parsed = command(draft)
+    if parsed.name === :keychain
+        openkeychain!(model, parsed.argument)
+    elseif strip(draft) == "/hotkeys"
         terminalaction!(model, Val(:hotkeys), event)
     elseif strip(draft) == "/reset-ui"
         attach!(model, resetdisplay!(model))

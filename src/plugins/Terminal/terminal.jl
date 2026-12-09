@@ -6,6 +6,7 @@ include("activity.jl")
 include("selection.jl")
 include("links.jl")
 include("display.jl")
+include("keychain.jl")
 
 noticeinitial(notice::Notice) = noticeinitial(Val(notice.kind), notice)
 noticeinitial(::Val{:started}, notice) = notice.value.initial
@@ -92,6 +93,8 @@ mutable struct Terminal{F,B,E,A} <: Tachikoma.Model
     pointer::TerminalPointer
     transcript::TerminalTranscript
     voice::Union{Nothing,TerminalVoice}
+    credential::Union{Nothing,TerminalKeychain}
+    keychainrequests::Set{Symbol}
     quit::Bool
 end
 
@@ -106,7 +109,7 @@ function Terminal(submit, snapshot::NamedTuple; bindings=DEFAULTKEYBINDINGS, eve
     model = Terminal(submit, Dict{Symbol,NamedTuple}(snapshot.session => snapshot), snapshot.session,
         Dict{Symbol,Tachikoma.ScrollPane}(), Tachikoma.TextArea(text=snapshot.draft), String[], 1, "", UInt64(0),
         nothing, nothing, nothing, mouse, false, nothing, keys, keyhints(keys), Channel{Notice}(Inf), events,
-        Base.Lockable(Ref{Function}(Returns(nothing))), TerminalDisplay(), TerminalActivity(describe, activity_style), TerminalPointer(), TerminalTranscript(), nothing, false)
+        Base.Lockable(Ref{Function}(Returns(nothing))), TerminalDisplay(), TerminalActivity(describe, activity_style), TerminalPointer(), TerminalTranscript(), nothing, nothing, Set{Symbol}(), false)
     forward!(model, events)
     model
 end
@@ -119,6 +122,7 @@ include("input.jl")
 Tachikoma.should_quit(model::Terminal) = model.quit
 function Tachikoma.cleanup!(model::Terminal)
     restoreinput!(model)
+    closekeychain!(model)
     stopvoice!(model)
     model.display.open[] = false
     model.submit("/quit")
@@ -161,6 +165,7 @@ end
 
 function select!(model, session)
     if model.selected !== session
+        closekeychain!(model)
         reset!(model.pointer)
         pane = get(model.panes, model.selected, nothing)
         pane === nothing || Tachikoma.set_content!(pane, String[])
@@ -205,7 +210,8 @@ terminalsettings(callback) = nothing
 
 terminalprompt(callback, model, text) = callback(text)
 function Tachikoma.view(model::Terminal, frame::Tachikoma.Frame)
-    painted = decoratedterminal(drawterminalchat, model, frame)
+    panel = model.credential
+    painted = panel === nothing ? decoratedterminal(drawterminalchat, model, frame) : drawkeychain!(frame, panel)
     painted === nothing && reset!(model.pointer)
     nothing
 end
@@ -252,7 +258,8 @@ function drawterminalchat(model, frame, area)
     status = decoration === nothing || isempty(decoration.notice) ? queuestatus(snapshot) : decoration.notice
     draft = Tachikoma.text(model.input)
     hints = join((name for name in commandcompletions(draft) if name != draft), "  ")
-    label = isempty(hints) ? status : join(filter(!isempty, (status, hints)), "  ·  ")
+    hint = model.selected in model.keychainrequests ? "Keychain request · /keychain" : status
+    label = isempty(hints) ? hint : join(filter(!isempty, (hint, hints)), "  ·  ")
     separator && divider.width >= 4 && drawdivider!(frame.buffer, divider, label, muted)
     if model.voice === nothing
         if inputarea.width >= 2

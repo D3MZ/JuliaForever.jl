@@ -8,7 +8,7 @@ export Journal, MemoryJournal, Skill, discoverskills, loadskills, configuration,
 export Host, hoststate, activesession, install!, submit, command, commandcompletions, keybindings, keycommand, terminalview, plainview, jsonview, TerminalModel, launchterminal, launchcli, serveweb, terminalbuffer, renderterminal
 
 export ComponentController, componentcatalog, setcomponent!, webstate, DraftAction, SessionLauncher, Screen, Assets, Asset, AttachedMessage
-export subscribe, unsubscribe!
+export subscribe, unsubscribe!, Keychain
 
 include("interaction.jl")
 include("Dictation/dictation.jl")
@@ -22,6 +22,7 @@ include("spawn.jl")
 include("usage.jl")
 include("limits.jl")
 include("tools.jl")
+include("Keychain/keychain.jl")
 include("files.jl")
 include("shell.jl")
 include("code.jl")
