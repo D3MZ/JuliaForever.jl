@@ -13,7 +13,8 @@ function saveapppreferences(path, protocol, patch)
     model = haskey(patch, :model) ? (models=(; protocol => patch.model),) : (;)
     fast = haskey(patch, :fast) ? (fastmodels=(; protocol => patch.fast),) : (;)
     skills = haskey(patch, :skills) ? (skills=patch.skills,) : (;)
-    saved = configuration(loadpreferences(path), merge(model, fast, skills))
+    theme = haskey(patch, :theme) ? (; theme=patch.theme) : (;)
+    saved = configuration(loadpreferences(path), merge(model, fast, skills, theme))
     mkpath(dirname(path); mode=0o700)
     mktemp(dirname(path)) do temporary, io
         TOML.print(io, tomlvalues(saved); sorted=true)
@@ -42,7 +43,7 @@ function appagent(; path=apppreferences(), env=ENV, root=pwd(), directory=joinpa
     globalmodel = get(saved, :model, (;))
     globalmodel = Symbol(get(globalmodel, :protocol, protocol)) === protocol ? globalmodel : (;)
     profile = (model=configuration(configuration(model, globalmodel), get(models, protocol, (;))), fast=merge(fast, get(fastmodels, protocol, (;))),
-        skills=get(saved, :skills, (;)), codex=get(saved, :codex, (;)), tool_results=get(saved, :tool_results, (;)), pairing=pairingsettings(get(saved, :pairing, (;))))
+        skills=get(saved, :skills, (;)), codex=get(saved, :codex, (;)), tool_results=get(saved, :tool_results, (;)), theme=get(saved, :theme, defaults.theme), pairing=pairingsettings(get(saved, :pairing, (;))))
     values = plugins.configuration((; defaults, profile, overrides))
     composeagent(plugins, values; env)
 end
@@ -73,7 +74,7 @@ function settingsdescription(settings)
     pairing = pairingsettings(get(settings, :pairing, (;)))
     fields = Dict(string(key) => getfield(pairing, key) for key in fieldnames(PairingSettings))
     preferences = sprint(io -> TOML.print(io, Dict("pairing" => fields); sorted=true))
-    "Regular: $(modeldescription(settings.model))\nFast: $fastlabel\nTool results: $results\nSkills: $(join(settings.skills.selected, ", "))\n\n$(apppreferences())\n$preferences"
+    "Regular: $(modeldescription(settings.model))\nFast: $fastlabel\nTool results: $results\nTheme: $(themelabel(palette(settings)))\nSkills: $(join(settings.skills.selected, ", "))\n\n$(apppreferences())\n$preferences"
 end
 
 terminalsettings(callback::Base.Fix1{typeof(submit),H}) where {H<:Host} = hoststate(callback.x).agent.settings

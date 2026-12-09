@@ -81,9 +81,17 @@ browsercontent(::Nothing, text::AbstractString) = String(text)
 const FRAME_SHELL = """
 <!doctype html><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="dark">
-<style>:root{background:#191627;color:#ebe4f4}body{margin:0;font-family:system-ui,sans-serif}</style>
+<meta name="color-scheme" content="light dark">
+<style>:root{background:var(--jf-bg,transparent);color:var(--jf-text,CanvasText)}body{margin:0;font-family:system-ui,sans-serif}</style>
 <script>
+addEventListener('message', event => {
+    if (event.source !== parent || !event.data?.jfViewTheme) return;
+    const { background, text, scheme } = event.data.jfViewTheme;
+    const style = document.documentElement.style;
+    style.setProperty('--jf-bg', background);
+    style.setProperty('--jf-text', text);
+    style.colorScheme = scheme;
+});
 addEventListener('DOMContentLoaded', () => {
     const resize = () => parent.postMessage({jfViewHeight: Math.ceil(document.body.getBoundingClientRect().height)}, '*');
     new ResizeObserver(resize).observe(document.body);

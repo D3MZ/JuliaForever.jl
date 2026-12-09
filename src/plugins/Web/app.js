@@ -2,6 +2,7 @@ import { composer, submission } from './composer.js';
 import { workspace } from './workspace.js';
 import { audio } from './audio.js';
 import { paired, claim, showAccess, showLocked, joinPresence, leavePresence } from './pairing.js';
+import { themes } from './themes.js';
 
 const find = selector => document.querySelector(selector);
 const message = find('#message');
@@ -15,6 +16,7 @@ let streamFrame = 0, pendingDelta = '';
 const drafts = composer(find('#composer'), message, controls, notify, open);
 const screen = workspace(transcript);
 const sound = audio(request, drafts, notify, controls);
+const appearance = themes(open, async theme => { await send(`/themes ${theme}`); await refresh(); }, notify, paired);
 drafts.select(selected);
 
 async function request(path, options = {}, target = selected) {
@@ -112,6 +114,7 @@ function apply(view) {
   transcript.removeAttribute('data-switching');
   sessionStorage.setItem('juliaforever.session', selected);
   document.title = view.title || 'Julia Forever';
+  appearance.sync(view.theme);
   drafts.enable(view.assets);
   drafts.select(selected, initial);
   const changed = screen.show(view);
@@ -166,6 +169,11 @@ async function send(command) {
 async function submit(event) {
   event?.preventDefault();
   if (find('#send-button').disabled) return;
+  if (drafts.value().text.trim() === '/themes' && !drafts.value().files.length) {
+    drafts.replace('');
+    appearance.show();
+    return;
+  }
   const target = selected;
   const staged = drafts.stage(target);
   outbox.set(target, staged);
@@ -226,7 +234,13 @@ const actions = {
     for (const choice of button.parentElement.children) choice.ariaPressed = String(choice === button);
     return refresh();
   },
-  command(button) { find('#commands-dialog').close(); drafts.replace(button.dataset.command); message.focus(); message.setSelectionRange(message.value.length, message.value.length); },
+  command(button) {
+    if (button.dataset.command === '/themes') { appearance.show(); return; }
+    find('#commands-dialog').close();
+    drafts.replace(button.dataset.command);
+    message.focus();
+    message.setSelectionRange(message.value.length, message.value.length);
+  },
   async copy(button) { button.setAttribute('aria-busy', 'true'); try { await navigator.clipboard.writeText(button.dataset.copy); notify('Copied.'); } finally { button.removeAttribute('aria-busy'); } },
 };
 const buttons = {
@@ -236,6 +250,7 @@ const buttons = {
   'open-sidebar': () => sidebar(true), 'close-sidebar': () => sidebar(false), 'sidebar-scrim': () => sidebar(false),
   'components-button': catalogue, 'mobile-components': catalogue, 'close-components': () => find('#components-dialog').close(),
   'commands-button': commands, 'composer-commands': commands, 'close-commands': () => find('#commands-dialog').close(),
+  'pair-themes': () => appearance.show(),
   'model-button': model, 'close-model': () => find('#model-dialog').close(),
   'attach-file': () => drafts.pick(), 'close-attachment': () => find('#attachment-dialog').close(),
   'dictate-button': () => sound.record(selected), 'voice-button': () => sound.start(selected),

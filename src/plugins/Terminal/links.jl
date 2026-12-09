@@ -2,6 +2,7 @@ isweburl(url) = !isempty(url) && occursin(r"\Ahttps?://[^/?#]"i, url) && all(c -
 
 function markdownspans(line)
     spans = Tachikoma.Span[]
+    theme = Tachikoma.theme()
     for (text, annotations) in Base.eachregion(line)
         index = findfirst(a -> a.label === :link, annotations)
         url = index === nothing ? "" : string(annotations[index].value)
@@ -9,7 +10,9 @@ function markdownspans(line)
         faces = [(; region=1:ncodeunits(text), a.label, a.value) for a in annotations if a.label === :face]
         part = Base.AnnotatedString(String(text), faces)
         for span in Tachikoma.parse_ansi(sprint(print, part; context=:color => true))
-            push!(spans, isempty(link) ? span : Tachikoma.Span(span.content, restyle(span.style; underline=true, hyperlink=link)))
+            style = span.style
+            fg = isempty(link) ? (style.fg isa Tachikoma.NoColor ? theme.text : theme.text_bright) : theme.primary
+            push!(spans, Tachikoma.Span(span.content, restyle(style; fg, bg=Tachikoma.NoColor(), underline=style.underline || !isempty(link), hyperlink=link)))
         end
     end
     spans

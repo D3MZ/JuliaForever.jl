@@ -49,7 +49,7 @@ function paste!(model, raw)
     elseif raw == PASTE_END
         draft = String(take!(model.paste))
         model.paste = nothing
-        model.hotkeys === nothing && insertdraft!(model.input, draft)
+        model.input.focused && insertdraft!(model.input, draft)
     else
         write(model.paste, raw)
     end
@@ -87,7 +87,13 @@ end
 const PRESS_ACTIONS = (:clear, :submit, :hotkeys, :mouse, :tool_details, :dictate, :voice)
 const HELP_ACTIONS = (:cancel, :hotkeys, :history, :scroll, :top, :bottom, :line_start, :line_end, :clear, :mouse)
 
-function dispatchkey!(model, event)
+dispatchkey!(model, event) = dispatchkey!(model, model.themepicker, event)
+function dispatchkey!(model, picker::ThemePicker, event)
+    event.action === Tachikoma.key_repeat && event.key in (:enter, :tab, :backtab) || themekey!(model, picker, Val(event.key), event)
+    nothing
+end
+
+function dispatchkey!(model, ::Nothing, event)
     action = keycommand(event, model.bindings)
     if !(action in PRESS_ACTIONS && event.action === Tachikoma.key_repeat) && (action === :mouse || !voicekey!(model, action))
         action === :clear || (model.lastclear = 0)
@@ -103,11 +109,14 @@ function Tachikoma.update!(model::Terminal, event::Tachikoma.MouseEvent)
         if model.paste !== nothing
             paste!(model, rawinput(model.terminal))
         elseif ismouse(model.terminal)
-            pairmouse!(model, model.pairing, event) || mouse!(model, model.pointer.pane, event)
+            dispatchmouse!(model, model.themepicker, event)
         end
     end
     nothing
 end
+
+dispatchmouse!(model, picker::ThemePicker, event) = Tachikoma.handle_mouse!(picker.list, event)
+dispatchmouse!(model, ::Nothing, event) = pairmouse!(model, model.pairing, event) || mouse!(model, model.pointer.pane, event)
 
 ismouse(::Nothing) = true
 ismouse(terminal::Tachikoma.Terminal) = terminal.mouse_enabled
@@ -341,6 +350,8 @@ function terminalaction!(model, ::Val{:submit}, event)
         terminalaction!(model, Val(:hotkeys), event)
     elseif strip(draft) == "/reset-ui"
         attach!(model, resetdisplay!(model))
+    elseif (parsed = command(draft)).name === :themes
+        themecommand!(model, parsed.argument)
     elseif !paircommand!(model, draft)
         attach!(model, terminalsubmit(model.submit, model, draft))
         push!(model.history, draft)

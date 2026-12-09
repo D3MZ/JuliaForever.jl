@@ -83,7 +83,7 @@ function activityfinish!(snapshot, run, at_ns)
     snapshot
 end
 
-const ReplyCache = Dict{Tuple{String,Int,Tachikoma.Style,Tachikoma.Style},Vector{Vector{Tachikoma.Span}}}
+const ReplyCache = Dict{Tuple{String,Int,Tachikoma.Theme},Vector{Vector{Tachikoma.Span}}}
 
 struct TerminalActivity{F}
     describe::F
@@ -104,13 +104,12 @@ spanrows(text, style) = [[Tachikoma.Span(row, style)] for row in split(text, '\n
 wraprows(rows, width) = Tachikoma._wrap_content(rows, width)
 wraprows(text, width, style) = wraprows(spanrows(text, style), width)
 
-function replyrows(activity::TerminalActivity, text, width, themed)
-    rail, style = jfstyle(:muted, themed), jfstyle(:text, themed)
+function replyrows(activity::TerminalActivity, text, width)
     cache = activity.replies
-    get!(cache, (text, width, rail, style)) do
+    get!(cache, (text, width, Tachikoma.theme())) do
         length(cache) >= 64 && pop!(cache)
-        prefix = Tachikoma.Span("│ ", rail)
-        [[prefix; row] for row in replyrows(text, width - 2, style)]
+        prefix = Tachikoma.Span("│ ", Tachikoma.tstyle(:text_dim))
+        [[prefix; row] for row in replyrows(text, width - 2, Tachikoma.tstyle(:text))]
     end
 end
 
@@ -179,17 +178,7 @@ function tooltoggle!(model, key)
     end
 end
 
-# The default palette mirrors JF3; an agent-supplied theme overrides it.
-function jfstyle(style, themed)
-    style === :text && return Tachikoma.tstyle(:text)
-    if themed
-        field = style === :user ? :primary : style === :card ? :accent : :text_dim
-        return Tachikoma.tstyle(field; bold=style === :card)
-    end
-    color = style === :user ? Tachikoma.ColorRGB(153, 138, 239) :
-            style === :card ? Tachikoma.ColorRGB(118, 176, 158) : Tachikoma.Color256(245)
-    Tachikoma.Style(; fg=color, bold=style === :card)
-end
+jfstyle(role) = Tachikoma.tstyle(get((text=:text, user=:primary, card=:accent), role, :text_dim); bold=role === :card)
 
 cardlabel(snapshot, card) = get(() -> string(card.call.name), snapshot.labels, card.key)
 cardtext(snapshot, card) = (card.result === nothing ? "· " : "• ") * cardlabel(snapshot, card)
@@ -203,7 +192,7 @@ function activitysuffix(snapshot, key, count, now)
     "$suffix · $seconds.$(tenths)s"
 end
 
-function activitycaption(snapshot, rows, width, themed, now)
+function activitycaption(snapshot, rows, width, now)
     key = groupkey(snapshot, first(rows))
     # Keep the latest available Fast label even if a newer label is still pending.
     latest = findlast(row -> haskey(snapshot.labels, snapshot.cards[row].key), rows)
@@ -211,14 +200,14 @@ function activitycaption(snapshot, rows, width, themed, now)
     suffix = activitysuffix(snapshot, key, length(rows), now)
     suffix = textwidth(suffix) < width ? suffix : ""
     title = Tachikoma.truncate_to_width(title, width - textwidth(suffix))
-    [Tachikoma.Span(title, jfstyle(:card, themed)), Tachikoma.Span(suffix, jfstyle(:muted, themed))]
+    [Tachikoma.Span(title, jfstyle(:card)), Tachikoma.Span(suffix, Tachikoma.tstyle(:text_dim))]
 end
 
-function carddetails(card, width, themed)
+function carddetails(card, width)
     args = card.call.arguments
     code = card.call.name === :julia && args isa NamedTuple && get(args, :code, nothing) isa AbstractString
     payload = terminaltext(firstchars(code ? args.code : tooloutput(args), 12_000))
-    muted = jfstyle(:muted, themed)
+    muted = Tachikoma.tstyle(:text_dim)
     lines = [[Tachikoma.Span("  $(card.call.name)", muted)]]
     for part in split(payload, '\n')
         line = "  " * part

@@ -198,9 +198,9 @@ function drawenvelope!(levels, buffer, area, style, muted)
     nothing
 end
 
-function drawvoice!(voice, buffer, area, themed)
+function drawvoice!(voice, buffer, area)
     Tachikoma.area(area) > 0 || return
-    style = themed ? Tachikoma.tstyle(:accent) : Tachikoma.Style(fg=Tachikoma.ColorRGB(231, 154, 243))
+    style = Tachikoma.tstyle(:accent)
     muted = Tachikoma.tstyle(:text_dim)
     label = voicelabel(voice, time_ns() - voice.started)
     x = Tachikoma.set_string!(buffer, area.x, area.y, label, style, area) + 2
@@ -216,7 +216,7 @@ function drawvoice!(voice, buffer, area, themed)
     if voice.mode === :voice
         Tachikoma.set_string!(buffer, content.x, content.y, terminaltext(voice.caption), muted, content)
     elseif recording
-        drawenvelope!(voice.levels, buffer, content, jfstyle(:user, themed), muted)
+        drawenvelope!(voice.levels, buffer, content, Tachikoma.tstyle(:primary), muted)
     end
     nothing
 end

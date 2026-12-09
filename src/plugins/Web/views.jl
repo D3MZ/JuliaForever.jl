@@ -3,6 +3,7 @@ import Markdown
 
 const WEBICONS = (
     plus="M9 3v12M3 9h12", close="m4 4 10 10M14 4 4 14", search="M13 8a5 5 0 1 1-10 0 5 5 0 0 1 10 0Zm-1 4 4 4",
+    theme="M9 2a7 7 0 1 0 0 14 7 7 0 1 0 0-14Zm0 0v14m0-4 4-4m-4 1 3-3m-3 9 5-5",
     components="M2.5 2.5h5v5h-5zM10.5 2.5h5v5h-5zM2.5 10.5h5v5h-5zM10.5 10.5h5v5h-5z", sidebar="M2 3h14v12H2zM7 3v12",
     command="M6 6V4a2 2 0 1 0-2 2h8a2 2 0 1 0-2-2v8a2 2 0 1 0 2-2H4a2 2 0 1 0 2 2V6", chevron="m5 7 4 4 4-4",
     up="M9 14V4m-5 5 5-5 5 5", down="M9 4v10m-5-5 5 5 5-5", stop="M4 4h10v10H4z", chat="M3 3h12v9H7l-4 3V3Z",
@@ -21,6 +22,7 @@ const WEBCOMMANDS = (
     (name="/agents", description="Inspect running agents", value="/agents"), (name="/cancel", description="Stop the selected run", value="/cancel"),
     (name="/compact", description="Append a context summary", value="/compact "), (name="/settings", description="Inspect model configuration", value="/settings"),
     (name="/fastmodel", description="Set the Fast model", value="/fastmodel "), (name="/fastthinking", description="Set Fast thinking effort", value="/fastthinking "),
+    (name="/themes", description="Choose a theme", value="/themes"),
     (name="/reset-ui", description="Clear display overrides", value="/reset-ui"), (name="/help", description="Show available commands", value="/help"),
 )
 
@@ -241,17 +243,23 @@ function webviews(snapshot; sessionquery="", componentquery="", componentfilter=
         access=get(snapshot, :access, nothing), devices=get(snapshot, :devices, ()), terminal=get(snapshot, :terminal, false), patches=Dict(id => webhtml(content) for (id, content) in patches))
 end
 
-function webpage(paired=false)
+function webthemegroup(light, current)
+    options = [@htl("<option value=$(theme.name) selected=$(theme == current)>$(themelabel(theme))</option>") for theme in themes(light)]
+    @htl("<optgroup label=$(themegroup(light))>$options</optgroup>")
+end
+
+function webpage(paired=false; theme=first(Tachikoma.ALL_THEMES))
     "<!doctype html>\n" * webhtml(@htl("""
-<html lang="en">
+<html lang="en" data-theme=$(theme.name)>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="color-scheme" content="dark">
-  <meta name="theme-color" content="#0b0b14">
+  <meta name="theme-color" content=$(webcolor(theme.bg))>
   <title>Julia Forever</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='10' fill='%23191627'/%3E%3Ctext x='7' y='28' font-family='monospace' font-size='25' fill='%23ff5fd2'%3Ejf%3C/text%3E%3C/svg%3E">
+  <link rel="icon" href=$(webfavicon(theme))>
+  <link rel="stylesheet" href="/themes.css">
   <link rel="stylesheet" href="/style.css">
+  <link rel="modulepreload" href="/themes.js">
   <link rel="modulepreload" href="/composer.js">
   <link rel="modulepreload" href="/workspace.js">
   <link rel="modulepreload" href="/audio.js">
@@ -281,6 +289,7 @@ function webpage(paired=false)
         <div class="topbar-actions">
           <span class="pair-role" id="pair-role" hidden>View only</span>
           <div class="pair-presence" id="pair-presence" hidden></div>
+          $(paired ? @htl("<button id='pair-themes' class='icon-button' type='button' aria-label='Themes' title='Themes'>$(webicon(:theme))</button>") : nothing)
           <button id="model-button" class="model-button" aria-label="Model settings"><span class="model-dot"></span><span id="model-name"></span><span>$(webicon(:chevron))</span></button>
           <button id="reset-workspace" class="icon-button" type="button" aria-label="Reset view" title="Reset view" hidden>$(webicon(:reset))</button>
           <button class="icon-button mobile-only" id="mobile-components" aria-label="Components">$(webicon(:components))</button>
@@ -332,6 +341,13 @@ function webpage(paired=false)
   </dialog>
   <dialog class="settings-dialog" id="model-dialog" aria-labelledby="model-title">
     <form id="model-form"><header class="dialog-header"><h2 id="model-title">Model</h2><button class="icon-button" id="close-model" type="button" aria-label="Close model settings">$(webicon(:close))</button></header><div class="settings-body"><label for="model-input">Model ID</label><input id="model-input" name="model" autocomplete="off" required><p id="model-protocol"></p><p>Applies to new runs.</p></div><footer class="settings-footer"><button class="primary-button" type="submit">Save model</button></footer></form>
+  </dialog>
+  <dialog class="settings-dialog" id="themes-dialog" aria-labelledby="themes-title">
+    <form id="themes-form">
+      <header class="dialog-header"><h2 id="themes-title">Themes</h2><button class="icon-button" type="button" id="close-themes" aria-label="Close themes">$(webicon(:close))</button></header>
+      <div class="settings-body"><select id="theme-select" aria-label="Theme">$(paired ? @htl("<option value=''>Follow terminal</option>") : nothing)$(webthemegroup(false, theme))$(webthemegroup(true, theme))</select></div>
+      <footer class="settings-footer"><button class="primary-button" type="submit">Apply</button></footer>
+    </form>
   </dialog>
   <dialog class="settings-dialog attachment-dialog" id="attachment-dialog" aria-labelledby="attachment-title">
     <header class="dialog-header"><h2 id="attachment-title">Attachment</h2><button type="button" class="icon-button" id="close-attachment" aria-label="Close preview">$(webicon(:close))</button></header><div id="attachment-preview"></div>

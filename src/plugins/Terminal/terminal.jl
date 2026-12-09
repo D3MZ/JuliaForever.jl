@@ -7,6 +7,7 @@ include("selection.jl")
 include("links.jl")
 include("display.jl")
 include("pairing.jl")
+include("themes.jl")
 
 noticeinitial(notice::Notice) = noticeinitial(Val(notice.kind), notice)
 noticeinitial(::Val{:started}, notice) = notice.value.initial
@@ -92,6 +93,8 @@ mutable struct Terminal{F,B,E,A,P} <: Tachikoma.Model
     activity::A
     pointer::TerminalPointer
     transcript::TerminalTranscript
+    theme::Tachikoma.Theme
+    themepicker::Union{Nothing,ThemePicker}
     voice::Union{Nothing,TerminalVoice}
     pairing::P
     quit::Bool
@@ -108,7 +111,7 @@ function Terminal(submit, snapshot::NamedTuple; bindings=DEFAULTKEYBINDINGS, eve
     model = Terminal(submit, Dict{Symbol,NamedTuple}(snapshot.session => snapshot), snapshot.session,
         Dict{Symbol,Tachikoma.ScrollPane}(), Tachikoma.TextArea(text=snapshot.draft), String[], 1, "", UInt64(0),
         nothing, nothing, nothing, mouse, false, nothing, keys, keyhints(keys), Channel{Notice}(Inf), events,
-        Base.Lockable(Ref{Function}(Returns(nothing))), TerminalDisplay(), TerminalActivity(describe, activity_style), TerminalPointer(), TerminalTranscript(), nothing, pairing, false)
+        Base.Lockable(Ref{Function}(Returns(nothing))), TerminalDisplay(), TerminalActivity(describe, activity_style), TerminalPointer(), TerminalTranscript(), terminaltheme(submit), nothing, nothing, pairing, false)
     forward!(model, events)
     model
 end
@@ -190,6 +193,7 @@ Tachikoma.update!(model::Terminal, event::Tachikoma.TaskEvent{<:Notice}) = Tachi
 receive!(model, notice, ::Val{:terminal_voice}) = acceptvoice!(model, notice)
 receive!(model, notice, ::Val{:terminal_display}) = acceptdisplay!(model, notice)
 receive!(model, notice, ::Val{:presence}) = refreshpair!(model.pairing, model.selected)
+receive!(model, notice, ::Val{:theme}) = selecttheme!(model, notice.value)
 
 function receive!(model, notice, kind)
     snapshot = get!(() -> terminalview(noticeinitial(notice)), model.views, notice.session)
@@ -210,9 +214,14 @@ terminalsettings(callback) = nothing
 
 terminalprompt(callback, model, text) = callback(text)
 function Tachikoma.view(model::Terminal, frame::Tachikoma.Frame)
-    painted = decoratedterminal(drawterminalchat, model, frame)
-    painted === nothing && reset!(model.pointer)
-    nothing
+    decoration = get(model.display.sessions, model.selected, nothing)
+    picker = model.themepicker
+    theme = preview(picker, something(displaytheme(decoration), model.theme))
+    withtheme(theme) do
+        painted = decoratedterminal(drawterminalchat, model, frame, picker === nothing ? decoration : nothing)
+        painted === nothing && reset!(model.pointer)
+        backdrop!(frame, theme)
+    end
 end
 
 function queuestatus(snapshot)
@@ -238,8 +247,7 @@ function drawterminalchat(model, frame, area)
     parts = [Tachikoma.Fixed(Int(header)), Tachikoma.Fill(), Tachikoma.Fixed(Int(separator)), Tachikoma.Fixed(height), Tachikoma.Fixed(Int(footer))]
     title, transcript, divider, inputarea, foot = Tachikoma.split_layout(Tachikoma.Layout(Tachikoma.Vertical, parts), area)
     decoration = get(model.display.sessions, model.selected, nothing)
-    themed = isthemed(decoration)
-    accent, muted = jfstyle(:user, themed), jfstyle(:muted, themed)
+    accent, muted = Tachikoma.tstyle(:primary), Tachikoma.tstyle(:text_dim)
     names = join(sort!(string.(collect(setdiff(keys(model.views), (model.selected,))))), "   ")
     if header
         tags = isempty(names) ? "  ·  $(snapshot.session)" : "  ·  $(snapshot.session)   [$names]"
@@ -247,7 +255,10 @@ function drawterminalchat(model, frame, area)
         Tachikoma.render(Tachikoma.StatusBar(left=[Tachikoma.Span("Julia Forever", accent), Tachikoma.Span(tags, muted)]), available, frame.buffer)
     end
     panel = takeover(decoration)
-    painted = if model.hotkeys !== nothing
+    painted = if model.themepicker !== nothing
+        drawthemes!(model.themepicker, transcript, frame.buffer)
+    elseif model.hotkeys !== nothing
+        model.hotkeys.block = Tachikoma.Block(title="Hotkeys")
         Tachikoma.render(model.hotkeys, transcript, frame.buffer)
         pane = transcript.width > 2 && transcript.height > 2 ? model.hotkeys : nothing
         paint!(model.pointer, pane, nothing)
@@ -266,15 +277,14 @@ function drawterminalchat(model, frame, area)
     separator && divider.width >= 4 && drawdivider!(frame.buffer, divider, label, muted)
     if model.voice === nothing
         if inputarea.width >= 2
-            prompt = themed ? Tachikoma.tstyle(:primary) : Tachikoma.Style(fg=Tachikoma.ColorRGB(157, 220, 120))
-            Tachikoma.set_string!(frame.buffer, inputarea.x, inputarea.y, "❯ ", prompt, inputarea)
+            Tachikoma.set_string!(frame.buffer, inputarea.x, inputarea.y, "❯ ", accent, inputarea)
             inputarea = Tachikoma.margin(inputarea; left=min(2, inputarea.width - 1))
         end
         model.input.style = Tachikoma.tstyle(:text)
-        model.input.cursor_style = Tachikoma.Style(; fg=themed ? Tachikoma.theme().bg : Tachikoma.Color256(0), bg=accent.fg)
+        model.input.cursor_style = Tachikoma.Style(; fg=Tachikoma.theme().bg, bg=accent.fg)
         Tachikoma.render(model.input, inputarea, frame.buffer)
     else
-        drawvoice!(model.voice, frame.buffer, inputarea, themed)
+        drawvoice!(model.voice, frame.buffer, inputarea)
     end
     if footer
         stats = terminalfooter(snapshot, terminalsettings(model.submit))

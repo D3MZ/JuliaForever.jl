@@ -1,13 +1,14 @@
 include("workspace.jl")
 include("assets.jl")
 include("voice.jl")
+include("themes.jl")
 
-const WEBASSETS = Dict(name => begin
+webassetdata(content) = (; content, etag="\"$(bytes2hex(sha256(content)))\"")
+const WEBASSETS = merge(Dict(name => begin
     path = joinpath(@__DIR__, name)
     include_dependency(path)
-    content = read(path, String)
-    (; content, etag="\"$(bytes2hex(sha256(content)))\"")
-end for name in ("views.jl", "style.css", "app.js", "composer.js", "workspace.js", "audio.js", "capture.js", "pairing.js"))
+    webassetdata(read(path, String))
+end for name in ("views.jl", "style.css", "app.js", "composer.js", "workspace.js", "audio.js", "capture.js", "pairing.js", "themes.js")), Dict("themes.css" => webassetdata(webthemesheet())))
 const WEBVIEWS = Base.Lockable(Ref(false))
 
 function loadwebviews!()
@@ -85,6 +86,7 @@ webnotice(notice, ::Val{:usage}) = (; session=string(notice.session), run=string
 webrecord(interface, notice::Notice) = webrecord(interface, notice, Val(notice.kind))
 webrecord(interface, notice, ::Val{:workspace}) = webappend(interface, (; kind="workspace", session=string(notice.session)))
 webrecord(interface, notice, ::Val{:presence}) = webappend(interface, (; kind="presence", session=string(notice.session)))
+webrecord(interface, notice, ::Val{:theme}) = webappend(interface, (; kind="theme"))
 
 function webrecord(interface, notice, ::Val)
     id, event = string(notice.run), webnotice(notice, Val(notice.kind))
@@ -133,12 +135,12 @@ websubmission(interface, value) = (; run=webtrack(interface, value))
 webjson(status, value) = HTTP.Response(status, ["Content-Type" => "application/json", "Cache-Control" => "no-store", "X-Content-Type-Options" => "nosniff"], JSON.json(value))
 webmissing() = webjson(404, (; error="Not found."))
 
-function webasset(name, request; paired=false, sockets="ws: wss:")
+function webasset(name, request; paired=false, sockets="ws: wss:", theme=first(Tachikoma.ALL_THEMES))
     if name in ("index", "index.html")
         headers = ["Content-Type" => "text/html; charset=utf-8", "Cache-Control" => "no-store", "X-Content-Type-Options" => "nosniff",
             "Content-Security-Policy" => "default-src 'self'; connect-src 'self' $sockets; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
             "Permissions-Policy" => "microphone=(self)", "Referrer-Policy" => "no-referrer"]
-        HTTP.Response(200, headers, Base.invokelatest(webpage, paired))
+        HTTP.Response(200, headers, Base.invokelatest(webpage, paired; theme))
     elseif haskey(WEBASSETS, name) && !endswith(name, ".jl")
         (; content, etag) = WEBASSETS[name]
         mime = endswith(name, ".js") ? "text/javascript" : "text/css"
@@ -151,6 +153,8 @@ end
 
 webresponse(interface, ::Val, ::Val, request, path) = webmissing()
 webresponse(interface, ::Val{:GET}, ::Val, request, path) = length(path) <= 1 ? webasset(get(path, 1, "index"), request) : webmissing()
+webresponse(interface, ::Val{:GET}, ::Union{Val{:index},Val{Symbol("index.html")}}, request, path) =
+    length(path) <= 1 ? webasset(get(path, 1, "index"), request; theme=webtheme(interface)) : webmissing()
 webresponse(interface, ::Val{:GET}, ::Val{:components}, request, path) = webjson(200, interface.catalogue())
 
 websessionid(request) = HTTP.unescapeuri(HTTP.header(request, "X-JuliaForever-Session", ""))
@@ -273,7 +277,7 @@ function webview(interface, request, path, selected, scope)
     else
         snapshot = websnapshot(interface, selected, scope)
         view = Base.invokelatest(webviews, snapshot; sessionquery=get(query, "sessions", ""), componentquery=get(query, "components", ""), componentfilter=get(query, "filter", "All"), commandquery=get(query, "commands", ""))
-        webjson(200, merge(view, (; snapshot.cursor, notices=webnotices(interface, offset, snapshot.cursor, scope))))
+        webjson(200, merge(view, (; snapshot.cursor, theme=webtheme(interface).name, notices=webnotices(interface, offset, snapshot.cursor, scope))))
     end
 end
 

@@ -215,6 +215,9 @@ function pairedsubmit(host, text::AbstractString, workspace, signal)
     end
 end
 
+webservice(harness, ::Val{Name}) where Name = get(pluginprofile(harness.registry).plugins, Name, nothing)
+webservice(harness, ::Val{:theme}) = palette(hoststate(harness).agent.settings)
+
 function serveweb(harness::Host; controller=ComponentController(harness), events=nothing, pairing=nothing, options...)
     stream = events === nothing ? subscribe(harness) : events
     workspace = WebWorkspace()
@@ -226,7 +229,7 @@ function serveweb(harness::Host; controller=ComponentController(harness), events
     # A replacement web adapter need not implement the pairing boundary.
     adapter = pairing === nothing ? hoststate(harness).agent.plugins.web : serveweb
     paired = pairing === nothing ? (;) : (; pairing)
-    service = name -> get(pluginprofile(harness.registry).plugins, name, nothing)
+    service = name -> webservice(harness, Val(name))
     server = Base.invokelatest(adapter, submit; events=stream, snapshot=() -> webstate(controller; workspace), catalogue=() -> componentcatalog(controller), configure=(name, enabled) -> setcomponent!(controller, name, enabled), targeted, service, paired..., options...)
     Threads.@spawn begin
         wait(server)

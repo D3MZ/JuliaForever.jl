@@ -1,5 +1,5 @@
 const COMMANDS_WITH_ARGUMENTS = (:new, :switch, :fork, :resume, :model, :thinking, :fastmodel, :fastthinking, :skills, :compact, :pair)
-const SLASHCOMMANDS = Dict("/" * string(name) => name for name in (COMMANDS_WITH_ARGUMENTS..., :agents, :cancel, :login, :settings, :hotkeys, Symbol("reset-ui"), :help, :quit))
+const SLASHCOMMANDS = Dict("/" * string(name) => name for name in (COMMANDS_WITH_ARGUMENTS..., :agents, :cancel, :login, :settings, :themes, :hotkeys, Symbol("reset-ui"), :help, :quit))
 
 function command(text::AbstractString)
     words = split(text; limit=2)
