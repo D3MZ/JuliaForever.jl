@@ -7,13 +7,13 @@ A Julia agent harness designed with [Cordis.jl](https://github.com/D3MZ/Cordis.j
 <!-- harness-benchmark:start -->
 | Agent | Commit | Cold start | First TUI paint | Session RSS |
 |---|---|---:|---:|---:|
-| **Julia Forever** | [`ec095ad`](https://github.com/D3MZ/JuliaForever.jl/commit/ec095ad16e88779951ff1597db1e06fce02c1deb) | 306.76 ms | 515.07 ms | 453.72 MiB |
-| [Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) | [`1a6ac0b`](https://github.com/earendil-works/pi/commit/1a6ac0bd5f435e21e35f1f9314ac24765664820d) | 167.49 ms | 341.69 ms | 160.02 MiB |
-| [DSH](https://www.npmjs.com/package/@deepseek-ai/dsh) | [`9c2670d`](https://github.com/deepseek-ai/deepseek-harness/commit/9c2670d3bce5275e0d1610272958121af87787bb) / [`55b33ae`](https://github.com/ccch1mneyyy/dsh-TUI/commit/55b33aea793f34e3cab48a5579f3e7595031e72e) | 67.48 ms | 2,797.23 ms | 484.72 MiB |
-| [Claude Code](https://www.npmjs.com/package/@anthropic-ai/claude-code) | [`b7726e0`](https://github.com/anthropics/claude-code/commit/b7726e05be241ee866a4f396997003165854854e) | 20.27 ms | 228.37 ms | 228.20 MiB |
-| [Codex](https://www.npmjs.com/package/@openai/codex) | [`e238de1`](https://github.com/openai/codex/commit/e238de1bcd1053af0d24da373a37391f5dd4df63) | 20.10 ms | 303.90 ms | 154.70 MiB |
+| **[Julia Forever](https://github.com/D3MZ/JuliaForever.jl/actions/runs/48413606525 "Benchmark run")** | [`ba2610b`](https://github.com/D3MZ/JuliaForever.jl/commit/ba2610b10c275c8a34258a47721a644618f7d235) | 368.59 ms | 568.46 ms | 474.73 MiB |
+| [Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) | [`1a6ac0b`](https://github.com/earendil-works/pi/commit/1a6ac0bd5f435e21e35f1f9314ac24765664820d) | 144.31 ms | 289.26 ms | 132.81 MiB |
+| [DSH](https://www.npmjs.com/package/@deepseek-ai/dsh) | [`9c2670d`](https://github.com/deepseek-ai/deepseek-harness/commit/9c2670d3bce5275e0d1610272958121af87787bb) / [`55b33ae`](https://github.com/ccch1mneyyy/dsh-TUI/commit/55b33aea793f34e3cab48a5579f3e7595031e72e) | 54.36 ms | 2,552.25 ms | 473.91 MiB |
+| [Claude Code](https://www.npmjs.com/package/@anthropic-ai/claude-code) | [`b7726e0`](https://github.com/anthropics/claude-code/commit/b7726e05be241ee866a4f396997003165854854e) | 8.42 ms | 250.63 ms | 234.91 MiB |
+| [Codex](https://www.npmjs.com/package/@openai/codex) | [`e238de1`](https://github.com/openai/codex/commit/e238de1bcd1053af0d24da373a37391f5dd4df63) | 4.94 ms | 295.54 ms | 173.79 MiB |
 
-*10-trial medians on Apple M1 Max (macOS/arm64). Third-party commits come from public release tags (DSH: CLI / TUI). [Benchmark method](scripts/benchmark/README.md).*
+*10-trial medians on Ubuntu x86-64. Third-party commits come from public release tags (DSH: CLI / TUI). [Benchmark method](scripts/benchmark/README.md).*
 <!-- harness-benchmark:end -->
 
 [![Tracked Julia lines colored by when they were last edited](https://raw.githubusercontent.com/D3MZ/JuliaForever.jl/refs/heads/generated/julia-history/charts/default.svg)](https://github.com/D3MZ/JuliaForever.jl/actions/workflows/julia-history.yml)
