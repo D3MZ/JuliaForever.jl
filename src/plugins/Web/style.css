@@ -59,4 +59,16 @@ dialog{color:var(--text);background:var(--background);border:1px solid var(--bor
 .call-captions p strong{color:var(--violet);padding-right:5px}
 .toast{bottom:max(12px,env(safe-area-inset-bottom));width:max-content;pointer-events:none}
 @media(max-width:760px){.topbar{padding-inline:max(8px,env(safe-area-inset-left)) max(8px,env(safe-area-inset-right))}.composer-area{padding-inline:max(12px,env(safe-area-inset-left)) max(12px,env(safe-area-inset-right))}.composer-toolbar{gap:2px}.settings-body input{font-size:16px}.jump-bottom{bottom:160px}.inline-output{margin-left:0}.live-call{margin-block:5px}}
+[data-paired] .app-shell{grid-template-columns:minmax(0,1fr)}
+[data-paired]:not([data-access]) :is(.app-shell,.skip-link),[data-paired] :is(.sidebar,#open-sidebar,#model-button,#mobile-components,#composer-commands,#reset-workspace){display:none!important}
+[data-access=watch] :is(#composer,.composer-caption){display:none}
+[data-access=watch] .jump-bottom{bottom:48px}
+.pair-required{display:grid;align-content:center;min-height:100dvh;padding:24px;text-align:center}
+.pair-required h1{margin:0;font-size:20px;font-weight:550}
+.pair-required p,.pair-role{color:var(--muted);font-size:11px;white-space:nowrap}
+.pair-presence{display:flex;align-items:center;padding-inline:3px;max-width:40vw;overflow:auto;scrollbar-width:none}
+.pair-avatar{display:grid;place-items:center;width:25px;height:25px;flex:none;position:relative;border-radius:50%;background:#2b2240;border:2px solid var(--background);color:var(--violet);font:10px var(--mono)}
+.pair-avatar+.pair-avatar{margin-inline-start:-5px}
+.pair-avatar[data-device=Phone]{color:var(--cyan);background:#153537}
+.pair-avatar[data-device=Terminal]{color:var(--pink);background:#3c2141}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}

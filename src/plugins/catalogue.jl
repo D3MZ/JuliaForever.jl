@@ -103,10 +103,13 @@ sessionstatus(handle::RunHandle) = istaskfailed(handle.task) ? "Failed" : (all(s
 sessionrun(::Nothing) = nothing
 sessionrun(handle::RunHandle) = string(handle.id)
 
-function webstate(controller::ComponentController; workspace=nothing)
+websources(state, ::Nothing) = sort!(collect(values(state.sessions)); by=session -> string(session.id))
+websources(state, session::Symbol) = (state.sessions[session],)
+
+function webstate(controller::ComponentController; workspace=nothing, scope=nothing)
     synccomponents!(controller)
     state = hoststate(controller.host)
-    sessions = map(sort(collect(values(state.sessions)); by=session -> string(session.id))) do session
+    sessions = map(websources(state, scope)) do session
         pending = Tuple(string(handle.id) for handle in get(state.pending, session.id, ()) if !istaskdone(handle.task))
         id, events = jsonview(session)
         files = Dict(index => attachments(event) for (index, event) in enumerate(session.history) if !isempty(attachments(event)))
@@ -115,7 +118,7 @@ function webstate(controller::ComponentController; workspace=nothing)
     end
     plugins = state.agent.plugins
     model = state.agent.settings.model
-    (; active=string(state.active), sessions, model=(id=model.model, protocol=string(model.protocol), thinking=model.thinking, fast=fastsettings(state.agent.settings)), tools=toolcatalog(state.agent.settings.tools), screen=get(plugins, :screen, nothing) isa Screen, assets=get(plugins, :assets, nothing) isa Assets)
+    (; active=string(something(scope, state.active)), sessions, model=(id=model.model, protocol=string(model.protocol), thinking=model.thinking, fast=fastsettings(state.agent.settings)), tools=toolcatalog(state.agent.settings.tools), screen=get(plugins, :screen, nothing) isa Screen, assets=get(plugins, :assets, nothing) isa Assets)
 end
 
 function webstate(controller::ComponentController, selected::Symbol; workspace=nothing)
@@ -188,16 +191,43 @@ function webfindasset(harness, workspace, id, uuid)
     firstitem === nothing ? nothing : first(firstitem)
 end
 
-function serveweb(harness::Host; controller=ComponentController(harness), events=nothing, options...)
+function webscoped(controller, session, workspace)
+    state = webstate(controller; workspace, scope=session)
+    available = interactions(hoststate(controller.host).agent.plugins)
+    merge(state, (; components=(), interactions=filter(action -> action.id == "dictation", available)))
+end
+
+function pairedsubmit(host, session, payload, workspace, signal)
+    withsession(host, session) do
+        pairedsubmit(host, payload, workspace, signal)
+    end
+end
+
+pairedsubmit(host, payload::AttachedMessage, workspace, signal) = webprompt(host, payload, workspace, signal)
+function pairedsubmit(host, text::AbstractString, workspace, signal)
+    parsed = Base.invokelatest(hoststate(host).agent.plugins.commands, text)
+    if parsed.name === :submit
+        webprompt(host, parsed.argument, workspace, signal)
+    elseif parsed.name === :cancel
+        dispatchcommand(host, Val(:cancel), parsed.argument)
+    else
+        throw(ArgumentError("This link only allows messages and stopping a run."))
+    end
+end
+
+function serveweb(harness::Host; controller=ComponentController(harness), events=nothing, pairing=nothing, options...)
     stream = events === nothing ? subscribe(harness) : events
     workspace = WebWorkspace()
     signal = session -> publishhost(harness, Notice(session, :display, :workspace, nothing))
     submit = payload -> websubmit(harness, payload, workspace, signal)
     targeted = (; submit=(session, payload) -> withsession(() -> submit(payload), harness, session), snapshot=session -> webstate(controller, session; workspace),
+        scoped=session -> webscoped(controller, session, workspace), paired=(session, payload) -> pairedsubmit(harness, session, payload, workspace, signal),
         asset=(session, id) -> webfindasset(harness, workspace, session, id), exists=session -> haskey(hoststate(harness).sessions, session))
-    adapter = hoststate(harness).agent.plugins.web
+    # A replacement web adapter need not implement the pairing boundary.
+    adapter = pairing === nothing ? hoststate(harness).agent.plugins.web : serveweb
+    paired = pairing === nothing ? (;) : (; pairing)
     service = name -> get(pluginprofile(harness.registry).plugins, name, nothing)
-    server = Base.invokelatest(adapter, submit; events=stream, snapshot=() -> webstate(controller; workspace), catalogue=() -> componentcatalog(controller), configure=(name, enabled) -> setcomponent!(controller, name, enabled), targeted, service, options...)
+    server = Base.invokelatest(adapter, submit; events=stream, snapshot=() -> webstate(controller; workspace), catalogue=() -> componentcatalog(controller), configure=(name, enabled) -> setcomponent!(controller, name, enabled), targeted, service, paired..., options...)
     Threads.@spawn begin
         wait(server)
         events === nothing && unsubscribe!(harness, stream)

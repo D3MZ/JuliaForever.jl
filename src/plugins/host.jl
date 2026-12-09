@@ -118,21 +118,26 @@ function dispatchcommand(host::Host, ::Val{:switch}, name)
     activesession(host)
 end
 
-function dispatchcommand(host::Host, ::Val{:new}, name)
-    session = Session(Symbol(name))
-    remembersession(host, session)
-    updatehost(host, state -> merge(state, (; active=session.id)))
-    session
+function addsession!(host, session::Session)
+    lock(host.state) do value
+        state = value[]
+        if haskey(state.sessions, session.id)
+            "Session $(session.id) already exists."
+        else
+            value[] = merge(state, (; active=session.id, sessions=withentry(state.sessions, session.id, session)))
+            session
+        end
+    end
 end
+
+dispatchcommand(host::Host, ::Val{:new}, name) = addsession!(host, Session(Symbol(name)))
 
 function dispatchcommand(host::Host, ::Val{:fork}, argument)
     arguments = split(argument)
     parent = activesession(host)
     through = parse(Int, get(arguments, 2, string(length(parent.history))))
     child = fork(parent, Symbol(first(arguments)); select=history -> Tuple(Iterators.take(history, through)))
-    remembersession(host, child)
-    updatehost(host, state -> merge(state, (; active=child.id)))
-    child
+    addsession!(host, child)
 end
 
 function dispatchcommand(host::Host, ::Val{:resume}, name)
@@ -191,7 +196,8 @@ end
 dispatchcommand(host::Host, ::Val{:agents}, _) = join(("$(id): $(istaskdone(handle.task))" for (id, handle) in pairs(hoststate(host).runs)), "\n")
 dispatchcommand(host::Host, ::Val{:login}, _) = "Run `jf login` in your shell to sign in with ChatGPT."
 dispatchcommand(host::Host, ::Val{:settings}, _) = settingsdescription(hoststate(host).agent.settings)
-dispatchcommand(host::Host, ::Val{:help}, _) = "/new NAME · /switch NAME · /fork NAME [THROUGH] · /resume NAME · /model ID · /thinking LEVEL · /fastmodel ID|off · /fastthinking LEVEL · /skills NAMES · /agents · /cancel · /compact [SUMMARY] · /login · /settings · /hotkeys · /reset-ui · /quit"
+dispatchcommand(::Host, ::Val{:pair}, _) = "Open pairing in the interactive terminal."
+dispatchcommand(host::Host, ::Val{:help}, _) = "/new NAME · /switch NAME · /fork NAME [THROUGH] · /resume NAME · /model ID · /thinking LEVEL · /fastmodel ID|off · /fastthinking LEVEL · /skills NAMES · /agents · /cancel · /compact [SUMMARY] · /login · /settings · /pair · /hotkeys · /reset-ui · /quit"
 dispatchcommand(::Host, ::Val{Symbol("reset-ui")}, _) = "/reset-ui is only available in the interactive terminal."
 function dispatchcommand(host::Host, ::Val{:hotkeys}, _)
     agent = hoststate(host).agent

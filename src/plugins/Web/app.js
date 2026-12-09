@@ -1,6 +1,7 @@
 import { composer, submission } from './composer.js';
 import { workspace } from './workspace.js';
 import { audio } from './audio.js';
+import { paired, claim, showAccess, showLocked, joinPresence, leavePresence } from './pairing.js';
 
 const find = selector => document.querySelector(selector);
 const message = find('#message');
@@ -17,10 +18,18 @@ const sound = audio(request, drafts, notify, controls);
 drafts.select(selected);
 
 async function request(path, options = {}, target = selected) {
-  const response = await fetch(path, { ...options, headers: { 'X-JuliaForever': 'web', ...(target ? { 'X-JuliaForever-Session': encodeURIComponent(target) } : {}), ...options.headers } });
+  const response = await fetch(path, { ...options, headers: { 'X-JuliaForever': 'web', ...(!paired && target ? { 'X-JuliaForever-Session': encodeURIComponent(target) } : {}), ...options.headers } });
   if (!response.ok) {
     const result = await response.json().catch(() => ({}));
-    throw Object.assign(new Error(result.error ?? `Request failed (${response.status}).`), { status: response.status });
+    const text = result.error ?? `Request failed (${response.status}).`;
+    if (paired && response.status === 401) {
+      closing = true;
+      subscription?.abort();
+      sound.stop();
+      connect(false);
+      showLocked(text);
+    }
+    throw Object.assign(new Error(text), { status: response.status });
   }
   return response.json();
 }
@@ -34,12 +43,14 @@ function notify(text, error = false) {
   toastTimer = setTimeout(() => { toast.hidden = true; }, error ? 6000 : 2600);
 }
 
+function canWrite() { return !paired || current.access === 'control'; }
+
 function controls() {
   const draft = drafts.value(selected);
   const pending = outbox.get(selected);
   const running = current.active === selected && current.running;
-  find('#send-button').disabled = !(draft.text.trim() || draft.files.length) || !connected || switching || Boolean(pending) || (draft.files.length > 0 && !current.assets);
-  find('#stop-button').hidden = !running;
+  find('#send-button').disabled = !canWrite() || !(draft.text.trim() || draft.files.length) || !connected || switching || Boolean(pending) || (draft.files.length > 0 && !current.assets);
+  find('#stop-button').hidden = !canWrite() || !running;
   find('#attach-file').hidden = !current.assets;
   const context = find('#composer-context');
   const status = sound.status || (pending ? (pending.files.length ? 'Uploading attachments…' : 'Sending…') : '');
@@ -52,7 +63,7 @@ function connect(value) {
   find('#connection-dot').dataset.status = value ? 'connected' : 'reconnecting';
   find('#notice-bar').hidden = value;
   find('#notice-bar').textContent = 'Reconnecting…';
-  sound.configure(current.interactions, value);
+  sound.configure(canWrite() ? current.interactions : [], value);
 }
 
 function scrolldown() { if (following) transcript.scrollTop = transcript.scrollHeight; }
@@ -94,6 +105,8 @@ function apply(view) {
   selected = view.active;
   cursor = view.cursor;
   current = view;
+  showAccess(view);
+  if (!canWrite() && sound.status) sound.stop();
   switching = false;
   transcript.removeAttribute('aria-busy');
   transcript.removeAttribute('data-switching');
@@ -252,6 +265,7 @@ document.addEventListener('keydown', event => {
     if (dialog) { event.preventDefault(); dialog.close(); return; }
     sidebar(false);
   }
+  if (paired) return;
   if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); commands(); }
   if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'n' && !event.shiftKey) { event.preventDefault(); newSession().catch(error => notify(error.message, true)); }
 });
@@ -264,7 +278,7 @@ viewport?.addEventListener('resize', () => {
   if (viewport.scale === 1) document.documentElement.style.setProperty('--app-height', `${viewport.height}px`);
 });
 window.addEventListener('online', () => { if (!connected && !closing) refresh().catch(() => connect(false)); });
-window.addEventListener('pagehide', () => { closing = true; subscription?.abort(); });
+window.addEventListener('pagehide', () => { closing = true; subscription?.abort(); leavePresence(); });
 window.addEventListener('pageshow', event => { if (event.persisted) { closing = false; start(); } });
 
 async function follow() {
@@ -277,6 +291,7 @@ async function follow() {
       if (version === revision && view.cursor >= cursor) apply(view);
       delay = 300;
     } catch (error) {
+      if (closing) break;
       if (error.name === 'AbortError') continue;
       connect(false);
       await new Promise(resolve => setTimeout(resolve, delay));
@@ -286,7 +301,7 @@ async function follow() {
   }
 }
 async function start() {
-  try { await bootstrap(); follow(); }
-  catch (error) { connect(false); notify(error.message, true); if (!closing) setTimeout(start, 1500); }
+  try { await claim(request); await bootstrap(); joinPresence(); follow(); }
+  catch (error) { if (!closing) { connect(false); notify(error.message, true); setTimeout(start, 1500); } }
 }
 start();

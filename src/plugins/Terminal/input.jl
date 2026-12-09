@@ -103,7 +103,7 @@ function Tachikoma.update!(model::Terminal, event::Tachikoma.MouseEvent)
         if model.paste !== nothing
             paste!(model, rawinput(model.terminal))
         elseif ismouse(model.terminal)
-            mouse!(model, model.pointer.pane, event)
+            pairmouse!(model, model.pairing, event) || mouse!(model, model.pointer.pane, event)
         end
     end
     nothing
@@ -341,7 +341,7 @@ function terminalaction!(model, ::Val{:submit}, event)
         terminalaction!(model, Val(:hotkeys), event)
     elseif strip(draft) == "/reset-ui"
         attach!(model, resetdisplay!(model))
-    else
+    elseif !paircommand!(model, draft)
         attach!(model, terminalsubmit(model.submit, model, draft))
         push!(model.history, draft)
     end

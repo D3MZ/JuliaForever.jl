@@ -62,7 +62,11 @@ function probeterminal!(pending, terminal)
     nothing
 end
 
-Tachikoma.post_render!(model::Terminal) = probeterminal!(model.reports, model.terminal)
+function Tachikoma.post_render!(model::Terminal)
+    probeterminal!(model.reports, model.terminal)
+    startpair!(model.pairing, model.selected)
+    nothing
+end
 
 acceptreport!(::Nothing, terminal, raw) = false
 function acceptreport!(pending, terminal, raw)

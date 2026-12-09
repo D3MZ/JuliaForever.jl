@@ -209,7 +209,7 @@ export function audio(request, drafts, notify, changed) {
   window.addEventListener('pagehide', () => { stopRecording(); end(); });
 
   return {
-    record, start,
+    record, start, stop: stopRecording,
     configure(contributions, online) { actions = contributions; connected = online; render(); },
     get status() { return recording?.stage ?? ''; },
   };

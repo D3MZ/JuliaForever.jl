@@ -42,7 +42,7 @@ function appagent(; path=apppreferences(), env=ENV, root=pwd(), directory=joinpa
     globalmodel = get(saved, :model, (;))
     globalmodel = Symbol(get(globalmodel, :protocol, protocol)) === protocol ? globalmodel : (;)
     profile = (model=configuration(configuration(model, globalmodel), get(models, protocol, (;))), fast=merge(fast, get(fastmodels, protocol, (;))),
-        skills=get(saved, :skills, (;)), codex=get(saved, :codex, (;)), tool_results=get(saved, :tool_results, (;)))
+        skills=get(saved, :skills, (;)), codex=get(saved, :codex, (;)), tool_results=get(saved, :tool_results, (;)), pairing=pairingsettings(get(saved, :pairing, (;))))
     values = plugins.configuration((; defaults, profile, overrides))
     composeagent(plugins, values; env)
 end
@@ -58,12 +58,22 @@ function modeldescription(model)
     effort = supportsreasoning(model) ? " • $(model.thinking)" : ""
     "($route$mode) $(model.model)$effort"
 end
+
+pairingsettings(options) = pairingsettings(PairingSettings(; options...))
+function pairingsettings(settings::PairingSettings)
+    settings.invite_seconds > 0 && settings.presence_seconds > 1 && settings.connect_seconds > 0 || throw(ArgumentError("Pairing timeouts must be positive (presence_seconds must exceed 1)."))
+    settings
+end
+
 function settingsdescription(settings)
     fast = fastsettings(settings)
     fastlabel = fastenabled(settings) ? "$(fast.model) • $(fast.thinking)" : "Off"
     bytes = resultbudget(settings)
     results = bytes === nothing ? "inline" : "up to $bytes bytes inline"
-    "Regular: $(modeldescription(settings.model))\nFast: $fastlabel\nTool results: $results\nSkills: $(join(settings.skills.selected, ", "))"
+    pairing = pairingsettings(get(settings, :pairing, (;)))
+    fields = Dict(string(key) => getfield(pairing, key) for key in fieldnames(PairingSettings))
+    preferences = sprint(io -> TOML.print(io, Dict("pairing" => fields); sorted=true))
+    "Regular: $(modeldescription(settings.model))\nFast: $fastlabel\nTool results: $results\nSkills: $(join(settings.skills.selected, ", "))\n\n$(apppreferences())\n$preferences"
 end
 
 terminalsettings(callback::Base.Fix1{typeof(submit),H}) where {H<:Host} = hoststate(callback.x).agent.settings
@@ -74,7 +84,10 @@ function appterminal(host; options...)
     bindings = agent.plugins.keybindings(agent.settings.keys)
     initial = terminalview(activesession(host))
     describe = call -> describecall(hoststate(host).agent, call)
-    agent.plugins.terminal(Base.Fix1(submit, host), initial; bindings, events=host.events, describe, options...)
+    settings = pairingsettings(get(agent.settings, :pairing, (;)))
+    terminal = agent.plugins.terminal
+    paired = settings.enabled && terminal === launchterminal ? (; pairing=TerminalPairing(host, settings)) : (;)
+    terminal(Base.Fix1(submit, host), initial; bindings, events=host.events, describe, paired..., options...)
 end
 
 function appweb(harness=apphost(; directory=joinpath(pwd(), ".juliaforever", "web")); port=8080, output=stdout)
