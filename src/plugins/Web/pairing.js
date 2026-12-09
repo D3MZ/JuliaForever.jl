@@ -51,7 +51,6 @@ export function showAccess({ access, devices, terminal }) {
   if (!paired) return;
   document.body.dataset.access = access;
   document.querySelector('#pair-required').hidden = true;
-  document.querySelector('#pair-role').hidden = access !== 'watch';
   const people = document.querySelector('#pair-presence');
   const badges = devices.map(({ device, id }) => avatar(device, `${device} ${id}`));
   if (terminal) badges.unshift(avatar('Terminal', 'Terminal'));

@@ -216,6 +216,7 @@ terminalprompt(callback, model, text) = callback(text)
 palette(model::Terminal, decoration=get(model.display.sessions, model.selected, nothing)) = something(displaytheme(decoration), model.theme)
 
 function Tachikoma.view(model::Terminal, frame::Tachikoma.Frame)
+    resetpair!(model.pairing)
     decoration = get(model.display.sessions, model.selected, nothing)
     picker = model.themepicker
     theme = preview(picker, palette(model, decoration))

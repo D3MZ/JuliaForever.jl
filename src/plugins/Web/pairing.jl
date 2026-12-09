@@ -9,12 +9,10 @@ function pairendpoint(pair, request; upgrade=false)
     gateway = HTTP.header(request, "X-JF-Gateway", "")
     origin = HTTP.header(request, "Origin", "")
     lock(pair.state) do state
-        for endpoint in values(state.endpoints)
-            endpoint.authority == authority && endpoint.gateway == gateway || continue
-            required = upgrade || request.method != "GET"
-            (origin == endpoint.origin || (!required && isempty(origin))) && return endpoint
-        end
-        nothing
+        endpoint = state.endpoint
+        required = upgrade || request.method != "GET"
+        valid = endpoint !== nothing && endpoint.authority == authority && endpoint.gateway == gateway && (origin == endpoint.origin || (!required && isempty(origin)))
+        valid ? endpoint : nothing
     end
 end
 
@@ -31,7 +29,7 @@ function webgrant(pair, endpoint, request)
     key = pairkey(credential)
     lock(pair.state) do state
         grant = get(state.grants, key, nothing)
-        grant !== nothing && grant.device === endpoint.device ? WebPair(pair, key, grant) : nothing
+        grant !== nothing && state.endpoint === endpoint ? WebPair(pair, key, grant) : nothing
     end
 end
 
@@ -45,9 +43,8 @@ function webredeem(pair, endpoint, request)
     if key === nothing
         pairunauthorized()
     else
-        secure = endpoint.device === PairPhone ? "; Secure" : ""
         response = webjson(200, (; paired=true))
-        HTTP.setheader(response, "Set-Cookie" => "$(endpoint.cookie)=$key; Path=/; HttpOnly; SameSite=Strict$secure")
+        HTTP.setheader(response, "Set-Cookie" => "$(endpoint.cookie)=$key; Path=/; HttpOnly; SameSite=Strict; Secure")
         response
     end
 end
@@ -58,7 +55,7 @@ function pairresponse(interface, pairing, request)
     path = split(first(split(request.target, '?'; limit=2)), '/'; keepempty=false)
     part = get(path, 1, "index")
     if request.method == "GET" && length(path) <= 1 && (part in ("index", "index.html") || haskey(WEBASSETS, part))
-        sockets = replace(endpoint.origin, r"^http" => "ws")
+        sockets = "wss://$(endpoint.authority)"
         webasset(part, request; paired=true, sockets)
     elseif request.method == "POST" && path == ["pair"]
         webredeem(pairing, endpoint, request)
@@ -152,7 +149,7 @@ function pairupgrade(pairing, stream)
         HTTP.setstatus(stream, access === nothing ? 401 : 404)
         HTTP.startwrite(stream)
     else
-        # The phone's browser origin is HTTPS; the verified gateway hop is loopback HTTP.
+        # Clients use HTTPS; only the verified gateway hop is loopback HTTP.
         WS.upgrade(socket -> webpresence(socket, access), stream; check_origin=(_, origin) -> origin == endpoint.origin, maxframesize=125, maxfragmentation=1)
     end
     nothing

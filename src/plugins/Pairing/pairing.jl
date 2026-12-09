@@ -7,6 +7,7 @@
     host::String = ""
     port::Int = 8443
     certificate::String = ""
+    trust_certificate::String = ""
     haproxy::String = "haproxy"
     qrencode::String = "qrencode"
 end
@@ -14,7 +15,6 @@ end
 @enum PairDevice PairBrowser PairPhone
 
 struct PairEndpoint
-    device::PairDevice
     authority::String
     origin::String
     cookie::String
@@ -52,8 +52,8 @@ end
 PairView() = PairView(nothing, nothing, "", PairPresence[])
 
 mutable struct PairState
-    phone::String
-    endpoints::Dict{PairDevice,PairEndpoint}
+    status::String
+    endpoint::Union{Nothing,PairEndpoint}
     invites::Dict{PairDevice,PairInvite}
     grants::Dict{String,PairGrant}
     connections::Dict{Int,Int}
@@ -69,7 +69,7 @@ struct Pairing{F}
     changed::F
 end
 
-Pairing(settings, changed) = Pairing(settings, Base.Lockable(PairState("", Dict(), Dict(), Dict(), Dict(), 0, 0, nothing, nothing)), changed)
+Pairing(settings, changed) = Pairing(settings, Base.Lockable(PairState("", nothing, Dict(), Dict(), Dict(), 0, 0, nothing, nothing)), changed)
 
 function viewpair!(pair::Pairing, session)
     previous = lock(pair.state) do state
@@ -87,19 +87,18 @@ pairkey(token) = bytes2hex(sha256(token))
 pairtokenformat(token) = occursin(r"\A[A-Za-z0-9_-]{32}\z", token)
 pairdevice(device) = device === PairPhone ? "Phone" : "Browser"
 
-function pairendpoint!(pair, device, authority, gateway="")
-    scheme, prefix = device === PairPhone ? ("https", "__Host-jf-") : ("http", "jf-")
-    endpoint = PairEndpoint(device, authority, "$scheme://$authority", prefix * pairtoken(), gateway)
-    lock(state -> state.endpoints[device] = endpoint, pair.state)
+function pairendpoint!(pair, authority, gateway)
+    endpoint = PairEndpoint(authority, "https://$authority", "__Host-jf-" * pairtoken(), gateway)
+    lock(state -> state.endpoint = endpoint, pair.state)
     nothing
 end
 
-function phoneerror!(pair, session, status)
+function unpair!(pair, session, status)
     lock(pair.state) do state
-        state.phone = status
-        pop!(state.endpoints, PairPhone, nothing)
-        pop!(state.invites, PairPhone, nothing)
-        filter!(entry -> last(entry).device !== PairPhone, state.grants)
+        state.status = status
+        state.endpoint = nothing
+        empty!(state.invites)
+        empty!(state.grants)
     end
     pair.changed(session)
     nothing
@@ -112,38 +111,40 @@ function pairqr(executable, url)
     [String([(' ', '▀', '▄', '█')[1 + (rows[y][x] == '#') + 2 * (y < length(rows) && rows[y + 1][x] == '#')] for x in 1:2:length(rows[y])]) for y in 1:2:length(rows)]
 end
 
-function PairInvite(endpoint, session, settings)
+function PairInvite(device, endpoint::PairEndpoint, session, settings)
     token = pairtoken()
     url = "$(endpoint.origin)/#pair=$token"
-    qr = endpoint.device === PairPhone ? pairqr(settings.qrencode, url) : String[]
+    qr = device === PairPhone ? pairqr(settings.qrencode, url) : String[]
     PairInvite(session, pairkey(token), time_ns() + UInt64(settings.invite_seconds) * 1_000_000_000, url, qr)
 end
 
-function tryinvite(pair, endpoint, session)
+function phoneinvite(endpoint, session, settings)
     try
-        PairInvite(endpoint, session, pair.settings)
+        PairInvite(PairPhone, endpoint, session, settings)
     catch error
         error isa InterruptException && rethrow()
-        endpoint.device === PairPhone || rethrow()
-        phoneerror!(pair, session, "Phone: qrencode could not generate the invite.")
         nothing
     end
 end
 
 function invite!(pair, session)
-    generation, endpoints = lock(pair.state) do state
+    generation, endpoint = lock(pair.state) do state
         state.generation += 1
         empty!(state.invites)
-        state.generation, collect(values(state.endpoints))
+        state.generation, state.endpoint
     end
-    invites = Dict{PairDevice,PairInvite}()
-    for endpoint in endpoints
-        invite = tryinvite(pair, endpoint, session)
-        invite === nothing || (invites[endpoint.device] = invite)
-    end
+    invite!(pair, session, generation, endpoint)
+end
+
+invite!(pair, session, generation, ::Nothing) = nothing
+function invite!(pair, session, generation, endpoint::PairEndpoint)
+    phone = phoneinvite(endpoint, session, pair.settings)
+    browser = PairInvite(PairBrowser, endpoint, session, pair.settings)
     lock(pair.state) do state
-        if state.generation == generation
-            state.invites = filter(entry -> haskey(state.endpoints, first(entry)), invites)
+        if state.generation == generation && state.endpoint === endpoint
+            state.status = phone === nothing ? "Phone QR unavailable · check qrencode" : ""
+            state.invites[PairBrowser] = browser
+            phone === nothing || (state.invites[PairPhone] = phone)
             state.expiry === nothing || close(state.expiry)
             state.expiry = Timer(_ -> pair.changed(session), pair.settings.invite_seconds)
         end
@@ -153,15 +154,21 @@ function invite!(pair, session)
 end
 
 function redeem!(pair, endpoint, token)
-    key = pairtoken()
+    key, digest = pairtoken(), pairkey(token)
     grant = lock(pair.state) do state
-        invite = get(state.invites, endpoint.device, nothing)
-        if invite !== nothing && invite.expires > time_ns() && invite.key == pairkey(token)
-            delete!(state.invites, endpoint.device)
-            state.serial += 1
-            value = PairGrant(state.serial, invite.session, endpoint.device, false)
-            state.grants[pairkey(key)] = value
+        if state.endpoint === endpoint
+            now = time_ns()
+            for (device, invite) in state.invites
+                if invite.expires > now && invite.key == digest
+                    delete!(state.invites, device)
+                    state.serial += 1
+                    value = PairGrant(state.serial, invite.session, device, false)
+                    state.grants[pairkey(key)] = value
+                    return value
+                end
+            end
         end
+        nothing
     end
     grant === nothing ? nothing : begin
         pair.changed(grant.session)
@@ -207,7 +214,7 @@ function pairingview(pair, session)
     lock(pair.state) do state
         valid(device) = get(state.invites, device, nothing)
         available(invite) = invite !== nothing && invite.session === session && invite.expires > time_ns() ? invite : nothing
-        PairView(available(valid(PairBrowser)), available(valid(PairPhone)), state.phone, presence(state, session))
+        PairView(available(valid(PairBrowser)), available(valid(PairPhone)), state.status, presence(state, session))
     end
 end
 

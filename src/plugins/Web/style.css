@@ -61,11 +61,9 @@ dialog{color:var(--text);background:var(--bg);border:1px solid var(--border);pad
 @media(max-width:760px){.topbar{padding-inline:max(8px,env(safe-area-inset-left)) max(8px,env(safe-area-inset-right))}.composer-area{padding-inline:max(12px,env(safe-area-inset-left)) max(12px,env(safe-area-inset-right))}.composer-toolbar{gap:2px}.settings-body input,.settings-body select{font-size:16px}.jump-bottom{bottom:160px}.inline-output{margin-left:0}.live-call{margin-block:5px}}
 [data-paired] .app-shell{grid-template-columns:minmax(0,1fr)}
 [data-paired]:not([data-access]) :is(.app-shell,.skip-link),[data-paired] :is(.sidebar,#open-sidebar,#model-button,#mobile-components,#composer-commands,#reset-workspace){display:none!important}
-[data-access=watch] :is(#composer,.composer-caption){display:none}
-[data-access=watch] .jump-bottom{bottom:48px}
 .pair-required{display:grid;align-content:center;min-height:100dvh;padding:24px;text-align:center}
 .pair-required h1{margin:0;font-size:20px;font-weight:550}
-.pair-required p,.pair-role{color:var(--text-dim);font-size:11px;white-space:nowrap}
+.pair-required p{color:var(--text-dim);font-size:11px}
 .pair-presence{display:flex;align-items:center;padding-inline:3px;max-width:40vw;overflow:auto;scrollbar-width:none}
 .pair-avatar{display:grid;place-items:center;width:25px;height:25px;flex:none;position:relative;border-radius:50%;background:var(--raised);border:2px solid var(--bg);color:var(--secondary);font:10px var(--mono)}
 .pair-avatar+.pair-avatar{margin-inline-start:-5px}

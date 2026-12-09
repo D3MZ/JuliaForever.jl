@@ -1,3 +1,13 @@
+struct PairControl
+    id::Int
+    control::Bool
+end
+
+struct PairButton
+    rect::Tachikoma.Rect
+    action::Union{String,Val{:avatar},Val{:certificate},PairControl}
+end
+
 mutable struct TerminalPairing{H,P}
     host::H
     pair::P
@@ -5,15 +15,20 @@ mutable struct TerminalPairing{H,P}
     task::Union{Nothing,Task}
     view::PairView
     opened::Bool
-    avatar::Tachikoma.Rect
-    browser::Tachikoma.Rect
-    pressed::Union{Nothing,Tuple{Int,Int}}
+    certificate::Union{Nothing,String}
+    buttons::Vector{PairButton}
+    pressed::Union{Nothing,Tuple{Tuple{Int,Int},PairButton}}
     badges::String
+end
+
+function trustcertificate(settings)
+    path = abspath(expanduser(settings.trust_certificate))
+    isfile(path) && !Base.Filesystem.samefile(path, settings.certificate) ? path : nothing
 end
 
 function TerminalPairing(host, settings)
     changed = session -> publishhost(host, Notice(session, :pairing, :presence, nothing))
-    TerminalPairing(host, Pairing(settings, changed), Base.Event(), nothing, PairView(), true, Tachikoma.Rect(), Tachikoma.Rect(), nothing, "◉")
+    TerminalPairing(host, Pairing(settings, changed), Base.Event(), nothing, PairView(), true, trustcertificate(settings), PairButton[], nothing, "◉")
 end
 
 function servepairing(ui, session)
@@ -22,12 +37,12 @@ function servepairing(ui, session)
     server = serveweb(ui.host; host="127.0.0.1", port=0, pairing=pair, read_header_timeout=settings.connect_seconds, read_timeout=settings.presence_seconds)
     gateway = nothing
     try
-        port = HTTP.port(server)
-        pairendpoint!(pair, PairBrowser, "127.0.0.1:$port")
-        gateway = pairgateway(pair, session, port)
-        watchgateway(pair, session, gateway)
-        invite!(pair, lock(state -> something(state.terminal, session), pair.state))
-        wait(ui.stop)
+        gateway = pairgateway(pair, session, HTTP.port(server))
+        if gateway !== nothing
+            watchgateway(pair, session, gateway)
+            invite!(pair, lock(state -> something(state.terminal, session), pair.state))
+            wait(ui.stop)
+        end
     finally
         gateway === nothing || close(gateway)
         HTTP.forceclose(server)
@@ -38,11 +53,10 @@ function servepairing(ui, session)
     nothing
 end
 
-watchgateway(pair, session, ::Nothing) = nothing
 function watchgateway(pair, session, gateway::PairGateway)
     Threads.@spawn begin
         wait(gateway.process)
-        phoneerror!(pair, session, "Phone: hybrid TLS gateway stopped.")
+        unpair!(pair, session, "The HTTPS gateway stopped")
     end
     nothing
 end
@@ -96,11 +110,13 @@ function paircommand!(model, text)
         attach!(model, "Pairing is disabled.")
     elseif length(words) == 1
         openpair!(ui, model.selected)
+    elseif length(words) == 2 && words[2] == "certificate"
+        sharecertificate!(model, ui.certificate)
     elseif length(words) == 3 && words[2] in ("allow", "watch", "revoke")
         id = tryparse(Int, words[3])
         id !== nothing && permit!(ui.pair, model.selected, id, words[2]) || attach!(model, "No such paired device.")
     else
-        attach!(model, "Usage: /pair [allow|watch|revoke ID]")
+        attach!(model, "Usage: /pair [certificate | allow|watch|revoke ID]")
     end
     true
 end
@@ -112,73 +128,108 @@ function pairline!(buffer, area, y, text, style)
     rect
 end
 
+resetpair!(::Nothing) = nothing
+resetpair!(ui::TerminalPairing) = (empty!(ui.buttons); nothing)
+
+function pairbutton!(ui, buffer, area, y, label, style, action)
+    rect = pairline!(buffer, area, y, label, style)
+    push!(ui.buttons, PairButton(rect, action))
+    nothing
+end
+
 pairavatar!(::Nothing, frame, area, accent) = area
 function pairavatar!(ui::TerminalPairing, frame, area, accent)
     width = min(area.width, textwidth(ui.badges) + 2)
-    ui.avatar = Tachikoma.anchor(area, width, 1; h=:right)
-    pairline!(frame.buffer, ui.avatar, ui.avatar.y, ui.badges, accent)
+    avatar = Tachikoma.anchor(area, width, 1; h=:right)
+    pairbutton!(ui, frame.buffer, avatar, avatar.y, ui.badges, accent, Val(:avatar))
     Tachikoma.Rect(area.x, area.y, area.width - width, 1)
 end
 
-function drawpair!(::Nothing, frame, area, accent, muted)
-    false
+function pairrow!(ui, buffer, area, y, device, accent, muted)
+    label = "$(device.connected ? "●" : "○") $(device.device) $(device.id)"
+    action = device.control ? "Make view-only" : "Allow control"
+    width = textwidth(label) + 2
+    total = width + textwidth(action)
+    if device.connected && total <= area.width
+        row = Tachikoma.center(Tachikoma.Rect(area.x, y, area.width, 1), total, 1)
+        Tachikoma.set_string!(buffer, row.x, y, label, muted, row)
+        button = Tachikoma.Rect(row.x + width, y, total - width, 1)
+        pairbutton!(ui, buffer, button, y, action, restyle(accent; underline=true), PairControl(device.id, !device.control))
+    else
+        pairline!(buffer, area, y, label, muted)
+    end
+    nothing
 end
+
+drawpair!(::Nothing, frame, area, accent, muted) = false
 function drawpair!(ui::TerminalPairing, frame, area, accent, muted)
-    ui.browser = Tachikoma.Rect()
     ui.opened && area.height >= 4 && area.width >= 18 || return false
     (; browser, phone, status, devices) = ui.view
-    browser === nothing && phone === nothing && isempty(status) && isempty(devices) && return false
+    certificate = ui.certificate !== nothing
+    browser === nothing && phone === nothing && isempty(status) && isempty(devices) && !certificate && return false
     qr = phone === nothing ? () : phone.qr
-    showscan = !isempty(qr) && length(first(qr)) <= area.width && length(qr) + 4 <= area.height
-    height = 4 + (showscan ? length(qr) : 0)
-    rows = min(length(devices), max(0, area.height - height - 2))
-    y = area.y + (area.height - height - (rows > 0 ? rows + 1 : 0)) ÷ 2
-    pairline!(frame.buffer, area, y, showscan ? "Scan to watch" : "Pair devices", accent)
+    showlink = browser !== nothing || isempty(status)
+    links = Int(showlink) + Int(certificate)
+    showscan = !isempty(qr) && length(first(qr)) <= area.width && length(qr) + 1 + links <= area.height
+    notice = phone === nothing ? status : "Resize to show the QR code"
+    body = showscan ? length(qr) : Int(!isempty(notice))
+    gap = Int(body > 0 && links > 0)
+    height = body + gap + links
+    rows = min(length(devices), max(0, area.height - height - 1))
+    y = area.y + (area.height - height - rows - Int(rows > 0)) ÷ 2
     if showscan
         ink = Tachikoma.Style(; fg=Tachikoma.ColorRGB(0, 0, 0), bg=Tachikoma.ColorRGB(255, 255, 255))
         for line in qr
-            y += 1
             pairline!(frame.buffer, area, y, line, ink)
+            y += 1
         end
-    elseif phone !== nothing
+    elseif body > 0
+        pairline!(frame.buffer, area, y, notice, muted)
         y += 1
-        pairline!(frame.buffer, area, y, "Resize to show the QR code", muted)
-    elseif !isempty(status)
-        y += 1
-        pairline!(frame.buffer, area, y, status, muted)
-    elseif isempty(devices)
-        y += 1
-        pairline!(frame.buffer, area, y, "Phone QR · configure HTTPS in [pairing]", muted)
     end
+    y += gap
     if browser !== nothing
-        ui.browser = pairline!(frame.buffer, area, y + 2, "Open in browser ↗", restyle(accent; underline=true, hyperlink=browser.url))
-    else
-        pairline!(frame.buffer, area, y + 2, "/pair for a fresh link", muted)
+        pairbutton!(ui, frame.buffer, area, y, "Open in browser ↗", restyle(accent; underline=true, hyperlink=browser.url), browser.url)
+    elseif showlink
+        pairline!(frame.buffer, area, y, "/pair for a fresh link", muted)
     end
-    if rows > 0
-        for (i, device) in enumerate(@view devices[1:rows])
-            label = "$(device.connected ? "●" : "○") $(device.device) $(device.id)  ·  $(device.control ? "Control" : "Watch")"
-            pairline!(frame.buffer, area, y + 3 + i, label, muted)
-        end
-        y + 4 + rows <= Tachikoma.bottom(area) && pairline!(frame.buffer, area, y + 4 + rows, "/pair allow|watch|revoke ID", muted)
+    if certificate
+        pairbutton!(ui, frame.buffer, area, y + Int(showlink), "Share phone certificate ↗", restyle(accent; underline=true), Val(:certificate))
+    end
+    for (i, device) in enumerate(@view devices[1:rows])
+        pairrow!(ui, frame.buffer, area, y + links + i, device, accent, muted)
     end
     true
 end
 
+sharecertificate!(model, ::Nothing) = attach!(model, "Set trust_certificate in [pairing] to the public CA certificate.")
+function sharecertificate!(model, path::String)
+    opener = Sys.which(Sys.isapple() ? "open" : "xdg-open")
+    if opener === nothing
+        attach!(model, "Share this public certificate with your phone: $path")
+    else
+        command = Sys.isapple() ? `$opener -R $path` : `$opener $(dirname(path))`
+        run(pipeline(ignorestatus(command); stdin=devnull, stdout=devnull, stderr=devnull); wait=false)
+    end
+    nothing
+end
+
+choosepair!(model, ui, ::Val{:avatar}) = ui.opened ? collapsepair!(ui) : openpair!(ui, model.selected)
+choosepair!(model, ui, ::Val{:certificate}) = sharecertificate!(model, ui.certificate)
+choosepair!(model, ui, url::String) = activate!(model, url)
+choosepair!(model, ui, action::PairControl) = permit!(ui.pair, model.selected, action.id, action.control ? "allow" : "watch")
+
 pairmouse!(model, ::Nothing, event) = false
 function pairmouse!(model, ui::TerminalPairing, event)
     event.button === Tachikoma.mouse_left && !(event.shift || event.alt || event.ctrl) || return false
-    avatar = contains(ui.avatar, event.x, event.y)
-    browser = contains(ui.browser, event.x, event.y)
+    index = findfirst(button -> contains(button.rect, event.x, event.y), ui.buttons)
+    target = index === nothing ? nothing : (point(event), ui.buttons[index])
     if event.action === Tachikoma.mouse_press
-        ui.pressed = avatar || browser ? point(event) : nothing
-        ui.pressed !== nothing
+        ui.pressed = target
+        target !== nothing
     elseif event.action === Tachikoma.mouse_release && ui.pressed !== nothing
         pressed, ui.pressed = ui.pressed, nothing
-        if pressed == point(event)
-            avatar && (ui.opened ? collapsepair!(ui) : openpair!(ui, model.selected))
-            browser && ui.view.browser !== nothing && activate!(model, ui.view.browser.url)
-        end
+        pressed === target && choosepair!(model, ui, last(pressed).action)
         true
     else
         ui.pressed !== nothing

@@ -287,7 +287,6 @@ function webpage(paired=false; theme=first(Tachikoma.ALL_THEMES))
         <button class="icon-button mobile-only" id="open-sidebar" aria-label="Open sessions">$(webicon(:sidebar))</button>
         <div class="session-heading"><h1 id="session-title"></h1><span class="session-id" id="session-id"></span></div>
         <div class="topbar-actions">
-          <span class="pair-role" id="pair-role" hidden>View only</span>
           <div class="pair-presence" id="pair-presence" hidden></div>
           $(paired ? @htl("<button id='pair-themes' class='icon-button' type='button' aria-label='Themes' title='Themes'>$(webicon(:theme))</button>") : nothing)
           <button id="model-button" class="model-button" aria-label="Model settings"><span class="model-dot"></span><span id="model-name"></span><span>$(webicon(:chevron))</span></button>

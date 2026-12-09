@@ -51,11 +51,12 @@ function controls() {
   const draft = drafts.value(selected);
   const pending = outbox.get(selected);
   const running = current.active === selected && current.running;
-  find('#send-button').disabled = !canWrite() || !(draft.text.trim() || draft.files.length) || !connected || switching || Boolean(pending) || (draft.files.length > 0 && !current.assets);
-  find('#stop-button').hidden = !canWrite() || !running;
-  find('#attach-file').hidden = !current.assets;
+  const writable = canWrite();
+  find('#send-button').disabled = !writable || !(draft.text.trim() || draft.files.length) || !connected || switching || Boolean(pending) || (draft.files.length > 0 && !current.assets);
+  find('#stop-button').hidden = !writable || !running;
+  find('#attach-file').hidden = !writable || !current.assets;
   const context = find('#composer-context');
-  const status = sound.status || (pending ? (pending.files.length ? 'Uploading attachments…' : 'Sending…') : '');
+  const status = !writable ? 'Allow control in the terminal to send' : sound.status || (pending ? (pending.files.length ? 'Uploading attachments…' : 'Sending…') : '');
   if (context.textContent !== status) context.textContent = status;
 }
 

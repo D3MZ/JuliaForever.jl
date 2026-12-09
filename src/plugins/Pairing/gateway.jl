@@ -44,14 +44,17 @@ end
 
 function pairgateway(pair, session, backend)
     settings = pair.settings
-    isempty(settings.bind) && return nothing
+    if isempty(settings.bind)
+        unpair!(pair, session, "Configure HTTPS in [pairing]")
+        return nothing
+    end
     host = lowercase(isempty(settings.host) ? settings.bind : settings.host)
     authority = settings.port == 443 ? host : "$host:$(settings.port)"
     if !isprivatebind(settings.bind) || !ispairedauthority(host) || !(1 <= settings.port <= 65535) || !isfile(settings.certificate)
-        phoneerror!(pair, session, "Phone: set a private bind address and a trusted PEM in [pairing].")
+        unpair!(pair, session, "Set a private bind address and HTTPS PEM in [pairing]")
         return nothing
-    elseif Sys.which(settings.haproxy) === nothing || Sys.which(settings.qrencode) === nothing
-        phoneerror!(pair, session, "Phone: install HAProxy (OpenSSL 3.5+) and qrencode.")
+    elseif Sys.which(settings.haproxy) === nothing
+        unpair!(pair, session, "Install HAProxy with OpenSSL 3.5+")
         return nothing
     end
     key = pairtoken()
@@ -62,13 +65,13 @@ function pairgateway(pair, session, backend)
         command = `$(settings.haproxy) -C $directory -f pair.cfg`
         if success(pipeline(`$command -c`; stdin=devnull, stdout=devnull, stderr=devnull))
             process = run(pipeline(ignorestatus(`$command -db`); stdin=devnull, stdout=devnull, stderr=devnull); wait=false)
-            pairendpoint!(pair, PairPhone, authority, key)
+            pairendpoint!(pair, authority, key)
             return PairGateway(process, directory)
         end
     catch error
         error isa InterruptException && rethrow()
     end
     rm(directory; recursive=true, force=true)
-    phoneerror!(pair, session, "Phone: HAProxy could not start $PAIR_GROUP TLS.")
+    unpair!(pair, session, "HAProxy could not start $PAIR_GROUP TLS")
     nothing
 end
