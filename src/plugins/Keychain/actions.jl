@@ -15,6 +15,7 @@ struct FormLogin <: CredentialAction
 end
 
 struct AdminAction <: CredentialAction
+    alias::String
     argv::Vector{String}
 end
 
@@ -25,11 +26,11 @@ username(::Union{HeaderLogin{:basic},FormLogin}) = true
 destination(action::HeaderLogin) = action.url
 destination(action::FormLogin) = action.followup === nothing ? action.url : action.url * "\nGET " * action.followup
 destination(action::AdminAction) = join(repr.(action.argv), ' ')
-operation(::HeaderLogin{:basic}) = "HTTPS GET · Basic"
-operation(::HeaderLogin{:bearer}) = "HTTPS GET · Bearer"
-operation(action::FormLogin) = "HTTPS POST · $(action.userfield) + $(action.secretfield)"
-operation(::AdminAction) = "sudo · fixed command"
-scope(action::CredentialAction) = JSON.json((operation(action), destination(action)))
+operation(::HeaderLogin{:basic}) = "HTTPS · Username and password"
+operation(::HeaderLogin{:bearer}) = "HTTPS · API key"
+operation(::FormLogin) = "HTTPS · Sign in"
+operation(::AdminAction) = "Admin command · sudo"
+scope(action::HeaderLogin{Scheme}) where Scheme = JSON.json((Scheme, action.url))
 scope(action::FormLogin) = JSON.json(("form", action.url, action.userfield, action.secretfield, action.followup))
 scope(action::AdminAction) = JSON.json(("sudo", action.argv))
 
@@ -47,6 +48,12 @@ function credentialorigin(url)
     (lowercase(uri.host), isempty(uri.port) ? "443" : uri.port)
 end
 
+function defaultname(action::Union{HeaderLogin,FormLogin})
+    host, port = credentialorigin(action.url)
+    port == "443" ? String(host) : "$host:$port"
+end
+defaultname(action::AdminAction) = action.alias
+
 function credentialaction(::Val{:form}, arguments, admin)
     url, user, secret = get(arguments, :target, nothing), get(arguments, :user_field, nothing), get(arguments, :secret_field, nothing)
     next = get(arguments, :followup_url, nothing)
@@ -57,7 +64,7 @@ end
 function credentialaction(::Val{:sudo}, arguments, admin)
     name = get(arguments, :target, nothing)
     argv = credentialname(name) ? get(admin, Symbol(name), ()) : ()
-    !isempty(argv) && all(arg -> arg isa AbstractString && all(isprint, arg), argv) && isabspath(first(argv)) ? AdminAction(collect(String, argv)) : nothing
+    !isempty(argv) && all(arg -> arg isa AbstractString && all(isprint, arg), argv) && isabspath(first(argv)) ? AdminAction(name, collect(String, argv)) : nothing
 end
 
 function https(method, url, headers, body, timeout, jar=nothing)

@@ -339,22 +339,23 @@ function webpage()
       <fieldset id="keychain-content">
         <div class="settings-body">
           <section id="keychain-details">
-            <h3 id="keychain-name"></h3><code id="keychain-operation"></code><div id="keychain-target" dir="ltr"></div><p id="keychain-purpose"></p>
+            <code id="keychain-operation"></code><div id="keychain-target" dir="ltr"></div><p id="keychain-purpose"></p>
           </section>
-          <label id="keychain-unlock">Approval code<input type="password" id="keychain-code" autocomplete="off" spellcheck="false"></label>
+          <p id="keychain-access" hidden>Open the link printed by <code>jf web</code> to approve passwords in this tab.</p>
+          <label id="keychain-name-field">Name<input id="keychain-name" autocomplete="off" spellcheck="false"></label>
           <div id="keychain-fields" hidden>
             <label id="keychain-username">Username<input id="keychain-account" autocomplete="off" spellcheck="false"></label>
-            <label>Secret<input type="password" id="keychain-secret" autocomplete="new-password" spellcheck="false"></label>
-            <label>Lifetime<select id="keychain-lifetime"><option value="once">Once (not saved)</option><option value="expires">Expires</option><option value="forever">Forever</option></select></label>
-            <label id="keychain-duration" hidden>Expires in minutes<input id="keychain-minutes" type="number" min="1" inputmode="numeric"></label>
+            <label>Password / secret<input type="password" id="keychain-secret" autocomplete="new-password" spellcheck="false"></label>
+            <label>Duration<select id="keychain-duration"><option value="" aria-label="No duration selected"></option><option value="once">Use once</option><option value="expires">Expires</option><option value="forever">Forever</option></select></label>
+            <label id="keychain-expires" hidden>Expires in minutes<input id="keychain-minutes" type="number" min="1" inputmode="numeric"></label>
             <button type="submit" value="new" class="primary-button">Approve</button>
           </div>
-          <div id="keychain-manage" hidden><label>Saved credential label<input id="keychain-label" spellcheck="false"></label><button type="submit" value="forget" class="secondary-button">Forget</button></div>
+          <div id="keychain-manage" hidden><button type="submit" value="forget" class="secondary-button">Forget</button></div>
         </div>
         <footer class="settings-footer" id="keychain-actions">
           <button type="submit" value="deny" class="secondary-button">Deny</button>
           <button type="submit" value="saved" class="secondary-button">Use saved</button>
-          <button type="button" id="keychain-enter" class="primary-button">Enter secret</button>
+          <button type="button" id="keychain-enter" class="primary-button">Enter password</button>
         </footer>
       </fieldset>
     </form>

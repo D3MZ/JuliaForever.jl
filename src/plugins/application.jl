@@ -79,8 +79,9 @@ end
 function appweb(harness=apphost(; directory=joinpath(pwd(), ".juliaforever", "web")); port=8080, output=stdout)
     access = keychainavailable(get(hoststate(harness).agent.plugins, :keychain, nothing)) ? uuid4(RandomDevice()) : nothing
     server = serveweb(harness; host="127.0.0.1", port, keychain_code=access)
-    println(output, "Julia Forever is listening at http://127.0.0.1:$(HTTP.port(server)) (Ctrl+C to stop).")
-    access === nothing || println(output, "Keychain approval code: ", access)
+    link = "http://127.0.0.1:$(HTTP.port(server))/"
+    access === nothing || (link *= "#keychain=$access")
+    println(output, "Julia Forever is listening at $link (Ctrl+C to stop).")
     flush(output)
     server
 end

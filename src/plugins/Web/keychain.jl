@@ -6,11 +6,13 @@ function webkeychain(interface, session)
 end
 
 function webcredentialinput(payload, choice)
-    choice == "saved" && return CredentialInput(:saved)
     choice == "deny" && return CredentialInput(:deny)
+    name = get(payload, "name", "")
+    formtext(name) || return nothing
+    choice == "saved" && return CredentialInput(:saved, strip(name))
     account, secret = get(payload, "account", ""), get(payload, "secret", "")
     choice == "enter" && secret isa AbstractString || return nothing
-    credentialinput(account, Vector{UInt8}(codeunits(secret)), get(payload, "lifetime", ""), get(payload, "minutes", nothing))
+    credentialinput(name, account, Vector{UInt8}(codeunits(secret)), get(payload, "duration", ""), get(payload, "minutes", nothing))
 end
 
 function webresponse(interface, ::Val{:POST}, ::Val{:keychain}, request, path)
@@ -19,7 +21,7 @@ function webresponse(interface, ::Val{:POST}, ::Val{:keychain}, request, path)
     origin, authority = HTTP.header(request, "Origin", ""), HTTP.header(request, "Host", "")
     supplied = tryparse(UUID, HTTP.header(request, "X-JuliaForever-Keychain", ""))
     if supplied != code || origin ∉ ("http://$authority", "https://$authority") || HTTP.header(request, "Content-Type", "") != "application/json"
-        return webjson(403, (; error="Enter the keychain approval code shown by jf web."))
+        return webjson(403, (; error="Open the link printed by jf web to approve passwords in this tab."))
     end
     request.body isa HTTP.BytesBody || return webjson(400, (; error="Invalid keychain request."))
     bytes = copy(request.body)
@@ -34,7 +36,7 @@ function webresponse(interface, ::Val{:POST}, ::Val{:keychain}, request, path)
         id = tryparse(UUID, path[2])
         id !== nothing && !isempty(session) || return webmissing()
         approval = webcredentialinput(payload, get(payload, "choice", ""))
-        approval === nothing && return webjson(400, (; error="Enter a secret and a valid lifetime."))
+        approval === nothing && return webjson(400, (; error="Enter a password or secret and choose a duration."))
         answer!(keychain, Symbol(session), id, approval) ? webjson(202, (; message="Decision sent.")) :
             webjson(409, (; error="That keychain request is no longer pending."))
     catch error

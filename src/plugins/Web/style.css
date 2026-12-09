@@ -65,9 +65,10 @@ dialog{color:var(--text);background:var(--background);border:1px solid var(--bor
 .keychain-dialog fieldset{border:0;padding:0;margin:0;min-width:0}
 .keychain-dialog .settings-body{display:grid;gap:14px}
 #keychain-details{background:var(--surface);border:1px solid var(--line);border-radius:9px;padding:13px;overflow-wrap:anywhere}
-#keychain-details h3{margin:0 0 7px;font-size:16px}#keychain-operation{color:var(--cyan);font:11px var(--mono)}
+#keychain-operation{color:var(--cyan);font:11px var(--mono)}
 #keychain-target{font:12px var(--mono);margin-top:6px;unicode-bidi:isolate;white-space:pre-wrap}
 #keychain-purpose{margin:10px 0 0;color:var(--muted);white-space:pre-wrap}
+#keychain-purpose:empty{display:none}
 .keychain-dialog label{display:grid;gap:5px;color:var(--muted);font:12px var(--mono)}
 .keychain-dialog input,.keychain-dialog select{width:100%;min-height:44px;padding:7px 10px;border:1px solid var(--border);border-radius:7px;background:var(--raised);color:var(--text);font:16px var(--mono)}
 .keychain-dialog :is(input,select):focus-visible{outline:2px solid var(--violet);outline-offset:2px}

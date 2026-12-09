@@ -1,80 +1,93 @@
 export function keychain(request, notify, open) {
   const find = id => document.getElementById(id);
   const dialog = find('keychain-dialog'), button = find('keychain-button'), form = find('keychain-form');
-  const actions = find('keychain-actions'), unlock = find('keychain-unlock'), access = find('keychain-code');
-  const details = find('keychain-details'), fields = find('keychain-fields'), manage = find('keychain-manage');
-  const account = find('keychain-account'), secret = find('keychain-secret'), lifetime = find('keychain-lifetime');
-  const minutes = find('keychain-minutes'), name = find('keychain-label');
-  let session = '', entries = [], active, code = '';
+  const actions = find('keychain-actions'), access = find('keychain-access'), fields = find('keychain-fields');
+  const details = find('keychain-details'), manage = find('keychain-manage'), name = find('keychain-name');
+  const account = find('keychain-account'), secret = find('keychain-secret'), duration = find('keychain-duration'), minutes = find('keychain-minutes');
+  let session = '', entries = [], active, code = '', entering = false;
 
-  function clear() {
-    account.value = secret.value = access.value = minutes.value = name.value = '';
-    lifetime.value = 'once';
-    find('keychain-duration').hidden = true;
-    fields.hidden = true;
-    actions.hidden = !active;
+  function showFields() {
+    access.hidden = Boolean(code);
+    details.hidden = !active;
+    find('keychain-name-field').hidden = !code;
+    actions.hidden = !code || !active || entering;
+    fields.hidden = !code || !active || !entering;
+    manage.hidden = !code || Boolean(active);
+    find('keychain-expires').hidden = duration.value !== 'expires';
   }
-  dialog.addEventListener('close', clear);
-  window.addEventListener('pagehide', () => { code = ''; clear(); dialog.close(); });
 
-  function show() {
-    const entry = active;
-    details.hidden = actions.hidden = !entry;
-    manage.hidden = Boolean(entry);
-    unlock.hidden = Boolean(code);
-    if (entry) {
-      find('keychain-name').textContent = entry.name;
-      find('keychain-operation').textContent = entry.operation;
-      find('keychain-target').textContent = entry.destination;
-      find('keychain-purpose').textContent = entry.purpose;
-      find('keychain-username').hidden = !entry.username;
+  function pair() {
+    const candidate = new URLSearchParams(location.hash.slice(1)).get('keychain');
+    if (!candidate || !window.isSecureContext) return;
+    history.replaceState(history.state, '', location.pathname + location.search);
+    if (/^[a-f0-9-]{36}$/i.test(candidate)) code = candidate;
+    showFields();
+  }
+  pair();
+  window.addEventListener('hashchange', pair);
+  window.addEventListener('pagehide', () => { code = ''; form.reset(); dialog.close(); });
+  dialog.addEventListener('close', () => form.reset());
+
+  button.onclick = () => {
+    form.reset();
+    active = entries[0];
+    entering = false;
+    if (active) {
+      const { draft } = active;
+      find('keychain-operation').textContent = active.operation;
+      find('keychain-target').textContent = active.destination;
+      find('keychain-purpose').textContent = active.purpose;
+      find('keychain-username').hidden = !active.username;
+      name.value = draft.name;
+      account.value = active.username ? draft.username : '';
+      duration.value = draft.duration;
+      minutes.value = draft.minutes ?? '';
     }
+    showFields();
     open(dialog);
-  }
+  };
 
-  lifetime.onchange = () => { find('keychain-duration').hidden = lifetime.value !== 'expires'; };
+  duration.onchange = showFields;
   find('keychain-enter').onclick = () => {
-    fields.hidden = false;
-    actions.hidden = true;
-    (active?.username ? account : secret).focus();
+    entering = true;
+    showFields();
+    (active?.username && !account.value ? account : secret).focus();
   };
 
   form.onsubmit = async event => {
     event.preventDefault();
     const choice = event.submitter?.value;
-    if (!choice || (choice !== 'forget' && !active) || (choice === 'new' && fields.hidden)) return;
-    const supplied = code || access.value.trim();
-    if (!supplied) { access.focus(); return; }
-    if (choice === 'new' && (!secret.value || (active.username && !account.value))) {
-      (active.username && !account.value ? account : secret).focus();
-      return;
-    }
-    if (choice === 'new' && lifetime.value === 'expires' && !(Number.isSafeInteger(minutes.valueAsNumber) && minutes.valueAsNumber > 0)) {
-      minutes.focus();
-      return;
+    if (!code || !choice || (active ? choice === 'forget' : choice !== 'forget') || (choice === 'new' && !entering)) return;
+    if (choice === 'new') {
+      const required = [active.username && account, secret, duration].find(field => field && !field.value);
+      if (required) { required.focus(); return; }
+      if (duration.value === 'expires' && !(Number.isSafeInteger(minutes.valueAsNumber) && minutes.valueAsNumber > 0)) {
+        minutes.focus();
+        return;
+      }
     }
     if (choice === 'forget' && !name.value.trim()) { name.focus(); return; }
-    const id = choice === 'forget' ? 'forget' : active.id;
-    const data = choice === 'new' ? { choice: 'enter', account: account.value, secret: secret.value, lifetime: lifetime.value, minutes: minutes.valueAsNumber } :
-      choice === 'forget' ? { name: name.value.trim() } : { choice };
-    const body = JSON.stringify(data);
-    clear();
+    const id = active?.id ?? 'forget';
+    const payload = { choice, name: name.value.trim() };
+    if (choice === 'new') Object.assign(payload, {
+      choice: 'enter', account: account.value, secret: secret.value, duration: duration.value, minutes: minutes.valueAsNumber
+    });
+    const body = JSON.stringify(payload);
+    secret.value = '';
     find('keychain-content').disabled = true;
     try {
       const result = await request(`/keychain/${id}`, { method: 'POST', headers: {
-        'Content-Type': 'application/json', 'X-JuliaForever-Keychain': supplied
+        'Content-Type': 'application/json', 'X-JuliaForever-Keychain': code
       }, body }, session);
-      code = supplied;
       entries = entries.filter(entry => entry.id !== id);
       dialog.close();
       notify(result.message);
     } catch (error) {
-      if (error.status === 403) { code = ''; unlock.hidden = false; access.focus(); }
+      if (error.status === 403) { code = ''; showFields(); }
       notify(error.message, true);
     } finally { find('keychain-content').disabled = false; }
   };
 
-  button.onclick = () => { clear(); active = entries[0]; show(); };
   find('close-keychain').onclick = () => dialog.close();
   return function configure(requests, selected) {
     const available = Array.isArray(requests) && window.isSecureContext;
