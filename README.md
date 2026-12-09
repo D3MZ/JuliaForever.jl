@@ -16,6 +16,22 @@ A Julia agent harness designed with [Cordis.jl](https://github.com/D3MZ/Cordis.j
 *10-trial medians on Ubuntu x86-64. Third-party commits come from public release tags (DSH: CLI / TUI). [Benchmark method](scripts/benchmark/README.md).*
 <!-- harness-benchmark:end -->
 
+### Task benchmark: Pi vs. Julia Forever
+
+One trial per task on an Apple M1 Max. Pi 1.8.0 and Julia Forever `21d5d84` used identical synthetic fixtures and prompts with `gpt-6-luna` at max reasoning via ChatGPT subscriptions. Long tasks started at 25–27k input tokens and peaked at 42–45k per request.
+
+| Task | Artifact checks (Pi / JF) | Time in seconds (Pi / JF) | Pi tokens (U / C / O) | JF tokens (U / C / O) | API-equivalent USD (Pi / JF) |
+|---|---:|---:|---:|---:|---:|
+| Long trading: split-aware backtest, fees and slippage, held-out equity curve | 8/8 · 8/8 | 233.9 / 390 (cap) | 44,590 / 349,824 / 11,506 | 358,361 / 95,744 / 20,703 | 0.01371 / 0.04715† |
+| Long Blender: multi-view garment refit, preserved UVs, packed PBR maps, GLB export | 8/8 · 8/8 | 281.5 / 390 (cap) | 47,267 / 520,832 / 12,154 | 527,904 / 221,312 / 13,440 | 0.01601 / 0.06172† |
+| Quick trading: P&L, trade-level Sharpe, and drawdown from a ledger | 4/4 · 4/4 | 33.2 / 63.2 | 7,176 / 8,960 / 1,160 | 17,207 / 0 / 1,759 | 0.00139 / 0.00260 |
+| Quick Blender: bronze material change without geometry edits | 4/4 · 4/4 | 40.8 / 46.5 | 8,640 / 7,552 / 1,304 | 9,163 / 0 / 1,264 | 0.00159 / 0.00155 |
+| **Total** | **24/24 · 24/24** | **589.3 / 889.7** | **107,673 / 887,168 / 26,124** | **912,635 / 317,056 / 37,166** | **0.03270 / 0.11302†** |
+
+Both passed all artifact checks, including a backtest replay with changed quotes. Pi finished all four turns; JF wrote the long trading and Blender deliverables by 358 s and 227 s, respectively, but neither turn ended before the cap. Time is measured from submission, excluding startup and grading. Some runs overlapped, so the total is summed turn time, not suite wall time.
+
+U / C / O = uncached input / cached input / output (including reasoning). Costs use [GPT-6 Luna standard API rates](https://developers.openai.com/api/docs/models/gpt-6-luna#pricing), not actual subscription charges. † Token and cost figures for capped runs include only usage recorded before cutoff.
+
 [![Tracked Julia lines colored by when they were last edited](https://raw.githubusercontent.com/D3MZ/JuliaForever.jl/refs/heads/generated/julia-history/charts/default.svg)](https://github.com/D3MZ/JuliaForever.jl/actions/workflows/julia-history.yml)
 
 [![Measured callback replacement matrix](https://raw.githubusercontent.com/D3MZ/JuliaForever.jl/0ffe4b85bd8c8dd7153d54f3158e58055d38bec5/readme/axiomatic.svg)](https://github.com/D3MZ/JuliaForever.jl/blob/0ffe4b85bd8c8dd7153d54f3158e58055d38bec5/readme/README.md#component-replacement)
