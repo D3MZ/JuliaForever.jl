@@ -77,7 +77,8 @@ function Tachikoma.update!(model::Terminal, event::Tachikoma.KeyEvent)
         if model.paste !== nothing || raw == PASTE_START
             paste!(model, raw)
         elseif event.action !== Tachikoma.key_release
-            dispatchkey!(model, keyevent(event, raw))
+            report = event.key in (:unknown, :f4) && acceptreport!(model.reports, model.terminal, raw)
+            report || dispatchkey!(model, keyevent(event, raw))
         end
     end
     nothing

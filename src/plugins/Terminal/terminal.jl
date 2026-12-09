@@ -78,6 +78,7 @@ mutable struct Terminal{F,B,E,A} <: Tachikoma.Model
     lastclear::UInt64
     hotkeys::Union{Nothing,Tachikoma.ScrollPane}
     terminal::Union{Nothing,Tachikoma.Terminal}
+    reports::Union{Nothing,Set{Symbol}}
     mouse::Bool
     rawcapture::Bool
     paste::Union{Nothing,IOBuffer}
@@ -104,7 +105,7 @@ function Terminal(submit, snapshot::NamedTuple; bindings=DEFAULTKEYBINDINGS, eve
     keys = voicekeys(bindingmap(bindings), terminalplugins(submit))
     model = Terminal(submit, Dict{Symbol,NamedTuple}(snapshot.session => snapshot), snapshot.session,
         Dict{Symbol,Tachikoma.ScrollPane}(), Tachikoma.TextArea(text=snapshot.draft), String[], 1, "", UInt64(0),
-        nothing, nothing, mouse, false, nothing, keys, keyhints(keys), Channel{Notice}(Inf), events,
+        nothing, nothing, nothing, mouse, false, nothing, keys, keyhints(keys), Channel{Notice}(Inf), events,
         Base.Lockable(Ref{Function}(Returns(nothing))), TerminalDisplay(), TerminalActivity(describe, activity_style), TerminalPointer(), TerminalTranscript(), nothing, false)
     forward!(model, events)
     model
@@ -112,6 +113,7 @@ end
 
 Terminal(submit, session::Session; options...) = Terminal(submit, terminalview(session); options...)
 
+include("capabilities.jl")
 include("input.jl")
 
 Tachikoma.should_quit(model::Terminal) = model.quit
@@ -170,6 +172,7 @@ end
 attach!(model::Terminal, value) = model.views[model.selected] = merge(model.views[model.selected], (; status=string(value)))
 
 function Tachikoma.pre_render!(model::Terminal)
+    resizeterminal!(model.reports, model.terminal)
     # Unlike one-shot tool labels, the provider, display and voice streams
     # need one ordered inbox with a bounded drain per frame.
     for _ in 1:64
@@ -276,7 +279,7 @@ end
 function launchterminal(submit, initial=Session(:main); bindings=DEFAULTKEYBINDINGS, events=nothing, describe=nothing, activity_style=:grouped, mouse::Bool=true, options...)
     model = Terminal(submit, initial; bindings, events, describe, activity_style, mouse)
     try
-        Tachikoma.app(model; default_bindings=false, options...)
+        terminalapp(model; options...)
     finally
         restoreinput!(model)
     end
