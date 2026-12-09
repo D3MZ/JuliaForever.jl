@@ -29,18 +29,13 @@ mutable struct TerminalPointer
 end
 TerminalPointer() = TerminalPointer(nothing, nothing, nothing)
 
-release!(::Nothing) = nothing
+release!(::Nothing) = false
 function release!(pane::Tachikoma.ScrollPane)
     # A pane that loses the mouse won't receive a real button-up.
     Tachikoma.handle_mouse!(pane, Tachikoma.MouseEvent(0, 0, Tachikoma.mouse_left, Tachikoma.mouse_release, false, false, false))
-    nothing
 end
 
-function reset!(pointer::TerminalPointer)
-    release!(pointer.pane)
-    pointer.pane = nothing
-    viewport!(pointer, nothing)
-end
+reset!(pointer::TerminalPointer) = paint!(pointer, nothing, nothing)
 
 function paint!(pointer::TerminalPointer, pane, viewport)
     pointer.pane === pane || release!(pointer.pane)
@@ -54,7 +49,6 @@ sameview(a::TerminalViewport, b::TerminalViewport) = (a.session, a.area, a.offse
 function viewport!(pointer, viewport)
     sameview(pointer.viewport, viewport) || (pointer.gesture = nothing)
     pointer.viewport = viewport
-    nothing
 end
 
 advance(state, action, cell, target) = (state, nothing)
@@ -84,7 +78,7 @@ function mouse!(model, pane::Tachikoma.ScrollPane, event)
     elseif Tachikoma.handle_mouse!(pane, event)
         viewport!(pointer, nothing)
     else
-        gesture!(model, pointer.viewport, event)
+        activate!(model, gesture!(model, pointer.viewport, event))
     end
     nothing
 end
@@ -98,10 +92,9 @@ function gesture!(model, viewport::TerminalViewport, event)
         else
             target = inside && event.action in (Tachikoma.mouse_press, Tachikoma.mouse_release) ? hit(model.terminal, viewport, event) : nothing
             pointer.gesture, clicked = advance(pointer.gesture, Val(event.action), point(event), target)
-            activate!(model, clicked)
+            clicked
         end
     end
-    nothing
 end
 
 gesture!(model, ::Nothing, event) = nothing
@@ -139,5 +132,4 @@ function highlight!(buffer, area, range::CellSelection)
         cell = buffer.content[index]
         buffer.content[index] = Tachikoma.Cell(cell.char, restyle(cell.style; fg=theme.bg, bg=theme.primary), cell.suffix)
     end
-    nothing
 end
