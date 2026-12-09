@@ -213,10 +213,12 @@ terminalsubmit(callback, model, text) = callback(text)
 terminalsettings(callback) = nothing
 
 terminalprompt(callback, model, text) = callback(text)
+palette(model::Terminal, decoration=get(model.display.sessions, model.selected, nothing)) = something(displaytheme(decoration), model.theme)
+
 function Tachikoma.view(model::Terminal, frame::Tachikoma.Frame)
     decoration = get(model.display.sessions, model.selected, nothing)
     picker = model.themepicker
-    theme = preview(picker, something(displaytheme(decoration), model.theme))
+    theme = preview(picker, palette(model, decoration))
     withtheme(theme) do
         painted = decoratedterminal(drawterminalchat, model, frame, picker === nothing ? decoration : nothing)
         painted === nothing && reset!(model.pointer)

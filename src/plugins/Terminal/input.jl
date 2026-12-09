@@ -88,9 +88,11 @@ const PRESS_ACTIONS = (:clear, :submit, :hotkeys, :mouse, :tool_details, :dictat
 const HELP_ACTIONS = (:cancel, :hotkeys, :history, :scroll, :top, :bottom, :line_start, :line_end, :clear, :mouse)
 
 dispatchkey!(model, event) = dispatchkey!(model, model.themepicker, event)
-function dispatchkey!(model, picker::ThemePicker, event)
-    event.action === Tachikoma.key_repeat && event.key in (:enter, :tab, :backtab) || themekey!(model, picker, Val(event.key), event)
-    nothing
+dispatchkey!(model, picker::ThemePicker, event) = dispatchkey!(model, picker, event, Val(event.key))
+dispatchkey!(model, picker::ThemePicker, event, ::Val) = Tachikoma.handle_key!(picker.list, event)
+dispatchkey!(model, picker::ThemePicker, event, ::Val{:escape}) = applytheme!(model, nothing)
+function dispatchkey!(model, picker::ThemePicker, event, key::Union{Val{:enter},Val{:tab},Val{:backtab}})
+    event.action !== Tachikoma.key_repeat && applytheme!(model, pick(picker, key))
 end
 
 function dispatchkey!(model, ::Nothing, event)
@@ -351,7 +353,7 @@ function terminalaction!(model, ::Val{:submit}, event)
     elseif strip(draft) == "/reset-ui"
         attach!(model, resetdisplay!(model))
     elseif (parsed = command(draft)).name === :themes
-        themecommand!(model, parsed.argument)
+        applytheme!(model, pick(palette(model), parsed.argument))
     elseif !paircommand!(model, draft)
         attach!(model, terminalsubmit(model.submit, model, draft))
         push!(model.history, draft)

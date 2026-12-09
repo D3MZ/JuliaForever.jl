@@ -12,7 +12,12 @@ function ThemePicker(theme::Tachikoma.Theme)
 end
 
 preview(::Nothing, theme) = theme
-preview(picker::ThemePicker, theme) = themes(picker.light)[Tachikoma.value(picker.list)]
+preview(picker::ThemePicker, _) = preview(picker)
+preview(picker::ThemePicker) = themes(picker.light)[Tachikoma.value(picker.list)]
+
+pick(theme::Tachikoma.Theme, name) = isempty(name) ? ThemePicker(theme) : something(findtheme(name), "Unknown theme. Run /themes to choose.")
+pick(picker::ThemePicker, ::Val{:enter}) = preview(picker)
+pick(picker::ThemePicker, ::Union{Val{:tab},Val{:backtab}}) = ThemePicker(first(themes(!picker.light)))
 
 terminaltheme(callback) = Tachikoma.theme()
 terminaltheme(callback::Base.Fix1{typeof(submit),H}) where {H<:Host} = palette(hoststate(callback.x).agent.settings)
@@ -24,41 +29,20 @@ function selecttheme!(model, theme)
     for decoration in values(model.display.sessions)
         decoration.theme = nothing
     end
-    nothing
 end
 
-function themepicker!(model, picker)
+function applytheme!(model, picker::Union{ThemePicker,Nothing})
     reset!(model.pointer)
-    model.themepicker = picker
     model.input.focused = picker === nothing
-    nothing
+    model.themepicker = picker
 end
 
-function themecommand!(model, argument)
-    if isempty(argument)
-        decoration = get(model.display.sessions, model.selected, nothing)
-        themepicker!(model, ThemePicker(something(displaytheme(decoration), model.theme)))
-    else
-        choosetheme!(model, findtheme(argument))
-    end
-    nothing
-end
-
-choosetheme!(model, ::Nothing) = (attach!(model, "Unknown theme. Run /themes to choose."); nothing)
-function choosetheme!(model, theme::Tachikoma.Theme)
+applytheme!(model, status::AbstractString) = attach!(model, status)
+function applytheme!(model, theme::Tachikoma.Theme)
     selecttheme!(model, theme)
     attach!(model, savetheme(model.submit, theme))
-    themepicker!(model, nothing)
+    applytheme!(model, nothing)
 end
-
-function themekey!(model, picker, key, event)
-    Tachikoma.handle_key!(picker.list, event)
-    nothing
-end
-themekey!(model, picker, ::Val{:escape}, event) = themepicker!(model, nothing)
-themekey!(model, picker, ::Val{:enter}, event) = choosetheme!(model, preview(picker, model.theme))
-themekey!(model, picker, ::Val{:tab}, event) = themepicker!(model, ThemePicker(first(themes(!picker.light))))
-themekey!(model, picker, ::Val{:backtab}, event) = themekey!(model, picker, Val(:tab), event)
 
 function drawthemes!(picker::ThemePicker, area, buffer)
     other = themegroup(!picker.light)
@@ -94,7 +78,6 @@ function backdrop!(frame::Tachikoma.Frame, theme)
     for region in visible, row in region.row:(region.row + region.height - 1), col in region.col:(region.col + region.width - 1)
         Tachikoma.set!(buffer, col, row, Tachikoma.Cell())
     end
-    nothing
 end
 Base.@noinline function backdrop!(cells::Vector{Tachikoma.Cell}, base::Tachikoma.Style)
     blank = Tachikoma.Cell(' ', base)
@@ -110,5 +93,4 @@ Base.@noinline function backdrop!(cells::Vector{Tachikoma.Cell}, base::Tachikoma
             cells[i] = Tachikoma.Cell(cell.char, painted, cell.suffix)
         end
     end
-    nothing
 end
