@@ -23,7 +23,7 @@ mktempdir() do staging
         @info "App compiler" julia=VERSION compiler=Base.pkgversion(PackageCompiler)
         PackageCompiler.create_app(ARGS[1], ARGS[2];
             executables=["juliaforever" => "julia_main"],
-            incremental=false, cpu_target="native", compress_sysimage=true,
+            incremental=false, cpu_target="native", compress_sysimage=false,
             precompile_execution_file=ARGS[3], force=true)
         """
     precompile = joinpath(@__DIR__, "precompile.jl")

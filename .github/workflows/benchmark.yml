@@ -48,7 +48,7 @@ jobs:
           npm install --global pnpm
           pnpm --version | tee benchmark-evidence/pnpm-version.txt
           python -m pip freeze | tee benchmark-evidence/python-packages.txt
-      - name: Build compiled compressed Julia app
+      - name: Build Julia app with uncompressed sysimage
         run: |
           set -o pipefail
           julia --project --threads=4,1 scripts/benchmark/build.jl build/juliaforever 2>&1 | tee benchmark-evidence/build.log
