@@ -4,6 +4,8 @@
 
 A Julia agent harness designed with [Cordis.jl](https://github.com/D3MZ/Cordis.jl), and leverages the [Information Hiding](https://en.wikipedia.org/wiki/Information_hiding) and [Axiomatic design](https://en.wikipedia.org/wiki/Axiomatic_design), pure history algebra, native threaded runs and some with-batteries plugins (TUI, Web, etc). Requires Julia 1.14.0-beta2 or later.
 
+One agent per prompt. Agents run concurrently in the same chat and can look up other prompts and finished replies with `messages`.
+
 <!-- harness-benchmark:start -->
 | Agent | Commit | Cold start | First TUI paint | Session RSS |
 |---|---|---:|---:|---:|
