@@ -99,8 +99,10 @@ struct Notice{T}
     kind::Symbol
     value::T
     at_ns::UInt64
+    chat::Symbol
 end
 
+Notice(session, run, kind, value, at_ns) = Notice(session, run, kind, value, at_ns, session)
 Notice(session, run, kind, value) = Notice(session, run, kind, value, time_ns())
 
 struct ToolSpec{P,F}

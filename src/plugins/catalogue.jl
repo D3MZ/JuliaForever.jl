@@ -105,22 +105,36 @@ sessionstatus(handle::RunHandle) = istaskfailed(handle.task) ? "Failed" : (all(s
 sessionrun(::Nothing) = nothing
 sessionrun(handle::RunHandle) = string(handle.id)
 
-websources(state, ::Nothing) = sort!(collect(values(state.sessions)); by=session -> string(session.id))
+websources(state, ::Nothing) = sort!([session for session in values(state.sessions) if owner(state, session.id) === session.id]; by=session -> string(session.id))
 websources(state, session::Symbol) = (state.sessions[session],)
 
 function webstate(controller::ComponentController; workspace=nothing, scope=nothing)
     synccomponents!(controller)
     state = hoststate(controller.host)
-    sessions = map(websources(state, scope)) do session
-        pending = Tuple(string(handle.id) for handle in get(state.pending, session.id, ()) if !istaskdone(handle.task))
-        id, events = jsonview(session)
-        files = Dict(index => attachments(event) for (index, event) in enumerate(session.history) if !isempty(attachments(event)))
-        display = workspace === nothing ? nothing : scene(workspace, session.id)
-        (; id, title=webtitle(events, id), events, files, display, status=sessionstatus(state, session), run=sessionrun(sessionhandle(state, session.id)), pending, usage=state.agent.plugins.usage((; history=session.history, prices=state.agent.settings.prices)))
-    end
+    sessions = map(session -> webconversation(state, session, workspace), websources(state, scope))
     plugins = state.agent.plugins
     model = state.agent.settings.model
     (; active=string(something(scope, state.active)), sessions, model=(id=model.model, protocol=string(model.protocol), thinking=model.thinking, fast=fastsettings(state.agent.settings)), tools=toolcatalog(state.agent.settings.tools), screen=get(plugins, :screen, nothing) isa Screen, assets=get(plugins, :assets, nothing) isa Assets)
+end
+
+function webslot(state, session, workspace)
+    session = visible(session)
+    pending = Tuple(string(handle.id) for handle in get(state.pending, session.id, ()) if !istaskdone(handle.task))
+    id, events = jsonview(session)
+    files = Dict(index => attachments(event) for (index, event) in enumerate(session.history) if !isempty(attachments(event)))
+    display = workspace === nothing ? nothing : scene(workspace, session.id)
+    (; id, title=webtitle(events, id), events, files, display, status=sessionstatus(state, session), run=sessionrun(sessionhandle(state, session.id)), pending)
+end
+
+function webconversation(state, session, workspace)
+    view = webslot(state, session, workspace)
+    messages = [state.sessions[id] for id in messageids(session)]
+    turns = [webslot(state, message, workspace) for message in messages]
+    pending = Tuple(Iterators.flatten((view.pending, (id for turn in turns for id in turn.pending))))
+    status = isempty(turns) ? view.status : (isempty(pending) ? "Complete" : (any(turn -> turn.status == "Running", turns) ? "Running" : "Stopping"))
+    history = Tuple(Iterators.flatten((session.history, (event for message in messages for event in message.history))))
+    usage = state.agent.plugins.usage((; history, prices=state.agent.settings.prices))
+    merge(view, (; turns, pending, status, usage))
 end
 
 function webstate(controller::ComponentController, selected::Symbol; workspace=nothing)
@@ -180,15 +194,19 @@ function webprompt(host, message, workspace, signal)
 end
 
 function dispatchweb(host, ::Val{Symbol("reset-ui")}, argument, workspace, signal)
-    session = activesession(host).id
-    reset!(workspace, session)
-    signal(session)
+    state = hoststate(host)
+    session = state.sessions[state.active]
+    reset!(workspace, session.id, messageids(session))
+    signal(session.id)
     "Workspace reset."
 end
 
 function webfindasset(harness, workspace, id, uuid)
-    session = get(hoststate(harness).sessions, id, Session(id))
-    found = Iterators.filter(asset -> asset.id == uuid, Iterators.flatten((attachments(session), outputassets(scene(workspace, id)))))
+    state = hoststate(harness)
+    session = get(state.sessions, id, Session(id))
+    slots = Iterators.flatten(((id,), messageids(session)))
+    assets = Iterators.flatten(Iterators.flatten((attachments(state.sessions[slot]), outputassets(scene(workspace, slot))) for slot in slots if haskey(state.sessions, slot)))
+    found = Iterators.filter(asset -> asset.id == uuid, assets)
     firstitem = iterate(found)
     firstitem === nothing ? nothing : first(firstitem)
 end
@@ -227,7 +245,7 @@ function serveweb(harness::Host; controller=ComponentController(harness), events
     submit = payload -> websubmit(harness, payload, workspace, signal)
     targeted = (; submit=(session, payload) -> withsession(() -> submit(payload), harness, session), snapshot=session -> webstate(controller, session; workspace),
         scoped=session -> webscoped(controller, session, workspace), paired=(session, payload) -> pairedsubmit(harness, session, payload, workspace, signal),
-        asset=(session, id) -> webfindasset(harness, workspace, session, id), exists=session -> haskey(hoststate(harness).sessions, session))
+        asset=(session, id) -> webfindasset(harness, workspace, session, id), exists=session -> haskey(hoststate(harness).sessions, session), chat=session -> owner(harness, session))
     # A replacement web adapter need not implement the pairing boundary.
     adapter = pairing === nothing ? hoststate(harness).agent.plugins.web : serveweb
     paired = pairing === nothing ? (;) : (; pairing)

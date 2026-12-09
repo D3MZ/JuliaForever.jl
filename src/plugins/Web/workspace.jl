@@ -25,12 +25,13 @@ function scene(workspace, session)
     end
 end
 
-function reset!(workspace::WebWorkspace, session)
+function reset!(workspace::WebWorkspace, session, messages)
     lock(workspace.scenes) do scenes
         scene = get!(WebScene, scenes, session)
         scene.generation += one(scene.generation)
         empty!(scene.inline)
         empty!(scene.panels)
+        foreach(id -> delete!(scenes, id), messages)
     end
     nothing
 end
@@ -38,6 +39,7 @@ end
 struct WebScreen{A,F} <: AbstractDisplay
     workspace::WebWorkspace
     session::Symbol
+    chat::Symbol
     generation::UInt
     anchor::Int
     assets::A
@@ -61,11 +63,13 @@ function applyscreen!(scene, (name, output)::Pair{Symbol})
     nothing
 end
 
+sceneslot(screen, ::ScreenOutput) = screen.session
+sceneslot(screen, ::Pair) = screen.chat
+
 function publishscreen(screen::WebScreen, output)
     updated = lock(screen.workspace.scenes) do scenes
-        scene = scenes[screen.session]
-        if scene.generation == screen.generation
-            applyscreen!(scene, output)
+        if scenes[screen.chat].generation == screen.generation
+            applyscreen!(get!(WebScene, scenes, sceneslot(screen, output)), output)
             true
         else
             false
@@ -114,11 +118,6 @@ Base.display(screen::WebScreen, (name, value)::Pair{Symbol}) = publishscreen(scr
 Base.display(screen::WebScreen, entry::Pair{Symbol,Nothing}) = publishscreen(screen, entry)
 Base.display(screen::WebScreen, asset::Asset) = publishscreen(screen, ScreenOutput(screen.anchor, asset))
 
-function webworkspace(operation, workspace, session, generation, assets, signal)
-    screen = WebScreen(workspace, session.id, generation, length(session.history), assets, signal)
-    Base.ScopedValues.with(operation, SCREEN_TARGET => screen)
-end
-
 function workspacegeneration(workspace, session)
     lock(scenes -> get!(WebScene, scenes, session).generation, workspace.scenes)
 end
@@ -147,8 +146,9 @@ const SCREEN_ATTACHMENTS = Base.ScopedValues.ScopedValue{Union{Nothing,Session}}
 function webagent(agent, workspace, session, signal)
     assets = assetsource(get(agent.plugins, :assets, nothing))
     generation = workspacegeneration(workspace, session)
-    adapter = (operation, current) -> webworkspace(workspace, current, generation, assets, signal) do
-        Base.ScopedValues.with(operation, SCREEN_ATTACHMENTS => current, ASSET_SOURCE => assets)
+    adapter = (operation, current) -> begin
+        scope = WebScreen(workspace, current.id, session, generation, length(current.history), assets, signal)
+        Base.ScopedValues.with(operation, SCREEN_TARGET => scope, SCREEN_ATTACHMENTS => current, ASSET_SOURCE => assets)
     end
     displays = screenagent(agent, adapter, WEB_DISPLAY_INSTRUCTIONS; bindings=(attachments=scopedattachments, attachment=readattachment))
     webmedia(displays, get(displays.plugins, :image_generation, nothing), adapter, assets)

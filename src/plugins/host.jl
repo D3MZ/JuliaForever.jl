@@ -30,7 +30,8 @@ function Host(agent::AgentSpec=AgentSpec(); session=Session(:main), registry=Plu
     sessions = SessionTable(Dict{Symbol,Session}(session.id => session))
     runs = SessionTable(Dict{Symbol,RunHandle}())
     pending = SessionTable(Dict{Symbol,Tuple}())
-    state = (; agent, active=session.id, sessions, runs, pending)
+    owners = SessionTable(Dict{Symbol,Symbol}())
+    state = (; agent, active=session.id, sessions, runs, pending, owners)
     Host(Base.Lockable(Ref{NamedTuple}(state)), Channel{Notice}(Inf), registry, savepreferences)
 end
 
@@ -42,7 +43,7 @@ function currenthost!(host, value)
 end
 
 hoststate(host::Host) = lock(value -> currenthost!(host, value), host.state)
-activesession(host::Host) = lock(value -> getproperty(value[].sessions, value[].active), host.state)
+activesession(host::Host) = lock(value -> visible(value[].sessions[value[].active]), host.state)
 
 function updatehost(host::Host, change)
     lock(host.state) do value
@@ -152,7 +153,8 @@ function dispatchcommand(host::Host, ::Val{:resume}, name)
         source = get(state.runs, id, get(state.sessions, id, Session(id)))
         value[] = merge(state, (; active=id))
         agent = AgentSpec(merge(state.agent.plugins, (; policy=Returns(()))), state.agent.settings)
-        spawnrun(agent, Restoration(source, state.agent.plugins.journal); observe=notice -> observehost(host, notice))
+        journal = state.agent.plugins.journal
+        spawnrun(agent, Restoration(source, journal); observe=notice -> observechat(host, journal, notice, Val(notice.kind)))
     end
 end
 
@@ -212,7 +214,8 @@ dispatchcommand(host::Host, ::Val{:quit}, _) = Val(:quit)
 
 function dispatchcommand(host::Host, ::Val{:cancel}, _)
     state = hoststate(host)
-    running = filter(handle -> !istaskdone(handle.task), get(state.pending, state.active, ()))
+    ids = Iterators.flatten(((state.active,), messageids(state.sessions[state.active])))
+    running = [handle for id in ids for handle in get(state.pending, id, ()) if !istaskdone(handle.task)]
     logging = state.agent.plugins.logging
     if isempty(running)
         previous = get(state.runs, state.active, nothing)

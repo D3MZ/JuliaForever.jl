@@ -152,23 +152,30 @@ end
 weboutput(text::String, session) = webmarkdown(text)
 webpanel(content, session) = @htl("<section class='inline-output content-body' aria-label='Output'>$(weboutput(content, session))</section>")
 
-function webtimeline(session, model, display)
+function webtimeline(session, model, display, chat=session.id)
     items = Pair{String,String}[]
+    source = merge(session, (; id=chat))
     outputs = sort(display.inline; by=output -> output.anchor)
     position = 1
     for index in 0:length(session.events)
         if index > 0
             event = session.events[index]
-            push!(items, "message-$index" => webhtml(webmessage(Val(Symbol(event.type)), event, model, index, session)))
+            push!(items, "message-$(session.id)-$index" => webhtml(webmessage(Val(Symbol(event.type)), event, model, index, source)))
         end
         while position <= length(outputs) && (outputs[position].anchor <= index || index == length(session.events))
             output = outputs[position]
-            html = webpanel(output.content, session.id)
+            html = webpanel(output.content, chat)
             push!(items, string(output.id) => webhtml(html))
             position += 1
         end
     end
     [(; id, html) for (id, html) in items]
+end
+
+function webstream(turn)
+    id = "message-stream-$(turn.id)"
+    html = @htl("<article id=$id class='message assistant' aria-label='Assistant response' hidden=$(isempty(turn.streaming))><div class='message-avatar'>$(webicon(:assistant))</div><div class='stream-text content-body'><span data-stream>$(turn.streaming)</span><span class='streaming-cursor' aria-label='Streaming'></span></div></article>")
+    (; id, html=webhtml(html))
 end
 
 function webpanels(display, session)
@@ -219,8 +226,12 @@ function webusage(usage)
 end
 
 function webrunline(session)
-    @htl("<span class='run-state'><span class='status-dot' id='run-dot' data-status=$(session.status)></span><span id='run-status'>$(session.status)</span></span><span id='usage' class='usage'>$(webusage(get(session, :usage, nothing)))</span>")
+    active = length(get(session, :pending, ()))
+    label = active > 1 && session.status == "Running" ? "$active running" : session.status
+    @htl("<span class='run-state'><span class='status-dot' id='run-dot' data-status=$(session.status)></span><span id='run-status'>$label</span></span><span id='usage' class='usage'>$(webusage(get(session, :usage, nothing)))</span>")
 end
+
+webdisplay(session) = something(get(session, :display, nothing), (; inline=BrowserOutput[], panels=Pair{Symbol,BrowserOutput}[]))
 
 function webviews(snapshot; sessionquery="", componentquery="", componentfilter="All", commandquery="")
     sessions = Dict(session.id => session for session in snapshot.sessions)
@@ -228,8 +239,12 @@ function webviews(snapshot; sessionquery="", componentquery="", componentfilter=
     title = webtitle(selected)
     subtitle = title == selected.id || startswith(selected.id, "session-") ? "" : selected.id
     modelname = isempty(snapshot.model.id) ? "Choose model" : snapshot.model.id
-    display = something(get(selected, :display, nothing), (; inline=BrowserOutput[], panels=Pair{Symbol,BrowserOutput}[]))
+    display = webdisplay(selected)
     timeline = webtimeline(selected, snapshot.model, display)
+    for turn in get(selected, :turns, ())
+        append!(timeline, webtimeline(turn, snapshot.model, webdisplay(turn), selected.id))
+        webisrunning(turn.status) && push!(timeline, webstream(turn))
+    end
     panels = webpanels(display, selected.id)
     streaming = selected.streaming isa String ? selected.streaming : ""
     patches = (

@@ -5,18 +5,20 @@ include("usage.jl")
 include("activity.jl")
 include("selection.jl")
 include("links.jl")
+include("chat.jl")
 include("display.jl")
 include("pairing.jl")
 include("themes.jl")
 
 noticeinitial(notice::Notice) = noticeinitial(Val(notice.kind), notice)
 noticeinitial(::Val{:started}, notice) = notice.value.initial
+noticeinitial(::Val{:snapshot}, notice) = notice.value
 noticeinitial(::Val, notice) = Session(notice.session)
 
 present(snapshot, notice::Notice) = present(snapshot, notice, Val(notice.kind))
 function refreshterminal(snapshot, session, status; usage=snapshot.usage)
     account = get(snapshot, :account, nothing)
-    updated = merge(terminalview(session; draft=snapshot.draft, status, usage, account), (; snapshot.outbox, snapshot.pending, snapshot.compaction))
+    updated = merge(terminalview(session; draft=snapshot.draft, status, usage, account), (; snapshot.outbox, snapshot.pending, snapshot.compaction, running=get(snapshot, :running, 0)))
     if haskey(snapshot, :cards)
         # Retain state only for the same calls, not a replacement session using the same ID.
         for (row, card) in updated.cards
@@ -71,6 +73,7 @@ present(snapshot, ::Val, value) = snapshot
 mutable struct Terminal{F,B,E,A,P} <: Tachikoma.Model
     submit::F
     views::Dict{Symbol,NamedTuple}
+    chat::TerminalChat
     selected::Symbol
     panes::Dict{Symbol,Tachikoma.ScrollPane}
     input::Tachikoma.TextArea
@@ -108,7 +111,7 @@ function Terminal(submit, snapshot::NamedTuple; bindings=DEFAULTKEYBINDINGS, eve
         outbox=Pair{Symbol,String}[], pending=Symbol[], compaction=nothing, usage=nothing, report=terminalreport(()))
     snapshot = merge(defaults, snapshot)
     keys = voicekeys(bindingmap(bindings), terminalplugins(submit))
-    model = Terminal(submit, Dict{Symbol,NamedTuple}(snapshot.session => snapshot), snapshot.session,
+    model = Terminal(submit, Dict{Symbol,NamedTuple}(snapshot.session => snapshot), TerminalChat(snapshot.session), snapshot.session,
         Dict{Symbol,Tachikoma.ScrollPane}(), Tachikoma.TextArea(text=snapshot.draft), String[], 1, "", UInt64(0),
         nothing, nothing, nothing, mouse, false, nothing, keys, keyhints(keys), Channel{Notice}(Inf), events,
         Base.Lockable(Ref{Function}(Returns(nothing))), TerminalDisplay(), TerminalActivity(describe, activity_style), TerminalPointer(), TerminalTranscript(), terminaltheme(submit), nothing, nothing, pairing, false)
@@ -148,8 +151,10 @@ forward!(model, events::Nothing) = events
 function attach!(model::Terminal, handle::RunHandle)
     # Let the inbox apply :started in order with previous runs' notices.
     get!(() -> terminalview(handle.initial), model.views, handle.session)
-    select!(model, handle.session)
-    handle.input isa UserMessage && Tachikoma.handle_key!(transcriptpane(model), Tachikoma.KeyEvent(:end_key))
+    chat = terminalowner(model.submit, handle.session)
+    register!(model, chat, handle.session)
+    select!(model, chat)
+    (chat !== handle.session || handle.input isa UserMessage) && Tachikoma.handle_key!(transcriptpane(model), Tachikoma.KeyEvent(:end_key))
     attach!(model, handle, model.events)
 end
 
@@ -157,6 +162,7 @@ attach!(model::Terminal, handle::RunHandle, ::Nothing) = forward!(model, handle.
 attach!(model::Terminal, handle::RunHandle, ::Channel) = handle
 attach!(model::Terminal, ::Val{:quit}) = model.quit = true
 function attach!(model::Terminal, session::Session)
+    register!(model, session.id, session.id)
     snapshot = get(model.views, session.id, nothing)
     model.views[session.id] = snapshot === nothing ? terminalview(session) : refreshterminal(snapshot, session, snapshot.status; usage=nothing)
     reset!(model.pointer)
@@ -197,10 +203,14 @@ receive!(model, notice, ::Val{:theme}) = selecttheme!(model, notice.value)
 
 function receive!(model, notice, kind)
     snapshot = get!(() -> terminalview(noticeinitial(notice)), model.views, notice.session)
+    chat = terminalowner(model.chat, notice)
+    register!(model, chat, notice.session)
     updated = model.views[notice.session] = present(snapshot, notice, kind)
-    if notice.session === model.selected
+    rememberchat!(model, chat, snapshot, updated)
+    if chat === model.selected
         kind isa Val{:started} && collapsepair!(model.pairing)
-        (updated.lines !== snapshot.lines || kind isa Val{:tool_label}) && empty!(model.transcript)
+        (updated.lines !== snapshot.lines || kind isa Val{:tool_label}) && invalidate!(model.transcript, notice.session)
+        (updated.streaming !== snapshot.streaming || updated.outbox !== snapshot.outbox) && empty!(model.transcript.layouts)
         notice.kind === :commit && any(event -> event isa ToolRequests, notice.value.events) && queuelabels!(model.activity, notice, updated)
     end
     nothing
@@ -251,7 +261,7 @@ function drawterminalchat(model, frame, area)
     title, transcript, divider, inputarea, foot = Tachikoma.split_layout(Tachikoma.Layout(Tachikoma.Vertical, parts), area)
     decoration = get(model.display.sessions, model.selected, nothing)
     accent, muted = Tachikoma.tstyle(:primary), Tachikoma.tstyle(:text_dim)
-    names = join(sort!(string.(collect(setdiff(keys(model.views), (model.selected,))))), "   ")
+    names = join(sort!(string.([id for id in terminalids(model) if id !== model.selected])), "   ")
     if header
         tags = isempty(names) ? "  ·  $(snapshot.session)" : "  ·  $(snapshot.session)   [$names]"
         available = pairavatar!(model.pairing, frame, title, accent)
@@ -269,11 +279,11 @@ function drawterminalchat(model, frame, area)
     elseif drawpair!(model.pairing, frame, transcript, accent, muted)
         nothing
     elseif panel === nothing
-        drawtranscript!(model, snapshot, decoration, transcript, frame)
+        drawtranscript!(model, snapshot, transcript, frame)
     else
         drawworkspace!(model, decoration, panel, frame, transcript)
     end
-    status = decoration === nothing || isempty(decoration.notice) ? queuestatus(snapshot) : decoration.notice
+    status = decoration === nothing || isempty(decoration.notice) ? terminalstatus(model, snapshot) : decoration.notice
     draft = Tachikoma.text(model.input)
     hints = join((name for name in commandcompletions(draft) if name != draft), "  ")
     label = isempty(hints) ? status : join(filter(!isempty, (status, hints)), "  ·  ")
@@ -290,7 +300,7 @@ function drawterminalchat(model, frame, area)
         drawvoice!(model.voice, frame.buffer, inputarea)
     end
     if footer
-        stats = terminalfooter(snapshot, terminalsettings(model.submit))
+        stats = terminalfooter(latestview(model, snapshot), terminalsettings(model.submit))
         mouse = model.terminal !== nothing && model.terminal.mouse_enabled
         selecting = selection(model.pointer.gesture) !== nothing
         shortcuts = fit(model.hints[1 + mouse + 2selecting], foot.width - textwidth(stats) - 2)

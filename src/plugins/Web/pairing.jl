@@ -103,7 +103,7 @@ function pairresponse(interface, access, ::Val{:POST}, ::Val{:runs}, request, pa
         payload = submission(request, assetsource(interface.service(:assets)))
         (payload === nothing || (payload isa AbstractString && isempty(strip(payload)))) && return webjson(400, (; error="Enter a message or attach a file."))
         value = Base.invokelatest(interface.targeted.paired, grant.session, payload)
-        webjson(202, value isa RunHandle ? (; session=string(value.session), run=string(value.id)) : (;))
+        webjson(202, value isa RunHandle ? (; session=string(grant.session), run=string(value.id)) : (;))
     end
 end
 

@@ -338,7 +338,7 @@ function insertdictation!(input, text)
 end
 
 function switchsession!(model, shift)
-    names = sort!(collect(keys(model.views)))
+    names = sort!(terminalids(model))
     length(names) > 1 || return
     select!(model, names[mod1(searchsortedfirst(names, model.selected) + shift, length(names))])
     model.submit("/switch $(model.selected)")

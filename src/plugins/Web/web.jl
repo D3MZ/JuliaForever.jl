@@ -18,7 +18,7 @@ function loadwebviews!()
     end
 end
 
-emptywebsession(id) = (; id, title=id, events=JSONEvent[], streaming=IOBuffer(), status="Ready", run=nothing, pending=(), usage=merge(EMPTYUSAGE, (; cost=nothing)))
+emptywebsession(id) = (; id, chat=id, title=id, events=JSONEvent[], streaming=IOBuffer(), status="Ready", run=nothing, pending=(), usage=merge(EMPTYUSAGE, (; cost=nothing)))
 function webtitle(events, fallback)
     prompt = findfirst(event -> event.type == "UserMessage", events)
     first(split(prompt === nothing || isempty(strip(events[prompt].content)) ? fallback : events[prompt].content, '\n'; limit=2))
@@ -60,7 +60,7 @@ end
 const WebInterface = Web
 
 function Web(submit; events=nothing, snapshot=Returns((active="main", sessions=(), model=(id="", protocol=""), tools=())), catalogue=Returns((components=(), generation=0)), configure=(name, enabled) -> nothing, targeted=nothing, service=Returns(nothing))
-    fallback = (; submit=(session, text) -> submit(text), snapshot=session -> snapshot(), asset=(session, id) -> nothing, exists=Returns(true))
+    fallback = (; submit=(session, text) -> submit(text), snapshot=session -> snapshot(), asset=(session, id) -> nothing, exists=Returns(true), chat=identity)
     scoped = merge(fallback, something(targeted, (;)))
     Web(submit, events, snapshot, catalogue, configure, scoped, service, Base.Lockable(Dict{String,NamedTuple}()), NamedTuple[], Dict{String,NamedTuple}(), Threads.Condition())
 end
@@ -76,12 +76,12 @@ end
 webproject!(projections, event, ::Val{false}) = projections
 function webproject!(projections, event, ::Val{true})
     previous = get(projections, event.session, emptywebsession(event.session))
-    projections[event.session] = webprojection(previous, Val(Symbol(event.kind)), event)
+    projections[event.session] = merge(webprojection(previous, Val(Symbol(event.kind)), event), (; chat=get(event, :chat, previous.chat)))
 end
 
 emptywebrun() = (; events=NamedTuple[], done=false)
 webnotice(notice, ::Val) = noticeview(notice)
-webnotice(notice, ::Val{:usage}) = (; session=string(notice.session), run=string(notice.run), kind="usage", value=notice.value)
+webnotice(notice, ::Val{:usage}) = (; session=string(notice.session), chat=string(notice.chat), run=string(notice.run), kind="usage", value=notice.value)
 
 webrecord(interface, notice::Notice) = webrecord(interface, notice, Val(notice.kind))
 webrecord(interface, notice, ::Val{:workspace}) = webappend(interface, (; kind="workspace", session=string(notice.session)))
@@ -129,7 +129,7 @@ function webtrack(interface, value)
     id
 end
 
-websubmission(interface, handle::RunHandle) = (; run=webtrack(interface, handle), session=string(handle.session))
+websubmission(interface, handle::RunHandle) = (; run=webtrack(interface, handle), session=string(interface.targeted.chat(handle.session)))
 websubmission(interface, session::Session) = (; run=webtrack(interface, session), session=string(session.id))
 websubmission(interface, value) = (; run=webtrack(interface, value))
 webjson(status, value) = HTTP.Response(status, ["Content-Type" => "application/json", "Cache-Control" => "no-store", "X-Content-Type-Options" => "nosniff"], JSON.json(value))
@@ -166,7 +166,7 @@ end
 function websnapshot(interface, selected="")
     lock(interface.condition) do
         snapshot = isempty(selected) ? interface.snapshot() : interface.targeted.snapshot(Symbol(selected))
-        sources = merge(interface.projections, Dict(session.id => session for session in snapshot.sessions))
+        sources = merge(Dict(id => projected for (id, projected) in interface.projections if id == projected.chat), Dict(session.id => session for session in snapshot.sessions))
         sessions = map(session -> webmergeprojection(interface, session), sort(collect(values(sources)); by=session -> session.id))
         active = isempty(selected) ? snapshot.active : selected
         haskey(sources, active) || (active = isempty(sessions) ? snapshot.active : first(sessions).id)
@@ -178,7 +178,9 @@ websnapshot(interface, selected, ::Nothing) = websnapshot(interface, selected)
 
 function webmergeprojection(interface, session)
     projected = get(() -> emptywebsession(session.id), interface.projections, session.id)
-    merge(session, (; title=webtitle(session.events, get(session, :title, session.id)), streaming=webstreaming(projected, session), status=webstatus(projected, session)))
+    turns = map(turn -> webmergeprojection(interface, turn), get(session, :turns, ()))
+    fallback = isempty(turns) ? get(session, :title, session.id) : first(turns).title
+    merge(session, (; turns, title=webtitle(session.events, fallback), streaming=webstreaming(projected, session), status=webstatus(projected, session)))
 end
 
 function webstreaming(projected, session)
@@ -272,8 +274,10 @@ function webview(interface, request, path, selected, scope)
     if batch === nothing
         webjson(400, (; error="Invalid event cursor."))
     elseif waiting && !isempty(selected) && all(event -> event.kind in ("delta", "account"), batch.events)
-        delta = join(event.value.text for event in batch.events if event.kind == "delta" && event.session == selected && event.value.kind == "text")
-        webjson(200, (; active=selected, batch.cursor, delta))
+        text = [event for event in batch.events if event.kind == "delta" && event.chat == selected && event.value.kind == "text"]
+        delta = join(event.value.text for event in text if event.session == selected)
+        deltas = [(; id=event.session, event.value.text) for event in text if event.session != selected]
+        webjson(200, (; active=selected, batch.cursor, delta, deltas))
     else
         snapshot = websnapshot(interface, selected, scope)
         view = Base.invokelatest(webviews, snapshot; sessionquery=get(query, "sessions", ""), componentquery=get(query, "components", ""), componentfilter=get(query, "filter", "All"), commandquery=get(query, "commands", ""))

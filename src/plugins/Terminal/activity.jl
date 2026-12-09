@@ -1,6 +1,6 @@
 import Markdown, Tachikoma
 
-const CardKey = Tuple{Int,Symbol}
+const CardKey = Tuple{Symbol,Int,Symbol}
 struct GroupKey
     firstcall::CardKey
 end
@@ -15,7 +15,8 @@ end
 
 userline(event::UserMessage) = terminaltext("❯ " * replace(eventtext(event), '\n' => "\n  "))
 
-Base.@nospecializeinfer function terminalhistory(@nospecialize(history::Tuple))
+function terminalhistory(session::Session)
+    history = session.history
     lines, styles = String[], Symbol[]
     cards = Dict{Int,TerminalCard}()
     groups = Dict{Int,Vector{Int}}()
@@ -33,7 +34,7 @@ Base.@nospecializeinfer function terminalhistory(@nospecialize(history::Tuple))
                 row = length(lines)
                 isempty(group) && (groups[row] = group)
                 push!(group, row)
-                cards[row] = TerminalCard((index, call.id), call, nothing)
+                cards[row] = TerminalCard((session.id, index, call.id), call, nothing)
                 pending[call.id] = row
             end
         elseif event isa ToolsCompleted
@@ -70,7 +71,7 @@ function activitycommit!(snapshot, commit, at_ns)
     any(event -> event isa ToolRequests, commit.events) || return snapshot
     before = length(commit.previous.history)
     for (row, calls) in snapshot.groups
-        snapshot.cards[last(calls)].key[1] > before || continue
+        snapshot.cards[last(calls)].key[2] > before || continue
         get!(snapshot.clocks, groupkey(snapshot, row), (; commit.run, started=at_ns, stopped=nothing))
     end
     snapshot
@@ -141,7 +142,7 @@ queuelabels!(::TerminalActivity{Nothing}, notice, snapshot) = nothing
 function queuelabels!(activity::TerminalActivity, notice, snapshot)
     available = max(0, 4 - activity.jobs.active[])
     next = length(notice.value.previous.history)
-    rows = sort!([row for (row, card) in snapshot.cards if card.key[1] > next])
+    rows = sort!([row for (row, card) in snapshot.cards if card.key[2] > next])
     for row in Iterators.take(rows, available)
         card = snapshot.cards[row]
         Tachikoma.spawn_task!(activity.jobs, :tool_label) do
@@ -164,19 +165,24 @@ end
 function tooltoggle!(model, key)
     viewport!(model.pointer, nothing)
     empty!(model.transcript)
-    snapshot = model.views[model.selected]
-    if key === nothing
-        if !isempty(snapshot.expanded)
-            empty!(snapshot.expanded)
-        else
-            union!(snapshot.expanded, (card.key for card in values(snapshot.cards)))
-            model.activity.grouped && union!(snapshot.expanded, (groupkey(snapshot, row) for row in keys(snapshot.groups)))
-        end
-    elseif key in snapshot.expanded
-        delete!(snapshot.expanded, key)
-    else
-        push!(snapshot.expanded, key)
+    toggle!(model, key)
+end
+
+function toggle!(model, ::Nothing)
+    slots = terminalslots(model.chat, model.selected)
+    open = !any(id -> !isempty(model.views[id].expanded), slots)
+    for id in slots
+        snapshot = model.views[id]
+        empty!(snapshot.expanded)
+        open && union!(snapshot.expanded, (card.key for card in values(snapshot.cards)))
+        open && model.activity.grouped && union!(snapshot.expanded, (groupkey(snapshot, row) for row in keys(snapshot.groups)))
     end
+end
+
+function toggle!(model, key::ActivityKey)
+    card = key isa GroupKey ? key.firstcall : key
+    expanded = model.views[first(card)].expanded
+    key in expanded ? delete!(expanded, key) : push!(expanded, key)
 end
 
 jfstyle(role) = Tachikoma.tstyle(get((text=:text, user=:primary, card=:accent), role, :text_dim); bold=role === :card)

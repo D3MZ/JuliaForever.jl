@@ -95,7 +95,7 @@ function withterminalscreentarget(operation, model, generation, session)
     active = Threads.Atomic{Bool}(true)
     target = TerminalScreen(make -> begin
         if active[] && model.display.open[] && model.display.generation[] == generation
-            anchor = length(terminalhistory(session.history).lines)
+            anchor = length(terminalhistory(session).lines)
             update = Base.invokelatest(make, anchor)
             trace = TOOL_TRACE[]
             if trace !== nothing

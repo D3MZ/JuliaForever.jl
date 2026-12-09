@@ -12,7 +12,8 @@ const patches = new Map(), outbox = new Map();
 let selected = sessionStorage.getItem('juliaforever.session') ?? '';
 let cursor = 0, revision = 0, filter = 'All', connected = false, closing = false, following = true, switching = false;
 let current = { running: false, model: {}, interactions: [] }, subscription, toastTimer;
-let streamFrame = 0, pendingDelta = '';
+let streamFrame = 0;
+const pendingDelta = new Map();
 const drafts = composer(find('#composer'), message, controls, notify, open);
 const screen = workspace(transcript);
 const sound = audio(request, drafts, notify, controls);
@@ -75,17 +76,18 @@ function applyDelta(view) {
   if (view.active !== current.active) return;
   cursor = view.cursor;
   if (!connected) connect(true);
-  if (!view.delta) return;
-  pendingDelta += view.delta;
+  if (view.delta) pendingDelta.set('', (pendingDelta.get('') ?? '') + view.delta);
+  for (const { id, text } of view.deltas ?? []) pendingDelta.set(id, (pendingDelta.get(id) ?? '') + text);
+  if (!pendingDelta.size) return;
   if (!streamFrame) streamFrame = requestAnimationFrame(() => {
     streamFrame = 0;
-    screen.append(pendingDelta);
-    pendingDelta = '';
+    for (const [id, text] of pendingDelta) screen.append(text, id);
     const status = find('#run-status');
-    if (status && status.textContent !== 'Stopping') {
+    if (pendingDelta.has('') && status && status.textContent !== 'Stopping') {
       status.textContent = 'Streaming';
       find('#run-dot').dataset.status = 'Streaming';
     }
+    pendingDelta.clear();
     scrolldown();
   });
 }
@@ -96,7 +98,7 @@ function apply(view) {
   const initial = current.active === undefined;
   if (streamFrame) cancelAnimationFrame(streamFrame);
   streamFrame = 0;
-  pendingDelta = '';
+  pendingDelta.clear();
   for (const [id, html] of Object.entries(view.patches)) {
     const target = document.getElementById(id);
     if (!target || patches.get(id) === html) continue;

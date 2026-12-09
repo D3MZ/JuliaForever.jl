@@ -62,10 +62,14 @@ export function workspace(transcript) {
       visibility();
       return moved;
     },
-    append(delta) {
-      text.appendData(delta);
-      stream.hidden = false;
-      conversation.hidden = panels.dataset.takeover === 'true';
+    append(delta, id) {
+      const row = id ? document.getElementById(`message-stream-${id}`) : stream;
+      if (row) {
+        if (id) row.querySelector('[data-stream]').append(document.createTextNode(delta));
+        else text.appendData(delta);
+        row.hidden = false;
+        conversation.hidden = panels.dataset.takeover === 'true';
+      }
     },
     pending(staged) {
       outbox.replaceChildren();
