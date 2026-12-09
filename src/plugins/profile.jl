@@ -1,5 +1,5 @@
 function baseplugins(; root=pwd(), directory=joinpath(root, ".juliaforever"))
-    (; policy=nextactions, context, provider, authentication=authheaders, tools=toolplan, code=CodeMode(), screen=Screen(), assets=Assets(joinpath(directory, "assets")), files=FileTools(root), shell=ShellTools(root), journal=Journal(directory), logging=lognotice, skills=loadskills, spawn=spawnplan, usage, limits, configuration, keybindings, commands=command, terminal=launchterminal, web=serveweb, cli=launchcli)
+    (; policy=nextactions, context, compaction=compact, provider, authentication=authheaders, tools=toolplan, code=CodeMode(), screen=Screen(), assets=Assets(joinpath(directory, "assets")), files=FileTools(root), shell=ShellTools(root), journal=Journal(directory), logging=lognotice, skills=loadskills, spawn=spawnplan, usage, limits, configuration, keybindings, commands=command, terminal=launchterminal, web=serveweb, cli=launchcli)
 end
 
 """A plugin layer selecting grouped turn activity or flat tool cards in the terminal."""

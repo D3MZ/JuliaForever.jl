@@ -8,6 +8,7 @@ const REQUIREDROLES = (:policy, :context, :provider, :authentication, :tools, :j
 const COMPONENTINFO = (
     policy=(name="Run policy", description="Choose the next actions for an agent.", category="Core"),
     context=(name="Context", description="Build model context from session history.", category="Core"),
+    compaction=(name="Compaction", description="Compact model context without discarding journal history.", category="Core"),
     provider=(name="Model provider", description="Encode requests and stream model responses.", category="Core"),
     authentication=(name="Authentication", description="Supply credentials to the selected provider.", category="Core"),
     tools=(name="Tool routing", description="Resolve tool calls to component operations.", category="Core"),
@@ -34,6 +35,7 @@ const COMPONENTINFO = (
 )
 
 disabledcallback(::Val{Name}) where Name = DisabledCapability(Name)
+disabledcallback(::Val{:compaction}) = nothing
 disabledcallback(::Val{:logging}) = Returns(nothing)
 disabledcallback(::Val{:skills}) = Returns(())
 disabledcallback(::Val{:usage}) = Returns(merge(EMPTYUSAGE, (; cost=nothing)))

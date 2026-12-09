@@ -10,6 +10,7 @@ function codeworkspace()
     scope = Module(gensym(:Workspace))
     lookup = Base.Fix1(toolresult, scope)
     Core.eval(scope, :(const toolresult = $lookup))
+    Core.eval(scope, :(const sessionhistory = $sessionhistory))
     Base.Lockable(scope)
 end
 
@@ -34,9 +35,11 @@ end
 restoredvalue(value) = value
 restoredvalue(value::ToolReference) = throw(ArgumentError("Julia result $(value.ref) is no longer live. Rerun its cell."))
 
+sessionhistory() = TOOL_SESSION[].history
+
 function toolresult(scope, ref)
     id = Symbol(ref)
-    value = toolvalue(TOOL_SESSION[].history, id)
+    value = toolvalue(sessionhistory(), id)
     binding = resultbinding(id)
     isdefined(scope, binding) ? getglobal(scope, binding) : restoredvalue(value)
 end

@@ -19,10 +19,11 @@ end
 Journal(directory::AbstractString) = Journal(mkpath(directory), Base.Lockable(Dict{Symbol,ReentrantLock}()), costbooks())
 (journal::Journal)(operation::Symbol, value) = journaloperation(journal, Val(operation), value)
 journalguard(journal::Journal, id::Symbol) = lock(guards -> get!(ReentrantLock, guards, id), journal.guards)
+journalpath(journal::Journal, id) = joinpath(journal.directory, string(id) * ".jls")
 
 function withjournal(f, journal, id, mode)
     lock(journalguard(journal, id)) do
-        open(f, joinpath(journal.directory, string(id) * ".jls"), mode)
+        open(f, journalpath(journal, id), mode)
     end
 end
 

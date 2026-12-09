@@ -87,16 +87,21 @@ end
 function submit(host::Host, event::Event; adapt=identity)
     lock(host.state) do value
         state = currenthost!(host, value)
-        source = get(state.runs, state.active, getproperty(state.sessions, state.active))
-        spawnrun(adapt(state.agent), source, event; observe=notice -> observehost(host, notice))
+        enqueue!(host, state, adapt(state.agent), event)
     end
+end
+
+function enqueue!(host, state, agent, event)
+    source = get(state.runs, state.active, getproperty(state.sessions, state.active))
+    spawnrun(agent, source, event; observe=notice -> observehost(host, notice))
 end
 
 dispatchcommand(host::Host, ::Val{:submit}, text) = submit(host, UserMessage(text))
 function dispatchcommand(host::Host, ::Val{:compact}, summary)
-    isempty(strip(summary)) || return submit(host, ContextChanged(summary))
-    fastenabled(hoststate(host).agent.settings) || return "Set a Fast model with /fastmodel ID, or use /compact SUMMARY."
-    submit(host, SummarizeContext())
+    lock(host.state) do value
+        state = currenthost!(host, value)
+        get(state.agent.plugins, :compaction, nothing) === nothing ? "Compaction is disabled." : enqueue!(host, state, state.agent, Compact(summary))
+    end
 end
 
 function dispatchcommand(host::Host, ::Val{:fastmodel}, argument)
