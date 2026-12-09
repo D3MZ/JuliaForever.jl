@@ -9,7 +9,9 @@ mktempdir() do directory
         output = IOBuffer()
         JuliaForever5.appterminal(host; io=output, input=IOBuffer("/settings\rPrecompile submission\r/quit\r"), tty_size=(rows=36, cols=120))
         @assert occursin("Julia Forever", String(take!(output)))
-        @assert last(fetch(hoststate(host).runs.main).history) isa JuliaForever5.ChatGPTFailure
+        state = hoststate(host)
+        message = only(JuliaForever5.messageids(state.sessions.main))
+        @assert last(fetch(state.runs[message]).history) isa JuliaForever5.ChatGPTFailure
         server = serveweb(host; port=0)
         try
             url = "http://127.0.0.1:$(JuliaForever5.HTTP.port(server))"
