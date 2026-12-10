@@ -30,7 +30,6 @@ function tunneloutput(output, publish)
     try
         for line in eachline(output)
             announced && continue
-            occursin("Requesting new quick Tunnel", line) && publish(nothing, "Setting up Cloudflare…")
             address = match(r"\|\s+(https://[a-z0-9-]+\.trycloudflare\.com)\s+\|", line)
             address === nothing || (origin = String(only(address.captures)))
             if origin !== nothing && occursin("Registered tunnel connection", line)
@@ -50,6 +49,7 @@ function (plugin::Cloudflare)(target, publish)
     config = Sys.iswindows() ? "NUL" : "/dev/null"
     command = `$(plugin.executable) tunnel --config $config --no-autoupdate --protocol http2 --grace-period 0s --loglevel info --url $target`
     output = Pipe()
+    publish(nothing, "Cloudflare detected · Setting up…")
     try
         process = run(pipeline(ignorestatus(command); stdin=devnull, stdout=output, stderr=output); wait=false)
         close(output.in)
