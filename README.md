@@ -9,30 +9,29 @@ One agent per prompt. Agents run concurrently in the same chat and can look up o
 <!-- harness-benchmark:start -->
 | Agent | Commit | Cold start | First TUI paint | Session RSS |
 |---|---|---:|---:|---:|
-| **[Julia Forever](https://github.com/D3MZ/JuliaForever.jl/actions/runs/48413606525 "Benchmark run")** | [`ba2610b`](https://github.com/D3MZ/JuliaForever.jl/commit/ba2610b10c275c8a34258a47721a644618f7d235) | 368.59 ms | 568.46 ms | 474.73 MiB |
-| [Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) | [`1a6ac0b`](https://github.com/earendil-works/pi/commit/1a6ac0bd5f435e21e35f1f9314ac24765664820d) | 144.31 ms | 289.26 ms | 132.81 MiB |
-| [DSH](https://www.npmjs.com/package/@deepseek-ai/dsh) | [`9c2670d`](https://github.com/deepseek-ai/deepseek-harness/commit/9c2670d3bce5275e0d1610272958121af87787bb) / [`55b33ae`](https://github.com/ccch1mneyyy/dsh-TUI/commit/55b33aea793f34e3cab48a5579f3e7595031e72e) | 54.36 ms | 2,552.25 ms | 473.91 MiB |
-| [Claude Code](https://www.npmjs.com/package/@anthropic-ai/claude-code) | [`b7726e0`](https://github.com/anthropics/claude-code/commit/b7726e05be241ee866a4f396997003165854854e) | 8.42 ms | 250.63 ms | 234.91 MiB |
-| [Codex](https://www.npmjs.com/package/@openai/codex) | [`e238de1`](https://github.com/openai/codex/commit/e238de1bcd1053af0d24da373a37391f5dd4df63) | 4.94 ms | 295.54 ms | 173.79 MiB |
+| **[Julia Forever](https://github.com/D3MZ/JuliaForever.jl/actions/runs/48431465305 "Benchmark run")** | [`7961abf`](https://github.com/D3MZ/JuliaForever.jl/commit/7961abfa73542a21730c1681c65b91706608b005) | 525.38 ms | 871.70 ms | 482.33 MiB |
+| [Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) | [`1a6ac0b`](https://github.com/earendil-works/pi/commit/1a6ac0bd5f435e21e35f1f9314ac24765664820d) | 255.33 ms | 433.99 ms | 136.18 MiB |
+| [DSH](https://www.npmjs.com/package/@deepseek-ai/dsh) | [`9c2670d`](https://github.com/deepseek-ai/deepseek-harness/commit/9c2670d3bce5275e0d1610272958121af87787bb) / [`55b33ae`](https://github.com/ccch1mneyyy/dsh-TUI/commit/55b33aea793f34e3cab48a5579f3e7595031e72e) | 88.08 ms | 4,466.03 ms | 477.39 MiB |
+| [Claude Code](https://www.npmjs.com/package/@anthropic-ai/claude-code) | [`b7726e0`](https://github.com/anthropics/claude-code/commit/b7726e05be241ee866a4f396997003165854854e) | 12.96 ms | 383.28 ms | 234.96 MiB |
+| [Codex](https://www.npmjs.com/package/@openai/codex) | [`e238de1`](https://github.com/openai/codex/commit/e238de1bcd1053af0d24da373a37391f5dd4df63) | 6.53 ms | 312.39 ms | 173.42 MiB |
 
 *10-trial medians on Ubuntu x86-64. Third-party commits come from public release tags (DSH: CLI / TUI). [Benchmark method](scripts/benchmark/README.md).*
 <!-- harness-benchmark:end -->
 
 ### Task benchmark: Pi vs. Julia Forever
 
-One trial per task on an Apple M1 Max. Pi 1.8.0 and Julia Forever `21d5d84` used identical synthetic fixtures and prompts with `gpt-6-luna` at max reasoning via ChatGPT subscriptions. Long tasks started at 25–27k input tokens and peaked at 42–45k per request.
+One trial per task on an Apple M1 Max: JF `2bd6f22` (native TUI, cache affinity enabled) vs. Pi 1.9.0 (RPC). Both used identical synthetic prompts and starting files with `gpt-6-luna` at max reasoning via ChatGPT subscriptions. The two long prompts started at 28–45k input tokens per request.
 
-| Task | Artifact checks (Pi / JF) | Time in seconds (Pi / JF) | Pi tokens (U / C / O) | JF tokens (U / C / O) | API-equivalent USD (Pi / JF) |
-|---|---:|---:|---:|---:|---:|
-| Long trading: split-aware backtest, fees and slippage, held-out equity curve | 8/8 · 8/8 | 233.9 / 390 (cap) | 44,590 / 349,824 / 11,506 | 358,361 / 95,744 / 20,703 | 0.01371 / 0.04715† |
-| Long Blender: multi-view garment refit, preserved UVs, packed PBR maps, GLB export | 8/8 · 8/8 | 281.5 / 390 (cap) | 47,267 / 520,832 / 12,154 | 527,904 / 221,312 / 13,440 | 0.01601 / 0.06172† |
-| Quick trading: P&L, trade-level Sharpe, and drawdown from a ledger | 4/4 · 4/4 | 33.2 / 63.2 | 7,176 / 8,960 / 1,160 | 17,207 / 0 / 1,759 | 0.00139 / 0.00260 |
-| Quick Blender: bronze material change without geometry edits | 4/4 · 4/4 | 40.8 / 46.5 | 8,640 / 7,552 / 1,304 | 9,163 / 0 / 1,264 | 0.00159 / 0.00155 |
-| **Total** | **24/24 · 24/24** | **589.3 / 889.7** | **107,673 / 887,168 / 26,124** | **912,635 / 317,056 / 37,166** | **0.03270 / 0.11302†** |
+| Harness | Tokens | API equivalent | Time | Passed |
+|---|---|---:|---:|---:|
+| JF | `↑115k ↓18k R611k CH84.1%` | $0.02685 | 9m10 | 3/4 |
+| Pi | `↑113k ↓20k R1.0M CH90.0%` | $0.03128 | 8m59 | 3/4 |
 
-Both passed all artifact checks, including a backtest replay with changed quotes. Pi finished all four turns; JF wrote the long trading and Blender deliverables by 358 s and 227 s, respectively, but neither turn ended before the cap. Time is measured from submission, excluding startup and grading. Some runs overlapped, so the total is summed turn time, not suite wall time.
+Both scored 22/26 artifact checks: crossed-quote replay (8/8), revision-driven Blender faceplate (10/10), FIFO fill ledger (4/4), and Blender pivot repair (0/4). A task passes if every artifact check passes. Both hit the 1m45 pivot cap without saving the edit. JF also reached the 5m faceplate cap, but its saved files passed grading, including regeneration for a different revision family.
 
-U / C / O = uncached input / cached input / output (including reasoning). Costs use [GPT-6 Luna standard API rates](https://developers.openai.com/api/docs/models/gpt-6-luna#pricing), not actual subscription charges. † Token and cost figures for capped runs include only usage recorded before cutoff.
+Neither harness had a follow-up cache miss on the long tasks (JF 0/16, Pi 0/24). Across all tasks, JF missed 9/31 follow-up calls and Pi missed 3/31; first calls are excluded.
+
+↑ uncached input · ↓ output including reasoning · R cached input · CH cached share of total input. Time sums turns from submission, excluding startup and grading. Costs use [GPT-6 Luna standard API rates](https://developers.openai.com/api/docs/models/gpt-6-luna#pricing), not subscription charges. Tokens and costs include only usage recorded before cutoff. [Previous suite](https://github.com/D3MZ/JuliaForever.jl/blob/7961abf/README.md#task-benchmark-pi-vs-julia-forever).
 
 [![Tracked Julia lines colored by when they were last edited](https://raw.githubusercontent.com/D3MZ/JuliaForever.jl/refs/heads/generated/julia-history/charts/default.svg)](https://github.com/D3MZ/JuliaForever.jl/actions/workflows/julia-history.yml)
 
