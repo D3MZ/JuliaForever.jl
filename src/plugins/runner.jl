@@ -116,7 +116,9 @@ function execute(run::Run, session::Session, ::Infer)
     tracepoint(run, session, :provider_started, fields)
     try
         headers = plugins.authentication(settings.authentication)
-        request = plugins.context((; history=session.history, model, system=settings.system, tools=toolcatalog(settings.tools), skills=run.skills, headers, options=settings.options, result_bytes=resultbudget(settings)))
+        # The journal already persists a distinct opaque UUID for each conversation branch.
+        conversation_id = last(run.account.path)
+        request = plugins.context((; history=session.history, model, system=settings.system, tools=toolcatalog(settings.tools), skills=run.skills, headers, options=settings.options, result_bytes=resultbudget(settings), conversation_id))
         received = false
         trace = (status, code) -> tracepoint(run, session, :provider_rejected, (; status, code))
         assets = assetsource(get(plugins, :assets, nothing))

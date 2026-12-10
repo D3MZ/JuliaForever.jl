@@ -73,7 +73,9 @@ function settingsdescription(settings)
     results = bytes === nothing ? "inline" : "up to $bytes bytes inline"
     pairing = pairingsettings(get(settings, :pairing, (;)))
     fields = Dict(string(key) => getfield(pairing, key) for key in fieldnames(PairingSettings))
-    preferences = sprint(io -> TOML.print(io, Dict("pairing" => fields); sorted=true))
+    model = settings.model
+    affinity = Val(model.protocol) isa ChatGPT ? (model=(; model.cache_affinity),) : (;)
+    preferences = sprint(io -> TOML.print(io, merge(Dict("pairing" => fields), tomlvalues(affinity)); sorted=true))
     "Regular: $(modeldescription(settings.model))\nFast: $fastlabel\nTool results: $results\nTheme: $(themelabel(palette(settings)))\nSkills: $(join(settings.skills.selected, ", "))\n\n$(apppreferences())\n$preferences"
 end
 

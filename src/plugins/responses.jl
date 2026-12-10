@@ -42,6 +42,15 @@ function openaicost(prices, usage, written)
     cost(rates, usage) + written * (1//4) * rates.input / 1_000_000
 end
 
+# ChatGPT's direct Responses route can reuse a prefix when both routing hints
+# stay the same across the conversation. Neither changes response storage.
+cacheaffinity(::Val, request) = nothing
+cacheaffinity(::ChatGPT, request) = request.model.cache_affinity ? get(request, :conversation_id, nothing) : nothing
+cacheoptions(::Nothing) = (;)
+cacheoptions(id::UUID) = (; prompt_cache_key=string(id))
+cacheheaders(::Nothing) = ()
+cacheheaders(id::UUID) = ("session-id" => string(id),)
+
 responsecallid(id) = first(split(string(id), '|'; limit=2))
 
 function responsesinput(request)
@@ -75,7 +84,7 @@ function requestbody(protocol::NativeResponses, request)
     model = responsemodel(protocol, request.model.model)
     fields = responseinstructions(protocol, request.system, responsesinput(request))
     tools = isempty(request.tools) ? (;) : (tools=map(tool -> merge((type="function", strict=false), toolschema(tool)), request.tools),)
-    (; model, fields..., tools..., stream=true, store=false, include=("reasoning.encrypted_content",), responseoptions(protocol, request.model.thinking)...)
+    (; model, fields..., tools..., cacheoptions(cacheaffinity(protocol, request))..., stream=true, store=false, include=("reasoning.encrypted_content",), responseoptions(protocol, request.model.thinking)...)
 end
 
 function responsesreply(request, response)
@@ -158,7 +167,8 @@ end
 function responsesstream(request, emit, auth=request.headers; post=HTTP.post)
     isempty(request.model.model) && return ChatGPTFailure("Choose a model with /model ID or JULIAFOREVER_MODEL.")
     url = requesturl(request.model)
-    headers = collect(("Content-Type" => "application/json", "Accept" => "text/event-stream", auth...))
+    affinity = cacheheaders(cacheaffinity(Val(request.model.protocol), request))
+    headers = collect(("Content-Type" => "application/json", "Accept" => "text/event-stream", auth..., affinity...))
     # Never permit options to turn native streaming into a stored response.
     body = JSON.json(merge(requestbody(request), (stream=true, store=false)))
     result = responsesattempt(url, body, headers, emit; post)

@@ -18,10 +18,12 @@ Base.@kwdef struct Model
     endpoint::String = defaultendpoint(Val(protocol))
     options::NamedTuple = (;)
     thinking::String = "off"
+    cache_affinity::Bool = true
 end
 
 Model(protocol, model, endpoint, options) = Model(protocol, model, endpoint, options, "off")
-modelvalues(model::Model) = (; model.protocol, model.model, model.endpoint, model.options, model.thinking)
+Model(protocol, model, endpoint, options, thinking) = Model(; protocol, model, endpoint, options, thinking)
+modelvalues(model::Model) = (; model.protocol, model.model, model.endpoint, model.options, model.thinking, model.cache_affinity)
 
 jsonsnapshot(value::AbstractDict) = (; (Symbol(key) => jsonsnapshot(entry) for (key, entry) in pairs(value))...)
 jsonsnapshot(value::AbstractVector) = Tuple(jsonsnapshot.(value))
