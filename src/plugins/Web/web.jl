@@ -8,7 +8,7 @@ const WEBASSETS = merge(Dict(name => begin
     path = joinpath(@__DIR__, name)
     include_dependency(path)
     webassetdata(read(path, String))
-end for name in ("views.jl", "style.css", "app.js", "composer.js", "workspace.js", "audio.js", "capture.js", "pairing.js", "themes.js")), Dict("themes.css" => webassetdata(webthemesheet())))
+end for name in ("views.jl", "style.css", "app.js", "composer.js", "workspace.js", "audio.js", "capture.js", "access.js", "themes.js")), Dict("themes.css" => webassetdata(webthemesheet())))
 const WEBVIEWS = Base.Lockable(Ref(false))
 
 function loadwebviews!()
@@ -85,7 +85,6 @@ webnotice(notice, ::Val{:usage}) = (; session=string(notice.session), chat=strin
 
 webrecord(interface, notice::Notice) = webrecord(interface, notice, Val(notice.kind))
 webrecord(interface, notice, ::Val{:workspace}) = webappend(interface, (; kind="workspace", session=string(notice.session)))
-webrecord(interface, notice, ::Val{:presence}) = webappend(interface, (; kind="presence", session=string(notice.session)))
 webrecord(interface, notice, ::Val{:theme}) = webappend(interface, (; kind="theme"))
 
 function webrecord(interface, notice, ::Val)
@@ -137,12 +136,12 @@ webaccepted(interface, failure::InvalidCommand) = webjson(400, (; error=failure.
 webjson(status, value) = HTTP.Response(status, ["Content-Type" => "application/json", "Cache-Control" => "no-store", "X-Content-Type-Options" => "nosniff"], JSON.json(value))
 webmissing() = webjson(404, (; error="Not found."))
 
-function webasset(name, request; paired=false, sockets="ws: wss:", theme=first(Tachikoma.ALL_THEMES))
+function webasset(name, request; remote=false, sockets="ws: wss:", theme=first(Tachikoma.ALL_THEMES))
     if name in ("index", "index.html")
         headers = ["Content-Type" => "text/html; charset=utf-8", "Cache-Control" => "no-store", "X-Content-Type-Options" => "nosniff",
             "Content-Security-Policy" => "default-src 'self'; connect-src 'self' $sockets; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
             "Permissions-Policy" => "microphone=(self)", "Referrer-Policy" => "no-referrer"]
-        HTTP.Response(200, headers, Base.invokelatest(webpage, paired; theme))
+        HTTP.Response(200, headers, Base.invokelatest(webpage, remote; theme))
     elseif haskey(WEBASSETS, name) && !endswith(name, ".jl")
         (; content, etag) = WEBASSETS[name]
         mime = endswith(name, ".js") ? "text/javascript" : "text/css"
@@ -175,8 +174,6 @@ function websnapshot(interface, selected="")
         merge(snapshot, interface.catalogue(), (; active, sessions, cursor=length(interface.feed)))
     end
 end
-
-websnapshot(interface, selected, ::Nothing) = websnapshot(interface, selected)
 
 function webmergeprojection(interface, session)
     projected = get(() -> emptywebsession(session.id), interface.projections, session.id)
@@ -262,9 +259,8 @@ function webresponse(interface, ::Val{:GET}, ::Val{:events}, request, path)
     webjson(200, state)
 end
 
-webresponse(interface, ::Val{:GET}, ::Val{:view}, request, path) = webview(interface, request, path, websessionid(request), nothing)
-
-function webview(interface, request, path, selected, scope)
+function webresponse(interface, ::Val{:GET}, ::Val{:view}, request, path)
+    selected = websessionid(request)
     loadwebviews!()
     query = HTTP.URIs.queryparams(HTTP.URI(request.target))
     offset = tryparse(Int, get(path, 2, string(lock(() -> length(interface.feed), interface.condition))))
@@ -281,14 +277,13 @@ function webview(interface, request, path, selected, scope)
         deltas = [(; id=event.session, event.value.text) for event in text if event.session != selected]
         webjson(200, (; active=selected, batch.cursor, delta, deltas))
     else
-        snapshot = websnapshot(interface, selected, scope)
+        snapshot = websnapshot(interface, selected)
         view = Base.invokelatest(webviews, snapshot; sessionquery=get(query, "sessions", ""), componentquery=get(query, "components", ""), componentfilter=get(query, "filter", "All"), commandquery=get(query, "commands", ""))
-        webjson(200, merge(view, (; snapshot.cursor, theme=webtheme(interface).name, notices=webnotices(interface, offset, snapshot.cursor, scope))))
+        webjson(200, merge(view, (; snapshot.cursor, theme=webtheme(interface).name, notices=webnotices(interface, offset, snapshot.cursor))))
     end
 end
 
-webnotices(interface, offset, cursor, scope) = ()
-function webnotices(interface, offset, cursor, ::Nothing)
+function webnotices(interface, offset, cursor)
     lock(interface.condition) do
         [event.value for event in @view(interface.feed[offset + 1:cursor]) if event.kind == "status"]
     end
@@ -340,22 +335,86 @@ function webupgrade(interface, stream, loopback)
     nothing
 end
 
-include("pairing.jl")
+include("access.jl")
 
-webrequest(interface, ::Nothing, request, loopback) = webresponse(interface, request; loopback)
-webrequest(interface, pairing::Pairing, request, loopback) = pairresponse(interface, pairing, request)
-websocket(interface, ::Nothing, stream, loopback) = webupgrade(interface, stream, loopback)
-websocket(interface, pairing::Pairing, stream, loopback) = pairupgrade(pairing, stream)
+@kwdef struct WebSettings
+    enabled::Bool = true
+    port::Int = 0
+end
 
-function serveweb(submit; host="127.0.0.1", port=8080, events=nothing, snapshot=Returns((active="main", sessions=(), model=(id="", protocol=""), tools=())), catalogue=Returns((components=(), generation=0)), configure=(name, enabled) -> nothing, targeted=nothing, service=Returns(nothing), max_body_bytes=nothing, pairing=nothing, options...)
+webgate(interface, ::Nothing, handler) = handler
+
+function weblisten(interface, host, port; access=nothing, max_body_bytes=nothing, options...)
+    loopback = access === nothing && host in ("127.0.0.1", "localhost", "::1")
+    respond = request -> webresponse(interface, request; loopback)
+    buffered = max_body_bytes === nothing ? HTTP.streamhandler(respond) : HTTP.streamhandler(respond; max_body_bytes)
+    handler = stream -> WS.isupgrade(stream.message) ? webupgrade(interface, stream, loopback) : buffered(stream)
+    HTTP.listen!(webgate(interface, access, handler), host, port; invokelatest=true, options...)
+end
+
+struct PublishedWeb{S,O,T}
+    server::S
+    origin::O
+    tunnel::T
+    access::WebAccess
+end
+
+Base.wait(web::PublishedWeb) = wait(web.server)
+HTTP.port(web::PublishedWeb) = HTTP.port(web.server)
+weblink(web::PublishedWeb) = weblink(web.access)
+weblink(web) = nothing
+issue!(web::PublishedWeb) = issue!(web.access)
+issue!(web) = nothing
+
+stopweb(web) = close(web)
+stopweb(web::HTTP.Server) = HTTP.forceclose(web)
+
+function Base.close(web::PublishedWeb)
+    try
+        close(web.tunnel)
+    finally
+        try
+            HTTP.forceclose(web.origin)
+        finally
+            HTTP.forceclose(web.server)
+        end
+    end
+end
+
+weburl(server, host="127.0.0.1") = "http://$(host == "::1" ? "[::1]" : host):$(HTTP.port(server))"
+
+webpublish(interface, server, ::Nothing, announce; options...) = server
+function webpublish(interface, server, publish, announce; options...)
+    access = WebAccess()
+    # The publisher never receives the unrestricted loopback listener.
+    origin = weblisten(interface, "127.0.0.1", 0; access, options...)
+    tunnel = try
+        publish(weburl(origin), url -> begin
+            publish!(access, url)
+            announce(Val(:remote), weblink(access))
+        end)
+    catch
+        HTTP.forceclose(origin)
+        rethrow()
+    end
+    if tunnel === nothing
+        HTTP.forceclose(origin)
+        server
+    else
+        PublishedWeb(server, origin, tunnel, access)
+    end
+end
+
+function serveweb(submit; host="127.0.0.1", port=8080, events=nothing, snapshot=Returns((active="main", sessions=(), model=(id="", protocol=""), tools=())), catalogue=Returns((components=(), generation=0)), configure=(name, enabled) -> nothing, targeted=nothing, service=Returns(nothing), publisher=nothing, announce=Returns(nothing), options...)
     loadwebviews!()
     interface = Web(submit; events, snapshot, catalogue, configure, targeted, service)
-    webobserve(interface, events)
-    loopback = host in ("127.0.0.1", "localhost", "::1")
-    pairing === nothing || loopback || throw(ArgumentError("Paired web access must listen on loopback."))
-    respond = request -> webrequest(interface, pairing, request, loopback)
-    buffered = max_body_bytes === nothing ? HTTP.streamhandler(respond) : HTTP.streamhandler(respond; max_body_bytes)
-    HTTP.listen!(host, port; invokelatest=true, options...) do stream
-        WS.isupgrade(stream.message) ? websocket(interface, pairing, stream, loopback) : buffered(stream)
+    server = weblisten(interface, host, port; options...)
+    try
+        webobserve(interface, events)
+        announce(Val(:local), WebLink(weburl(server, host)))
+        webpublish(interface, server, publisher, announce; options...)
+    catch
+        HTTP.forceclose(server)
+        rethrow()
     end
 end

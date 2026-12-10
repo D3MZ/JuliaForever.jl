@@ -64,7 +64,7 @@ end
 
 function Tachikoma.post_render!(model::Terminal)
     probeterminal!(model.reports, model.terminal)
-    startpair!(model.pairing, model.selected)
+    startweb!(model.web, model)
     nothing
 end
 

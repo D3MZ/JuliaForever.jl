@@ -121,7 +121,7 @@ function Tachikoma.update!(model::Terminal, event::Tachikoma.MouseEvent)
 end
 
 dispatchmouse!(model, picker::ThemePicker, event) = Tachikoma.handle_mouse!(picker.list, event)
-dispatchmouse!(model, ::Nothing, event) = pairmouse!(model, model.pairing, event) || mouse!(model, model.pointer.pane, event)
+dispatchmouse!(model, ::Nothing, event) = webmouse!(model, model.web, event) || mouse!(model, model.pointer.pane, event)
 
 ismouse(::Nothing) = true
 ismouse(terminal::Tachikoma.Terminal) = terminal.mouse_enabled
@@ -360,7 +360,7 @@ function terminalaction!(model, ::Val{:submit}, event)
         applytheme!(model, pick(palette(model), parsed.argument))
     elseif parsed.name === :settings && (settings = terminalsettings(model.submit)) !== nothing
         picker!(model, SettingsPicker(settings, parsed.argument))
-    elseif !paircommand!(model, draft)
+    elseif !webcommand!(model, Val(parsed.name), parsed.argument)
         attach!(model, terminalsubmit(model.submit, model, Val(parsed.name), parsed.argument, draft))
         push!(model.history, draft)
     end

@@ -177,7 +177,7 @@ end
 
 preferencevalue(settings, ::Val) = settings
 preferencevalue(model::Model, ::Val{:model}) = modelvalues(model)
-preferencevalue(settings, ::Union{Val{:pairing},Val{:read}}) = (; (name => getproperty(settings, name) for name in propertynames(settings))...)
+preferencevalue(settings, ::Union{Val{:web},Val{:cloudflare},Val{:read}}) = (; (name => getproperty(settings, name) for name in propertynames(settings))...)
 
 function setpreferences!(host, patch, message)
     lock(host.state) do value
@@ -225,8 +225,8 @@ end
 dispatchcommand(host::Host, selected, ::Val{:agents}, _) = join(("$(id): $(istaskdone(handle.task))" for (id, handle) in pairs(hoststate(host).runs)), "\n")
 dispatchcommand(::Host, selected, ::Val{:login}, _) = "Run `jf login` in your shell to sign in with ChatGPT."
 dispatchcommand(host::Host, selected, ::Val{:settings}, _) = settingsdescription(hoststate(host).agent.settings)
-dispatchcommand(::Host, selected, ::Val{:pair}, _) = "Open pairing in the interactive terminal."
-dispatchcommand(::Host, selected, ::Val{:help}, _) = "/new NAME · /switch NAME · /fork NAME [THROUGH] · /resume NAME · /model ID · /thinking LEVEL · /fastmodel ID|off · /fastthinking LEVEL · /skills NAMES · /agents · /cancel · /compact [SUMMARY] · /login · /settings · /themes · /pair · /hotkeys · /reset-ui · /quit"
+dispatchcommand(::Host, selected, ::Union{Val{:web},Val{:pair}}, _) = "See the web links in the terminal."
+dispatchcommand(::Host, selected, ::Val{:help}, _) = "/new NAME · /switch NAME · /fork NAME [THROUGH] · /resume NAME · /model ID · /thinking LEVEL · /fastmodel ID|off · /fastthinking LEVEL · /skills NAMES · /agents · /cancel · /compact [SUMMARY] · /login · /settings · /themes · /web · /hotkeys · /reset-ui · /quit"
 dispatchcommand(::Host, selected, ::Val{Symbol("reset-ui")}, _) = "/reset-ui is only available in the interactive terminal."
 function dispatchcommand(host::Host, selected, ::Val{:hotkeys}, _)
     agent = hoststate(host).agent

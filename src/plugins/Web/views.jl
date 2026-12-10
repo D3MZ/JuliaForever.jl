@@ -256,8 +256,7 @@ function webviews(snapshot; sessionquery="", componentquery="", componentfilter=
         "enabled-count" => "$(count(component -> component.enabled, snapshot.components)) enabled",
     )
     (; active=selected.id, running=webisrunning(selected.status), title, model=snapshot.model, timeline, panels, streaming,
-        screen=get(snapshot, :screen, false), assets=get(snapshot, :assets, false), interactions=get(snapshot, :interactions, ()),
-        access=get(snapshot, :access, nothing), devices=get(snapshot, :devices, ()), terminal=get(snapshot, :terminal, false), patches=Dict(id => webhtml(content) for (id, content) in patches))
+        screen=get(snapshot, :screen, false), assets=get(snapshot, :assets, false), interactions=get(snapshot, :interactions, ()), patches=Dict(id => webhtml(content) for (id, content) in patches))
 end
 
 function webthemegroup(light, current)
@@ -265,7 +264,7 @@ function webthemegroup(light, current)
     @htl("<optgroup label=$(themegroup(light))>$options</optgroup>")
 end
 
-function webpage(paired=false; theme=first(Tachikoma.ALL_THEMES))
+function webpage(remote=false; theme=first(Tachikoma.ALL_THEMES))
     "<!doctype html>\n" * webhtml(@htl("""
 <html lang="en" data-theme=$(theme.name)>
 <head>
@@ -282,9 +281,9 @@ function webpage(paired=false; theme=first(Tachikoma.ALL_THEMES))
   <link rel="modulepreload" href="/audio.js">
   <script type="module" src="/app.js"></script>
 </head>
-<body data-paired=$(paired ? "true" : nothing)>
-  <a class="skip-link" href=$(paired ? "#transcript" : "#message")>$(paired ? "Skip to conversation" : "Skip to message")</a>
-  <main class="pair-required" id="pair-required" hidden><h1>Pair this browser</h1><p role="status" id="pair-message"></p></main>
+<body data-remote=$(remote ? "true" : nothing)>
+  <a class="skip-link" href="#message">Skip to message</a>
+  <main class="access-required" id="access-required" hidden><h1>Sign-in link required</h1><p role="status" id="access-message"></p></main>
   <div class="app-shell">
     <aside class="sidebar" id="sidebar" aria-label="Sessions">
       <div class="brand"><span class="brand-mark" aria-hidden="true">jf<span>_</span></span><span>Julia Forever</span><button class="icon-button mobile-only" id="close-sidebar" aria-label="Close sessions">$(webicon(:close))</button></div>
@@ -304,8 +303,6 @@ function webpage(paired=false; theme=first(Tachikoma.ALL_THEMES))
         <button class="icon-button mobile-only" id="open-sidebar" aria-label="Open sessions">$(webicon(:sidebar))</button>
         <div class="session-heading"><h1 id="session-title"></h1><span class="session-id" id="session-id"></span></div>
         <div class="topbar-actions">
-          <div class="pair-presence" id="pair-presence" hidden></div>
-          $(paired ? @htl("<button id='pair-themes' class='icon-button' type='button' aria-label='Themes' title='Themes'>$(webicon(:theme))</button>") : nothing)
           <button id="model-button" class="model-button" aria-label="Model settings"><span class="model-dot"></span><span id="model-name"></span><span>$(webicon(:chevron))</span></button>
           <button id="reset-workspace" class="icon-button" type="button" aria-label="Reset view" title="Reset view" hidden>$(webicon(:reset))</button>
           <button class="icon-button mobile-only" id="mobile-components" aria-label="Components">$(webicon(:components))</button>
@@ -361,7 +358,7 @@ function webpage(paired=false; theme=first(Tachikoma.ALL_THEMES))
   <dialog class="settings-dialog" id="themes-dialog" aria-labelledby="themes-title">
     <form id="themes-form">
       <header class="dialog-header"><h2 id="themes-title">Themes</h2><button class="icon-button" type="button" id="close-themes" aria-label="Close themes">$(webicon(:close))</button></header>
-      <div class="settings-body"><select id="theme-select" aria-label="Theme">$(paired ? @htl("<option value=''>Follow terminal</option>") : nothing)$(webthemegroup(false, theme))$(webthemegroup(true, theme))</select></div>
+      <div class="settings-body"><select id="theme-select" aria-label="Theme">$(webthemegroup(false, theme))$(webthemegroup(true, theme))</select></div>
       <footer class="settings-footer"><button class="primary-button" type="submit">Apply</button></footer>
     </form>
   </dialog>

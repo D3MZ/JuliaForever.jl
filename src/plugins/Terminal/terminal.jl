@@ -7,7 +7,7 @@ include("selection.jl")
 include("links.jl")
 include("chat.jl")
 include("display.jl")
-include("pairing.jl")
+include("web.jl")
 include("themes.jl")
 include("settings.jl")
 
@@ -100,13 +100,13 @@ mutable struct Terminal{F,B,E,A,P} <: Tachikoma.Model
     theme::Tachikoma.Theme
     picker::Union{Nothing,ThemePicker,SettingsPicker}
     voice::Union{Nothing,TerminalVoice}
-    pairing::P
+    web::P
     quit::Bool
 end
 
 const TerminalModel = Terminal
 
-function Terminal(submit, snapshot::NamedTuple; bindings=DEFAULTKEYBINDINGS, events=nothing, describe=nothing, activity_style=:grouped, mouse::Bool=true, pairing=nothing)
+function Terminal(submit, snapshot::NamedTuple; bindings=DEFAULTKEYBINDINGS, events=nothing, describe=nothing, activity_style=:grouped, mouse::Bool=true, web=nothing)
     defaults = (; styles=fill(:text, length(snapshot.lines)), cards=Dict{Int,TerminalCard}(), groups=Dict{Int,Vector{Int}}(),
         labels=Dict{CardKey,String}(), expanded=Set{ActivityKey}(), clocks=Dict{GroupKey,ActivityClock}(),
         outbox=Pair{Symbol,String}[], pending=Symbol[], compaction=nothing, usage=nothing, report=terminalreport(()))
@@ -115,7 +115,7 @@ function Terminal(submit, snapshot::NamedTuple; bindings=DEFAULTKEYBINDINGS, eve
     model = Terminal(submit, Dict{Symbol,NamedTuple}(snapshot.session => snapshot), TerminalChat(snapshot.session), snapshot.session,
         Dict{Symbol,Tachikoma.ScrollPane}(), Tachikoma.TextArea(text=snapshot.draft), String[], 1, "", UInt64(0),
         nothing, nothing, nothing, mouse, false, nothing, keys, keyhints(keys), Channel{Notice}(Inf), events,
-        Base.Lockable(Ref{Function}(Returns(nothing))), TerminalDisplay(), TerminalActivity(describe, activity_style), TerminalPointer(), TerminalTranscript(), terminaltheme(submit), nothing, nothing, pairing, false)
+        Base.Lockable(Ref{Function}(Returns(nothing))), TerminalDisplay(), TerminalActivity(describe, activity_style), TerminalPointer(), TerminalTranscript(), terminaltheme(submit), nothing, nothing, web, false)
     forward!(model, events)
     model
 end
@@ -177,7 +177,6 @@ function select!(model, session)
         pane = get(model.panes, model.selected, nothing)
         pane === nothing || Tachikoma.set_content!(pane, String[])
         model.selected = session
-        selectpair!(model.pairing, session)
     end
     nothing
 end
@@ -199,7 +198,7 @@ Tachikoma.update!(model::Terminal, notice::Notice) = receive!(model, notice, Val
 Tachikoma.update!(model::Terminal, event::Tachikoma.TaskEvent{<:Notice}) = Tachikoma.update!(model, event.value)
 receive!(model, notice, ::Val{:terminal_voice}) = acceptvoice!(model, notice)
 receive!(model, notice, ::Val{:terminal_display}) = acceptdisplay!(model, notice)
-receive!(model, notice, ::Val{:presence}) = refreshpair!(model.pairing, model.selected)
+receive!(model, notice, ::Val{:web_link}) = link!(model.web, notice.value...)
 receive!(model, notice, ::Val{:theme}) = selecttheme!(model, notice.value)
 
 function receive!(model, notice, kind)
@@ -209,7 +208,7 @@ function receive!(model, notice, kind)
     updated = model.views[notice.session] = present(snapshot, notice, kind)
     rememberchat!(model, chat, snapshot, updated)
     if chat === model.selected
-        kind isa Val{:started} && collapsepair!(model.pairing)
+        kind isa Val{:started} && collapseweb!(model.web)
         (updated.lines !== snapshot.lines || kind isa Val{:tool_label}) && invalidate!(model.transcript, notice.session)
         (updated.streaming !== snapshot.streaming || updated.outbox !== snapshot.outbox) && empty!(model.transcript.layouts)
         notice.kind === :commit && any(event -> event isa ToolRequests, notice.value.events) && queuelabels!(model.activity, notice, updated)
@@ -227,7 +226,7 @@ terminalsettings(callback) = nothing
 palette(model::Terminal, decoration=get(model.display.sessions, model.selected, nothing)) = something(displaytheme(decoration), model.theme)
 
 function Tachikoma.view(model::Terminal, frame::Tachikoma.Frame)
-    resetpair!(model.pairing)
+    resetweb!(model.web)
     decoration = get(model.display.sessions, model.selected, nothing)
     picker = model.picker
     theme = preview(picker, palette(model, decoration))
@@ -269,7 +268,7 @@ function drawterminalchat(model, frame, area)
     names = join(sort!(string.([id for id in terminalids(model) if id !== model.selected])), "   ")
     if header
         tags = isempty(names) ? "  ·  $(snapshot.session)" : "  ·  $(snapshot.session)   [$names]"
-        available = pairavatar!(model.pairing, frame, title, accent)
+        available = webbadge!(model.web, frame, title, accent)
         Tachikoma.render(Tachikoma.StatusBar(left=[Tachikoma.Span("Julia Forever", accent), Tachikoma.Span(tags, muted)]), available, frame.buffer)
     end
     panel = takeover(decoration)
@@ -281,7 +280,7 @@ function drawterminalchat(model, frame, area)
         pane = transcript.width > 2 && transcript.height > 2 ? model.hotkeys : nothing
         paint!(model.pointer, pane, nothing)
         pane
-    elseif drawpair!(model.pairing, frame, transcript, accent, muted)
+    elseif drawweb!(model.web, frame, transcript, accent, muted)
         nothing
     elseif panel === nothing
         drawtranscript!(model, snapshot, transcript, frame)
@@ -314,13 +313,13 @@ function drawterminalchat(model, frame, area)
     painted
 end
 
-function launchterminal(submit, initial=Session(:main); bindings=DEFAULTKEYBINDINGS, events=nothing, describe=nothing, activity_style=:grouped, mouse::Bool=true, pairing=nothing, options...)
-    model = Terminal(submit, initial; bindings, events, describe, activity_style, mouse, pairing)
+function launchterminal(submit, initial=Session(:main); bindings=DEFAULTKEYBINDINGS, events=nothing, describe=nothing, activity_style=:grouped, mouse::Bool=true, web=nothing, options...)
+    model = Terminal(submit, initial; bindings, events, describe, activity_style, mouse, web)
     try
         terminalapp(model; options...)
     finally
         restoreinput!(model)
-        stoppair!(pairing)
+        stopweb!(web)
     end
 end
 

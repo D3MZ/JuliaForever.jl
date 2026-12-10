@@ -1,7 +1,7 @@
 import { composer, submission } from './composer.js';
 import { workspace } from './workspace.js';
 import { audio } from './audio.js';
-import { paired, claim, showAccess, showLocked, joinPresence, leavePresence } from './pairing.js';
+import { remote, claim, showAuthorized, showLocked } from './access.js';
 import { themes } from './themes.js';
 
 const find = selector => document.querySelector(selector);
@@ -17,15 +17,15 @@ const pendingDelta = new Map();
 const drafts = composer(find('#composer'), message, controls, notify, open);
 const screen = workspace(transcript);
 const sound = audio(request, drafts, notify, controls);
-const appearance = themes(open, async theme => { await send(`/themes ${theme}`); await refresh(); }, notify, paired);
+const appearance = themes(open, async theme => { await send(`/themes ${theme}`); await refresh(); }, notify);
 drafts.select(selected);
 
 async function request(path, options = {}, target = selected) {
-  const response = await fetch(path, { ...options, headers: { 'X-JuliaForever': 'web', ...(!paired && target ? { 'X-JuliaForever-Session': encodeURIComponent(target) } : {}), ...options.headers } });
+  const response = await fetch(path, { ...options, headers: { 'X-JuliaForever': 'web', ...(target ? { 'X-JuliaForever-Session': encodeURIComponent(target) } : {}), ...options.headers } });
   if (!response.ok) {
     const result = await response.json().catch(() => ({}));
     const text = result.error ?? `Request failed (${response.status}).`;
-    if (paired && response.status === 401) {
+    if (remote && response.status === 401) {
       closing = true;
       subscription?.abort();
       sound.stop();
@@ -46,18 +46,15 @@ function notify(text, error = false) {
   toastTimer = setTimeout(() => { toast.hidden = true; }, error ? 6000 : 2600);
 }
 
-function canWrite() { return !paired || current.access === 'control'; }
-
 function controls() {
   const draft = drafts.value(selected);
   const pending = outbox.get(selected);
   const running = current.active === selected && current.running;
-  const writable = canWrite();
-  find('#send-button').disabled = !writable || !(draft.text.trim() || draft.files.length) || !connected || switching || Boolean(pending) || (draft.files.length > 0 && !current.assets);
-  find('#stop-button').hidden = !writable || !running;
-  find('#attach-file').hidden = !writable || !current.assets;
+  find('#send-button').disabled = !(draft.text.trim() || draft.files.length) || !connected || switching || Boolean(pending) || (draft.files.length > 0 && !current.assets);
+  find('#stop-button').hidden = !running;
+  find('#attach-file').hidden = !current.assets;
   const context = find('#composer-context');
-  const status = !writable ? 'Allow control in the terminal to send' : sound.status || (pending ? (pending.files.length ? 'Uploading attachments…' : 'Sending…') : '');
+  const status = sound.status || (pending ? (pending.files.length ? 'Uploading attachments…' : 'Sending…') : '');
   if (context.textContent !== status) context.textContent = status;
 }
 
@@ -67,7 +64,7 @@ function connect(value) {
   find('#connection-dot').dataset.status = value ? 'connected' : 'reconnecting';
   find('#notice-bar').hidden = value;
   find('#notice-bar').textContent = 'Reconnecting…';
-  sound.configure(canWrite() ? current.interactions : [], value);
+  sound.configure(current.interactions, value);
 }
 
 function scrolldown() { if (following) transcript.scrollTop = transcript.scrollHeight; }
@@ -110,8 +107,7 @@ function apply(view) {
   selected = view.active;
   cursor = view.cursor;
   current = view;
-  showAccess(view);
-  if (!canWrite() && sound.status) sound.stop();
+  showAuthorized();
   switching = false;
   transcript.removeAttribute('aria-busy');
   transcript.removeAttribute('data-switching');
@@ -253,7 +249,6 @@ const buttons = {
   'open-sidebar': () => sidebar(true), 'close-sidebar': () => sidebar(false), 'sidebar-scrim': () => sidebar(false),
   'components-button': catalogue, 'mobile-components': catalogue, 'close-components': () => find('#components-dialog').close(),
   'commands-button': commands, 'composer-commands': commands, 'close-commands': () => find('#commands-dialog').close(),
-  'pair-themes': () => appearance.show(),
   'model-button': model, 'close-model': () => find('#model-dialog').close(),
   'attach-file': () => drafts.pick(), 'close-attachment': () => find('#attachment-dialog').close(),
   'dictate-button': () => sound.record(selected), 'voice-button': () => sound.start(selected),
@@ -283,7 +278,6 @@ document.addEventListener('keydown', event => {
     if (dialog) { event.preventDefault(); dialog.close(); return; }
     sidebar(false);
   }
-  if (paired) return;
   if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); commands(); }
   if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'n' && !event.shiftKey) { event.preventDefault(); newSession().catch(error => notify(error.message, true)); }
 });
@@ -296,7 +290,7 @@ viewport?.addEventListener('resize', () => {
   if (viewport.scale === 1) document.documentElement.style.setProperty('--app-height', `${viewport.height}px`);
 });
 window.addEventListener('online', () => { if (!connected && !closing) refresh().catch(() => connect(false)); });
-window.addEventListener('pagehide', () => { closing = true; subscription?.abort(); leavePresence(); });
+window.addEventListener('pagehide', () => { closing = true; subscription?.abort(); });
 window.addEventListener('pageshow', event => { if (event.persisted) { closing = false; start(); } });
 
 async function follow() {
@@ -319,7 +313,7 @@ async function follow() {
   }
 }
 async function start() {
-  try { await claim(request); await bootstrap(); joinPresence(); follow(); }
+  try { await claim(); await bootstrap(); follow(); }
   catch (error) { if (!closing) { connect(false); notify(error.message, true); setTimeout(start, 1500); } }
 }
 start();

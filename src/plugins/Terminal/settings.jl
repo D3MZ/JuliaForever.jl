@@ -31,18 +31,13 @@ function preferences(settings)
         (:image_height, "Read image height", "Maximum image height in pixels."),
         (:image_base64_bytes, "Read image bytes", "Maximum base64 image bytes returned per read."),
     )))
-    append!(rows, preferences(:pairing, get(settings, :pairing, nothing), (
-        (:enabled, "Device pairing", "Allow pairing a browser or phone. Restart to apply."),
-        (:invite_seconds, "Pair invite timeout", "Seconds before an invite expires. Restart to apply."),
-        (:presence_seconds, "Pair presence timeout", "Seconds before an idle device disconnects. Restart to apply."),
-        (:connect_seconds, "Pair connect timeout", "Seconds allowed to connect. Restart to apply."),
-        (:bind, "Pair bind address", "Private bind address for the pairing gateway. Restart to apply."),
-        (:host, "Pair hostname", "Hostname sent in pairing invites. Restart to apply."),
-        (:port, "Pair port", "TLS port for the pairing gateway. Restart to apply."),
-        (:certificate, "Pair TLS certificate", "Path to the gateway's TLS certificate. Restart to apply."),
-        (:trust_certificate, "Pair trust certificate", "Path to the public CA shared with phones. Restart to apply."),
-        (:haproxy, "Pair HAProxy command", "HAProxy executable for the gateway. Restart to apply."),
-        (:qrencode, "Pair QR command", "qrencode executable for phone invites. Restart to apply."),
+    append!(rows, preferences(:web, get(settings, :web, nothing), (
+        (:enabled, "Local web on startup", "Start a loopback web UI with the terminal. Restart to apply."),
+        (:port, "Local web port", "Loopback port for the terminal; 0 picks a free port. Restart to apply."),
+    )))
+    append!(rows, preferences(:cloudflare, get(settings, :cloudflare, nothing), (
+        (:enabled, "Cloudflare Tunnel", "Add a private HTTPS sign-in link when cloudflared is available. Restart to apply."),
+        (:executable, "Cloudflare command", "Name or path of the cloudflared executable. Restart to apply."),
     )))
     rows
 end
@@ -152,8 +147,7 @@ function parsepreference(row, ::Val{:model}, ::String, text)
 end
 
 preferencebounds(::Val) = 1:typemax(Int)
-preferencebounds(::Val{:presence_seconds}) = 2:typemax(Int)
-preferencebounds(::Val{:port}) = 1:65535
+preferencebounds(::Val{:port}) = 0:65535
 preferencebounds(::Val{:max_bytes}) = 1:(typemax(Int) - 1)
 preferencebounds(::Val{:inline_bytes}) = 0:typemax(Int)
 function parsepreference(row, key::Val, current::Union{Int,Nothing}, text)

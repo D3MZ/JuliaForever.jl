@@ -41,10 +41,12 @@ function appagent(; path=apppreferences(), env=ENV, root=pwd(), directory=joinpa
     fast = (model=subscribed ? "gpt-6-luna" : "", thinking="low")
     globalmodel = get(saved, :model, (;))
     globalmodel = Symbol(get(globalmodel, :protocol, protocol)) === protocol ? globalmodel : (;)
+    web = websettings(merge((enabled=get(get(saved, :pairing, (;)), :enabled, true),), get(saved, :web, (;))))
+    cloudflare = CloudflareSettings(; get(saved, :cloudflare, (;))...)
     profile = (model=configuration(configuration(model, globalmodel), get(models, protocol, (;))), fast=merge(fast, get(fastmodels, protocol, (;))),
-        skills=get(saved, :skills, (;)), codex=get(saved, :codex, (;)), read=get(saved, :read, (;)), tool_results=get(saved, :tool_results, (;)), theme=get(saved, :theme, defaults.theme), pairing=pairingsettings(get(saved, :pairing, (;))))
+        skills=get(saved, :skills, (;)), codex=get(saved, :codex, (;)), read=get(saved, :read, (;)), tool_results=get(saved, :tool_results, (;)), theme=get(saved, :theme, defaults.theme), web, cloudflare)
     values = plugins.configuration((; defaults, profile, overrides))
-    composeagent(plugins, values; env)
+    composeagent(merge(cloudflareplugins(values.cloudflare, env), plugins), values; env)
 end
 
 function apphost(; path=apppreferences(), options...)
@@ -59,21 +61,21 @@ function modeldescription(model)
     "($route$mode) $(model.model)$effort"
 end
 
-pairingsettings(options) = pairingsettings(PairingSettings(; options...))
-function pairingsettings(settings::PairingSettings)
-    settings.invite_seconds > 0 && settings.presence_seconds > 1 && settings.connect_seconds > 0 || throw(ArgumentError("Pairing timeouts must be positive (presence_seconds must exceed 1)."))
+websettings(options) = websettings(WebSettings(; options...))
+function websettings(settings::WebSettings)
+    0 <= settings.port <= 65535 || throw(ArgumentError("Set web.port to 0–65535."))
     settings
 end
+
+settingsfields(settings) = Dict(string(key) => getfield(settings, key) for key in fieldnames(typeof(settings)))
 
 function settingsdescription(settings)
     fast = fastsettings(settings)
     fastlabel = fastenabled(settings) ? "$(fast.model) • $(fast.thinking)" : "Off"
     bytes = resultbudget(settings)
     results = bytes === nothing ? "inline" : "up to $bytes bytes inline"
-    pairing = pairingsettings(get(settings, :pairing, (;)))
-    readings = settings.read
-    fields = Dict("pairing" => Dict(string(key) => getfield(pairing, key) for key in fieldnames(PairingSettings)),
-        "read" => Dict(string(key) => getfield(readings, key) for key in fieldnames(ReadSettings)))
+    fields = Dict("web" => settingsfields(get(settings, :web, WebSettings())), "cloudflare" => settingsfields(get(settings, :cloudflare, CloudflareSettings())),
+        "read" => settingsfields(settings.read))
     model = settings.model
     affinity = Val(model.protocol) isa ChatGPT ? (model=(; model.cache_affinity),) : (;)
     preferences = sprint(io -> TOML.print(io, merge(fields, tomlvalues(affinity)); sorted=true))
@@ -88,17 +90,40 @@ function appterminal(host; options...)
     bindings = agent.plugins.keybindings(agent.settings.keys)
     initial = terminalview(activesession(host))
     describe = call -> describecall(hoststate(host).agent, call)
-    settings = pairingsettings(get(agent.settings, :pairing, (;)))
+    settings = websettings(get(agent.settings, :web, (;)))
     terminal = agent.plugins.terminal
-    paired = settings.enabled && terminal === launchterminal ? (; pairing=TerminalPairing(host, settings)) : (;)
-    terminal(Base.Fix1(submit, host), initial; bindings, events=host.events, describe, paired..., options...)
+    web = settings.enabled && terminal === launchterminal ? (; web=TerminalWeb(announce -> startweb(host, settings.port, announce))) : (;)
+    terminal(Base.Fix1(submit, host), initial; bindings, events=host.events, describe, web..., options...)
 end
 
-function appweb(harness=apphost(; directory=joinpath(pwd(), ".juliaforever", "web")); port=8080, output=stdout)
-    server = serveweb(harness; host="127.0.0.1", port)
-    println(output, "Julia Forever is listening at http://127.0.0.1:$(HTTP.port(server)) (Ctrl+C to stop).")
+webpublisher(plugin) = plugin
+webpublisher(::DisabledCapability) = nothing
+
+function startweb(harness, port, announce)
+    plugins = hoststate(harness).agent.plugins
+    if plugins.web === serveweb
+        publisher = webpublisher(get(plugins, :cloudflare, nothing))
+        serveweb(harness; port, publisher, announce)
+    else
+        server = serveweb(harness; host="127.0.0.1", port)
+        announce(Val(:local), WebLink(weburl(server)))
+        server
+    end
+end
+
+function announceweb(output, ::Val{:local}, link)
+    println(output, "Julia Forever is listening at ", link.url, " (Ctrl+C to stop).")
     flush(output)
-    server
+end
+
+function announceweb(output, ::Val{:remote}, link::WebLink)
+    println(output, "HTTPS (private sign-in link): ", link.url)
+    flush(output)
+end
+announceweb(output, ::Val{:remote}, ::Nothing) = nothing
+
+function appweb(harness=apphost(; directory=joinpath(pwd(), ".juliaforever", "web")); port=8080, output=stdout)
+    startweb(harness, port, Base.Fix1(announceweb, output))
 end
 
 const APP_USAGE = "Usage: jf [web [PORT] | login | logout | --help | --version | --settings]\nRun `jf login` to sign in, `jf web` for the browser UI, or launch without arguments for the terminal UI."
@@ -145,11 +170,8 @@ function julia_main()::Cint
         # server can otherwise leave Ctrl+C pending on the waiting task.
         Base.exit_on_sigint(true)
         server = appweb(; port)
-        try
-            wait(server)
-        finally
-            close(server)
-        end
+        atexit(() -> stopweb(server))
+        wait(server)
     elseif isempty(ARGS)
         appterminal(apphost())
     else

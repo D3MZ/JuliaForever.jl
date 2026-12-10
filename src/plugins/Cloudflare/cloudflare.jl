@@ -1,0 +1,59 @@
+@kwdef struct CloudflareSettings
+    enabled::Bool = true
+    executable::String = "cloudflared"
+end
+
+struct Cloudflare
+    executable::String
+end
+
+function cloudflareplugins(settings, env)
+    executable = settings.enabled && haskey(env, "PATH") ? Sys.which(settings.executable) : nothing
+    executable === nothing ? (;) : (; cloudflare=Cloudflare(executable))
+end
+
+struct QuickTunnel
+    process::Base.Process
+    reader::Task
+end
+
+function Base.close(tunnel::QuickTunnel)
+    process_running(tunnel.process) && kill(tunnel.process)
+    wait(tunnel.process)
+    wait(tunnel.reader)
+    nothing
+end
+
+function tunneloutput(output, publish)
+    origin = nothing
+    announced = false
+    try
+        for line in eachline(output)
+            address = match(r"\|\s+(https://[a-z0-9-]+\.trycloudflare\.com)\s+\|", line)
+            address === nothing || (origin = String(only(address.captures)))
+            if !announced && origin !== nothing && occursin("Registered tunnel connection", line)
+                publish(origin)
+                announced = true
+            end
+        end
+    finally
+        close(output)
+        publish(nothing)
+    end
+    nothing
+end
+
+function (plugin::Cloudflare)(target, publish)
+    config = Sys.iswindows() ? "NUL" : "/dev/null"
+    command = `$(plugin.executable) tunnel --config $config --no-autoupdate --protocol http2 --grace-period 0s --loglevel info --url $target`
+    output = Pipe()
+    try
+        process = run(pipeline(ignorestatus(command); stdin=devnull, stdout=output, stderr=output); wait=false)
+        close(output.in)
+        QuickTunnel(process, Threads.@spawn tunneloutput(output, publish))
+    catch error
+        close(output)
+        error isa Union{Base.IOError,SystemError} || rethrow()
+        nothing
+    end
+end
