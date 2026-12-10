@@ -202,7 +202,7 @@ function terminalaction!(model, ::Val{:cancel}, event)
     if model.pointer.gesture !== nothing
         model.pointer.gesture = nothing
     else
-        model.hotkeys === nothing ? attach!(model, model.submit("/cancel")) : hotkeys!(model, nothing)
+        model.hotkeys === nothing ? attach!(model, terminalsubmit(model.submit, model, Val(:cancel), "", "/cancel")) : hotkeys!(model, nothing)
     end
 end
 
@@ -341,21 +341,22 @@ function switchsession!(model, shift)
     names = sort!(terminalids(model))
     length(names) > 1 || return
     select!(model, names[mod1(searchsortedfirst(names, model.selected) + shift, length(names))])
-    model.submit("/switch $(model.selected)")
+    terminalswitch(model.submit, model.selected)
 end
 
 function terminalaction!(model, ::Val{:submit}, event)
     draft = Tachikoma.text(model.input)
-    isempty(strip(draft)) && return
+    text = strip(draft)
+    isempty(text) && return
     viewport!(model.pointer, nothing)
-    if strip(draft) == "/hotkeys"
+    if text == "/hotkeys"
         terminalaction!(model, Val(:hotkeys), event)
-    elseif strip(draft) == "/reset-ui"
+    elseif text == "/reset-ui"
         attach!(model, resetdisplay!(model))
-    elseif (parsed = command(draft)).name === :themes
+    elseif (parsed = terminalcommand(model.submit, draft)).name === :themes
         applytheme!(model, pick(palette(model), parsed.argument))
     elseif !paircommand!(model, draft)
-        attach!(model, terminalsubmit(model.submit, model, draft))
+        attach!(model, terminalsubmit(model.submit, model, Val(parsed.name), parsed.argument, draft))
         push!(model.history, draft)
     end
     model.historyindex = length(model.history) + 1

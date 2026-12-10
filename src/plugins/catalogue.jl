@@ -143,59 +143,23 @@ function webstate(controller::ComponentController, selected::Symbol; workspace=n
     merge(snapshot, (; active=string(selected)))
 end
 
-function withsession(operation, host::Host, selected::Symbol)
-    lock(host.state) do value
-        selected ∈ keys(value[].sessions) || throw(ArgumentError("Choose an existing session."))
-        previous = value[].active
-        value[] = merge(value[], (; active=selected))
-        try
-            operation()
-        finally
-            value[] = merge(value[], (; active=previous))
-        end
-    end
+function websubmit(host, selected, text::AbstractString, workspace, signal)
+    parsed = parsecommand(hoststate(host).agent, text)
+    Base.invokelatest(dispatchweb, host, selected, Val(parsed.name), parsed.argument, workspace, signal)
 end
 
-submit(host::Host, selected::Symbol, text::AbstractString) = withsession(() -> submit(host, text), host, selected)
+dispatchweb(host, selected, action, argument, workspace, signal) = dispatchcommand(host, selected, action, argument)
+dispatchweb(host, selected, ::Val{:submit}, text, workspace, signal) = webprompt(host, selected, text, workspace, signal)
+websubmit(host, selected, message::AttachedMessage, workspace, signal) = webprompt(host, selected, message, workspace, signal)
 
-validatewebcommand(state, ::Val, argument) = nothing
-validatewebcommand(state, ::Val{:switch}, argument) = Symbol(argument) ∈ keys(state.sessions) || throw(ArgumentError("Choose an existing session."))
-validatewebcommand(state, ::Val{:new}, argument) = !isempty(strip(argument)) && Symbol(argument) ∉ keys(state.sessions) || throw(ArgumentError("Choose a new session name."))
-
-function validatewebcommand(state, ::Val{:fork}, argument)
-    arguments = split(argument)
-    length(arguments) ∈ (1, 2) || throw(ArgumentError("Enter a new session name and an optional history length."))
-    validatewebcommand(state, Val(:new), String(first(arguments)))
-    through = tryparse(Int, get(arguments, 2, "0"))
-    through !== nothing && through >= 0 || throw(ArgumentError("History length must be a non-negative integer."))
+function webprompt(host, selected, message, workspace, signal)
+    session = target(hoststate(host), selected)
+    submit(host, session, UserMessage(message); adapt=agent -> webagent(agent, workspace, session, signal))
 end
 
-function websubmit(host, text::AbstractString, workspace, signal)
-    lock(host.state) do value
-        state = currenthost!(host, value)
-        parsed = Base.invokelatest(state.agent.plugins.commands, text)
-        action = Val(parsed.name)
-        argument = webargument(action, parsed.argument)
-        validatewebcommand(state, action, argument)
-        Base.invokelatest(dispatchweb, host, action, argument, workspace, signal)
-    end
-end
-
-webargument(::Val, argument) = argument
-webargument(::Val{:new}, argument) = isempty(strip(argument)) ? string("session-", uuid4()) : argument
-
-dispatchweb(host, action, argument, workspace, signal) = dispatchcommand(host, action, argument)
-dispatchweb(host, ::Val{:submit}, text, workspace, signal) = webprompt(host, text, workspace, signal)
-websubmit(host, message::AttachedMessage, workspace, signal) = webprompt(host, message, workspace, signal)
-
-function webprompt(host, message, workspace, signal)
-    session = activesession(host).id
-    submit(host, UserMessage(message); adapt=agent -> webagent(agent, workspace, session, signal))
-end
-
-function dispatchweb(host, ::Val{Symbol("reset-ui")}, argument, workspace, signal)
+function dispatchweb(host, selected, ::Val{Symbol("reset-ui")}, argument, workspace, signal)
     state = hoststate(host)
-    session = state.sessions[state.active]
+    session = state.sessions[target(state, selected)]
     reset!(workspace, session.id, messageids(session))
     signal(session.id)
     "Workspace reset."
@@ -217,22 +181,11 @@ function webscoped(controller, session, workspace)
     merge(state, (; components=(), interactions=filter(action -> action.id == "dictation", available)))
 end
 
-function pairedsubmit(host, session, payload, workspace, signal)
-    withsession(host, session) do
-        pairedsubmit(host, payload, workspace, signal)
-    end
-end
-
-pairedsubmit(host, payload::AttachedMessage, workspace, signal) = webprompt(host, payload, workspace, signal)
-function pairedsubmit(host, text::AbstractString, workspace, signal)
-    parsed = Base.invokelatest(hoststate(host).agent.plugins.commands, text)
-    if parsed.name === :submit
-        webprompt(host, parsed.argument, workspace, signal)
-    elseif parsed.name === :cancel
-        dispatchcommand(host, Val(:cancel), parsed.argument)
-    else
-        throw(ArgumentError("This link only allows messages and stopping a run."))
-    end
+pairedsubmit(host, session, message::AttachedMessage, workspace, signal) = webprompt(host, session, message, workspace, signal)
+function pairedsubmit(host, session, text::AbstractString, workspace, signal)
+    parsed = parsecommand(hoststate(host).agent, text)
+    parsed.name in (:submit, :cancel) || throw(ArgumentError("This link only allows messages and stopping a run."))
+    Base.invokelatest(dispatchweb, host, session, Val(parsed.name), parsed.argument, workspace, signal)
 end
 
 webservice(harness, ::Val{Name}) where Name = get(pluginprofile(harness.registry).plugins, Name, nothing)
@@ -242,8 +195,8 @@ function serveweb(harness::Host; controller=ComponentController(harness), events
     stream = events === nothing ? subscribe(harness) : events
     workspace = WebWorkspace()
     signal = session -> publishhost(harness, Notice(session, :display, :workspace, nothing))
-    submit = payload -> websubmit(harness, payload, workspace, signal)
-    targeted = (; submit=(session, payload) -> withsession(() -> submit(payload), harness, session), snapshot=session -> webstate(controller, session; workspace),
+    submit = payload -> websubmit(harness, nothing, payload, workspace, signal)
+    targeted = (; submit=(session, payload) -> websubmit(harness, session, payload, workspace, signal), snapshot=session -> webstate(controller, session; workspace),
         scoped=session -> webscoped(controller, session, workspace), paired=(session, payload) -> pairedsubmit(harness, session, payload, workspace, signal),
         asset=(session, id) -> webfindasset(harness, workspace, session, id), exists=session -> haskey(hoststate(harness).sessions, session), chat=session -> owner(harness, session))
     # A replacement web adapter need not implement the pairing boundary.

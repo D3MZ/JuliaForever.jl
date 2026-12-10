@@ -24,7 +24,7 @@ function settheme!(host::Host, theme::Tachikoma.Theme)
 end
 
 themeoptions() = "Themes: " * join((theme.name for theme in Tachikoma.ALL_THEMES), ", ")
-function dispatchcommand(host::Host, ::Val{:themes}, argument)
+function dispatchcommand(host::Host, selected, ::Val{:themes}, argument)
     theme = findtheme(argument)
     theme === nothing ? themeoptions() : settheme!(host, theme)
 end

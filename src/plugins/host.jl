@@ -80,78 +80,95 @@ function observehost(host::Host, notice::Notice)
     publishhost(host, notice)
 end
 
-function submit(host::Host, text::AbstractString)
-    parsed = Base.invokelatest(hoststate(host).agent.plugins.commands, text)
-    Base.invokelatest(dispatchcommand, host, Val(parsed.name), parsed.argument)
+target(state, selected) = something(selected, state.active)
+parsecommand(agent::AgentSpec, text) = Base.invokelatest(agent.plugins.commands, text)
+
+submit(host::Host, input; options...) = submit(host, nothing, input; options...)
+
+function submit(host::Host, selected, text::AbstractString)
+    state = hoststate(host)
+    haskey(state.sessions, target(state, selected)) || return InvalidCommand("Choose an existing session.")
+    parsed = parsecommand(state.agent, text)
+    Base.invokelatest(dispatchcommand, host, selected, Val(parsed.name), parsed.argument)
 end
 
-function submit(host::Host, event::Event; adapt=identity)
+function submit(host::Host, selected, event::Event; adapt=identity)
     lock(host.state) do value
         state = currenthost!(host, value)
-        enqueue!(host, state, adapt(state.agent), event)
+        enqueue!(host, state, target(state, selected), adapt(state.agent), event)
     end
 end
 
-function enqueue!(host, state, agent, event)
-    source = get(state.runs, state.active, getproperty(state.sessions, state.active))
-    spawnrun(agent, source, event; observe=notice -> observehost(host, notice))
+function enqueue!(host, state, id, agent, event)
+    source = get(state.runs, id, state.sessions[id])
+    spawnrun(agent, source, event; observe=Base.Fix1(observehost, host))
 end
 
-dispatchcommand(host::Host, ::Val{:submit}, text) = submit(host, UserMessage(text))
-function dispatchcommand(host::Host, ::Val{:compact}, summary)
+dispatchcommand(host::Host, selected, ::Val{:submit}, text, adapt=identity) = submit(host, selected, UserMessage(text); adapt)
+function dispatchcommand(host::Host, selected, ::Val{:compact}, summary)
     lock(host.state) do value
         state = currenthost!(host, value)
-        get(state.agent.plugins, :compaction, nothing) === nothing ? "Compaction is disabled." : enqueue!(host, state, state.agent, Compact(summary))
+        get(state.agent.plugins, :compaction, nothing) === nothing ? "Compaction is disabled." : enqueue!(host, state, target(state, selected), state.agent, Compact(summary))
     end
 end
 
-function dispatchcommand(host::Host, ::Val{:fastmodel}, argument)
+function dispatchcommand(host::Host, selected, ::Val{:fastmodel}, argument)
     name = strip(argument)
     (isempty(name) || any(isspace, name)) && return "Usage: /fastmodel ID|off"
     model = name == "off" ? "" : String(name)
     setpreferences!(host, (fast=(; model),), isempty(model) ? "Fast model disabled." : "Fast model: $model")
 end
 
-function dispatchcommand(host::Host, ::Val{:fastthinking}, argument)
+function dispatchcommand(host::Host, selected, ::Val{:fastthinking}, argument)
     thinking = lowercase(strip(argument))
     thinking ∈ THINKING_LEVELS || return "Usage: /fastthinking $(join(THINKING_LEVELS, "|"))"
     supportsreasoning(hoststate(host).agent.settings.model) || return "This provider does not support /fastthinking."
     setpreferences!(host, (fast=(; thinking),), "Fast thinking: $thinking")
 end
 
-function dispatchcommand(host::Host, ::Val{:switch}, name)
-    updatehost(host, state -> merge(state, (; active=Symbol(name))))
-    activesession(host)
-end
+activate!(value, ::Nothing, id) = (value[] = merge(value[], (; active=id)))
+activate!(value, ::Symbol, id) = nothing
 
-function addsession!(host, session::Session)
+function dispatchcommand(host::Host, selected, ::Val{:switch}, name)
     lock(host.state) do value
-        state = value[]
-        if haskey(state.sessions, session.id)
-            "Session $(session.id) already exists."
-        else
-            value[] = merge(state, (; active=session.id, sessions=withentry(state.sessions, session.id, session)))
-            session
-        end
+        session = get(value[].sessions, Symbol(name), nothing)
+        session === nothing && return InvalidCommand("Choose an existing session.")
+        activate!(value, selected, session.id)
+        visible(session)
     end
 end
 
-dispatchcommand(host::Host, ::Val{:new}, name) = addsession!(host, Session(Symbol(name)))
-
-function dispatchcommand(host::Host, ::Val{:fork}, argument)
-    arguments = split(argument)
-    parent = activesession(host)
-    through = parse(Int, get(arguments, 2, string(length(parent.history))))
-    child = fork(parent, Symbol(first(arguments)); select=history -> Tuple(Iterators.take(history, through)))
-    addsession!(host, child)
+function addsession!(value, selected, session::Session)
+    state = value[]
+    haskey(state.sessions, session.id) && return InvalidCommand("Session $(session.id) already exists.")
+    value[] = merge(state, (; sessions=withentry(state.sessions, session.id, session)))
+    activate!(value, selected, session.id)
+    session
 end
 
-function dispatchcommand(host::Host, ::Val{:resume}, name)
+function dispatchcommand(host::Host, selected, ::Val{:new}, name)
+    id = Symbol(isempty(strip(name)) ? "session-$(uuid4())" : name)
+    lock(value -> addsession!(value, selected, Session(id)), host.state)
+end
+
+function dispatchcommand(host::Host, selected, ::Val{:fork}, argument)
+    arguments = split(argument)
+    length(arguments) in (1, 2) || return InvalidCommand("Enter a new session name and an optional history length.")
+    lock(host.state) do value
+        parent = visible(value[].sessions[target(value[], selected)])
+        through = tryparse(Int, get(arguments, 2, string(length(parent.history))))
+        through !== nothing && through >= 0 || return InvalidCommand("History length must be a non-negative integer.")
+        child = fork(parent, Symbol(first(arguments)); select=history -> Tuple(Iterators.take(history, through)))
+        addsession!(value, selected, child)
+    end
+end
+
+function dispatchcommand(host::Host, selected, ::Val{:resume}, name)
     lock(host.state) do value
         state = currenthost!(host, value)
         id = Symbol(name)
         source = get(state.runs, id, get(state.sessions, id, Session(id)))
-        value[] = merge(state, (; active=id))
+        activate!(value, selected, id)
         agent = AgentSpec(merge(state.agent.plugins, (; policy=Returns(()))), state.agent.settings)
         journal = state.agent.plugins.journal
         spawnrun(agent, Restoration(source, journal); observe=notice -> observechat(host, journal, notice, Val(notice.kind)))
@@ -178,13 +195,13 @@ function setpreferences!(host, patch, message)
     end
 end
 
-function dispatchcommand(host::Host, ::Val{:model}, argument)
+function dispatchcommand(host::Host, selected, ::Val{:model}, argument)
     name = strip(argument)
     (isempty(name) || any(isspace, name)) && return "Usage: /model ID"
     setpreferences!(host, (model=(model=String(name),),), "Model: $name")
 end
 
-function dispatchcommand(host::Host, ::Val{:thinking}, argument)
+function dispatchcommand(host::Host, selected, ::Val{:thinking}, argument)
     thinking = lowercase(strip(argument))
     if thinking == "next"
         model = hoststate(host).agent.settings.model
@@ -195,31 +212,32 @@ function dispatchcommand(host::Host, ::Val{:thinking}, argument)
     setpreferences!(host, (model=(; thinking),), "Thinking: $thinking")
 end
 
-function dispatchcommand(host::Host, ::Val{:skills}, names)
+function dispatchcommand(host::Host, selected, ::Val{:skills}, names)
     selected = Tuple(String.(split(names)))
     setpreferences!(host, (skills=(; selected),), isempty(selected) ? "No skills selected" : join(selected, ", "))
 end
 
-dispatchcommand(host::Host, ::Val{:agents}, _) = join(("$(id): $(istaskdone(handle.task))" for (id, handle) in pairs(hoststate(host).runs)), "\n")
-dispatchcommand(host::Host, ::Val{:login}, _) = "Run `jf login` in your shell to sign in with ChatGPT."
-dispatchcommand(host::Host, ::Val{:settings}, _) = settingsdescription(hoststate(host).agent.settings)
-dispatchcommand(::Host, ::Val{:pair}, _) = "Open pairing in the interactive terminal."
-dispatchcommand(host::Host, ::Val{:help}, _) = "/new NAME · /switch NAME · /fork NAME [THROUGH] · /resume NAME · /model ID · /thinking LEVEL · /fastmodel ID|off · /fastthinking LEVEL · /skills NAMES · /agents · /cancel · /compact [SUMMARY] · /login · /settings · /themes · /pair · /hotkeys · /reset-ui · /quit"
-dispatchcommand(::Host, ::Val{Symbol("reset-ui")}, _) = "/reset-ui is only available in the interactive terminal."
-function dispatchcommand(host::Host, ::Val{:hotkeys}, _)
+dispatchcommand(host::Host, selected, ::Val{:agents}, _) = join(("$(id): $(istaskdone(handle.task))" for (id, handle) in pairs(hoststate(host).runs)), "\n")
+dispatchcommand(::Host, selected, ::Val{:login}, _) = "Run `jf login` in your shell to sign in with ChatGPT."
+dispatchcommand(host::Host, selected, ::Val{:settings}, _) = settingsdescription(hoststate(host).agent.settings)
+dispatchcommand(::Host, selected, ::Val{:pair}, _) = "Open pairing in the interactive terminal."
+dispatchcommand(::Host, selected, ::Val{:help}, _) = "/new NAME · /switch NAME · /fork NAME [THROUGH] · /resume NAME · /model ID · /thinking LEVEL · /fastmodel ID|off · /fastthinking LEVEL · /skills NAMES · /agents · /cancel · /compact [SUMMARY] · /login · /settings · /themes · /pair · /hotkeys · /reset-ui · /quit"
+dispatchcommand(::Host, selected, ::Val{Symbol("reset-ui")}, _) = "/reset-ui is only available in the interactive terminal."
+function dispatchcommand(host::Host, selected, ::Val{:hotkeys}, _)
     agent = hoststate(host).agent
     join(bindinghelp(Base.invokelatest(agent.plugins.keybindings, agent.settings.keys)), '\n')
 end
-dispatchcommand(host::Host, ::Val{:quit}, _) = Val(:quit)
+dispatchcommand(::Host, selected, ::Val{:quit}, _) = Val(:quit)
 
-function dispatchcommand(host::Host, ::Val{:cancel}, _)
+function dispatchcommand(host::Host, selected, ::Val{:cancel}, _)
     state = hoststate(host)
-    ids = Iterators.flatten(((state.active,), messageids(state.sessions[state.active])))
+    session = target(state, selected)
+    ids = Iterators.flatten(((session,), messageids(state.sessions[session])))
     running = [handle for id in ids for handle in get(state.pending, id, ()) if !istaskdone(handle.task)]
     logging = state.agent.plugins.logging
     if isempty(running)
-        previous = get(state.runs, state.active, nothing)
-        rundiagnostic(logging, state.active, previous === nothing ? :none : previous.id, :cancel_ignored,
+        previous = get(state.runs, session, nothing)
+        rundiagnostic(logging, session, previous === nothing ? :none : previous.id, :cancel_ignored,
             (; last_run_failed=previous !== nothing && istaskfailed(previous.task)))
         return "No active run to stop."
     end

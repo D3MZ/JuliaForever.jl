@@ -38,8 +38,8 @@ function chatagent(agent, host, state, chat)
     AgentSpec(plugins, settings)
 end
 
-function enqueue!(host, state, agent, input::UserMessage)
-    chat = state.sessions[state.active]
+function enqueue!(host, state, session, agent, input::UserMessage)
+    chat = state.sessions[session]
     id = Symbol(uuid4())
     prompt = Commit(id, Session(id), (input,))
     link = Commit(id, chat, (MessageRef(id),))

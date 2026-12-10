@@ -132,6 +132,8 @@ end
 websubmission(interface, handle::RunHandle) = (; run=webtrack(interface, handle), session=string(interface.targeted.chat(handle.session)))
 websubmission(interface, session::Session) = (; run=webtrack(interface, session), session=string(session.id))
 websubmission(interface, value) = (; run=webtrack(interface, value))
+webaccepted(interface, value) = webjson(202, websubmission(interface, value))
+webaccepted(interface, failure::InvalidCommand) = webjson(400, (; error=failure.message))
 webjson(status, value) = HTTP.Response(status, ["Content-Type" => "application/json", "Cache-Control" => "no-store", "X-Content-Type-Options" => "nosniff"], JSON.json(value))
 webmissing() = webjson(404, (; error="Not found."))
 
@@ -213,7 +215,7 @@ function webresponse(interface, ::Val{:POST}, ::Val{:runs}, request, path)
         webjson(400, (; error="Enter a message or attach a file."))
     else
         value = selected === nothing ? Base.invokelatest(interface.submit, payload) : Base.invokelatest(interface.targeted.submit, selected, payload)
-        webjson(202, websubmission(interface, value))
+        webaccepted(interface, value)
     end
 end
 

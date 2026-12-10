@@ -158,14 +158,14 @@ function terminalagent(agent, model, generation)
     screenagent(terminalmedia(agent, model, generation), adapter, TERMINAL_DISPLAY_INSTRUCTIONS; bindings=(; Tachikoma))
 end
 
-function terminalsubmit(callback::Base.Fix1{typeof(submit),H}, model, text) where {H<:Host}
-    host = callback.x
-    parsed = Base.invokelatest(hoststate(host).agent.plugins.commands, text)
-    parsed.name === :submit || return Base.invokelatest(dispatchcommand, host, Val(parsed.name), parsed.argument)
-    terminalprompt(callback, model, parsed.argument)
+terminalcommand(callback::Base.Fix1{typeof(submit),H}, text) where {H<:Host} = parsecommand(hoststate(callback.x).agent, text)
+terminalswitch(::Base.Fix1{typeof(submit),H}, session) where {H<:Host} = nothing
+
+function terminalsubmit(callback::Base.Fix1{typeof(submit),H}, model, action, argument, draft) where {H<:Host}
+    Base.invokelatest(dispatchcommand, callback.x, model.selected, action, argument)
 end
 
-function terminalprompt(callback::Base.Fix1{typeof(submit),H}, model, text) where {H<:Host}
+function terminalsubmit(callback::Base.Fix1{typeof(submit),H}, model, action::Val{:submit}, text, draft) where {H<:Host}
     generation = model.display.generation[]
-    submit(callback.x, UserMessage(text); adapt=agent -> terminalagent(agent, model, generation))
+    dispatchcommand(callback.x, model.selected, action, text, agent -> terminalagent(agent, model, generation))
 end

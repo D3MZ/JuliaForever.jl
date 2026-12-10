@@ -219,10 +219,10 @@ end
 transcriptpane(model) = get!(() -> Tachikoma.ScrollPane(String[]), model.panes, model.selected)
 activepane(model) = model.hotkeys === nothing ? transcriptpane(model) : model.hotkeys
 
-terminalsubmit(callback, model, text) = callback(text)
+terminalsubmit(callback, model, action, argument, draft) = callback(draft)
+terminalcommand(callback, text) = command(text)
+terminalswitch(callback, session) = callback("/switch $session")
 terminalsettings(callback) = nothing
-
-terminalprompt(callback, model, text) = callback(text)
 palette(model::Terminal, decoration=get(model.display.sessions, model.selected, nothing)) = something(displaytheme(decoration), model.theme)
 
 function Tachikoma.view(model::Terminal, frame::Tachikoma.Frame)
