@@ -1,6 +1,7 @@
 # Julia Forever
 
 [![CI](https://github.com/D3MZ/JuliaForever.jl/actions/workflows/ci.yml/badge.svg)](https://github.com/D3MZ/JuliaForever.jl/actions/workflows/ci.yml)
+[![Julia source tokens](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FD3MZ%2FJuliaForever.jl%2Frefs%2Fheads%2Fgenerated%2Fsource-tokens%2Fsource-tokens.json)](https://github.com/D3MZ/JuliaForever.jl/actions/workflows/source-tokens.yml)
 
 A Julia agent harness designed with [Cordis.jl](https://github.com/D3MZ/Cordis.jl), and leverages the [Information Hiding](https://en.wikipedia.org/wiki/Information_hiding) and [Axiomatic design](https://en.wikipedia.org/wiki/Axiomatic_design), pure history algebra, native threaded runs and some with-batteries plugins (TUI, Web, etc). Requires Julia 1.14.0-beta2 or later.
 
