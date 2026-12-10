@@ -1,9 +1,7 @@
-# Exercise the real default profile and rendering path before app compilation.
 using JuliaForever5
 
 mktempdir() do directory
-    # Compile the actual Enter-to-provider path without reading a user's
-    # credentials or making a network request.
+
     withenv("XDG_STATE_HOME" => directory) do
         load = () -> JuliaForever5.apphost(; path=nothing, env=Dict{String,String}(), root=directory)
         intro = JuliaForever5.appintro(load, JuliaForever5.IntroSettings())

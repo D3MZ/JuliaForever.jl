@@ -1,12 +1,24 @@
 toolplan(request) = request.catalog[request.call.name].plan(request.call.arguments)
 toolschema(tool::ToolSpec) = (; tool.name, tool.description, tool.parameters)
-toolcatalog(tools::NamedTuple) = map(toolschema, values(tools))
+toolcatalog(tools) = map(toolschema, values(tools))
 
 const STRINGPROPERTY = (type="string",)
 const INTEGERPROPERTY = (type="integer",)
 const BOOLEANPROPERTY = (type="boolean",)
 parameters(properties; required=Tuple(keys(properties))) = (type="object", properties, required=String.(required))
 
+struct ToolPlan{Role}
+    operation::Symbol
+end
+
+(plan::ToolPlan{Role})(arguments) where Role = Invocation{Role}(plan.operation, arguments)
+
+ToolSpec(role::Symbol, name::Symbol, description, properties; operation=name, options...) =
+    ToolSpec(name, description, parameters(properties; options...), ToolPlan{role}(operation), role)
+
 basetools() = plugintools(DEFAULTENTRIES)
 
-builtin!(:tools, _ -> toolplan; name="Tool routing", description="Resolve tool calls to component operations.", category="Core")
+struct Tools <: Component end
+implementation(::Tools) = toolplan
+
+componenttitle(::Type{Tools}) = "Tool routing"

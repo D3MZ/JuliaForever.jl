@@ -1,20 +1,20 @@
 struct CodeMode
-    workspaces::Base.Lockable{Dict{Symbol,Base.Lockable{Module,ReentrantLock}},ReentrantLock}
+    workspaces::Lockable{Dict{Symbol,Lockable{Module,ReentrantLock}},ReentrantLock}
 end
 
-CodeMode() = CodeMode(Base.Lockable(Dict{Symbol,Base.Lockable{Module,ReentrantLock}}()))
+CodeMode() = CodeMode(Lockable(Dict{Symbol,Lockable{Module,ReentrantLock}}()))
 
-const TOOL_SESSION = Base.ScopedValues.ScopedValue{Session}()
+const TOOL_SESSION = ScopedValues.ScopedValue{Session}()
 
 function codeworkspace()
     scope = Module(gensym(:Workspace))
-    lookup = Base.Fix1(toolresult, scope)
+    lookup = Fix1(toolresult, scope)
     Core.eval(scope, :(const toolresult = $lookup))
     Core.eval(scope, :(const sessionhistory = $sessionhistory))
-    Base.Lockable(scope)
+    Lockable(scope)
 end
 
-function withworkspace(f, code::CodeMode, session::Symbol)
+function withworkspace(f, code, session)
     workspace = lock(code.workspaces) do workspaces
         get!(codeworkspace, workspaces, session)
     end
@@ -25,15 +25,19 @@ resultbinding(id) = Symbol("#toolresult#", id)
 toolresults(::Event) = ()
 toolresults(event::ToolsCompleted) = event.results
 
-Base.@nospecializeinfer function toolvalue(@nospecialize(history::Tuple), id)
+@nospecializeinfer function toolvalue(@nospecialize(history::Tuple), id)
+    found = nothing
     for index in lastindex(history):-1:firstindex(history), result in toolresults(history[index])
-        result.id === id && return result.value
+        if result.id === id
+            found = result
+            break
+        end
     end
-    throw(KeyError(id))
+    found === nothing ? throw(KeyError(id)) : found.value
 end
 
 restoredvalue(value) = value
-restoredvalue(value::ToolReference) = throw(ArgumentError("Julia result $(value.ref) is no longer live. Rerun its cell."))
+restoredvalue(value::ToolReference) = throw(ArgumentError("Julia result $(value.ref) is no longer live; rerun its cell."))
 
 sessionhistory() = TOOL_SESSION[].history
 
@@ -45,9 +49,9 @@ function toolresult(scope, ref)
 end
 
 function evaluatecode(scope, request)
-    Base.ScopedValues.with(TOOL_SESSION => request.session) do
+    ScopedValues.with(TOOL_SESSION => request.session) do
         value = Core.eval(scope, Meta.parseall(request.arguments.code))
-        Base.invokelatest(cellresult, scope, value, get(request, :call_id, nothing), get(request, :result_bytes, nothing), get(request.arguments, :display, false))
+        invokelatest(cellresult, scope, value, get(request, :call_id, nothing), get(request, :result_bytes, nothing), get(request.arguments, :display, false))
     end
 end
 
@@ -71,7 +75,9 @@ end
 
 (code::CodeMode)(request) = withworkspace(scope -> evaluatecode(scope, request), code, request.session.id)
 
-builtin!(:code, _ -> CodeMode(); name="Julia workspace", description="Evaluate Julia in a persistent session workspace.", category="Tools",
-    tools=(
-        julia=ToolSpec(:julia, "Evaluate Julia in this session's persistent workspace. Use `toolresult(id)` with an earlier tool's `ref` to get its original value. Collections return references; use `display=true` to show a small value or slice.", parameters((code=STRINGPROPERTY, display=BOOLEANPROPERTY); required=(:code,)), arguments -> Invocation{:code}(:evaluate, arguments)),
-    ))
+component(::Type{CodeMode}, options) = CodeMode()
+componentname(::Type{CodeMode}) = :code
+componenttools(::Type{CodeMode}) = (
+        julia=ToolSpec(:code, :julia, "Evaluate Julia in this session's persistent workspace. Retrieve original results with `toolresult(ref)`. Collections return references; `display=true` shows a small value or slice.", (code=STRINGPROPERTY, display=BOOLEANPROPERTY); required=(:code,), operation=:evaluate),
+    )
+componenttitle(::Type{CodeMode}) = "Julia workspace"

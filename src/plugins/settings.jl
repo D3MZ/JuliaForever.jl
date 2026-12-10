@@ -24,6 +24,8 @@ function atomicwrite(writecontents, path)
         close(io)
         Base.Filesystem.rename(temporary, path)
     end
+    path
 end
 
-builtin!(:settings, _ -> mergesettings; name="Settings", description="Merge settings from defaults, profiles, and overrides.", category="Core")
+struct Settings <: Component end
+implementation(::Settings) = mergesettings

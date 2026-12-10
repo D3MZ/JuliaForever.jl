@@ -4,16 +4,25 @@ struct RunDiagnostic{T<:NamedTuple}
     fields::T
 end
 
-lognotice(notice::Notice) = @info "agent" session=notice.session run=notice.run event=notice.kind
-lognotice(notice::Notice{<:RunDiagnostic}) = @debug "agent" session=notice.session run=notice.run event=notice.kind details=notice.value.fields
+function lognotice(notice::Notice)
+    @info "agent" session=notice.session run=notice.run event=notice.kind
+    notice
+end
+
+function lognotice(notice::Notice{<:RunDiagnostic})
+    @debug "agent" session=notice.session run=notice.run event=notice.kind details=notice.value.fields
+    notice
+end
 
 function rundiagnostic(logging, session, run, kind, fields=(;))
-    Base.invokelatest(logging, Notice(session, run, kind, RunDiagnostic(fields)))
+    notice = Notice(session, run, kind, RunDiagnostic(fields))
+    invokelatest(logging, notice)
+    notice
 end
 
 elapsedms(started) = (time_ns() - started) / 1e6
-const TOOL_TRACE = Base.ScopedValues.ScopedValue{Union{Nothing,Function}}(nothing)
-const RESPONSE_TRACE = Base.ScopedValues.ScopedValue{Union{Nothing,Function}}(nothing)
+const TOOL_TRACE = ScopedValues.ScopedValue{Union{Nothing,Function}}(nothing)
+const RESPONSE_TRACE = ScopedValues.ScopedValue{Union{Nothing,Function}}(nothing)
 
 function failurefields(error, backtrace)
     frames = Iterators.take(Iterators.filter(frame -> !frame.from_c, stacktrace(backtrace)), 12)
@@ -23,10 +32,10 @@ end
 
 struct RunLog
     path::String
-    warned::Base.Lockable{Base.RefValue{Bool},ReentrantLock}
+    warned::Lockable{RefValue{Bool},ReentrantLock}
 end
 
-RunLog(path) = RunLog(abspath(path), Base.Lockable(Ref(false)))
+RunLog(path) = RunLog(abspath(path), Lockable(Ref(false)))
 
 logfields(::Notice) = (;)
 logfields(notice::Notice{<:RunDiagnostic}) = notice.value.fields
@@ -34,29 +43,33 @@ logfields(notice::Notice{<:Commit}) = (; history_length=length(notice.value.prev
     events=map(event -> string(nameof(typeof(event))), notice.value.events))
 
 function (logging::RunLog)(notice::Notice)
-    notice.kind in (:delta, :usage, :failed) && return nothing
-    lock(logging.warned) do warned
-        try
-            record = (; unix_time=time(), pid=getpid(), session=notice.session, run=notice.run, event=notice.kind, logfields(notice)...)
-            line = JSON.json(record) * "\n"
-            flags = Base.JL_O_WRONLY | Base.JL_O_CREAT | Base.JL_O_APPEND
-            file = Base.Filesystem.open(logging.path, flags, 0o600)
+    if notice.kind ∉ (:delta, :usage, :failed)
+        lock(logging.warned) do warned
             try
-                write(file, line)
-            finally
-                close(file)
-            end
-        catch error
-            error isa InterruptException && rethrow()
-            if !warned[]
-                warned[] = true
-                @warn "Could not write Julia Forever diagnostics" path=logging.path error_type=typeof(error)
+                record = (; unix_time=time(), pid=getpid(), session=notice.session, run=notice.run, event=notice.kind, logfields(notice)...)
+                line = JSON.json(record) * "\n"
+                flags = Base.JL_O_WRONLY | Base.JL_O_CREAT | Base.JL_O_APPEND
+                file = Base.Filesystem.open(logging.path, flags, 0o600)
+                try
+                    write(file, line)
+                finally
+                    close(file)
+                end
+            catch error
+                error isa InterruptException && rethrow()
+                if !warned[]
+                    warned[] = true
+                    @warn "Could not write diagnostics" path=logging.path error_type=typeof(error)
+                end
             end
         end
     end
-    nothing
+    notice
 end
 
-disabledcallback(::Val{:logging}) = Returns(nothing)
+disabledcallback(::Val{:logging}) = identity
 
-builtin!(:logging, _ -> lognotice; name="Event logging", description="Record run, model, tool and terminal diagnostics.", category="Observability")
+component(::Type{RunLog}, options) = lognotice
+componentname(::Type{RunLog}) = :logging
+componentcategory(::Type{RunLog}) = "Observability"
+componenttitle(::Type{RunLog}) = "Event logging"

@@ -1,12 +1,19 @@
 struct Screen <: AbstractDisplay end
 
-const SCREEN_TARGET = Base.ScopedValues.ScopedValue{Union{Nothing,AbstractDisplay}}(nothing)
+const SCREEN_TARGET = ScopedValues.ScopedValue{Union{Nothing,AbstractDisplay}}(nothing)
 
 Base.display(::Screen, value) = displayscreen(SCREEN_TARGET[], value)
 displayscreen(screen::AbstractDisplay, value) = display(screen, value)
 displayscreen(::Nothing, value) = (; error="This client has no active workspace display.")
 
-screenagent(agent, adapter, instructions; bindings=(;)) = screenagent(agent, get(agent.plugins, :screen, nothing), get(agent.plugins, :code, nothing), get(agent.settings.tools, :julia, nothing), adapter, instructions, bindings)
+function setpanel!(owner, entry)
+    panels = owner.panels
+    index = something(findfirst(panel -> first(panel) === first(entry), panels), length(panels) + 1)
+    splice!(panels, index:min(index, length(panels)), last(entry) === nothing ? () : (entry,))
+    owner
+end
+
+screenagent(agent, adapter, instructions::Symbol; bindings=(;)) = screenagent(agent, get(agent.plugins, :screen, nothing), get(agent.plugins, :code, nothing), get(agent.settings.tools, :julia, nothing), adapter, get(agent.settings, :instructions, DEFAULTS.instructions)[instructions], bindings)
 screenagent(agent, screen, code, tool, adapter, instructions, bindings) = agent
 
 function screenagent(agent, screen::Screen, code::CodeMode, tool::ToolSpec, adapter, instructions, bindings)
@@ -24,4 +31,5 @@ function screenagent(agent, screen::Screen, code::CodeMode, tool::ToolSpec, adap
     AgentSpec(merge(agent.plugins, (; code=callback)), settings)
 end
 
-builtin!(:screen, _ -> Screen(); name="Screen", description="Let the agent display inline output or mount a workspace view.", category="Interfaces")
+component(::Type{Screen}, options) = Screen()
+componentcategory(::Type{Screen}) = "Interfaces"

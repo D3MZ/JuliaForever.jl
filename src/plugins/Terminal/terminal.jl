@@ -1,4 +1,5 @@
-import Tachikoma
+
+const HostSubmission = Fix1{typeof(submit),<:Host}
 
 include("voice.jl")
 include("usage.jl")
@@ -22,7 +23,6 @@ noticeinitial(::Val, notice) = Session(notice.session)
 function refreshterminal(snapshot, session, status; usage=snapshot.usage)
     account = get(snapshot, :account, nothing)
     updated = merge(terminalview(session; draft=snapshot.draft, status, usage, account), (; snapshot.outbox, snapshot.pending, snapshot.compaction, running=get(snapshot, :running, 0)))
-    # Retain state only for the same calls, not a replacement session using the same ID.
     for (row, card) in updated.cards
         previous = get(snapshot.cards, row, nothing)
         previous === nothing && continue
@@ -46,23 +46,20 @@ end
 clearecho(snapshot, run) = merge(snapshot, (; outbox=filter(entry -> first(entry) !== run, snapshot.outbox)))
 
 function present(snapshot, ::Val{:commit}, commit)
-    # A usage notice follows each commit. Until it arrives, use the committed history.
+
     usage = snapshot.usage isa AbstractString ? snapshot.usage : nothing
     next = refreshterminal(snapshot, restore(commit), "Running"; usage)
     clearecho(next, commit.run)
 end
 
-runstatus(snapshot, idle) = isempty(snapshot.pending) ? idle : "Running"
-
-present(snapshot, ::Val{:finished}, session) = refreshterminal(snapshot, session, runstatus(snapshot, something(snapshot.compaction, "Complete")))
-present(snapshot, ::Val{:failed}, status) = merge(snapshot, (; status=runstatus(snapshot, status), streaming=""))
 function present(snapshot, notice::Notice, kind::Union{Val{:failed},Val{:finished}})
-    pending = filter(!isequal(notice.run), snapshot.pending)
-    next = present(merge(clearecho(snapshot, notice.run), (; pending)), kind, notice.value)
+    status = kind isa Val{:finished} ? something(snapshot.compaction, "Complete") : notice.value
+    next = finishprojection(clearecho(snapshot, notice.run), notice.run, status)
+    kind isa Val{:finished} && (next = refreshterminal(next, notice.value, next.status))
     activityfinish!(merge(next, (; compaction=nothing)), notice.run, notice.at_ns)
 end
 present(snapshot, notice::Notice, kind::Val) = present(snapshot, kind, notice.value)
-present(snapshot, ::Val{:delta}, delta) = delta.kind === :text ? merge(snapshot, (; streaming=snapshot.streaming * terminaltext(delta.text), status="Streaming")) : snapshot
+present(snapshot, ::Val{:delta}, delta) = delta.kind === :text ? merge(snapshot, (; streaming=snapshot.streaming * sanitize(delta.text), status="Streaming")) : snapshot
 present(snapshot, ::Val{:compaction}, status) = merge(snapshot, (; status, compaction=status))
 present(snapshot, ::Val{:tool_label}, value) = labelcard!(snapshot, value)
 present(snapshot, ::Val{:status}, status) = merge(snapshot, (; status=string(status)))
@@ -74,13 +71,13 @@ mutable struct Terminal{F,B,E,A,P} <: Tachikoma.Model
     views::Dict{Symbol,NamedTuple}
     chat::TerminalChat
     selected::Symbol
-    panes::Dict{Symbol,Tachikoma.ScrollPane}
-    input::Tachikoma.TextArea
+    panes::Dict{Symbol,ScrollPane}
+    input::TextArea
     history::Vector{String}
     historyindex::Int
     unsent::String
     lastclear::UInt64
-    hotkeys::Union{Nothing,Tachikoma.ScrollPane}
+    hotkeys::Union{Nothing,ScrollPane}
     terminal::Union{Nothing,Tachikoma.Terminal}
     reports::Union{Nothing,Set{Symbol}}
     mouse::Bool
@@ -90,12 +87,12 @@ mutable struct Terminal{F,B,E,A,P} <: Tachikoma.Model
     hints::NTuple{4,KeyHints}
     inbox::Channel{Notice}
     events::E
-    wake::Base.Lockable{Base.RefValue{Function},ReentrantLock}
+    wake::Lockable{RefValue{Function},ReentrantLock}
     display::TerminalDisplay
     activity::A
     pointer::TerminalPointer
     transcript::TerminalTranscript
-    theme::Tachikoma.Theme
+    theme::Theme
     picker::Union{Nothing,ThemePicker,SettingsPicker,AgentsPanel,ChoicePicker{Val{:commands}},ChoicePicker{ModelSelection}}
     catalogues::ModelCatalogues
     voice::Union{Nothing,TerminalVoice}
@@ -106,15 +103,12 @@ end
 const TerminalModel = Terminal
 
 function Terminal(submit, snapshot::NamedTuple; bindings=DEFAULTKEYBINDINGS, events=nothing, describe=nothing, activity_style=:grouped, mouse::Bool=true, web=nothing)
-    defaults = (; styles=fill(:text, length(snapshot.lines)), cards=Dict{Int,TerminalCard}(), groups=Dict{Int,Vector{Int}}(),
-        labels=Dict{CardKey,String}(), expanded=Set{ActivityKey}(), clocks=Dict{GroupKey,ActivityClock}(),
-        outbox=Pair{Symbol,String}[], pending=Symbol[], compaction=nothing, usage=nothing, report=terminalreport(()))
-    snapshot = merge(defaults, snapshot)
+    snapshot = merge(terminalview(Session(snapshot.session)), (; styles=fill(:text, length(snapshot.lines))), snapshot)
     keys = voicekeys(bindingmap(bindings), terminalplugins(submit))
     Terminal(submit, Dict{Symbol,NamedTuple}(snapshot.session => snapshot), TerminalChat(snapshot.session), snapshot.session,
-        Dict{Symbol,Tachikoma.ScrollPane}(), Tachikoma.TextArea(text=snapshot.draft), String[], 1, "", UInt64(0),
+        Dict{Symbol,ScrollPane}(), TextArea(text=snapshot.draft), String[], 1, "", UInt64(0),
         nothing, nothing, nothing, mouse, false, nothing, keys, keyhints(keys), Channel{Notice}(Inf), events,
-        Base.Lockable(Ref{Function}(Returns(nothing))), TerminalDisplay(), TerminalActivity(describe, activity_style), TerminalPointer(), TerminalTranscript(), terminaltheme(submit), nothing, ModelCatalogues(), nothing, web, false)
+        Lockable(Ref{Function}(Returns(false))), TerminalDisplay(), TerminalActivity(describe, activity_style), TerminalPointer(), TerminalTranscript(), terminaltheme(submit), nothing, ModelCatalogues(), nothing, web, false)
 end
 
 Terminal(submit, session::Session; options...) = Terminal(submit, terminalview(session); options...)
@@ -122,21 +116,22 @@ Terminal(submit, session::Session; options...) = Terminal(submit, terminalview(s
 include("capabilities.jl")
 include("input.jl")
 
-Tachikoma.should_quit(model::Terminal) = model.quit
-function Tachikoma.cleanup!(model::Terminal)
+should_quit(model::Terminal) = model.quit
+function cleanup!(model::Terminal)
     restoreinput!(model)
     stopvoice!(model)
     model.display.open[] = false
     model.submit("/quit")
-    nothing
+    model
 end
-Tachikoma.set_wake!(model::Terminal, wake::Function) = lock(callback -> callback[] = wake, model.wake)
-Tachikoma.has_pending_output(model::Terminal) = isready(model.inbox)
-Tachikoma.task_queue(model::Terminal) = model.activity.jobs
+set_wake!(model::Terminal, wake::Function) = lock(callback -> callback[] = wake, model.wake)
+has_pending_output(model::Terminal) = isready(model.inbox)
+task_queue(model::Terminal) = model.activity.jobs
 
 function queue!(model, notice)
     put!(model.inbox, notice)
-    Base.invokelatest(lock(callback -> callback[], model.wake))
+    invokelatest(lock(callback -> callback[], model.wake))
+    notice
 end
 
 function forward!(model, events::Channel)
@@ -145,14 +140,14 @@ function forward!(model, events::Channel)
     end
 end
 
-forward!(model, events::Nothing) = events
+forward!(model, ::Nothing) = model
 function attach!(model::Terminal, handle::RunHandle)
-    # Let the inbox apply :started in order with previous runs' notices.
+
     get!(() -> terminalview(handle.initial), model.views, handle.session)
     chat = terminalowner(model.submit, handle.session)
     register!(model, chat, handle.session)
     select!(model, chat)
-    (chat !== handle.session || handle.input isa UserMessage) && Tachikoma.handle_key!(transcriptpane(model), Tachikoma.KeyEvent(:end_key))
+    (chat !== handle.session || handle.input isa UserMessage) && handle_key!(transcriptpane(model), KeyEvent(:end_key))
     attach!(model, handle, model.events)
 end
 
@@ -172,32 +167,31 @@ function select!(model, session)
     if model.selected !== session
         reset!(model.pointer)
         pane = get(model.panes, model.selected, nothing)
-        pane === nothing || Tachikoma.set_content!(pane, String[])
+        pane === nothing || set_content!(pane, String[])
         model.selected = session
     end
-    nothing
+    model
 end
 
 attach!(model::Terminal, value) = model.views[model.selected] = merge(model.views[model.selected], (; status=string(value)))
 
-function Tachikoma.pre_render!(model::Terminal)
+function pre_render!(model::Terminal)
     resizeterminal!(model.reports, model.terminal)
-    # Unlike one-shot tool labels, the provider, display and voice streams
-    # need one ordered inbox with a bounded drain per frame.
+
     for _ in 1:64
         isready(model.inbox) || break
-        Tachikoma.update!(model, take!(model.inbox))
+        update!(model, take!(model.inbox))
     end
-    nothing
+    model
 end
 
-Tachikoma.update!(model::Terminal, notice::Notice) = receive!(model, notice, Val(notice.kind))
-Tachikoma.update!(model::Terminal, event::Tachikoma.TaskEvent{<:Notice}) = Tachikoma.update!(model, event.value)
-function Tachikoma.update!(model::Terminal, event::Tachikoma.TaskEvent{ModelLookup})
+update!(model::Terminal, notice::Notice) = receive!(model, notice, Val(notice.kind))
+update!(model::Terminal, event::TaskEvent{<:Notice}) = update!(model, event.value)
+function update!(model::Terminal, event::TaskEvent{ModelLookup})
     lookup = event.value
     model.catalogues[lookup.route] = lookup.catalogue
     acceptmodels!(model, model.picker, lookup)
-    nothing
+    model
 end
 receive!(model, notice, ::Val{:terminal_voice}) = acceptvoice!(model, notice)
 receive!(model, notice, ::Val{:terminal_display}) = acceptdisplay!(model, notice)
@@ -218,19 +212,19 @@ function receive!(model, notice, kind)
         (updated.streaming !== snapshot.streaming || updated.outbox !== snapshot.outbox) && empty!(model.transcript.layouts)
         calls && queuelabels!(model.activity, notice, updated)
     end
-    nothing
+    model
 end
 
-transcriptpane(model) = get!(() -> Tachikoma.ScrollPane(String[]), model.panes, model.selected)
+transcriptpane(model) = get!(() -> ScrollPane(String[]), model.panes, model.selected)
 activepane(model) = model.hotkeys === nothing ? transcriptpane(model) : model.hotkeys
 
-terminalsubmit(callback, model, action, argument, draft) = callback(draft)
-terminalcommand(callback, text) = command(text)
+submit(callback, model, action, argument, draft) = callback(draft)
+parsecommand(callback, text) = command(text)
 terminalswitch(callback, session) = callback("/switch $session")
 terminalsettings(callback) = nothing
 palette(model::Terminal, decoration=get(model.display.sessions, model.selected, nothing)) = something(displaytheme(decoration), model.theme)
 
-function Tachikoma.view(model::Terminal, frame::Tachikoma.Frame)
+function Tachikoma.view(model::Terminal, frame::Frame)
     resettabs!(model.chat)
     resetweb!(model.web)
     decoration = get(model.display.sessions, model.selected, nothing)
@@ -238,7 +232,7 @@ function Tachikoma.view(model::Terminal, frame::Tachikoma.Frame)
     theme = preview(picker, palette(model, decoration))
     withtheme(theme) do
         painted = drawsurface(model, frame, decoration, picker)
-        painted === nothing && reset!(model.pointer)
+        painted isa Union{TerminalViewport,ScrollPane} || reset!(model.pointer)
         backdrop!(frame, theme)
     end
 end
@@ -255,24 +249,24 @@ function queuestatus(snapshot)
 end
 
 function drawdivider!(buffer, area, label, style)
-    Tachikoma.render(Tachikoma.Separator(; style), area, buffer)
-    caption = Tachikoma.truncate_to_width(terminaltext(label, isprint), area.width - 4; ellipsis="")
+    render(Separator(; style), area, buffer)
+    caption = truncate_to_width(sanitize(label, isprint), area.width - 4; ellipsis="")
     if !isempty(caption)
         padded = " $caption "
-        slot = Tachikoma.center(area, textwidth(padded), 1)
-        Tachikoma.set_string!(buffer, slot.x, slot.y, padded, style, slot)
+        slot = center(area, textwidth(padded), 1)
+        set_string!(buffer, slot.x, slot.y, padded, style, slot)
     end
-    nothing
+    buffer
 end
 
 function drawterminalchat(model, frame, area)
     snapshot = model.views[model.selected]
     header, footer, separator = area.height > 3, area.height > 2, area.height > 1
     height = model.voice === nothing ? clamp(length(model.input.lines), 1, min(5, max(1, area.height - 4))) : 1
-    parts = [Tachikoma.Fixed(Int(header)), Tachikoma.Fill(), Tachikoma.Fixed(Int(separator)), Tachikoma.Fixed(height), Tachikoma.Fixed(Int(footer))]
-    title, transcript, divider, inputarea, foot = Tachikoma.split_layout(Tachikoma.Layout(Tachikoma.Vertical, parts), area)
+    parts = [Fixed(Int(header)), Fill(), Fixed(Int(separator)), Fixed(height), Fixed(Int(footer))]
+    title, transcript, divider, inputarea, foot = split_layout(Layout(Vertical, parts), area)
     decoration = get(model.display.sessions, model.selected, nothing)
-    accent, muted = Tachikoma.tstyle(:primary), Tachikoma.tstyle(:text_dim)
+    accent, muted = tstyle(:primary), tstyle(:text_dim)
     if header
         available = webbadge!(model.web, frame, title, accent)
         drawtabs!(model.chat, model.selected, frame.buffer, available)
@@ -281,13 +275,13 @@ function drawterminalchat(model, frame, area)
     painted = if model.picker isa ThemePicker
         drawthemes!(model.picker, transcript, frame.buffer)
     elseif model.hotkeys !== nothing
-        model.hotkeys.block = Tachikoma.Block(title="Hotkeys")
-        Tachikoma.render(model.hotkeys, transcript, frame.buffer)
+        model.hotkeys.block = Block(title="Hotkeys")
+        render(model.hotkeys, transcript, frame.buffer)
         pane = transcript.width > 2 && transcript.height > 2 ? model.hotkeys : nothing
         paint!(model.pointer, pane, nothing)
-        pane
+        pane === nothing ? frame : pane
     elseif drawweb!(model.web, frame, transcript, accent, muted)
-        nothing
+        frame
     elseif panel === nothing
         drawtranscript!(model, snapshot, transcript, frame)
     else
@@ -297,12 +291,12 @@ function drawterminalchat(model, frame, area)
     separator && divider.width >= 4 && drawdivider!(frame.buffer, divider, status, muted)
     if model.voice === nothing
         if inputarea.width >= 2
-            Tachikoma.set_string!(frame.buffer, inputarea.x, inputarea.y, "❯ ", accent, inputarea)
-            inputarea = Tachikoma.margin(inputarea; left=min(2, inputarea.width - 1))
+            set_string!(frame.buffer, inputarea.x, inputarea.y, "❯ ", accent, inputarea)
+            inputarea = margin(inputarea; left=min(2, inputarea.width - 1))
         end
-        model.input.style = Tachikoma.tstyle(:text)
-        model.input.cursor_style = Tachikoma.Style(; fg=Tachikoma.theme().bg, bg=accent.fg)
-        Tachikoma.render(model.input, inputarea, frame.buffer)
+        model.input.style = tstyle(:text)
+        model.input.cursor_style = Style(; fg=theme().bg, bg=accent.fg)
+        render(model.input, inputarea, frame.buffer)
     else
         drawvoice!(model.voice, frame.buffer, inputarea)
     end
@@ -311,7 +305,7 @@ function drawterminalchat(model, frame, area)
         mouse = model.terminal !== nothing && model.terminal.mouse_enabled
         selecting = selection(model.pointer.gesture) !== nothing
         shortcuts = fit(model.hints[1 + mouse + 2selecting], foot.width - textwidth(stats) - 2)
-        Tachikoma.render(Tachikoma.StatusBar(left=[Tachikoma.Span(stats, muted)], right=[Tachikoma.Span(shortcuts, muted)]), foot, frame.buffer)
+        render(StatusBar(left=[Span(stats, muted)], right=[Span(shortcuts, muted)]), foot, frame.buffer)
     end
     painted
 end
@@ -326,21 +320,23 @@ function launchterminal(submit, initial=Session(:main); bindings=DEFAULTKEYBINDI
     end
 end
 
-terminalbuffer(snapshot; options...) = terminalbuffer(Terminal(Returns(nothing), snapshot); options...)
+terminalbuffer(snapshot; options...) = terminalbuffer(Terminal(identity, snapshot); options...)
 
 function terminalbuffer(model::Terminal; width=120, height=36)
-    backend = Tachikoma.TestBackend(width, height)
-    frame = Tachikoma.Frame(backend.buf, backend.buf.area, Tachikoma.GraphicsRegion[], Tachikoma.PixelSnapshot[])
+    backend = TestBackend(width, height)
+    frame = Frame(backend.buf, backend.buf.area, GraphicsRegion[], PixelSnapshot[])
     Tachikoma.view(model, frame)
     backend
 end
 
 function renderterminal(path, snapshot; width=120, height=36)
     backend = terminalbuffer(snapshot; width, height)
-    Tachikoma.export_svg(String(path), width, height, [copy(backend.buf.content)], [0.0]; cell_w=10, cell_h=20)
+    export_svg(String(path), width, height, [copy(backend.buf.content)], [0.0]; cell_w=10, cell_h=20)
+    path
 end
 
 include("workspace.jl")
 include("Intro/intro.jl")
 
-builtin!(:terminal, _ -> launchterminal; name="Terminal", description="Launch the interactive terminal interface.", category="Interfaces")
+component(::Type{Terminal}, options) = launchterminal
+componentcategory(::Type{Terminal}) = "Interfaces"

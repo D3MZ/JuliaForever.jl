@@ -1,4 +1,3 @@
-import Markdown, Tachikoma
 
 const CardKey = Tuple{Symbol,Int,Symbol}
 struct GroupKey
@@ -13,9 +12,9 @@ struct TerminalCard
     result::Union{ToolResult,Nothing}
 end
 
-userline(event::UserMessage) = terminaltext("❯ " * replace(eventtext(event), '\n' => "\n  "))
+userline(event) = sanitize("❯ " * replace(eventtext(event), '\n' => "\n  "))
 
-function terminalhistory(session::Session)
+function terminalhistory(session)
     history = session.history
     lines, styles = String[], Symbol[]
     cards = Dict{Int,TerminalCard}()
@@ -23,7 +22,7 @@ function terminalhistory(session::Session)
     group = Int[]
     pending = Dict{Symbol,Int}()
     function line(text, style=:text)
-        push!(lines, terminaltext(text))
+        push!(lines, sanitize(text))
         push!(styles, style)
     end
     for index in 1:length(history)
@@ -71,10 +70,9 @@ groupkey(snapshot, row) = GroupKey(snapshot.cards[row].key)
 function activitycommit!(snapshot, commit, at_ns)
     before = length(commit.previous.history)
     for (row, calls) in snapshot.groups
-        snapshot.cards[last(calls)].key[2] > before || continue
-        get!(snapshot.clocks, groupkey(snapshot, row), (; commit.run, started=at_ns, stopped=nothing))
+        snapshot.cards[last(calls)].key[2] > before && get!(snapshot.clocks, groupkey(snapshot, row), (; commit.run, started=at_ns, stopped=nothing))
     end
-    nothing
+    snapshot
 end
 
 function activityfinish!(snapshot, run, at_ns)
@@ -85,12 +83,12 @@ function activityfinish!(snapshot, run, at_ns)
     snapshot
 end
 
-const ReplyCache = Dict{Tuple{String,Int,Tachikoma.Theme},Vector{Vector{Tachikoma.Span}}}
+const ReplyCache = Dict{Tuple{String,Int,Theme},Vector{Vector{Span}}}
 
 struct TerminalActivity{F}
     describe::F
     grouped::Bool
-    jobs::Tachikoma.TaskQueue
+    jobs::TaskQueue
     replies::ReplyCache
 end
 
@@ -99,25 +97,25 @@ function activitygrouped(style)
     style === :grouped
 end
 
-TerminalActivity(describe, style) = TerminalActivity(describe, activitygrouped(style), Tachikoma.TaskQueue(capacity=typemax(Int)), ReplyCache())
+TerminalActivity(describe, style) = TerminalActivity(describe, activitygrouped(style), TaskQueue(capacity=typemax(Int)), ReplyCache())
 
-spanrows(text, style) = [[Tachikoma.Span(row, style)] for row in split(text, '\n')]
-# The span wrapper makes progress even when a glyph is wider than the pane.
+spanrows(text, style) = [[Span(row, style)] for row in split(text, '\n')]
+
 wraprows(rows, width) = Tachikoma._wrap_content(rows, width)
 wraprows(text, width, style) = wraprows(spanrows(text, style), width)
 
 function replyrows(activity::TerminalActivity, text, width)
     cache = activity.replies
-    get!(cache, (text, width, Tachikoma.theme())) do
+    get!(cache, (text, width, theme())) do
         length(cache) >= 64 && pop!(cache)
-        prefix = Tachikoma.Span("│ ", Tachikoma.tstyle(:text_dim))
-        [[prefix; row] for row in replyrows(text, width - 2, Tachikoma.tstyle(:text))]
+        prefix = Span("│ ", tstyle(:text_dim))
+        [[prefix; row] for row in replyrows(text, width - 2, tstyle(:text))]
     end
 end
 
 function replyrows(text, width, style)
     if width <= 0
-        [Tachikoma.Span[]]
+        [Span[]]
     elseif occursin(r"\*|`|^\s*[#>]|\n\s*[-+]|\[.+\]\(|<https?://"im, text)
         markdownrows(text, width)
     else
@@ -127,35 +125,35 @@ end
 
 function codeparts(line, style)
     chars = collect(line)
-    spans = Tachikoma.Span[]
+    spans = Span[]
     offset = 1
-    for token in Tachikoma.tokenize_code("julia", chars)
-        offset < token.start && push!(spans, Tachikoma.Span(String(chars[offset:(token.start - 1)]), style))
-        push!(spans, Tachikoma.Span(String(chars[token.start:token.stop]), Tachikoma.token_style(token.kind)))
+    for token in tokenize_code("julia", chars)
+        offset < token.start && push!(spans, Span(String(chars[offset:(token.start - 1)]), style))
+        push!(spans, Span(String(chars[token.start:token.stop]), token_style(token.kind)))
         offset = token.stop + 1
     end
-    offset <= length(chars) && push!(spans, Tachikoma.Span(String(chars[offset:end]), style))
+    offset <= length(chars) && push!(spans, Span(String(chars[offset:end]), style))
     spans
 end
 
-queuelabels!(::TerminalActivity{Nothing}, notice, snapshot) = nothing
+queuelabels!(activity::TerminalActivity{Nothing}, notice, snapshot) = activity
 function queuelabels!(activity::TerminalActivity, notice, snapshot)
     available = max(0, 4 - activity.jobs.active[])
     next = length(notice.value.previous.history)
     rows = sort!([row for (row, card) in snapshot.cards if card.key[2] > next])
     for row in Iterators.take(rows, available)
         card = snapshot.cards[row]
-        Tachikoma.spawn_task!(activity.jobs, :tool_label) do
-            label = Base.invokelatest(activity.describe, card.call)
-            label === nothing ? nothing : Notice(notice.session, notice.run, :tool_label, (card, label))
+        spawn_task!(activity.jobs, :tool_label) do
+            label = invokelatest(activity.describe, card.call)
+            Notice(notice.session, notice.run, :tool_label, (card, label))
         end
     end
-    nothing
+    activity
 end
 
 function labelcard!(snapshot, (described, label))
     for card in values(snapshot.cards)
-        card.key == described.key && card.call === described.call || continue
+        label isa AbstractString && !isempty(label) && card.key == described.key && card.call === described.call || continue
         snapshot.labels[card.key] = String(label)
         break
     end
@@ -177,6 +175,7 @@ function toggle!(model, ::Nothing)
         open && union!(snapshot.expanded, (card.key for card in values(snapshot.cards)))
         open && model.activity.grouped && union!(snapshot.expanded, (groupkey(snapshot, row) for row in keys(snapshot.groups)))
     end
+    model
 end
 
 function toggle!(model, key::ActivityKey)
@@ -185,14 +184,14 @@ function toggle!(model, key::ActivityKey)
     key in expanded ? delete!(expanded, key) : push!(expanded, key)
 end
 
-jfstyle(role) = Tachikoma.tstyle(get((text=:text, user=:primary, card=:accent), role, :text_dim); bold=role === :card)
+jfstyle(role) = tstyle(get((text=:text, user=:primary, card=:accent), role, :text_dim); bold=role === :card)
 
 cardlabel(snapshot, card) = get(() -> string(card.call.name), snapshot.labels, card.key)
 cardtext(snapshot, card) = (card.result === nothing ? "· " : "• ") * cardlabel(snapshot, card)
 
 struct ActivityButton
     key::ActivityKey
-    widget::Tachikoma.Button{Tachikoma.PlainButton}
+    widget::Button{PlainButton}
     inset::Int
     width::Int
 end
@@ -202,18 +201,18 @@ function ActivityButton(snapshot, key::ActivityKey, title, width; inset=0, suffi
     room = width - inset - textwidth(marker)
     style = jfstyle(:card)
     detail = textwidth(suffix) < room ? suffix : ""
-    title = join(split(terminaltext(title)), ' ')
-    label = Tachikoma.truncate_to_width(marker * Tachikoma.truncate_to_width(title, room - textwidth(detail)) * detail, width - inset)
-    # Button caches its hit width in characters; pad wide glyphs to match cells.
+    title = join(split(sanitize(title)), ' ')
+    label = truncate_to_width(marker * truncate_to_width(title, room - textwidth(detail)) * detail, width - inset)
+
     cells = textwidth(label)
     padded = label * (" " ^ max(0, cells - length(label)))
-    widget = Tachikoma.Button(padded; button_style=Tachikoma.ButtonStyle(; decoration=Tachikoma.PlainButton(), normal=style, focused=style))
+    widget = Button(padded; button_style=ButtonStyle(; decoration=PlainButton(), normal=style, focused=style))
     ActivityButton(key, widget, inset, cells)
 end
 
 function ActivityButton(snapshot, rows, width)
     key = groupkey(snapshot, first(rows))
-    # Keep the latest available Fast label even if a newer label is still pending.
+
     latest = findlast(row -> haskey(snapshot.labels, snapshot.cards[row].key), rows)
     title = cardlabel(snapshot, snapshot.cards[latest === nothing ? last(rows) : rows[latest]])
     count = length(rows)
@@ -233,15 +232,15 @@ activityclock(views, ::CardKey) = nothing
 function carddetails(card, width)
     args = card.call.arguments
     code = card.call.name === :julia && args isa NamedTuple && get(args, :code, nothing) isa AbstractString
-    payload = terminaltext(firstchars(code ? args.code : tooloutput(args), 12_000))
-    muted = Tachikoma.tstyle(:text_dim)
-    lines = [[Tachikoma.Span("  $(card.call.name)", muted)]]
+    payload = sanitize(first(code ? args.code : tooloutput(args), 12_000))
+    muted = tstyle(:text_dim)
+    lines = [[Span("  $(card.call.name)", muted)]]
     for part in split(payload, '\n')
         line = "  " * part
-        push!(lines, code ? codeparts(line, muted) : [Tachikoma.Span(line, muted)])
+        push!(lines, code ? codeparts(line, muted) : [Span(line, muted)])
     end
     if card.result !== nothing
-        result = terminaltext("  $(card.result.id) = $(firstchars(tooloutput(card.result.value), 12_000))")
+        result = sanitize("  $(card.result.id) = $(first(tooloutput(card.result.value), 12_000))")
         append!(lines, spanrows(result, muted))
     end
     wraprows(lines, width)

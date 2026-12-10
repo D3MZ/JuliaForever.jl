@@ -1,4 +1,3 @@
-# Build the same terminal application for local installation and benchmarks.
 using Pkg
 
 root = normpath(joinpath(@__DIR__, "..", ".."))
@@ -16,8 +15,7 @@ mktempdir() do staging
     compiler = joinpath(staging, "compiler")
     Pkg.activate(compiler)
     Pkg.add(Pkg.PackageSpec(name="PackageCompiler", version="2.4.5"))
-    # Julia 1.13 global bindings obey world age. Import and invoke the
-    # compiler at top level in a fresh process, not inside the staging closure.
+
     compile = """
         using PackageCompiler
         @info "App compiler" julia=VERSION compiler=Base.pkgversion(PackageCompiler)

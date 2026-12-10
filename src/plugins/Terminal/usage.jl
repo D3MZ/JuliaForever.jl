@@ -1,8 +1,6 @@
 using Printf: @sprintf
 
-# Keep session totals across compaction, but don't use pre-compaction usage to
-# estimate the size of the new context. The next reply provides a fresh count.
-Base.@nospecializeinfer function terminalreport(@nospecialize(history::Tuple))
+@nospecializeinfer function terminalreport(@nospecialize(history::Tuple))
     input = output = cached = cache_write = 0
     usd = latest = context_tokens = model_id = nothing
     windows = Dict{String,Int}()
@@ -30,11 +28,17 @@ Base.@nospecializeinfer function terminalreport(@nospecialize(history::Tuple))
 end
 
 function formattokens(n)
-    n < 1_000 && return string(n)
-    n < 10_000 && return @sprintf("%.1fk", n / 1_000)
-    n < 1_000_000 && return "$(round(Int, n / 1_000, RoundNearestTiesUp))k"
-    n < 10_000_000 && return @sprintf("%.1fM", n / 1_000_000)
-    "$(round(Int, n / 1_000_000, RoundNearestTiesUp))M"
+    if n < 1_000
+        string(n)
+    elseif n < 10_000
+        @sprintf("%.1fk", n / 1_000)
+    elseif n < 1_000_000
+        "$(round(Int, n / 1_000, RoundNearestTiesUp))k"
+    elseif n < 10_000_000
+        @sprintf("%.1fM", n / 1_000_000)
+    else
+        "$(round(Int, n / 1_000_000, RoundNearestTiesUp))M"
+    end
 end
 
 present(snapshot, ::Val{:account}, account) = merge(snapshot, (; account))
@@ -51,8 +55,10 @@ terminalcost(account::CostAccount, snapshot, settings, totals) = cost(account)
 
 formatcost(amount) = 0 < amount < 1//1_000 ? @sprintf("\$%.6f", amount) : @sprintf("\$%.3f", amount)
 
-function terminalstats(snapshot, settings)
-    snapshot.usage isa AbstractString && return snapshot.usage
+terminalstats(snapshot, settings) = terminalstats(snapshot, settings, snapshot.usage)
+terminalstats(snapshot, settings, usage::AbstractString) = usage
+
+function terminalstats(snapshot, settings, usage)
     report = snapshot.report
     totals = something(snapshot.usage, report.totals)
     model = settings === nothing ? nothing : settings.model

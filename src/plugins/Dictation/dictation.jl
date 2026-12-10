@@ -8,3 +8,10 @@ function wave(audio, sample_rate)
         htol(rate), htol(rate * UInt32(2)), htol(UInt16(2)), htol(UInt16(16)), "data", htol(bytes), audio)
     take!(io)
 end
+
+struct Dictation end
+(::Dictation)(audio) = codextranscribe(audio)
+
+component(::Type{Dictation}, options) = DraftAction("Dictate", Dictation())
+componentcategory(::Type{Dictation}) = "Interfaces"
+componentdefault(::Type{Dictation}) = false

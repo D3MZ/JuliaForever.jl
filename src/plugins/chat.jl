@@ -2,7 +2,7 @@ struct MessageRef <: Event
     id::Symbol
 end
 
-messageids(session::Session) = (event.id for event in session.history if event isa MessageRef)
+messageids(session) = (event.id for event in session.history if event isa MessageRef)
 visible(session::Session) = visible(session, latest(event -> event isa MessageRef, session.history))
 visible(session::Session, ::Nothing) = session
 visible(session::Session, ::MessageRef) = Session(session.id, visible(session.history))
@@ -20,19 +20,23 @@ end
 contextstep!(history::Vector{Event}, ::MessageRef) = history
 isreceipt(::MessageRef) = true
 
-Base.@nospecializeinfer function latest(predicate, @nospecialize(history::Tuple))
+@nospecializeinfer function latest(predicate, @nospecialize(history::Tuple))
+    found = nothing
     for index in length(history):-1:1
         event = history[index]
-        predicate(event) && return event
+        if predicate(event)
+            found = event
+            break
+        end
     end
-    nothing
+    found
 end
 
 reply(session::Session) = reply(latest(event -> event isa FinalResponse, session.history))
 reply(::Nothing) = nothing
 reply(event::FinalResponse) = eventtext(event)
 
-lastreply(session::Session) = something(reply(session), "")
+lastreply(session) = something(reply(session), "")
 owner(state, id) = get(state.owners, id, id)
 owner(host::Host, id) = lock(value -> owner(value[], id), host.state)
 routed(notice::Notice, chat) = Notice(notice.session, notice.run, notice.kind, notice.value, notice.at_ns, chat)
@@ -47,12 +51,12 @@ function messages(host, chat, request)
     filter(record -> record.id == query || occursin(query, lowercase(record.prompt)) || occursin(query, lowercase(something(record.reply, ""))), records)
 end
 
-message(session::Session, index) = (; id=messageid(index), prompt=eventtext(first(session.history)), reply=reply(session))
+message(session, index) = (; id=messageid(index), prompt=eventtext(first(session.history)), reply=reply(session))
 
 function chatagent(agent, host, state, chat)
     active = [messageid(index) for (index, id) in enumerate(messageids(chat)) if any(handle -> !istaskdone(handle.task), get(state.pending, id, ()))]
     instructions = "Handle this message independently. Use `messages` to look up other messages in this chat if needed. Chat: $(chat.id). Other messages running at submission ($(length(active))): [$(join(active, ", "))]."
-    tool = ToolSpec(:messages, "Look up submitted prompts and finished replies in this chat by message ID or text. This never waits for a reply.", parameters((query=STRINGPROPERTY,)), arguments -> Invocation{:messages}(:search, arguments))
+    tool = ToolSpec(:messages, :messages, "Look up submitted prompts and finished replies in this chat by message ID or text. This never waits for a reply.", (query=STRINGPROPERTY,); operation=:search)
     plugins = merge(agent.plugins, (; messages=request -> messages(host, chat.id, request)))
     settings = merge(agent.settings, (; system=agent.settings.system * "\n\n" * instructions, tools=merge(agent.settings.tools, (; messages=tool))))
     AgentSpec(plugins, settings)

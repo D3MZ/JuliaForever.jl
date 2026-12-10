@@ -4,7 +4,7 @@ function tally(turns, tokens, event::Union{FinalResponse,ToolRequests})
     turns + 1, tokens + (get(usage, :input, 0) + get(usage, :output, 0))
 end
 
-Base.@nospecializeinfer function limits(@nospecialize(request))
+@nospecializeinfer function limits(@nospecialize(request))
     turns, tokens = getfield(request, :turns), getfield(request, :tokens)
     (turns == Inf && tokens == Inf) || withinlimits(getfield(request, :history), turns, tokens)
 end
@@ -12,7 +12,7 @@ end
 indexer(::Tuple) = getfield
 indexer(history) = getindex
 
-Base.@nospecializeinfer function withinlimits(@nospecialize(history), turnlimit, tokenlimit)
+@nospecializeinfer function withinlimits(@nospecialize(history), turnlimit, tokenlimit)
     at = indexer(history)
     turns = tokens = 0
     for index in 1:length(history)
@@ -21,4 +21,7 @@ Base.@nospecializeinfer function withinlimits(@nospecialize(history), turnlimit,
     turns < turnlimit && tokens < tokenlimit
 end
 
-builtin!(:limits, _ -> limits; name="Execution limits", description="Enforce configured turn and token limits.", category="Core")
+struct Limits <: Component end
+implementation(::Limits) = limits
+
+componenttitle(::Type{Limits}) = "Execution limits"

@@ -5,7 +5,6 @@ protocol = "openai"
 model = "YOUR_MODEL_ID"
 
 [codex]
-# Enable image generation, dictation, and live voice with your Codex login.
 enabled = false
 
 [skills]

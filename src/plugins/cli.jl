@@ -1,9 +1,12 @@
-cliprint(output, line) = lock(stream -> println(stream, line), output)
+function cliprint(output, line)
+    lock(stream -> println(stream, line), output)
+    line
+end
 cliprint(output, notice::Notice) = cliprint(output, JSON.json(noticeview(notice)))
 cliinputs(submit, input) = Iterators.takewhile(value -> !(value isa Val{:quit}), (submit(line) for line in eachline(input)))
 
 function launchcli(submit; input=stdin, output=stdout, events=nothing)
-    stream = Base.Lockable(output)
+    stream = Lockable(output)
     Threads.@spawn cliwait(stream, cliinputs(submit, input), events)
 end
 
@@ -17,6 +20,7 @@ function cliwait(output, inputs, ::Nothing)
         end
     end
     foreach(wait, readers)
+    output
 end
 
 function cliwait(output, inputs, events::Channel)
@@ -38,6 +42,11 @@ function cliwait(output, inputs, events::Channel)
             wait(condition)
         end
     end
+    output
 end
 
-builtin!(:cli, _ -> launchcli; name="Command line", description="Launch line-oriented input and output.", category="Interfaces")
+struct CLI <: Component end
+implementation(::CLI) = launchcli
+
+componentcategory(::Type{CLI}) = "Interfaces"
+componenttitle(::Type{CLI}) = "Command line"

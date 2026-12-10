@@ -1,10 +1,7 @@
-using Base64: base64decode, base64encode
 using FileWatching.Pidfile: mkpidlock
 using Random: RandomDevice
 using SHA: sha256
-using UUIDs: UUID, uuid4
 
-# OpenAI's direct ChatGPT grant is separate from Codex CLI sign-in.
 const CHATGPT_AUTHORIZE_URL = "https://auth.openai.com/api/accounts/authorize"
 const CHATGPT_TOKEN_URL = "https://auth.openai.com/api/accounts/oauth/token"
 const CHATGPT_RESOURCE = defaultendpoint(Val(:openai))
@@ -46,23 +43,24 @@ end
 function chatgptdevice(path)
     lockchatgpt(path) do
         devicepath = path * ".device"
-        isfile(devicepath) && return UUID(strip(read(devicepath, String)))
-        device = uuid4()
-        atomicwrite(io -> println(io, device), devicepath)
-        device
+        if isfile(devicepath)
+            UUID(strip(read(devicepath, String)))
+        else
+            device = uuid4()
+            atomicwrite(io -> println(io, device), devicepath)
+            device
+        end
     end
 end
 
-function usablebearer(token)
-    token isa AbstractString && !isempty(token) && !startswith(token, "sk-") && all(c -> '!' <= c <= '~', token)
-end
+usablebearer(token) = token isa AbstractString && !isempty(token) && !startswith(token, "sk-") && all(c -> '!' <= c <= '~', token)
 
 function readchatgptcredential(path)
-    isfile(path) || throw(ChatGPTAuthError("Run `jf login` to sign in with ChatGPT. Subscription mode will not fall back to an API key."))
+    isfile(path) || throw(ChatGPTAuthError("Run `jf login` for ChatGPT subscription access. API keys are not used."))
     fields = TOML.parsefile(path)
     credential = ChatGPTCredential(fields["access"], fields["refresh"], fields["client_id"], fields["expires_at"])
     usablebearer(credential.access) && !isempty(credential.refresh) && !isempty(credential.client_id) && isfinite(credential.expires_at) ||
-        throw(ChatGPTAuthError("Invalid ChatGPT credentials. Run `jf login` to sign in again."))
+        throw(ChatGPTAuthError("Invalid ChatGPT credentials. Run `jf login` again."))
     credential
 end
 
@@ -71,25 +69,26 @@ function savechatgptcredential(path, credential)
     atomicwrite(path) do io
         TOML.print(io, Dict("access" => access, "refresh" => refresh, "client_id" => client_id, "expires_at" => expires_at))
     end
+    credential
 end
 
 function chatgpttokens(client_id, grant; post=HTTP.post)
-    response = authoperation("Could not reach OpenAI to obtain ChatGPT credentials. Check your connection and retry.") do
+    response = authoperation("OpenAI connection failed. Check your connection and retry.") do
         post(CHATGPT_TOKEN_URL; headers=["Content-Type" => "application/x-www-form-urlencoded", "Accept" => "application/json"],
             body=HTTP.escapeuri((; client_id, resource=CHATGPT_RESOURCE, grant...)),
             cookies=false, retry=false, redirect=false, status_exception=false, connect_timeout=5, request_timeout=15)
     end
     if response.status in (400, 401, 403)
-        throw(ChatGPTAuthError("OpenAI rejected the ChatGPT authorization. Run `jf login` to sign in again."))
+        throw(ChatGPTAuthError("ChatGPT authorization rejected. Run `jf login` again."))
     elseif response.status != 200
-        throw(ChatGPTAuthError("OpenAI could not issue ChatGPT credentials (HTTP $(response.status)). Try again later."))
+        throw(ChatGPTAuthError("ChatGPT token request failed (HTTP $(response.status)). Retry later."))
     end
-    authoperation("OpenAI returned an invalid ChatGPT token response. Run `jf login` to try again.") do
+    authoperation("Invalid ChatGPT token response. Run `jf login` again.") do
         token = JSON.parse(String(response.body))
         access_token, refresh_token, expires_in, scope = (token[key] for key in ("access_token", "refresh_token", "expires_in", "scope"))
         usablebearer(access_token) && refresh_token isa String && !isempty(strip(refresh_token)) || error("Invalid token")
         expires_in isa Real && !(expires_in isa Bool) && isfinite(expires_in) && expires_in > 0 || error("Invalid expiry")
-        CHATGPT_DIRECT_SCOPE in split(scope) || throw(ChatGPTAuthError("OpenAI did not grant ChatGPT subscription access. Run `jf login` to try again."))
+        CHATGPT_DIRECT_SCOPE in split(scope) || throw(ChatGPTAuthError("ChatGPT subscription access denied. Run `jf login` again."))
         if grant.grant_type == "authorization_code"
             id_token = get(token, "id_token", nothing)
             id_token isa String && !isempty(strip(id_token)) || error("Missing ID token")
@@ -98,18 +97,24 @@ function chatgpttokens(client_id, grant; post=HTTP.post)
     end
 end
 
+function refreshchatgpt(path, current, rejected, post)
+    if current.expires_at <= time() + CHATGPT_REFRESH_MARGIN || current.access == rejected
+        fresh = chatgpttokens(current.client_id, (grant_type="refresh_token", refresh_token=current.refresh); post)
+        savechatgptcredential(path, fresh)
+    else
+        current
+    end
+end
+
 function chatgptcredential(path=chatgptauthpath(); rejected=nothing, post=HTTP.post)
-    authoperation("Could not access jf's ChatGPT credentials. Check file permissions or run `jf login` again.") do
-        needsrefresh(credential) = credential.expires_at <= time() + CHATGPT_REFRESH_MARGIN || credential.access == rejected
+    authoperation("ChatGPT credentials unreadable. Check file permissions or run `jf login` again.") do
         current = readchatgptcredential(path)
-        needsrefresh(current) || return current
-        lockchatgpt(path) do
-            # Once locked, another task/process may already have saved the rotated token.
-            current = readchatgptcredential(path)
-            needsrefresh(current) || return current
-            fresh = chatgpttokens(current.client_id, (grant_type="refresh_token", refresh_token=current.refresh); post)
-            savechatgptcredential(path, fresh)
-            fresh
+        if current.expires_at <= time() + CHATGPT_REFRESH_MARGIN || current.access == rejected
+            lockchatgpt(path) do
+                refreshchatgpt(path, readchatgptcredential(path), rejected, post)
+            end
+        else
+            current
         end
     end
 end
@@ -125,61 +130,72 @@ function chatgptauthorize(device, verifier, state, nonce, redirect_uri)
     "$CHATGPT_AUTHORIZE_URL?$query"
 end
 
-function chatgptcallback(state)
-    # Only a callback with the matching state can finish login; unrelated browser
-    # requests do not consume it. The first valid result wins.
-    result = Channel{Union{Nothing,NamedTuple{(:code, :client_id),Tuple{String,String}}}}(1)
-    guard = ReentrantLock()
-    function handler(request)
-        target = HTTP.URI(request.target)
-        target.path == CHATGPT_CALLBACK_PATH || return HTTP.Response(404, "Not found.")
-        request.method == "GET" || return HTTP.Response(405, "Method not allowed.")
-        query = HTTP.queryparams(target.query)
-        get(query, "state", "") == state || return HTTP.Response(400, "Invalid sign-in state.")
-        denied = haskey(query, "error")
-        code, client_id = get(query, "code", ""), strip(get(query, "client_id", ""))
-        denied || (!isempty(code) && !isempty(client_id)) || return HTTP.Response(400, "Incomplete sign-in callback.")
-        lock(guard) do
-            isready(result) && return HTTP.Response(409, "Sign-in was already received.")
-            put!(result, denied ? nothing : (; code, client_id=String(client_id)))
-            HTTP.Response(denied ? 400 : 200; headers=["Content-Type" => "text/plain; charset=utf-8", "Cache-Control" => "no-store"],
-                body=denied ? "ChatGPT sign-in was not completed." : "ChatGPT returned authorization. Return to jf to finish signing in.")
-        end
+function callbackauthorization(request, state)
+    target = HTTP.URI(request.target)
+    query = HTTP.queryparams(target.query)
+    denied = haskey(query, "error")
+    code, client_id = get(query, "code", ""), strip(get(query, "client_id", ""))
+    if target.path != CHATGPT_CALLBACK_PATH
+        HTTP.Response(404, "Not found.")
+    elseif request.method != "GET"
+        HTTP.Response(405, "Method not allowed.")
+    elseif get(query, "state", "") != state
+        HTTP.Response(400, "Invalid sign-in state.")
+    elseif !denied && (isempty(code) || isempty(client_id))
+        HTTP.Response(400, "Incomplete sign-in callback.")
+    else
+        (; denied, code, client_id=String(client_id))
     end
+end
+
+receiveauthorization(result, received, response::HTTP.Response) = response
+function receiveauthorization(result, received, authorization::NamedTuple)
+    if Threads.atomic_cas!(received, false, true)
+        HTTP.Response(409, "Sign-in was already received.")
+    else
+        put!(result, authorization)
+        denied = authorization.denied
+        HTTP.Response(denied ? 400 : 200; headers=["Content-Type" => "text/plain; charset=utf-8", "Cache-Control" => "no-store"],
+            body=denied ? "ChatGPT sign-in was not completed." : "Authorized. Return to jf to finish signing in.")
+    end
+end
+
+function chatgptcallback(state)
+    result = Channel{NamedTuple{(:denied, :code, :client_id),Tuple{Bool,String,String}}}(1)
+    received = Threads.Atomic{Bool}(false)
+    handler = request -> receiveauthorization(result, received, callbackauthorization(request, state))
     (; handler, result)
 end
 
 function chatgptlogin(path=chatgptauthpath(); notify, post=HTTP.post, port=CHATGPT_CALLBACK_PORT, timeout=300)
-    device = authoperation(() -> chatgptdevice(path), "Could not initialize jf's ChatGPT sign-in. Check state directory permissions.")
+    device = authoperation(() -> chatgptdevice(path), "ChatGPT sign-in initialization failed. Check state directory permissions.")
     verifier, state, nonce = oauthrandom(), oauthrandom(), oauthrandom()
     (; handler, result) = chatgptcallback(state)
-    server = authoperation("Could not listen on 127.0.0.1:$port. Close any other pending OpenAI login and try again.") do
+    server = authoperation("Cannot listen on 127.0.0.1:$port. Close other OpenAI logins and retry.") do
         HTTP.serve!(handler, "127.0.0.1", port; read_timeout=5, write_timeout=5)
     end
     redirect_uri = chatgptredirect(HTTP.port(server))
     authorization = try
         notify(chatgptauthorize(device, verifier, state, nonce, redirect_uri))
-        timedwait(() -> isready(result), timeout; pollint=0.05) === :ok || throw(ChatGPTAuthError("ChatGPT sign-in timed out. Run `jf login` to try again."))
-        # Leave the result in the channel until shutdown, so repeated callbacks
-        # cannot replace it and the first browser response can finish sending.
+        timedwait(() -> isready(result), timeout; pollint=0.05) === :ok || throw(ChatGPTAuthError("ChatGPT sign-in timed out. Run `jf login` again."))
+
         fetch(result)
     finally
         isready(result) ? close(server) : HTTP.forceclose(server)
     end
-    authorization === nothing && throw(ChatGPTAuthError("ChatGPT sign-in was not completed. Run `jf login` to try again."))
-    authoperation("Could not save jf's ChatGPT credentials. Check state directory permissions and run `jf login` again.") do
+    authorization.denied && throw(ChatGPTAuthError("ChatGPT sign-in incomplete. Run `jf login` again."))
+    authoperation("ChatGPT credentials not saved. Check state directory permissions and run `jf login` again.") do
         lockchatgpt(path) do
             (; code, client_id) = authorization
             credential = chatgpttokens(client_id, (grant_type="authorization_code", code, code_verifier=verifier, redirect_uri); post)
             savechatgptcredential(path, credential)
         end
     end
-    nothing
 end
 
 function chatgptlogout(path=chatgptauthpath())
-    authoperation("Could not remove jf's ChatGPT credentials. Check state directory permissions.") do
-        isdir(dirname(path)) || return nothing
-        lockchatgpt(() -> rm(path; force=true), path)
+    authoperation("ChatGPT credentials not removed. Check state directory permissions.") do
+        isdir(dirname(path)) && lockchatgpt(() -> rm(path; force=true), path)
+        path
     end
 end

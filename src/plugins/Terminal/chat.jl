@@ -2,13 +2,13 @@ struct TerminalChat
     owners::Dict{Symbol,Symbol}
     turns::Dict{Symbol,Vector{Symbol}}
     ids::Vector{Symbol}
-    tabs::Tachikoma.TabBar{Tachikoma.BracketTabs}
+    tabs::TabBar{BracketTabs}
 end
 
-chatlabel(id) = [Tachikoma.Span(terminaltext(string(id), isprint), Tachikoma.RESET)]
-TerminalChat(id::Symbol) = TerminalChat(Dict{Symbol,Symbol}(), Dict(id => Symbol[]), [id], Tachikoma.TabBar([chatlabel(id)]; focused=true))
+chatlabel(id) = [Span(sanitize(string(id), isprint), RESET)]
+TerminalChat(id::Symbol) = TerminalChat(Dict{Symbol,Symbol}(), Dict(id => Symbol[]), [id], TabBar([chatlabel(id)]; focused=true))
 terminalowner(submit, id) = id
-terminalowner(callback::Base.Fix1{typeof(submit),H}, id) where {H<:Host} = owner(callback.x, id)
+terminalowner(callback::HostSubmission, id) = owner(callback.x, id)
 terminalowner(chat::TerminalChat, notice::Notice) = get(chat.owners, notice.session, notice.chat)
 terminalids(model) = model.chat.ids
 terminalturns(chat, id) = get(chat.turns, id, ())
@@ -29,40 +29,38 @@ function register!(model, chat, id)
         get!(() -> terminalview(Session(chat)), model.views, chat)
         empty!(model.transcript.layouts)
     end
-    nothing
+    model
 end
 
 resettabs!(chat) = empty!(chat.tabs._tab_rects)
 
-function drawtabs!(chat::TerminalChat, selected, buffer, area)
+function drawtabs!(chat, selected, buffer, area)
     tabs = chat.tabs
-    active, inactive = Tachikoma.tstyle(:primary; bold=true), Tachikoma.tstyle(:text_dim)
+    active, inactive = tstyle(:primary; bold=true), tstyle(:text_dim)
     style = tabs.tab_style
-    tabs.tab_style = Tachikoma.TabBarStyle(style.decoration, active, inactive, style.separator, style.overflow_char, inactive, style.tab_colors)
-    Tachikoma.set_value!(tabs, searchsortedfirst(chat.ids, selected))
+    tabs.tab_style = TabBarStyle(style.decoration, active, inactive, style.separator, style.overflow_char, inactive, style.tab_colors)
+    set_value!(tabs, searchsortedfirst(chat.ids, selected))
     for (index, label) in enumerate(tabs.labels)
-        spans = label::Vector{Tachikoma.Span}
-        spans[1] = Tachikoma.Span(spans[1].content, index == tabs.active ? active : inactive)
+        spans = label::Vector{Span}
+        spans[1] = Span(spans[1].content, index == tabs.active ? active : inactive)
     end
-    Tachikoma.render(tabs, area, buffer)
+    render(tabs, area, buffer)
 end
 
-function tabmouse!(model, event)
-    !(event.shift || event.alt || event.ctrl) && Tachikoma.handle_mouse!(model.chat.tabs, event) === :changed && selecttab!(model)
-end
+tabmouse!(model, event) = !(event.shift || event.alt || event.ctrl) && handle_mouse!(model.chat.tabs, event) === :changed && selecttab!(model)
 
 function switchsession!(model, shift)
     tabs, ids = model.chat.tabs, terminalids(model)
     if length(ids) > 1
-        Tachikoma.set_value!(tabs, searchsortedfirst(ids, model.selected))
-        Tachikoma.handle_key!(tabs, Tachikoma.KeyEvent(shift < 0 ? :left : :right))
+        set_value!(tabs, searchsortedfirst(ids, model.selected))
+        handle_key!(tabs, KeyEvent(shift < 0 ? :left : :right))
         selecttab!(model)
     end
-    nothing
+    model
 end
 
 function selecttab!(model)
-    id = terminalids(model)[Tachikoma.value(model.chat.tabs)]
+    id = terminalids(model)[value(model.chat.tabs)]
     select!(model, id)
     collapseweb!(model, model.web)
     terminalswitch(model.submit, id)
@@ -76,7 +74,7 @@ function rememberchat!(model, chat, previous, snapshot)
         lastreply = isempty(snapshot.lastreply) ? root.lastreply : snapshot.lastreply
         model.views[chat] = merge(root, (; snapshot.status, lastreply, running))
     end
-    nothing
+    model
 end
 
 function terminalstatus(snapshot)

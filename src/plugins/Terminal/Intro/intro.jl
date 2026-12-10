@@ -42,82 +42,81 @@ mutable struct Intro{F,A} <: Tachikoma.Model
     rawcapture::Bool
     pasting::Bool
     quit::Bool
-    wake::Base.RefValue{Function}
+    wake::RefValue{Function}
 end
 
-function Intro(load, settings::IntroSettings)
-    Intro(load, Overprint(settings), StartPrompt("PRESS ANY KEY TO START"), settings.motion && Tachikoma.animations_enabled(), 0, nothing, nothing, nothing, nothing, false, false, false, Ref{Function}(Returns(nothing)))
-end
+Intro(load, settings::IntroSettings) = Intro(load, Overprint(settings), StartPrompt("PRESS ANY KEY TO START"), settings.motion && animations_enabled(), 0, nothing, nothing, nothing, nothing, false, false, false, Ref{Function}(Returns(false)))
 
-function Tachikoma.init!(intro::Intro, terminal::Tachikoma.Terminal)
+function init!(intro::Intro, terminal::Tachikoma.Terminal)
     captureinput!(intro, terminal)
     flush(terminal.io)
+    intro
 end
 
-Tachikoma.set_wake!(intro::Intro, wake::Function) = (intro.wake[] = wake)
-Tachikoma.handle_all_key_actions(::Intro) = true
+set_wake!(intro::Intro, wake::Function) = (intro.wake[] = wake)
+handle_all_key_actions(::Intro) = true
 booted(intro) = booted(intro, intro.phase)
 booted(intro, ::Nothing) = nothing
 booted(intro, ::Union{IntroReady,IntroStarted}) = fetch(intro.loading)::Terminal
-Tachikoma.task_queue(intro::Intro) = intro.phase === nothing ? nothing : Tachikoma.task_queue(booted(intro))
-Tachikoma.should_quit(intro::Intro) = intro.quit || quitchat(booted(intro))
+task_queue(intro::Intro) = intro.phase === nothing ? nothing : task_queue(booted(intro))
+should_quit(intro::Intro) = intro.quit || quitchat(booted(intro))
 quitchat(::Nothing) = false
-quitchat(terminal::Terminal) = Tachikoma.should_quit(terminal)
-Tachikoma.has_pending_output(intro::Intro) = intro.phase isa IntroStarted && Tachikoma.has_pending_output(booted(intro))
+quitchat(terminal::Terminal) = should_quit(terminal)
+has_pending_output(intro::Intro) = intro.phase isa IntroStarted && has_pending_output(booted(intro))
 
-function Tachikoma.cleanup!(intro::Intro)
+function cleanup!(intro::Intro)
     restoreinput!(intro)
     closechat!(booted(intro))
 end
 
-closechat!(::Nothing) = nothing
+closechat!(::Nothing) = false
 function closechat!(model::Terminal)
     try
-        Tachikoma.cleanup!(model)
+        cleanup!(model)
     finally
         stopweb!(model.web)
     end
 end
 
-Tachikoma.pre_render!(intro::Intro) = prepare!(intro, booted(intro))
+pre_render!(intro::Intro) = prepare!(intro, booted(intro))
 prepare!(intro, ::Nothing) = resizeterminal!(intro.reports, intro.terminal)
-prepare!(intro, model::Terminal) = Tachikoma.pre_render!(model)
-Tachikoma.post_render!(intro::Intro) = finish!(intro, booted(intro))
-finish!(intro, model::Terminal) = Tachikoma.post_render!(model)
+prepare!(intro, model::Terminal) = pre_render!(model)
+post_render!(intro::Intro) = finish!(intro, booted(intro))
+finish!(intro, model::Terminal) = post_render!(model)
 function finish!(intro, ::Nothing)
     probeterminal!(intro.reports, intro.terminal)
     intro.quit || boot!(intro, intro.loading)
-    nothing
+    intro
 end
 
 function boot!(intro, ::Nothing)
-    # The first frame is already on screen. Only publish the model on the UI thread.
+
     load = intro.load
     intro.loading = Threads.@spawn load()
-    nothing
+    intro
 end
 
 function boot!(intro, loading::Task)
     istaskdone(loading) && mount!(intro, fetch(loading))
-    nothing
+    intro
 end
 
 function mount!(intro, model::Terminal)
     model.terminal, model.reports, model.rawcapture = intro.terminal, intro.reports, intro.rawcapture
-    Tachikoma.set_wake!(model, intro.wake[])
+    set_wake!(model, intro.wake[])
     startterminal!(model, model.terminal)
     intro.terminal = nothing
     intro.phase = IntroReady(max(intro.tick, intro.motion ? settled(intro.art.settings) : 0))
     startweb!(model.web, model)
-    nothing
+    intro
 end
 
-Tachikoma.update!(intro::Intro, event::Tachikoma.TaskEvent) = relay!(booted(intro), event)
-Tachikoma.update!(intro::Intro, event::Tachikoma.MouseEvent) = intro.phase isa IntroStarted && relay!(booted(intro), event)
-relay!(::Nothing, event) = nothing
-relay!(model::Terminal, event) = Tachikoma.update!(model, event)
+update!(intro::Intro, event::TaskEvent) = relay!(booted(intro), event)
+update!(intro::Intro, event::MouseEvent) = intro.phase isa IntroStarted && relay!(booted(intro), event)
+relay!(::Nothing, event) = false
+relay!(model::Terminal, event) = update!(model, event)
 
-Tachikoma.update!(intro::Intro, event::Tachikoma.KeyEvent) = press!(intro, intro.phase, event)
+update!(intro::Intro, event::KeyEvent) = press!(intro, intro.phase, event)
 terminaldriver(intro, ::Nothing) = intro.terminal
 terminaldriver(intro, state::IntroReady) = booted(intro, state).terminal
 startable(intro, ::Nothing) = false
@@ -129,50 +128,43 @@ function press!(intro, state::Union{Nothing,IntroReady}, event)
     raw = rawinput(terminal)
     if intro.pasting || raw == PASTE_START
         intro.pasting = raw != PASTE_END
-    elseif event.action !== Tachikoma.key_release && !acceptreport!(intro.reports, terminal, raw)
+    elseif event.action !== key_release && !acceptreport!(intro.reports, terminal, raw)
         key = keyevent(event, raw)
         if key.key === :ctrl_c
             intro.quit = true
-        elseif !intro.quit && key.action === Tachikoma.key_press && key.key !== :unknown && startable(intro, state)
+        elseif !intro.quit && key.action === key_press && key.key !== :unknown && startable(intro, state)
             intro.phase = IntroStarted(intro.tick, keyid(event))
         end
     end
-    nothing
+    intro
 end
 
 function press!(intro, state::IntroStarted, event)
     model = booted(intro, state)
     if keyid(event) === state.key
         key = keyevent(event, rawinput(model.terminal))
-        if key.action === Tachikoma.key_release
+        if key.action === key_release
             intro.phase = IntroStarted(state.tick, nothing)
-        elseif key.action === Tachikoma.key_press && intro.tick > state.tick
+        elseif key.action === key_press && intro.tick > state.tick
             intro.phase = IntroStarted(state.tick, nothing)
-            Tachikoma.update!(model, event)
+            update!(model, event)
         end
-    elseif event.action !== Tachikoma.key_release
+    elseif event.action !== key_release
         if state.key !== nothing && !model.terminal.kitty_keyboard
             intro.phase = IntroStarted(state.tick, nothing)
         end
-        Tachikoma.update!(model, event)
+        update!(model, event)
     end
-    nothing
+    intro
 end
 
-function Tachikoma.view(intro::Intro, frame::Tachikoma.Frame)
+function Tachikoma.view(intro::Intro, frame::Frame)
     draw!(intro, frame, intro.phase)
     intro.tick += 1
-    nothing
+    frame
 end
 
-function splash!(intro, frame)
-    tick = intro.tick
-    last = settled(intro.art.settings)
-    if intro.motion ? tick <= last : iszero(tick)
-        paint!(intro.art, intro.motion ? tick : last)
-    end
-    blit!(frame, intro.art)
-end
+splash!(intro, frame) = blit!(frame, intro.art, intro.motion ? intro.tick : settled(intro.art.settings))
 
 draw!(intro, frame, ::Nothing) = splash!(intro, frame)
 function draw!(intro, frame, state::IntroReady)
@@ -180,9 +172,9 @@ function draw!(intro, frame, state::IntroReady)
     (; prompt_on_frames, prompt_off_frames) = intro.art.settings
     age = intro.tick - state.tick
     if age >= 0 && (!intro.motion || mod(age, prompt_on_frames + prompt_off_frames) < prompt_on_frames)
-        overlay!(frame, intro.prompt, intro.art.palette)
+        overlay!(frame, intro.prompt)
     end
-    nothing
+    frame
 end
 
 function draw!(intro, frame, state::IntroStarted)
@@ -190,5 +182,5 @@ function draw!(intro, frame, state::IntroStarted)
     age = intro.tick - state.tick
     duration = intro.art.settings.confirm_frames
     intro.motion && age < duration && flash!(frame, age, duration)
-    nothing
+    frame
 end
