@@ -78,13 +78,3 @@ Code must be clear from hydrological, mathematical, and CS perspectives
 Never hardcode Float64: no literal 0.0 or 1.0 in kernels or constructors. Use zero(grid), one(grid), convert(FT, 1//2), or rational literals
 Minimize allocation; favor inline computation
 Dispatch over conditionals: use Julia's type system and multiple dispatch instead of if/else branching. Backend-specific code goes in ext/ extensions, not if branches in src/
-
-## Julia source token budget
-
-Keep `src/**/*.jl` strictly below **100,000 tokens**. Count each file separately with `o200k_base`, including comments and strings. Check before committing source changes; the count includes tracked and non-ignored new Julia files:
-
-```sh
-uv run --no-project --with tiktoken==0.12.0 python scripts/source_tokens.py
-```
-
-If a feature cannot be made small enough without sacrificing readability, simplify existing code elsewhere in the same change until the total is back under budget. Large, human-readable refactors are welcome if they preserve the plug-in architecture, information hiding, axiomatic design, and all other project requirements. Do not minify code or move it out of `src/` to meet the budget.
