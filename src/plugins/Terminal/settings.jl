@@ -34,6 +34,10 @@ function preferences(settings)
         (:image_height, "Read image height", "Maximum image height in pixels."),
         (:image_base64_bytes, "Read image bytes", "Maximum base64 image bytes returned per read."),
     )))
+    append!(rows, preferences(:intro, get(settings, :intro, nothing), (
+        (:enabled, "Startup intro", "Show the JF title before chat. Restart to apply."),
+        (:motion, "Intro motion", "Animate the title and blink the start prompt. Restart to apply."),
+    )))
     append!(rows, preferences(:web, get(settings, :web, nothing), (
         (:enabled, "Local web on startup", "Start a loopback web UI with the terminal. Restart to apply."),
         (:port, "Local web port", "Loopback port for the terminal; 0 picks a free port. Restart to apply."),

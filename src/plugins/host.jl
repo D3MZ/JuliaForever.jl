@@ -177,7 +177,7 @@ end
 
 preferencevalue(settings, ::Val) = settings
 preferencevalue(model::Model, ::Val{:model}) = modelvalues(model)
-preferencevalue(settings, ::Union{Val{:web},Val{:cloudflare},Val{:read}}) = (; (name => getproperty(settings, name) for name in propertynames(settings))...)
+preferencevalue(settings, ::Union{Val{:web},Val{:cloudflare},Val{:read},Val{:intro}}) = (; (name => getproperty(settings, name) for name in propertynames(settings))...)
 
 function setpreferences!(host, patch, message)
     lock(host.state) do value

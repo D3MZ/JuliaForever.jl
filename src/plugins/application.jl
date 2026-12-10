@@ -22,15 +22,18 @@ function saveapppreferences(path, protocol, patch)
     end
 end
 
-function appagent(; path=apppreferences(), env=ENV, root=pwd(), directory=joinpath(root, ".juliaforever"),
-                  plugins=merge(baseplugins(; root, directory), (; logging=RunLog(joinpath(directory, "events.jsonl")))))
-    saved = try
+function loadapppreferences(path)
+    try
         loadpreferences(path)
     catch error
         error isa TOML.ParserError || rethrow()
         @warn "Ignoring invalid Julia Forever preferences" path
         (;)
     end
+end
+
+function appagent(; path=apppreferences(), saved=loadapppreferences(path), env=ENV, root=pwd(), directory=joinpath(root, ".juliaforever"),
+                  plugins=merge(baseplugins(; root, directory), (; logging=RunLog(joinpath(directory, "events.jsonl")))))
     overrides = environmentconfiguration(env)
     protocol = Symbol(get(overrides.model, :protocol, get(get(saved, :model, (;)), :protocol, :chatgpt)))
     defaults = defaultconfiguration(Dict{String,String}())
@@ -44,7 +47,7 @@ function appagent(; path=apppreferences(), env=ENV, root=pwd(), directory=joinpa
     web = websettings(merge((enabled=get(get(saved, :pairing, (;)), :enabled, true),), get(saved, :web, (;))))
     cloudflare = CloudflareSettings(; get(saved, :cloudflare, (;))...)
     profile = (model=configuration(configuration(model, globalmodel), get(models, protocol, (;))), fast=merge(fast, get(fastmodels, protocol, (;))),
-        skills=get(saved, :skills, (;)), codex=get(saved, :codex, (;)), read=get(saved, :read, (;)), tool_results=get(saved, :tool_results, (;)), limits=get(saved, :limits, (;)), theme=get(saved, :theme, defaults.theme), web, cloudflare)
+        skills=get(saved, :skills, (;)), codex=get(saved, :codex, (;)), read=get(saved, :read, (;)), tool_results=get(saved, :tool_results, (;)), limits=get(saved, :limits, (;)), theme=get(saved, :theme, defaults.theme), intro=get(saved, :intro, (;)), web, cloudflare)
     values = plugins.configuration((; defaults, profile, overrides))
     composeagent(merge(cloudflareplugins(values.cloudflare, env), plugins), values; env)
 end
@@ -75,7 +78,7 @@ function settingsdescription(settings)
     bytes = resultbudget(settings)
     results = bytes === nothing ? "unlimited inline" : "up to $bytes bytes inline"
     fields = Dict("web" => settingsfields(get(settings, :web, WebSettings())), "cloudflare" => settingsfields(get(settings, :cloudflare, CloudflareSettings())),
-        "read" => settingsfields(settings.read), "limits" => settingsfields(settings.limits),
+        "read" => settingsfields(settings.read), "limits" => settingsfields(settings.limits), "intro" => settingsfields(settings.intro),
         "codex" => Dict("enabled" => codexmode(settings)))
     model = settings.model
     affinity = Val(model.protocol) isa ChatGPT ? (model=(; model.cache_affinity),) : (;)
@@ -86,15 +89,23 @@ end
 terminalsettings(callback::Base.Fix1{typeof(submit),H}) where {H<:Host} = hoststate(callback.x).agent.settings
 terminalplugins(callback::Base.Fix1{typeof(submit),H}) where {H<:Host} = hoststate(callback.x).agent.plugins
 
-function appterminal(host; options...)
+function appterminal(host; launch=nothing, options...)
     agent = hoststate(host).agent
     bindings = agent.plugins.keybindings(agent.settings.keys)
     initial = terminalview(activesession(host))
     describe = call -> describecall(hoststate(host).agent, call)
     settings = websettings(get(agent.settings, :web, (;)))
-    terminal = agent.plugins.terminal
-    web = settings.enabled && terminal === launchterminal ? (; web=TerminalWeb(announce -> startweb(host, settings.port, announce))) : (;)
-    terminal(Base.Fix1(submit, host), initial; bindings, events=host.events, describe, web..., options...)
+    web = settings.enabled && agent.plugins.terminal === launchterminal ? (; web=TerminalWeb(announce -> startweb(host, settings.port, announce))) : (;)
+    something(launch, agent.plugins.terminal)(Base.Fix1(submit, host), initial; bindings, events=host.events, describe, web..., options...)
+end
+
+appintro(load, settings) = Intro(() -> appterminal(load(); launch=Terminal), settings)
+
+function appterminal(; path=apppreferences(), options...)
+    saved = loadapppreferences(path)
+    intro = introsettings(get(saved, :intro, (;)))
+    load = () -> apphost(; path, saved)
+    intro.enabled ? terminalapp(appintro(load, intro); options...) : appterminal(load(); options...)
 end
 
 webpublisher(plugin) = plugin
@@ -177,7 +188,7 @@ function julia_main()::Cint
         atexit(() -> stopweb(server))
         wait(server)
     elseif isempty(ARGS)
-        appterminal(apphost())
+        appterminal()
     else
         println(stderr, APP_USAGE)
         return 2

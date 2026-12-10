@@ -4,14 +4,24 @@ const TERMINAL_INPUT_OFF = "\e[?2004l\e[?1007r"
 const PASTE_START = codeunits("\e[200~")
 const PASTE_END = codeunits("\e[201~")
 
-function Tachikoma.init!(model::Terminal, terminal::Tachikoma.Terminal)
+function captureinput!(model, terminal)
     model.terminal = terminal
     model.rawcapture = Tachikoma.raw_capture_enabled()
     Tachikoma.enable_raw_capture!()
     print(terminal.io, TERMINAL_INPUT_ON)
+    nothing
+end
+
+function startterminal!(model::Terminal, terminal)
     terminal.mouse_enabled == model.mouse || Tachikoma.toggle_mouse!(terminal)
     flush(terminal.io)
+    forward!(model, model.events)
     nothing
+end
+
+function Tachikoma.init!(model::Terminal, terminal::Tachikoma.Terminal)
+    captureinput!(model, terminal)
+    startterminal!(model, terminal)
 end
 
 function restoreinput(terminal)

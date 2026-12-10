@@ -116,12 +116,10 @@ function Terminal(submit, snapshot::NamedTuple; bindings=DEFAULTKEYBINDINGS, eve
         outbox=Pair{Symbol,String}[], pending=Symbol[], compaction=nothing, usage=nothing, report=terminalreport(()))
     snapshot = merge(defaults, snapshot)
     keys = voicekeys(bindingmap(bindings), terminalplugins(submit))
-    model = Terminal(submit, Dict{Symbol,NamedTuple}(snapshot.session => snapshot), TerminalChat(snapshot.session), snapshot.session,
+    Terminal(submit, Dict{Symbol,NamedTuple}(snapshot.session => snapshot), TerminalChat(snapshot.session), snapshot.session,
         Dict{Symbol,Tachikoma.ScrollPane}(), Tachikoma.TextArea(text=snapshot.draft), String[], 1, "", UInt64(0),
         nothing, nothing, nothing, mouse, false, nothing, keys, keyhints(keys), Channel{Notice}(Inf), events,
         Base.Lockable(Ref{Function}(Returns(nothing))), TerminalDisplay(), TerminalActivity(describe, activity_style), TerminalPointer(), TerminalTranscript(), terminaltheme(submit), nothing, ModelCatalogues(), nothing, web, false)
-    forward!(model, events)
-    model
 end
 
 Terminal(submit, session::Session; options...) = Terminal(submit, terminalview(session); options...)
@@ -346,3 +344,4 @@ function renderterminal(path, snapshot; width=120, height=36)
 end
 
 include("workspace.jl")
+include("Intro/intro.jl")

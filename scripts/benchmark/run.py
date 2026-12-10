@@ -103,6 +103,11 @@ def install(name, app, root, log, version, env, workspace):
 
 def session(name, command, env, workspace, log):
     home = Path(env["HOME"])
+    if name == "Julia Forever":
+        # Measure the composer directly, not time spent waiting at the title.
+        config = home / "jf.toml"
+        config.write_text("[intro]\nenabled = false\n")
+        env["JF_CONFIG"] = str(config)
     if name == "DSH":
         plugin = "@deepseek-harness-tui/dsh-tui"
         version = latest(plugin)

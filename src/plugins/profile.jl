@@ -75,7 +75,7 @@ function settingsconfiguration(values)
     bytes === nothing || (bytes isa Int && bytes >= 0) || throw(ArgumentError("tool_results.inline_bytes must be a nonnegative integer or \"unlimited\"."))
     model = modelconfiguration(values.model)
     authentication = authenticationconfiguration(values.authentication, model.protocol)
-    merge(values, (; model, authentication, read=readsettings(get(values, :read, (;)))))
+    merge(values, (; model, authentication, read=readsettings(get(values, :read, (;))), intro=introsettings(get(values, :intro, (;)))))
 end
 
 modelconfiguration(model::Model) = model
