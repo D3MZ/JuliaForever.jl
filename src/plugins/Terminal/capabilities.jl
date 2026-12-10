@@ -1,10 +1,10 @@
-function terminalapp(model; io=nothing, input=nothing, tty_out=nothing, tty_size=nothing, on_terminal=nothing, options...)
+function terminalapp(model; io=nothing, input=nothing, tty_out=nothing, tty_size=nothing, on_terminal=nothing, fps=DEFAULTS.terminal.fps, options...)
     if Sys.isunix() && io === nothing && input === nothing && tty_out === nothing && stdin isa Base.TTY
         open("/dev/tty", "w") do output
-            terminalapp(model, output; on_terminal, options...)
+            terminalapp(model, output; on_terminal, fps, options...)
         end
     else
-        Tachikoma.app(model; default_bindings=false, io, input, tty_out, tty_size, on_terminal, options...)
+        Tachikoma.app(model; default_bindings=false, io, input, tty_out, tty_size, on_terminal, fps, options...)
     end
 end
 

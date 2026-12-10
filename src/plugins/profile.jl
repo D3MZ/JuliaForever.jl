@@ -3,7 +3,7 @@ function baseplugins(; root=pwd(), directory=joinpath(root, ".juliaforever"))
 end
 
 """A plugin layer selecting grouped turn activity or flat tool cards in the terminal."""
-function terminalactivityprofile(style=:grouped)
+function terminalactivityprofile(style=Symbol(DEFAULTS.terminal.activity_style))
     activitygrouped(style)
     terminal = (args...; options...) -> launchterminal(args...; activity_style=style, options...)
     (; terminal)
@@ -18,7 +18,7 @@ openrouterprofile() = (model=(protocol=:openrouter,),)
 """Enable Codex media alongside any provider, or also use Codex for inference."""
 codexprofile(; inference=true) = merge(inference ? (model=(protocol=:codex,),) : (;), (codex=(enabled=true,),))
 
-codexmode(settings) = get(get(settings, :codex, (;)), :enabled, "auto")
+codexmode(settings) = get(get(settings, :codex, (;)), :enabled, DEFAULTS.codex.enabled)
 codexenabled(settings) = codexenabled(settings, codexmode(settings))
 codexenabled(settings, enabled::Bool) = enabled
 function codexenabled(settings, mode)
@@ -43,11 +43,11 @@ function composeagent(plugins, values; env=ENV, root=pwd(), directory=joinpath(r
     end
     if codexenabled(settings)
         mediadirectory = plugins.journal isa Journal ? plugins.journal.directory : directory
-        options = (; directory=mediadirectory, env, root, codex=true)
+        options = (; directory=mediadirectory, env, root, codex=true, voice=get(settings, :live_voice, DEFAULTS.live_voice))
         plugins = merge(instantiateplugins((entries.image_generation, entries.dictation, entries.live_voice), options), plugins)
         settings = merge(settings, (; tools=merge(entries.image_generation.tools, settings.tools)))
-    elseif !isempty(get(env, "OPENAI_API_KEY", ""))
-        plugins = merge(instantiateplugins((entries.live_voice,), (; env)), plugins)
+    elseif !isempty(get(env, credentialname(Val(:openai)), ""))
+        plugins = merge(instantiateplugins((entries.live_voice,), (; env, voice=get(settings, :live_voice, DEFAULTS.live_voice))), plugins)
     end
     agentprofile(AgentSpec(withoutroles(plugins, excluded), settings))
 end
@@ -65,10 +65,14 @@ function environmentconfiguration(env)
     (; model, authentication, fast, codex)
 end
 
-function defaultconfiguration(env=ENV)
-    defaults = (; model=(protocol=:chat, model=""), fast=(model="", thinking="low"), authentication=(;), system="You are Julia Forever, a coding assistant working in a local workspace. Read known paths directly instead of listing first; avoid system-wide searches. Batch independent tool calls; wait for a write or command to finish before reading its output. Save a working artifact early. When a command generates a screenshot or render, use shell's image option to inspect it in the same result. Verify the requested deliverable and hand it off once the checks pass. Spawn independent agents with explicit context when useful.", tools=basetools(), tool_results=(inline_bytes=2048,), skills=(roots=(), selected=()), prices=nothing, limits=(turns=Inf, tokens=Inf), options=(;), keys=(), theme=Tachikoma.theme().name)
-    configuration(defaults, environmentconfiguration(env))
+function baseconfiguration(env)
+    defaults = Base.structdiff(DEFAULTS, NamedTuple{(:app, :providers)})
+    pricing = merge(defaults.pricing, (; cache_path=pricecachepath(env)))
+    merge(defaults, (; pricing, authentication=(;), tools=basetools(),
+        prices=nothing, options=(;), keys=(), theme=Tachikoma.theme().name))
 end
+
+defaultconfiguration(env=ENV) = configuration(baseconfiguration(env), environmentconfiguration(env))
 
 defaultsettings() = settingsconfiguration(defaultconfiguration())
 AgentSpec(; plugins=baseplugins(), settings=defaultsettings()) = AgentSpec(plugins, settings)
@@ -87,10 +91,13 @@ function settingsconfiguration(values)
     bytes === nothing || (bytes isa Int && bytes >= 0) || throw(ArgumentError("tool_results.inline_bytes must be a nonnegative integer or \"unlimited\"."))
     model = modelconfiguration(values.model)
     authentication = authenticationconfiguration(values.authentication, model.protocol)
-    merge(values, (; model, authentication, read=readsettings(get(values, :read, (;))), shell=shellsettings(get(values, :shell, (;))), responses=responseconfig(get(values, :responses, (;))), intro=introsettings(get(values, :intro, (;)))))
+    merge(values, (; model, authentication,
+        read=readsettings(get(values, :read, (;))), shell=shellsettings(get(values, :shell, (;))),
+        responses=responseconfig(get(values, :responses, (;))), intro=introsettings(get(values, :intro, (;))),
+        pricing=pricing(get(values, :pricing, (;))), web=websettings(get(values, :web, (;)))))
 end
 
 modelconfiguration(model::Model) = model
-modelconfiguration(model::NamedTuple) = Model(; merge(model, (; protocol=Symbol(get(model, :protocol, :chat))))...)
+modelconfiguration(model::NamedTuple) = Model(; merge(model, (; protocol=Symbol(get(model, :protocol, DEFAULTS.model.protocol))))...)
 authenticationconfiguration(authentication::Authentication, protocol) = authentication
 authenticationconfiguration(authentication::NamedTuple, protocol) = Authentication(; merge(authentication, (; protocol=Symbol(get(authentication, :protocol, protocol))))...)

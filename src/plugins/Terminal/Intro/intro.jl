@@ -1,12 +1,12 @@
 @kwdef struct IntroSettings
-    enabled::Bool = true
-    motion::Bool = true
-    hit_frames::Int = 8
-    hold_frames::Int = 2
-    recoil_frames::Int = 7
-    prompt_on_frames::Int = 32
-    prompt_off_frames::Int = 16
-    confirm_frames::Int = 6
+    enabled::Bool = DEFAULTS.intro.enabled
+    motion::Bool = DEFAULTS.intro.motion
+    hit_frames::Int = DEFAULTS.intro.hit_frames
+    hold_frames::Int = DEFAULTS.intro.hold_frames
+    recoil_frames::Int = DEFAULTS.intro.recoil_frames
+    prompt_on_frames::Int = DEFAULTS.intro.prompt_on_frames
+    prompt_off_frames::Int = DEFAULTS.intro.prompt_off_frames
+    confirm_frames::Int = DEFAULTS.intro.confirm_frames
 end
 
 introsettings(options) = introsettings(IntroSettings(; options...))

@@ -6,11 +6,11 @@ struct FileTools
 end
 
 Base.@kwdef struct ReadSettings
-    max_lines::Int = 2000
-    max_bytes::Int = 50 * 1024
-    image_width::Int = 2000
-    image_height::Int = 2000
-    image_base64_bytes::Int = 9 * 512 * 1024
+    max_lines::Int = DEFAULTS.read.max_lines
+    max_bytes::Int = DEFAULTS.read.max_bytes
+    image_width::Int = DEFAULTS.read.image_width
+    image_height::Int = DEFAULTS.read.image_height
+    image_base64_bytes::Int = DEFAULTS.read.image_base64_bytes
 end
 
 readsettings(settings::ReadSettings) = settings

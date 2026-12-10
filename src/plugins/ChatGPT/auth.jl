@@ -1,4 +1,4 @@
-using Base64: base64encode
+using Base64: base64decode, base64encode
 using FileWatching.Pidfile: mkpidlock
 using Random: RandomDevice
 using SHA: sha256
@@ -7,7 +7,7 @@ using UUIDs: UUID, uuid4
 # OpenAI's direct ChatGPT grant is separate from Codex CLI sign-in.
 const CHATGPT_AUTHORIZE_URL = "https://auth.openai.com/api/accounts/authorize"
 const CHATGPT_TOKEN_URL = "https://auth.openai.com/api/accounts/oauth/token"
-const CHATGPT_RESOURCE = "https://api.openai.com/v1"
+const CHATGPT_RESOURCE = defaultendpoint(Val(:openai))
 const CHATGPT_CALLBACK_PATH = "/auth/callback"
 const CHATGPT_CALLBACK_PORT = 1455
 const CHATGPT_DIRECT_SCOPE = "chatgpt.tokens.use.direct"
@@ -43,21 +43,12 @@ function lockchatgpt(operation, path)
     mkpidlock(operation, path * ".lock"; stale_age=60)
 end
 
-function writeauthfile(writecontents, path)
-    mktemp(dirname(path)) do temporary, io
-        chmod(temporary, 0o600)
-        writecontents(io)
-        close(io)
-        Base.Filesystem.rename(temporary, path)
-    end
-end
-
 function chatgptdevice(path)
     lockchatgpt(path) do
         devicepath = path * ".device"
         isfile(devicepath) && return UUID(strip(read(devicepath, String)))
         device = uuid4()
-        writeauthfile(io -> println(io, device), devicepath)
+        atomicwrite(io -> println(io, device), devicepath)
         device
     end
 end
@@ -77,7 +68,7 @@ end
 
 function savechatgptcredential(path, credential)
     (; access, refresh, client_id, expires_at) = credential
-    writeauthfile(path) do io
+    atomicwrite(path) do io
         TOML.print(io, Dict("access" => access, "refresh" => refresh, "client_id" => client_id, "expires_at" => expires_at))
     end
 end

@@ -16,17 +16,17 @@ struct LiveVoice
     instructions::String
 end
 
-function LiveVoice(env)
-    LiveVoice(env["OPENAI_API_KEY"], get(env, "JULIAFOREVER_REALTIME_MODEL", "gpt-realtime-2.1"),
-        get(env, "JULIAFOREVER_REALTIME_VOICE", "marin"), get(env, "JULIAFOREVER_REALTIME_TRANSCRIPTION", "gpt-4o-mini-transcribe"),
-        get(env, "JULIAFOREVER_REALTIME_INSTRUCTIONS", "You are Julia Forever. Keep spoken replies concise."))
+function LiveVoice(env; settings=DEFAULTS.live_voice)
+    LiveVoice(env[credentialname(Val(:openai))], get(env, "JULIAFOREVER_REALTIME_MODEL", settings.model),
+        get(env, "JULIAFOREVER_REALTIME_VOICE", settings.voice), get(env, "JULIAFOREVER_REALTIME_TRANSCRIPTION", settings.transcription),
+        get(env, "JULIAFOREVER_REALTIME_INSTRUCTIONS", settings.instructions))
 end
 
 (voice::LiveVoice)(arguments...) = livevoice(voice, arguments...)
 include("realtime.jl")
 
-voicebackend(::Val{true}, env) = CodexVoice(env)
-voicebackend(::Val{false}, env) = LiveVoice(env)
+voicebackend(::Val{true}, env, settings) = CodexVoice(env; settings)
+voicebackend(::Val{false}, env, settings) = LiveVoice(env; settings)
 
-builtin!(:live_voice, options -> SessionLauncher("Live voice", voicebackend(Val(get(options, :codex, false)), options.env));
+builtin!(:live_voice, options -> SessionLauncher("Live voice", voicebackend(Val(get(options, :codex, false)), options.env, get(options, :voice, DEFAULTS.live_voice)));
     name="Live voice", description="Open a separate realtime audio conversation.", category="Interfaces", isdefault=false)

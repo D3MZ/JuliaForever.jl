@@ -2,8 +2,7 @@ struct CodexVoice
     instructions::String
 end
 
-CodexVoice(env::AbstractDict) = CodexVoice(get(env, "JULIAFOREVER_REALTIME_INSTRUCTIONS",
-    "You are Julia Forever. Keep spoken replies concise. Use the text chat for work that needs tools."))
+CodexVoice(env::AbstractDict; settings=DEFAULTS.live_voice) = CodexVoice(get(env, "JULIAFOREVER_REALTIME_INSTRUCTIONS", settings.codex_instructions))
 interaction(name, service::SessionLauncher{CodexVoice}) = (; id=string(name), kind="session", service.label, transport="webrtc")
 
 const CODEX_CALL_URL = "$CODEX_MEDIA_ROOT/codex/realtime/calls?intent=quicksilver&architecture=avas"

@@ -15,7 +15,7 @@ Base.@nospecializeinfer function terminalreport(@nospecialize(history::Tuple))
             output += reply
             cached += read
             cache_write += details.cache_write
-            details.usd isa Real && (usd = something(usd, 0.0) + details.usd)
+            usd = addcost(usd, details.usd)
             model_id = details.model_id
             context_tokens = prompt + reply > 0 ? prompt + reply : nothing
             window = details.context_window
@@ -49,12 +49,14 @@ end
 
 terminalcost(account::CostAccount, snapshot, settings, totals) = cost(account)
 
+formatcost(amount) = 0 < amount < 1//1_000 ? @sprintf("\$%.6f", amount) : @sprintf("\$%.3f", amount)
+
 function terminalstats(snapshot, settings)
     snapshot.usage isa AbstractString && return snapshot.usage
     report = snapshot.report
     totals = something(snapshot.usage, report.totals)
     model = settings === nothing ? nothing : settings.model
-    model_id = model === nothing ? report.model_id : responsemodel(Val(model.protocol), model.model)
+    model_id = model === nothing ? report.model_id : model.model
     parts = String[]
     uncached = totals.input - totals.cached - report.cache_write
     for (prefix, n) in (("↑", uncached), ("↓", totals.output), ("R", totals.cached), ("W", report.cache_write))
@@ -66,7 +68,7 @@ function terminalstats(snapshot, settings)
         prompt > 0 && push!(parts, @sprintf("CH%.1f%%", 100 * get(latest, :cached, 0) / prompt))
     end
     estimate = terminalcost(get(snapshot, :account, nothing), snapshot, settings, totals)
-    estimate === nothing || push!(parts, @sprintf("\$%.3f", estimate))
+    estimate === nothing || push!(parts, (model !== nothing && subscription(model) ? "≈" : "") * formatcost(estimate))
     window = get(report.windows, model_id, nothing)
     if window !== nothing
         tokens = model_id == report.model_id ? report.context_tokens : nothing

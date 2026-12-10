@@ -338,8 +338,9 @@ end
 include("access.jl")
 
 @kwdef struct WebSettings
-    enabled::Bool = true
-    port::Int = 0
+    enabled::Bool = DEFAULTS.web.enabled
+    port::Int = DEFAULTS.web.port
+    standalone_port::Int = DEFAULTS.web.standalone_port
 end
 
 webgate(interface, ::Nothing, handler) = handler
@@ -405,7 +406,7 @@ function webpublish(interface, server, publish, announce; options...)
     end
 end
 
-function serveweb(submit; host="127.0.0.1", port=8080, events=nothing, snapshot=Returns((active="main", sessions=(), model=(id="", protocol=""), tools=())), catalogue=Returns((components=(), generation=0)), configure=(name, enabled) -> nothing, targeted=nothing, service=Returns(nothing), publisher=nothing, announce=Returns(nothing), options...)
+function serveweb(submit; host="127.0.0.1", port=DEFAULTS.web.standalone_port, events=nothing, snapshot=Returns((active="main", sessions=(), model=(id="", protocol=""), tools=())), catalogue=Returns((components=(), generation=0)), configure=(name, enabled) -> nothing, targeted=nothing, service=Returns(nothing), publisher=nothing, announce=Returns(nothing), options...)
     loadwebviews!()
     interface = Web(submit; events, snapshot, catalogue, configure, targeted, service)
     server = weblisten(interface, host, port; options...)

@@ -6,9 +6,9 @@ workdir(::Any) = nothing
 workdir(shell::ShellTools) = abspath(shell.root)
 
 Base.@kwdef struct ShellSettings
-    max_lines::Int = 2000
-    max_bytes::Int = 50 * 1024
-    timeout_seconds::Int = 0
+    max_lines::Int = DEFAULTS.shell.max_lines
+    max_bytes::Int = DEFAULTS.shell.max_bytes
+    timeout_seconds::Int = DEFAULTS.shell.timeout_seconds
 end
 
 shellsettings(settings::ShellSettings) = settings

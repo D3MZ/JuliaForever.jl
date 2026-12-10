@@ -132,6 +132,7 @@ function execute(run::Run, session::Session, ::Infer)
         directory = workdir(get(plugins, :shell, nothing))
         request = plugins.context((; history=session.history, model, system=settings.system, tools=toolcatalog(settings.tools), skills=run.skills, headers, options=settings.options, result_bytes=resultbudget(settings), conversation_id, workdir=directory, responses=get(settings, :responses, ResponseSettings())))
         received = false
+        requested_at = time()
         trace = (status, code) -> tracepoint(run, session, :provider_rejected, (; status, code))
         assets = assetsource(get(plugins, :assets, nothing))
         response = Base.ScopedValues.with(RESPONSE_TRACE => trace, ASSET_SOURCE => assets) do
@@ -144,7 +145,7 @@ function execute(run::Run, session::Session, ::Infer)
             end)
         end
         tracepoint(run, session, providerend(response), (; duration_ms=elapsedms(started), result_type=string(nameof(typeof(response)))))
-        response
+        settings.prices === nothing ? priced(response, model, get(settings, :pricing, nothing), requested_at) : response
     catch error
         tracepoint(run, session, :provider_failed, (; duration_ms=elapsedms(started), failurefields(error, catch_backtrace())...))
         error isa InterruptException && rethrow()

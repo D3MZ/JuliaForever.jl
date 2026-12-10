@@ -2,9 +2,9 @@
 const NativeResponses = Union{Val{:openai},Val{:openrouter},ChatGPT,Codex}
 
 Base.@kwdef struct ResponseSettings
-    connect_timeout_seconds::Int = 10
-    read_idle_timeout_seconds::Int = 120
-    request_timeout_seconds::Int = 0
+    connect_timeout_seconds::Int = DEFAULTS.responses.connect_timeout_seconds
+    read_idle_timeout_seconds::Int = DEFAULTS.responses.read_idle_timeout_seconds
+    request_timeout_seconds::Int = DEFAULTS.responses.request_timeout_seconds
 end
 
 responseconfig(values::NamedTuple) = responseconfig(ResponseSettings(; values...))
@@ -19,40 +19,13 @@ subscription(::Val) = false
 subscription(::Union{ChatGPT,Codex}) = true
 subscription(model::Model) = subscription(Val(model.protocol))
 
-defaultendpoint(::Val{:openai}) = "https://api.openai.com/v1"
-defaultendpoint(::Val{:openrouter}) = "https://openrouter.ai/api/v1"
-requesturl(::Union{Val{:openai},Val{:openrouter}}, model) = rstrip(model.endpoint, '/') * "/responses"
-credentialname(::Val{:openai}) = "OPENAI_API_KEY"
-credentialname(::Val{:openrouter}) = "OPENROUTER_API_KEY"
-authheaders(::Union{Val{:openai},Val{:openrouter}}, token::String) = ("Authorization" => "Bearer $token",)
-responseoptions(::Val, thinking) = thinking == "off" ? (;) : (reasoning=(effort=thinking,),)
-responseoptions(::Union{ChatGPT,Codex}, thinking) = thinking == "off" ? (;) : (reasoning=(effort=thinking, summary="auto"),)
+responseoptions(protocol, thinking) = thinking == "off" ? (;) : (reasoning=(effort=thinking, reasoningoptions(protocol)...),)
+reasoningoptions(::Val) = (;)
+reasoningoptions(::Union{ChatGPT,Codex}) = (; summary="auto")
 responseinstructions(::Val, system, input) = (; instructions=system, input)
-responseinstructions(::ChatGPT, system, input) = (; input=vcat(NamedTuple[(role="developer", content=system)], input))
-responsemodel(::Val, model) = model
-responsemodel(::Union{Val{:openai},ChatGPT,Codex}, model) = String(chopprefix(model, "openai/"))
+responseinstructions(::ChatGPT, system, input) = (; input=pushfirst!(input, (role="developer", content=system)))
 
-# Standard API rates per million tokens, not subscription charges.
-# https://developers.openai.com/api/docs/pricing
-const OPENAIPRICES = Dict(
-    "gpt-5.6-luna" => (input=1//5, cached=1//50, output=6//5),
-    "gpt-6-luna" => (input=1//10, cached=1//100, output=1//2),
-    "gpt-6-sol" => (input=2//1, cached=1//5, output=10//1),
-    "gpt-6-astra" => (input=10//1, cached=1//1, output=50//1),
-    "gpt-6.1-terra" => (input=1//1, cached=1//20, output=5//1),
-    "gpt-6.1-sol" => (input=2//1, cached=1//10, output=10//1),
-    "gpt-6.2-sol" => (input=2//1, cached=1//10, output=10//1),
-    "gpt-6.2-astra" => (input=8//1, cached=2//5, output=40//1),
-)
-
-cost(::Val, model, usage, written) = nothing
-cost(::Union{Val{:openai_subscription},Codex}, model, usage, written) = openaicost(get(OPENAIPRICES, model, nothing), usage, written)
-openaicost(::Nothing, usage, written) = nothing
-function openaicost(prices, usage, written)
-    rates = usage.input > 272_000 ? map(*, prices, (input=2, cached=2, output=3//2)) : prices
-    # A 30-minute cache write is priced at 1.25× input. The base cost already counts it as input.
-    cost(rates, usage) + written * (1//4) * rates.input / 1_000_000
-end
+responsesource(model) = (model.protocol, model.endpoint, model.model)
 
 # ChatGPT's direct Responses route can reuse a prefix when both routing hints
 # stay the same across the conversation. Neither changes response storage.
@@ -67,7 +40,7 @@ responsecallid(id) = first(eachsplit(string(id), '|'; limit=2))
 
 Base.@nospecializeinfer function responsesinput(@nospecialize(request))
     model = getfield(request, :model)
-    source = (model.protocol, model.endpoint, responsemodel(Val(model.protocol), model.model))
+    source = responsesource(model)
     history = getfield(request, :history)
     items = NamedTuple[]
     pending = Set{Symbol}()
@@ -95,7 +68,7 @@ end
 
 Base.@nospecializeinfer function requestbody(protocol::NativeResponses, @nospecialize(request))
     settings = getfield(request, :model)
-    model = responsemodel(protocol, settings.model)
+    model = settings.model
     fields = responseinstructions(protocol, getfield(request, :system), responsesinput(request))
     catalog = getfield(request, :tools)
     tools = isempty(catalog) ? (;) : (tools=map(tool -> merge((type="function", strict=false), toolschema(tool)), catalog),)
@@ -109,14 +82,9 @@ responseblock(protocol, item) = item.type == "reasoning" ? item : Base.structdif
 
 function responsesreply(model::Model, response)
     wire = responseevent(Val(:responses), response)
-    id = responsemodel(Val(model.protocol), model.model)
-    source = (model.protocol, model.endpoint, id)
     blocks = map(item -> responseblock(Val(model.protocol), item), response.output)
-    reported = asobject(get(response, :usage, nothing))
-    input_details = asobject(get(reported, :input_tokens_details, nothing))
-    native = (; protocol=model.protocol === :chatgpt ? :openai_subscription : model.protocol,
-        source, blocks, model_id=id, context_window=get(response, :context_window, nothing),
-        cache_write=something(get(input_details, :cache_write_tokens, nothing), 0), usd=get(reported, :cost, nothing))
+    native = merge(wire.native, (; protocol=model.protocol === :chatgpt ? :openai_subscription : model.protocol,
+        source=responsesource(model), blocks, model_id=model.model))
     modelreply(wire.content, eventcalls(wire), wire.usage, native)
 end
 

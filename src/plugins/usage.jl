@@ -9,11 +9,14 @@ addusage(totals, event::Union{FinalResponse,ToolRequests}) =
     NamedTuple{keys(EMPTYUSAGE)}(map(name -> totals[name] + get(event.usage, name, 0), keys(EMPTYUSAGE)))
 
 Base.@nospecializeinfer function usage(@nospecialize(request))
-    totals, history = EMPTYUSAGE, getfield(request, :history)
+    totals, history, prices = EMPTYUSAGE, getfield(request, :history), getfield(request, :prices)
+    amount = nothing
     for index in 1:length(history)
-        totals = addusage(totals, history[index])
+        event = history[index]
+        totals = addusage(totals, event)
+        prices === nothing && (amount = addcost(amount, responsecost(nothing, event)))
     end
-    (; totals..., cost=cost(getfield(request, :prices), totals))
+    (; totals..., cost=prices === nothing ? amount : cost(prices, totals))
 end
 
 function responseusage(event)
@@ -23,13 +26,13 @@ function responseusage(event)
     if protocol === :chatgpt
         block = first(native.blocks)
         reported = get(block, :usage, (;))
-        return (; cache_write=get(reported, :cacheWrite, 0), usd=get(get(reported, :cost, (;)), :total, nothing),
+        return (; cache_write=get(reported, :cacheWrite, 0), usd=rate(get(asobject(get(reported, :cost, nothing)), :total, nothing)),
             model_id=get(native, :model_id, get(block, :model, nothing)), context_window=get(native, :context_window, nothing))
     end
     cache_write = get(native, :cache_write, 0)
     model_id = get(native, :model_id, nothing)
-    reported = get(native, :usd, nothing)
-    usd = reported isa Real ? reported : cost(Val(protocol), model_id, event.usage, cache_write)
+    reported = rate(get(native, :usd, nothing))
+    usd = reported === nothing ? get(native, :estimate, nothing) : reported
     (; cache_write, usd, model_id, context_window=get(native, :context_window, nothing))
 end
 
@@ -42,7 +45,7 @@ Base.@nospecializeinfer function recordedcost(prices, @nospecialize(events::Tupl
     total = nothing
     for i in 1:length(events)
         amount = responsecost(prices, events[i])
-        amount isa Real && (total = addcost(total, amount))
+        total = addcost(total, amount)
     end
     total
 end

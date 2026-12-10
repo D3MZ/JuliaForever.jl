@@ -14,12 +14,7 @@ function saveapppreferences(path, protocol, patch)
     fast = haskey(patch, :fast) ? (fastmodels=(; protocol => patch.fast),) : (;)
     shared = (; (key => value for (key, value) in pairs(patch) if key ∉ (:model, :fast))...)
     saved = configuration(loadpreferences(path), merge(model, fast, shared))
-    mkpath(dirname(path); mode=0o700)
-    mktemp(dirname(path)) do temporary, io
-        TOML.print(io, tomlvalues(saved); sorted=true)
-        close(io)
-        Base.Filesystem.rename(temporary, path)
-    end
+    atomicwrite(io -> TOML.print(io, tomlvalues(saved); sorted=true), path)
 end
 
 function loadapppreferences(path)
@@ -35,22 +30,21 @@ end
 function appagent(; path=apppreferences(), saved=loadapppreferences(path), env=ENV, root=pwd(), directory=joinpath(root, ".juliaforever"),
                   plugins=merge(baseplugins(; root, directory), (; logging=RunLog(joinpath(directory, "events.jsonl")))))
     overrides = environmentconfiguration(env)
-    protocol = Symbol(get(overrides.model, :protocol, get(get(saved, :model, (;)), :protocol, :chatgpt)))
-    defaults = defaultconfiguration(Dict{String,String}())
-    subscribed = subscription(Val(protocol))
-    model = subscribed ? (; protocol, model="gpt-6.2-sol", thinking="max") : (; protocol, model="")
-    models = get(saved, :models, (;))
-    fastmodels = get(saved, :fastmodels, (;))
-    fast = (model=subscribed ? "gpt-6-luna" : "", thinking="low")
     globalmodel = get(saved, :model, (;))
+    protocol = Symbol(get(overrides.model, :protocol, get(globalmodel, :protocol, DEFAULTS.app.protocol)))
+    defaults = baseconfiguration(env)
+    subscription(Val(protocol)) && (defaults = configuration(defaults, DEFAULTS.app.subscription))
     globalmodel = Symbol(get(globalmodel, :protocol, protocol)) === protocol ? globalmodel : (;)
-    web = websettings(merge((enabled=get(get(saved, :pairing, (;)), :enabled, true),), get(saved, :web, (;))))
-    cloudflare = CloudflareSettings(; get(saved, :cloudflare, (;))...)
-    profile = (model=configuration(configuration(model, globalmodel), get(models, protocol, (;))), fast=merge(fast, get(fastmodels, protocol, (;))),
-        skills=get(saved, :skills, (;)), codex=get(saved, :codex, (;)), read=get(saved, :read, (;)), shell=get(saved, :shell, (;)), responses=get(saved, :responses, (;)), tool_results=get(saved, :tool_results, (;)), limits=get(saved, :limits, (;)), theme=get(saved, :theme, defaults.theme), intro=get(saved, :intro, (;)), plugins=get(saved, :plugins, (;)), web, cloudflare)
+    model = merge(globalmodel, (; protocol))
+    model = configuration(model, get(get(saved, :models, (;)), protocol, (;)))
+    fast = configuration(get(saved, :fast, (;)), get(get(saved, :fastmodels, (;)), protocol, (;)))
+    web = get(saved, :web, (;))
+    web = merge((; enabled=get(get(saved, :pairing, (;)), :enabled, DEFAULTS.web.enabled)), web)
+    profile = merge(saved, (; model, fast, web))
     values = plugins.configuration((; defaults, profile, overrides))
+    cloudflare = CloudflareSettings(; values.cloudflare...)
     pluginbase = path === nothing ? root : dirname(abspath(path))
-    composeagent(merge(cloudflareplugins(values.cloudflare, env), plugins), values; env, root, directory, pluginbase)
+    composeagent(merge(cloudflareplugins(cloudflare, env), plugins), merge(values, (; cloudflare)); env, root, directory, pluginbase)
 end
 
 function apphost(; path=apppreferences(), options...)
@@ -61,29 +55,29 @@ end
 function modeldescription(model)
     route = model.protocol === :chatgpt ? :openai : model.protocol
     mode = subscription(model) ? " sub" : ""
-    effort = supportsreasoning(model) ? " • $(model.thinking)" : ""
+    effort = supportsreasoning(model) && !isempty(model.thinking) ? " • $(model.thinking)" : ""
     "($route$mode) $(model.model)$effort"
 end
 
 websettings(options) = websettings(WebSettings(; options...))
 function websettings(settings::WebSettings)
-    0 <= settings.port <= 65535 || throw(ArgumentError("Set web.port to 0–65535."))
+    all(port -> 0 <= port <= 65535, (settings.port, settings.standalone_port)) || throw(ArgumentError("Set web ports to 0–65535."))
     settings
 end
 
-settingsfields(settings) = Dict(string(key) => getfield(settings, key) for key in fieldnames(typeof(settings)))
+settingsfields(settings) = (; (key => getfield(settings, key) for key in fieldnames(typeof(settings)))...)
 
 function settingsdescription(settings)
     fast = fastsettings(settings)
-    fastlabel = fastenabled(settings) ? "$(fast.model) • $(fast.thinking)" : "Off"
+    fastlabel = fastenabled(settings) ? "$(fast.model) • $(thinkingcaption(fast.thinking))" : "Off"
     bytes = resultbudget(settings)
     results = bytes === nothing ? "unlimited inline" : "up to $bytes bytes inline"
-    fields = Dict("web" => settingsfields(get(settings, :web, WebSettings())), "cloudflare" => settingsfields(get(settings, :cloudflare, CloudflareSettings())),
-        "read" => settingsfields(settings.read), "shell" => settingsfields(settings.shell), "limits" => settingsfields(settings.limits),
-        "intro" => settingsfields(settings.intro), "responses" => settingsfields(settings.responses), "codex" => Dict("enabled" => codexmode(settings)))
+    sections = (:web, :cloudflare, :read, :shell, :limits, :intro, :responses, :pricing, :model_catalogue, :terminal, :codex, :live_voice)
+    fields = (; (name => settingsfields(get(settings, name, get(DEFAULTS, name, (;)))) for name in sections)...)
     model = settings.model
-    affinity = Val(model.protocol) isa ChatGPT ? (model=(; model.cache_affinity),) : (;)
-    preferences = sprint(io -> TOML.print(io, merge(fields, tomlvalues(affinity)); sorted=true))
+    fields = merge(fields, (model=(; protocol=string(model.protocol), model.endpoint, model.cache_affinity),
+        authentication=(; settings.authentication.environment)))
+    preferences = sprint(io -> TOML.print(io, tomlvalues(fields); sorted=true))
     "Regular: $(modeldescription(settings.model))\nFast: $fastlabel\nTool results: $results\nTheme: $(themelabel(palette(settings)))\nSkills: $(join(settings.skills.selected, ", "))\n\n$(apppreferences())\n$preferences"
 end
 
@@ -96,9 +90,12 @@ function appterminal(host; launch=nothing, options...)
     bindings = agent.plugins.keybindings(agent.settings.keys)
     initial = terminalview(activesession(host))
     describe = call -> describecall(hoststate(host).agent, call)
-    settings = websettings(get(agent.settings, :web, (;)))
-    web = settings.enabled && haskey(agent.plugins, :web) && agent.plugins.terminal === launchterminal ? (; web=TerminalWeb(announce -> startweb(host, settings.port, announce))) : (;)
-    something(launch, agent.plugins.terminal)(Base.Fix1(submit, host), initial; bindings, events=host.events, describe, web..., options...)
+    frontend = something(launch, agent.plugins.terminal)
+    web = websettings(get(agent.settings, :web, (;)))
+    terminal = get(agent.settings, :terminal, DEFAULTS.terminal)
+    localweb = web.enabled && haskey(agent.plugins, :web) && agent.plugins.terminal === launchterminal ? (; web=TerminalWeb(announce -> startweb(host, web.port, announce))) : (;)
+    ui = frontend in (Terminal, launchterminal) ? (; activity_style=Symbol(terminal.activity_style), terminal.mouse) : (;)
+    frontend(Base.Fix1(submit, host), initial; bindings, events=host.events, describe, localweb..., ui..., options...)
 end
 
 appintro(load, settings) = Intro(() -> appterminal(load(); launch=Terminal), settings)
@@ -107,7 +104,8 @@ function appterminal(; path=apppreferences(), options...)
     saved = loadapppreferences(path)
     intro = introsettings(get(saved, :intro, (;)))
     load = () -> apphost(; path, saved)
-    intro.enabled ? terminalapp(appintro(load, intro); options...) : appterminal(load(); options...)
+    fps = get(get(saved, :terminal, (;)), :fps, DEFAULTS.terminal.fps)
+    intro.enabled ? terminalapp(appintro(load, intro); fps, options...) : appterminal(load(); fps, options...)
 end
 
 webpublisher(plugin) = plugin
@@ -140,7 +138,7 @@ function announceweb(output, ::Val{:remote}, publication::WebPublication)
     nothing
 end
 
-function appweb(harness=apphost(; directory=joinpath(pwd(), ".juliaforever", "web")); port=8080, output=stdout)
+function appweb(harness=apphost(; directory=joinpath(pwd(), ".juliaforever", "web")); port=settings(harness).web.standalone_port, output=stdout)
     startweb(harness, port, Base.Fix1(announceweb, output))
 end
 
@@ -179,15 +177,15 @@ function julia_main()::Cint
     elseif ARGS == ["--help"] || ARGS == ["-h"]
         println(APP_USAGE)
     elseif !isempty(ARGS) && first(ARGS) == "web" && length(ARGS) <= 2
-        port = tryparse(Int, get(ARGS, 2, "8080"))
-        if port === nothing || !(0 <= port <= 65535)
-            println(stderr, "Usage: jf web [PORT] (0–65535, default 8080; 0 picks a free port)")
+        port = length(ARGS) == 2 ? tryparse(Int, ARGS[2]) : nothing
+        if length(ARGS) == 2 && (port === nothing || !(0 <= port <= 65535))
+            println(stderr, "Usage: jf web [PORT] (0–65535; 0 picks a free port)")
             return 2
         end
         # Match Julia's script behavior in the compiled launcher: an idle
         # server can otherwise leave Ctrl+C pending on the waiting task.
         Base.exit_on_sigint(true)
-        server = appweb(; port)
+        server = port === nothing ? appweb() : appweb(; port)
         atexit(() -> stopweb(server))
         wait(server)
     elseif isempty(ARGS)

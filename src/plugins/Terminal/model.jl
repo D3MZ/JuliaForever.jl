@@ -89,14 +89,14 @@ function selectedmodel(model, slot)
     settings = terminalsettings(model.submit)
     catalog = get(model.catalogues, modelroute(settings), nothing)
     id = modelslot(settings, Val(slot)).model
-    modelentry(catalog, responsemodel(Val(settings.model.protocol), id))
+    modelentry(catalog, id)
 end
 
 function modelpatch(model, kind, id)
     settings = terminalsettings(model.submit)
     previous = modelslot(settings, Val(kind.slot)).thinking
     catalogue = get(model.catalogues, kind.route, nothing)
-    entry = modelentry(catalogue, responsemodel(Val(first(kind.route)), id))
+    entry = modelentry(catalogue, id)
     thinking = entry.efforts === nothing || previous == "off" || previous in entry.efforts ? previous : entry.default
     (; kind.slot => (thinking == previous ? (model=id,) : (model=id, thinking=thinking)))
 end

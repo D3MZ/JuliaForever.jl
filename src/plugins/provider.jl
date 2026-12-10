@@ -7,28 +7,20 @@ modelfailure(error::HTTP.StatusError) = RunFailure("The model request failed (HT
 # https://platform.claude.com/docs/en/build-with-claude/streaming
 # https://aistudio.google.com/api-reference/generate-content
 
-defaultendpoint(::Val{:chat}) = "https://api.openai.com/v1"
-defaultendpoint(::Val{:responses}) = "https://api.openai.com/v1"
-defaultendpoint(::Val{:anthropic}) = "https://api.anthropic.com/v1"
-defaultendpoint(::Val{:gemini}) = "https://generativelanguage.googleapis.com/v1beta"
-
 Base.@kwdef struct Model
-    protocol::Symbol = :chat
-    model::String = ""
+    protocol::Symbol = Symbol(DEFAULTS.model.protocol)
+    model::String = DEFAULTS.model.model
     endpoint::String = defaultendpoint(Val(protocol))
     options::NamedTuple = (;)
-    thinking::String = "off"
-    cache_affinity::Bool = true
+    thinking::String = DEFAULTS.model.thinking
+    cache_affinity::Bool = DEFAULTS.model.cache_affinity
 end
 
-Model(protocol, model, endpoint, options) = Model(protocol, model, endpoint, options, "off")
+Model(protocol, model, endpoint, options) = Model(; protocol, model, endpoint, options)
 Model(protocol, model, endpoint, options, thinking) = Model(; protocol, model, endpoint, options, thinking)
 modelvalues(model::Model) = (; model.protocol, model.model, model.endpoint, model.options, model.thinking, model.cache_affinity)
 
-jsonsnapshot(value::AbstractDict) = (; (Symbol(key) => jsonsnapshot(entry) for (key, entry) in pairs(value))...)
-jsonsnapshot(value::AbstractVector) = Tuple(jsonsnapshot.(value))
-jsonsnapshot(value) = value
-jsoninput(value::AbstractString) = jsonsnapshot(JSON.parse(value))
+jsoninput(value::AbstractString) = symbolkeys(JSON.parse(value))
 tooloutput(value::AbstractString) = value
 tooloutput(value::TextPage) = value.text
 tooloutput(value::ImagePage) = value.note
@@ -154,14 +146,15 @@ Base.@nospecializeinfer function requestbody(@nospecialize(request))
 end
 requestbody(protocol::Val{:chat}, request) = (model=request.model.model, messages=((role="system", content=request.system), historymessages(protocol, request.history)...), tools=map(tool -> (type="function", var"function"=toolschema(tool)), request.tools), stream=true, stream_options=(include_usage=true,))
 requestbody(protocol::Val{:responses}, request) = (model=request.model.model, instructions=request.system, input=historymessages(protocol, request.history), tools=map(tool -> merge((type="function",), toolschema(tool)), request.tools), stream=true, store=false, include=("reasoning.encrypted_content",))
-requestbody(protocol::Val{:anthropic}, request) = (model=request.model.model, system=request.system, messages=historymessages(protocol, request.history), tools=map(tool -> (name=string(tool.name), description=tool.description, input_schema=tool.parameters), request.tools), max_tokens=4096, stream=true)
+requestbody(protocol::Val{:anthropic}, request) = (model=request.model.model, system=request.system, messages=historymessages(protocol, request.history), tools=map(tool -> (name=string(tool.name), description=tool.description, input_schema=tool.parameters), request.tools), max_tokens=providersettings(protocol).max_tokens, stream=true)
 requestbody(protocol::Val{:gemini}, request) = (systemInstruction=(parts=((text=request.system,),),), contents=historymessages(protocol, request.history), tools=((functionDeclarations=toolschema.(request.tools),),))
 
 requesturl(model::Model) = requesturl(Val(model.protocol), model)
-requesturl(::Val{:chat}, model) = model.endpoint * "/chat/completions"
-requesturl(::Val{:responses}, model) = model.endpoint * "/responses"
-requesturl(::Val{:anthropic}, model) = model.endpoint * "/messages"
-requesturl(::Val{:gemini}, model) = model.endpoint * "/models/$(model.model):streamGenerateContent?alt=sse"
+endpointpath(model, path) = rstrip(model.endpoint, '/') * path
+requesturl(::Val{:chat}, model) = endpointpath(model, "/chat/completions")
+requesturl(::Union{Val{:responses},Val{:openai},Val{:openrouter}}, model) = endpointpath(model, "/responses")
+requesturl(::Val{:anthropic}, model) = endpointpath(model, "/messages")
+requesturl(::Val{:gemini}, model) = endpointpath(model, "/models/$(model.model):streamGenerateContent?alt=sse")
 
 usagevalues(input, output, cached=0, reasoning=0) = (; input, output, cached, reasoning)
 normalizedusage(::Val{:chat}, usage) = usagevalues(get(usage, :prompt_tokens, 0), get(usage, :completion_tokens, 0), get(asobject(get(usage, :prompt_tokens_details, (;))), :cached_tokens, 0), get(asobject(get(usage, :completion_tokens_details, (;))), :reasoning_tokens, 0))
@@ -169,16 +162,23 @@ normalizedusage(::Val{:responses}, usage) = usagevalues(get(usage, :input_tokens
 normalizedusage(::Val{:anthropic}, usage) = usagevalues(get(usage, :input_tokens, 0) + get(usage, :cache_read_input_tokens, 0) + get(usage, :cache_creation_input_tokens, 0), get(usage, :output_tokens, 0), get(usage, :cache_read_input_tokens, 0), get(asobject(get(usage, :output_tokens_details, (;))), :thinking_tokens, 0))
 normalizedusage(::Val{:gemini}, usage) = usagevalues(get(usage, :promptTokenCount, 0) + get(usage, :toolUsePromptTokenCount, 0), get(usage, :candidatesTokenCount, 0) + get(usage, :thoughtsTokenCount, 0), get(usage, :cachedContentTokenCount, 0), get(usage, :thoughtsTokenCount, 0))
 
+function billing(response, input_details)
+    reported = asobject(get(response, :usage, nothing))
+    details = asobject(get(reported, input_details, nothing))
+    (; resolved_model=get(response, :model, nothing), usd=get(reported, :cost, nothing),
+        cache_write=something(get(details, :cache_write_tokens, nothing), 0), context_window=get(response, :context_window, nothing))
+end
+
 function responseevent(protocol::Val{:chat}, response)
     message = first(response.choices).message
     calls = Tuple(ToolCall(Symbol(call.id), Symbol(call.var"function".name), jsoninput(call.var"function".arguments)) for call in asitems(get(message, :tool_calls, ())))
-    modelreply(astext(get(message, :content, "")) * astext(get(message, :refusal, "")), calls, normalizedusage(protocol, asobject(get(response, :usage, (;)))), (protocol=:chat, blocks=(message,)))
+    modelreply(astext(get(message, :content, "")) * astext(get(message, :refusal, "")), calls, normalizedusage(protocol, asobject(get(response, :usage, (;)))), (; protocol=:chat, blocks=(message,), billing(response, :prompt_tokens_details)...))
 end
 
 function responseevent(protocol::Val{:responses}, response)
     calls = Tuple(ToolCall(Symbol(block.call_id), Symbol(block.name), jsoninput(block.arguments)) for block in response.output if block.type == "function_call")
     content = join(get(part, :text, get(part, :refusal, "")) for block in response.output for part in get(block, :content, ()) if get(part, :type, "") ∈ ("output_text", "refusal"))
-    modelreply(content, calls, normalizedusage(protocol, asobject(get(response, :usage, nothing))), (protocol=:responses, blocks=response.output))
+    modelreply(content, calls, normalizedusage(protocol, asobject(get(response, :usage, nothing))), (; protocol=:responses, blocks=response.output, billing(response, :input_tokens_details)...))
 end
 
 function responseevent(protocol::Val{:anthropic}, response)
@@ -223,7 +223,8 @@ mergecalls(values) = Tuple((; (key => value for (key, value) in pairs(mergefragm
 function streamresponse(::Val{:chat}, chunks)
     deltas = Tuple(choice.delta for chunk in chunks for choice in get(chunk, :choices, ()) if choice.index == 0)
     usage = merge((;), (asobject(get(chunk, :usage, (;))) for chunk in chunks)...)
-    (choices=((message=merge((role="assistant", content=""), mergefragments(deltas)),),), usage=usage)
+    model = isempty(chunks) ? nothing : get(first(chunks), :model, nothing)
+    (choices=((message=merge((role="assistant", content=""), mergefragments(deltas)),),), usage=usage, model)
 end
 
 streamresponse(::Val{:responses}, chunks) = last(chunk.response for chunk in chunks if chunk.type ∈ ("response.completed", "response.incomplete"))
