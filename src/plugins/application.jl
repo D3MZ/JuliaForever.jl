@@ -44,7 +44,7 @@ function appagent(; path=apppreferences(), env=ENV, root=pwd(), directory=joinpa
     web = websettings(merge((enabled=get(get(saved, :pairing, (;)), :enabled, true),), get(saved, :web, (;))))
     cloudflare = CloudflareSettings(; get(saved, :cloudflare, (;))...)
     profile = (model=configuration(configuration(model, globalmodel), get(models, protocol, (;))), fast=merge(fast, get(fastmodels, protocol, (;))),
-        skills=get(saved, :skills, (;)), codex=get(saved, :codex, (;)), read=get(saved, :read, (;)), tool_results=get(saved, :tool_results, (;)), limits=get(saved, :limits, (;)), theme=get(saved, :theme, defaults.theme), web, cloudflare)
+        skills=get(saved, :skills, (;)), codex=get(saved, :codex, (;)), read=get(saved, :read, (;)), shell=get(saved, :shell, (;)), tool_results=get(saved, :tool_results, (;)), limits=get(saved, :limits, (;)), theme=get(saved, :theme, defaults.theme), web, cloudflare)
     values = plugins.configuration((; defaults, profile, overrides))
     composeagent(merge(cloudflareplugins(values.cloudflare, env), plugins), values; env)
 end
@@ -75,7 +75,7 @@ function settingsdescription(settings)
     bytes = resultbudget(settings)
     results = bytes === nothing ? "unlimited inline" : "up to $bytes bytes inline"
     fields = Dict("web" => settingsfields(get(settings, :web, WebSettings())), "cloudflare" => settingsfields(get(settings, :cloudflare, CloudflareSettings())),
-        "read" => settingsfields(settings.read), "limits" => settingsfields(settings.limits),
+        "read" => settingsfields(settings.read), "shell" => settingsfields(settings.shell), "limits" => settingsfields(settings.limits),
         "codex" => Dict("enabled" => codexmode(settings)))
     model = settings.model
     affinity = Val(model.protocol) isa ChatGPT ? (model=(; model.cache_affinity),) : (;)

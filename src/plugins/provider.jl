@@ -130,7 +130,7 @@ eventcalls(::Event) = ()
 eventcalls(event::ToolRequests) = event.calls
 callname(history, id) = last(Tuple(call.name for event in history for call in eventcalls(event) if call.id == id))
 geminiresult(value) = value
-geminiresult(value::Union{TextPage,ImagePage}) = tooloutput(value)
+geminiresult(value::Union{TextPage,ImagePage,ShellOutput}) = tooloutput(value)
 
 function wiremessages(protocol::Val{:gemini}, event::ToolsCompleted, history)
     parts = map(result -> (functionResponse=(id=string(result.id), name=string(callname(history, result.id)), response=(result=geminiresult(result.value),)),), event.results)
