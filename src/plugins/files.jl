@@ -219,11 +219,11 @@ function saveedit(target, source, updated::String, count)
     (; path=target, edits=count, bytes=ncodeunits(updated))
 end
 
-paths(path) = (joinpath(directory, name) for (directory, _, names) in walkdir(path) for name in names)
+paths(path) = isfile(path) ? (path,) : (joinpath(directory, name) for (directory, _, names) in walkdir(path) for name in names)
 
 function (files::FileTools)(::Val{:search}; path, text)
     results = @NamedTuple{path::String, line::Int, text::String}[]
-    foreach(file -> scan!(results, files.root, file, text), Iterators.filter(isfile, paths(resolve(files, path))))
+    foreach(file -> scan!(results, files.root, file, text), Iterators.filter(isfile, paths(readpath(files, path))))
     results
 end
 
