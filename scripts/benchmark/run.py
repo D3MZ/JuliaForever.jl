@@ -108,6 +108,10 @@ def session(name, command, env, workspace, log):
         config = home / "jf.toml"
         config.write_text("[intro]\nenabled = false\n")
         env["JF_CONFIG"] = str(config)
+    if name == "Pi":
+        config = home / ".pi/agent/settings.json"
+        config.parent.mkdir(parents=True, exist_ok=True)
+        config.write_text(json.dumps({"radiusIntroShown": True}))
     if name == "DSH":
         plugin = "@deepseek-harness-tui/dsh-tui"
         version = latest(plugin)
