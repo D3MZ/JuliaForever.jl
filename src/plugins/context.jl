@@ -76,5 +76,5 @@ Base.@nospecializeinfer function context(@nospecialize(request))
     shell = shellcontext(option(request, :workdir, nothing))
     instructions = join((getfield(request, :system), shell..., (skill.content for skill in getfield(request, :skills))...), "\n\n")
     system = any(event -> event isa Union{ActionResult,Failure}, history) ? instructions * "\n\n" * REPLY_INSTRUCTIONS : instructions
-    (; model=getfield(request, :model), history, system, tools, headers=getfield(request, :headers), options=getfield(request, :options), conversation_id=option(request, :conversation_id, nothing))
+    (; model=getfield(request, :model), history, system, tools, headers=getfield(request, :headers), options=getfield(request, :options), conversation_id=option(request, :conversation_id, nothing), responses=option(request, :responses, ResponseSettings()))
 end

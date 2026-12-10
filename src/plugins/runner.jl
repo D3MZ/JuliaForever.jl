@@ -128,7 +128,7 @@ function execute(run::Run, session::Session, ::Infer)
         # The journal already persists a distinct opaque UUID for each conversation branch.
         conversation_id = last(run.account.path)
         directory = workdir(get(plugins, :shell, nothing))
-        request = plugins.context((; history=session.history, model, system=settings.system, tools=toolcatalog(settings.tools), skills=run.skills, headers, options=settings.options, result_bytes=resultbudget(settings), conversation_id, workdir=directory))
+        request = plugins.context((; history=session.history, model, system=settings.system, tools=toolcatalog(settings.tools), skills=run.skills, headers, options=settings.options, result_bytes=resultbudget(settings), conversation_id, workdir=directory, responses=get(settings, :responses, ResponseSettings())))
         received = false
         trace = (status, code) -> tracepoint(run, session, :provider_rejected, (; status, code))
         assets = assetsource(get(plugins, :assets, nothing))
