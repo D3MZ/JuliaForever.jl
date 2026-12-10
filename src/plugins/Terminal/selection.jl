@@ -19,15 +19,15 @@ struct TerminalViewport
     session::Symbol
     area::Tachikoma.Rect
     offset::Int
-    targets::Dict{Int,ActivityKey}
 end
 
 mutable struct TerminalPointer
     pane::Union{Nothing,Tachikoma.ScrollPane}
     viewport::Union{Nothing,TerminalViewport}
     gesture::Union{Nothing,PointerPress,PointerDrag,CellSelection}
+    buttons::Vector{ActivityButton}
 end
-TerminalPointer() = TerminalPointer(nothing, nothing, nothing)
+TerminalPointer() = TerminalPointer(nothing, nothing, nothing, ActivityButton[])
 
 release!(::Nothing) = false
 function release!(pane::Tachikoma.ScrollPane)
@@ -49,6 +49,7 @@ sameview(a::TerminalViewport, b::TerminalViewport) = (a.session, a.area, a.offse
 function viewport!(pointer, viewport)
     sameview(pointer.viewport, viewport) || (pointer.gesture = nothing)
     pointer.viewport = viewport
+    empty!(pointer.buttons)
 end
 
 advance(state, action, cell, target) = (state, nothing)
@@ -62,12 +63,16 @@ selection(::Union{Nothing,PointerPress}) = nothing
 selection(state::PointerDrag) = state.range
 selection(state::CellSelection) = state
 
-function hit(terminal, viewport, event)
-    row = viewport.offset + event.y - viewport.area.y + 1
-    get(() -> link(terminal, event), viewport.targets, row)
-end
-
 point(event) = (event.y, event.x)
+press(event) = Tachikoma.MouseEvent(event.x, event.y, event.button, Tachikoma.mouse_press, event.shift, event.alt, event.ctrl)
+
+function hit!(pointer, terminal, event)
+    click = press(event)
+    for control in pointer.buttons
+        Tachikoma.handle_mouse!(control.widget, click) && return control.key
+    end
+    link(terminal, event)
+end
 
 mouse!(model, ::Nothing, event) = nothing
 function mouse!(model, pane::Tachikoma.ScrollPane, event)
@@ -90,7 +95,8 @@ function gesture!(model, viewport::TerminalViewport, event)
         if !inside && event.action === Tachikoma.mouse_press
             pointer.gesture = nothing
         else
-            target = inside && event.action in (Tachikoma.mouse_press, Tachikoma.mouse_release) ? hit(model.terminal, viewport, event) : nothing
+            click = event.action === Tachikoma.mouse_press || (event.action === Tachikoma.mouse_release && pointer.gesture isa PointerPress && pointer.gesture.cell === point(event))
+            target = inside && click ? hit!(pointer, model.terminal, event) : nothing
             pointer.gesture, clicked = advance(pointer.gesture, Val(event.action), point(event), target)
             clicked
         end

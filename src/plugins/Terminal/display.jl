@@ -151,8 +151,7 @@ end
 mutable struct TranscriptRows
     lines::Vector{Vector{Tachikoma.Span}}
     figures::Vector{Pair{UnitRange{Int},TerminalFigure}}
-    targets::Dict{Int,ActivityKey}
-    clocks::Vector{Tuple{Int,Symbol,Vector{Int}}}
+    buttons::Vector{Pair{Int,ActivityButton}}
     committed::Int
     streaming::String
     outbox::Vector{Pair{Symbol,String}}
@@ -175,16 +174,14 @@ end
 function TranscriptRows(activity, snapshot, figures, width)
     visual = Vector{Tachikoma.Span}[]
     positions = Pair{UnitRange{Int},TerminalFigure}[]
-    targets = Dict{Int,ActivityKey}()
-    clocks = Tuple{Int,Symbol,Vector{Int}}[]
-    now = time_ns()
+    buttons = Pair{Int,ActivityButton}[]
     insert(text, style) = wrap!(visual, text, width, jfstyle(style))
-    function insertcard(card, indent)
-        firstrow = length(visual) + 1
-        insert(indent * cardtext(snapshot, card), :card)
-        for wrapped in firstrow:length(visual)
-            targets[wrapped] = card.key
-        end
+    function insertbutton(button)
+        push!(visual, Tachikoma.Span[])
+        push!(buttons, length(visual) => button)
+    end
+    function insertcard(card, inset)
+        insertbutton(ActivityButton(snapshot, card.key, cardtext(snapshot, card), width; inset=min(inset, width - 1)))
         card.key in snapshot.expanded && append!(visual, carddetails(card, width))
     end
     function insertlines(rows)
@@ -198,20 +195,13 @@ function TranscriptRows(activity, snapshot, figures, width)
                     insert(snapshot.lines[row], style)
                 end
             elseif !activity.grouped
-                insertcard(card, "")
+                insertcard(card, 0)
             elseif haskey(snapshot.groups, row)
                 calls = snapshot.groups[row]
-                key = groupkey(snapshot, row)
-                clock = get(snapshot.clocks, key, nothing)
-                if clock !== nothing && clock.stopped === nothing
-                    push!(visual, Tachikoma.Span[])
-                    push!(clocks, (length(visual), snapshot.session, calls))
-                else
-                    push!(visual, activitycaption(snapshot, calls, width, now))
-                end
-                targets[length(visual)] = key
-                if key in snapshot.expanded
-                    foreach(callrow -> insertcard(snapshot.cards[callrow], "  "), calls)
+                button = ActivityButton(snapshot, calls, width)
+                insertbutton(button)
+                if button.key in snapshot.expanded
+                    foreach(callrow -> insertcard(snapshot.cards[callrow], 2), calls)
                 end
                 insert("", :text)
             end
@@ -227,7 +217,7 @@ function TranscriptRows(activity, snapshot, figures, width)
         position = anchor
     end
     insertlines((position + 1):length(snapshot.lines))
-    TranscriptRows(visual, positions, targets, clocks, length(visual), "", Pair{Symbol,String}[])
+    TranscriptRows(visual, positions, buttons, length(visual), "", Pair{Symbol,String}[])
 end
 
 function tail!(rows, streaming, outbox, width)
@@ -261,10 +251,7 @@ function Base.append!(rows::TranscriptRows, part::TranscriptRows)
     offset = length(rows.lines)
     append!(rows.lines, part.lines)
     append!(rows.figures, ((range .+ offset) => figure for (range, figure) in part.figures))
-    append!(rows.clocks, ((row + offset, id, calls) for (row, id, calls) in part.clocks))
-    for (row, key) in part.targets
-        rows.targets[row + offset] = key
-    end
+    append!(rows.buttons, (row + offset => button for (row, button) in part.buttons))
     rows
 end
 
@@ -272,7 +259,7 @@ function transcriptrows!(model, width)
     id = model.selected
     isempty(terminalturns(model.chat, id)) && return slotrows!(model, id, width)
     get!(model.transcript.layouts, width) do
-        rows = TranscriptRows([], [], Dict{Int,ActivityKey}(), [], 0, "", [])
+        rows = TranscriptRows([], [], [], 0, "", [])
         for slot in terminalslots(model.chat, id)
             append!(rows, slotrows!(model, slot, width))
         end
@@ -296,12 +283,22 @@ function drawfigure!(figure, frame, area, rows)
     Tachikoma.set_string!(frame.buffer, area.x, area.y, "[Inline view failed]", Tachikoma.tstyle(:text_dim); max_x=Tachikoma.right(area))
 end
 
-function drawclocks!(frame, rect, offset, clocks, views)
+function drawactivity!(pointer, buffer, buttons, views)
+    (; area, offset) = pointer.viewport
     now = time_ns()
-    for (row, id, calls) in clocks
-        offset < row <= offset + rect.height || continue
-        area = Tachikoma.Rect(rect.x, rect.y + row - offset - 1, rect.width, 1)
-        Tachikoma.render(Tachikoma.Paragraph(activitycaption(views[id], calls, rect.width, now)), area, frame.buffer)
+    for i in searchsortedfirst(buttons, offset + 1; by=first):lastindex(buttons)
+        row, control = buttons[i]
+        row > offset + area.height && break
+        y = area.y + row - offset - 1
+        clock = activityclock(views, control.key)
+        elapsed = clock === nothing ? "" : activitytime(clock, now)
+        room = area.width - control.inset
+        timer = textwidth(elapsed) < room ? textwidth(elapsed) : 0
+        width = min(control.width, room - timer)
+        slot = Tachikoma.Rect(area.x + control.inset, y, width, 1)
+        Tachikoma.render(control.widget, slot, buffer)
+        push!(pointer.buttons, control)
+        timer > 0 && Tachikoma.set_string!(buffer, Tachikoma.right(slot) + 1, y, elapsed, Tachikoma.tstyle(:text_dim); max_x=Tachikoma.right(area))
     end
     nothing
 end
@@ -336,8 +333,8 @@ function drawtranscript!(model, snapshot, area, frame)
     pane.following && pane.last_area.height != area.height && (pane.offset = max(0, length(rows.lines) - area.height))
     Tachikoma.render(pane, area, frame.buffer)
     rect = Tachikoma.margin(area; right=Int(gutter))
-    paint!(pointer, pane, TerminalViewport(snapshot.session, rect, pane.offset, rows.targets))
-    drawclocks!(frame, rect, pane.offset, rows.clocks, model.views)
+    paint!(pointer, pane, TerminalViewport(snapshot.session, rect, pane.offset))
+    drawactivity!(pointer, frame.buffer, rows.buttons, model.views)
     highlight!(frame.buffer, rect, selection(pointer.gesture))
     drawfigures!(frame, rect, pane.offset, rows.figures)
     pointer.viewport

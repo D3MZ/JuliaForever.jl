@@ -190,25 +190,45 @@ jfstyle(role) = Tachikoma.tstyle(get((text=:text, user=:primary, card=:accent), 
 cardlabel(snapshot, card) = get(() -> string(card.call.name), snapshot.labels, card.key)
 cardtext(snapshot, card) = (card.result === nothing ? "· " : "• ") * cardlabel(snapshot, card)
 
-function activitysuffix(snapshot, key, count, now)
-    suffix = " $count $(count == 1 ? "call" : "calls")"
-    clock = get(snapshot.clocks, key, nothing)
-    clock === nothing && return suffix
-    elapsed = max(clock.started, something(clock.stopped, now)) - clock.started
-    seconds, tenths = divrem(elapsed ÷ 100_000_000, 10)
-    "$suffix · $seconds.$(tenths)s"
+struct ActivityButton
+    key::ActivityKey
+    widget::Tachikoma.Button{Tachikoma.PlainButton}
+    inset::Int
+    width::Int
 end
 
-function activitycaption(snapshot, rows, width, now)
+function ActivityButton(snapshot, key::ActivityKey, title, width; inset=0, suffix="")
+    marker = key in snapshot.expanded ? "▾ " : "▸ "
+    room = width - inset - textwidth(marker)
+    style = jfstyle(:card)
+    detail = textwidth(suffix) < room ? suffix : ""
+    title = join(split(terminaltext(title)), ' ')
+    label = Tachikoma.truncate_to_width(marker * Tachikoma.truncate_to_width(title, room - textwidth(detail)) * detail, width - inset)
+    # Button caches its hit width in characters; pad wide glyphs to match cells.
+    cells = textwidth(label)
+    padded = label * (" " ^ max(0, cells - length(label)))
+    widget = Tachikoma.Button(padded; button_style=Tachikoma.ButtonStyle(; decoration=Tachikoma.PlainButton(), normal=style, focused=style))
+    ActivityButton(key, widget, inset, cells)
+end
+
+function ActivityButton(snapshot, rows, width)
     key = groupkey(snapshot, first(rows))
     # Keep the latest available Fast label even if a newer label is still pending.
     latest = findlast(row -> haskey(snapshot.labels, snapshot.cards[row].key), rows)
-    title = join(split(cardlabel(snapshot, snapshot.cards[latest === nothing ? last(rows) : rows[latest]])), ' ')
-    suffix = activitysuffix(snapshot, key, length(rows), now)
-    suffix = textwidth(suffix) < width ? suffix : ""
-    title = Tachikoma.truncate_to_width(title, width - textwidth(suffix))
-    [Tachikoma.Span(title, jfstyle(:card)), Tachikoma.Span(suffix, Tachikoma.tstyle(:text_dim))]
+    title = cardlabel(snapshot, snapshot.cards[latest === nothing ? last(rows) : rows[latest]])
+    count = length(rows)
+    suffix = " · $count $(count == 1 ? "call" : "calls")"
+    ActivityButton(snapshot, key, title, width; suffix)
 end
+
+function activitytime(clock, now)
+    elapsed = max(clock.started, something(clock.stopped, now)) - clock.started
+    seconds, tenths = divrem(elapsed ÷ 100_000_000, 10)
+    " · $seconds.$(tenths)s"
+end
+
+activityclock(views, key::GroupKey) = get(views[first(key.firstcall)].clocks, key, nothing)::Union{Nothing,ActivityClock}
+activityclock(views, ::CardKey) = nothing
 
 function carddetails(card, width)
     args = card.call.arguments
