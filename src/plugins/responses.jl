@@ -69,7 +69,7 @@ function responsesinput(request)
             for result in event.results
                 result.id in pending || continue
                 delete!(pending, result.id)
-                push!(items, (type="function_call_output", call_id=responsecallid(result.id), output=tooloutput(result.value)))
+                push!(items, (type="function_call_output", call_id=responsecallid(result.id), output=toolcontent(Val(:responses), result.value)))
             end
         elseif event isa UserMessage{AttachedMessage}
             push!(items, (role="user", content=assetparts(Val(:responses), event.content, Val(model.protocol))))

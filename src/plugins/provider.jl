@@ -30,6 +30,8 @@ jsonsnapshot(value::AbstractVector) = Tuple(jsonsnapshot.(value))
 jsonsnapshot(value) = value
 jsoninput(value::AbstractString) = jsonsnapshot(JSON.parse(value))
 tooloutput(value::AbstractString) = value
+tooloutput(value::TextPage) = value.text
+tooloutput(value::ImagePage) = value.note
 tooloutput(value) = JSON.json(value)
 astext(::Nothing) = ""
 astext(value::AbstractString) = value
@@ -54,17 +56,21 @@ historymessages(protocol, history) = Tuple(Iterators.flatten(wiremessages(protoc
 chatcall(call) = (id=string(call.id), type="function", var"function"=(name=string(call.name), arguments=JSON.json(call.arguments)))
 synthesized(::Val{:chat}, event::FinalResponse) = ((role="assistant", content=event.content),)
 synthesized(::Val{:chat}, event::ToolRequests) = ((role="assistant", content=event.content, tool_calls=chatcall.(event.calls)),)
-wiremessages(::Val{:chat}, event::ToolsCompleted, history) = map(result -> (role="tool", tool_call_id=string(result.id), content=tooloutput(result.value)), event.results)
+function wiremessages(protocol::Val{:chat}, event::ToolsCompleted, history)
+    results = map(result -> (role="tool", tool_call_id=string(result.id), content=tooloutput(result.value)), event.results)
+    images = toolimages(protocol, event)
+    isempty(images) ? results : (results..., (role="user", content=images))
+end
 
 responsecall(call) = (type="function_call", call_id=string(call.id), name=string(call.name), arguments=JSON.json(call.arguments))
 synthesized(::Val{:responses}, event::FinalResponse) = ((role="assistant", content=event.content),)
 synthesized(::Val{:responses}, event::ToolRequests) = (((role="assistant", content=text) for text in (event.content,) if text ≠ "")..., responsecall.(event.calls)...)
-wiremessages(::Val{:responses}, event::ToolsCompleted, history) = map(result -> (type="function_call_output", call_id=string(result.id), output=tooloutput(result.value)), event.results)
+wiremessages(protocol::Val{:responses}, event::ToolsCompleted, history) = map(result -> (type="function_call_output", call_id=string(result.id), output=toolcontent(protocol, result.value)), event.results)
 
 claudecall(call) = (type="tool_use", id=string(call.id), name=string(call.name), input=call.arguments)
 synthesized(::Val{:anthropic}, event::FinalResponse) = ((role="assistant", content=event.content),)
 synthesized(::Val{:anthropic}, event::ToolRequests) = ((role="assistant", content=(((type="text", text=text) for text in (event.content,) if text ≠ "")..., claudecall.(event.calls)...)),)
-wiremessages(::Val{:anthropic}, event::ToolsCompleted, history) = ((role="user", content=map(result -> (type="tool_result", tool_use_id=string(result.id), content=tooloutput(result.value)), event.results)),)
+wiremessages(protocol::Val{:anthropic}, event::ToolsCompleted, history) = ((role="user", content=map(result -> (type="tool_result", tool_use_id=string(result.id), content=toolcontent(protocol, result.value)), event.results)),)
 
 geminiparts(content::AbstractString) = ((text=content,),)
 geminiparts(content::Tuple) = content
@@ -79,6 +85,15 @@ wireimage(::Val{:chat}, mime, bytes) = (type="image_url", image_url=(url=dataurl
 wireimage(::Val{:responses}, mime, bytes) = (type="input_image", image_url=dataurl(mime, bytes))
 wireimage(::Val{:anthropic}, mime, bytes) = (type="image", source=(type="base64", media_type=mime, data=base64encode(bytes)))
 wireimage(::Val{:gemini}, mime, bytes) = (inlineData=(mimeType=mime, data=base64encode(bytes)),)
+
+pagebytes(asset::Asset) = assetbytes(ASSET_SOURCE[], asset)
+pagebytes(bytes::Vector{UInt8}) = bytes
+imageparts(protocol, note, mime, bytes) = (wiretext(protocol, note), wireimage(protocol, mime, bytes))
+imageparts(protocol, note, mime, ::Nothing) = (wiretext(protocol, note * " Image data is no longer available."),)
+
+toolcontent(protocol, value) = tooloutput(value)
+toolcontent(protocol, value::ImagePage) = imageparts(protocol, value.note, value.mime, pagebytes(value.data))
+toolimages(protocol, event) = Tuple(Iterators.flatten(toolcontent(protocol, result.value) for result in event.results if result.value isa ImagePage))
 
 function wireasset(protocol, asset)
     bytes = assetbytes(ASSET_SOURCE[], asset)
@@ -114,7 +129,15 @@ synthesized(::Val{:gemini}, event::ToolRequests) = ((role="model", parts=(((text
 eventcalls(::Event) = ()
 eventcalls(event::ToolRequests) = event.calls
 callname(history, id) = last(Tuple(call.name for event in history for call in eventcalls(event) if call.id == id))
-wiremessages(::Val{:gemini}, event::ToolsCompleted, history) = ((role="user", parts=map(result -> (functionResponse=(id=string(result.id), name=string(callname(history, result.id)), response=(result=result.value,)),), event.results)),)
+geminiresult(value) = value
+geminiresult(value::Union{TextPage,ImagePage}) = tooloutput(value)
+
+function wiremessages(protocol::Val{:gemini}, event::ToolsCompleted, history)
+    parts = map(result -> (functionResponse=(id=string(result.id), name=string(callname(history, result.id)), response=(result=geminiresult(result.value),)),), event.results)
+    results = (role="user", parts=parts)
+    images = toolimages(protocol, event)
+    isempty(images) ? (results,) : (results, (role="user", parts=images))
+end
 
 toolschema(tool) = (name=string(tool.name), description=tool.description, parameters=tool.parameters)
 requestbody(request) = merge(requestbody(Val(request.model.protocol), request), request.model.options, get(request, :options, (;)))

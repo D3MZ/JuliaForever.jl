@@ -31,7 +31,7 @@ function remaining(values::Union{Tuple,NamedTuple,AbstractArray,AbstractDict}, b
     bytes
 end
 
-contextvalue(value::ToolReference, id, bytes) = value
+contextvalue(value::Union{ToolReference,TextPage,ImagePage}, id, bytes) = value
 contextvalue(value, id, bytes) = remaining(value, bytes) >= 0 && ncodeunits(tooloutput(value)) <= bytes ? value : reference(id, value, bytes)
 
 contextresult(event::Event, bytes) = event

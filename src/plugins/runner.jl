@@ -170,9 +170,12 @@ function executetool(run, session, call)
     end
 end
 
+toolsettings(run, ::Val) = (;)
+toolsettings(run, ::Val{:files}) = (; read_settings=get(run.agent.settings, :read, ReadSettings()), assets=assetsource(get(run.agent.plugins, :assets, nothing)))
+
 function perform(run::Run, session::Session, invocation::Invocation{Role}, call_id=nothing) where Role
     reply = replyto(run.inbox, call_id)
-    request = (; session, invocation.operation, invocation.arguments, call_id, reply, result_bytes=resultbudget(run.agent.settings))
+    request = (; session, invocation.operation, invocation.arguments, call_id, reply, result_bytes=resultbudget(run.agent.settings), toolsettings(run, Val(Role))...)
     realize(run, getproperty(run.agent.plugins, Role)(request), reply)
 end
 

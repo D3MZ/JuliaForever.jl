@@ -36,7 +36,7 @@ function signature(bytes, prefix, offset=0)
     length(bytes) >= offset + length(prefix) && all(i -> bytes[offset + i] == prefix[i], eachindex(prefix))
 end
 
-function assetmime(bytes)
+function imagemime(bytes)
     if signature(bytes, (0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a))
         "image/png"
     elseif signature(bytes, (0xff, 0xd8, 0xff))
@@ -45,6 +45,15 @@ function assetmime(bytes)
         "image/webp"
     elseif signature(bytes, codeunits("GIF87a")) || signature(bytes, codeunits("GIF89a"))
         "image/gif"
+    elseif length(bytes) >= 26 && signature(bytes, codeunits("BM")) && bytes[15] in (12, 40, 52, 56, 64, 108, 124) && iszero(bytes[16] | bytes[17] | bytes[18])
+        "image/bmp"
+    end
+end
+
+function assetmime(bytes)
+    mime = imagemime(bytes)
+    if mime !== nothing
+        mime
     elseif signature(bytes, codeunits("%PDF-"))
         "application/pdf"
     elseif isvalid(String, bytes) && !any(==(0x00), bytes)

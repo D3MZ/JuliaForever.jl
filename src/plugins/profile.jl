@@ -69,7 +69,7 @@ function settingsconfiguration(values)
     bytes === nothing || (bytes isa Int && bytes >= 0) || throw(ArgumentError("tool_results.inline_bytes must be a nonnegative integer."))
     model = modelconfiguration(values.model)
     authentication = authenticationconfiguration(values.authentication, model.protocol)
-    merge(values, (; model, authentication))
+    merge(values, (; model, authentication, read=readsettings(get(values, :read, (;)))))
 end
 
 modelconfiguration(model::Model) = model
