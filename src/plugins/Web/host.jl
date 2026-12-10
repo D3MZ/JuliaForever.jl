@@ -13,7 +13,7 @@ function componentinfo(controller, entries, name)
 end
 
 componententries(settings) = merge(BUILTINENTRIES, get(settings, :pluginentries, (;)))
-controllerrequirements() = (runrequirements()..., hostrequirements()..., configurationrequirements()..., webrequirements()...)
+controllerrequirements() = (runrequirements()..., hostrequirements()..., settingsrequirements()..., webrequirements()...)
 
 function componentcatalog(controller::ComponentController)
     lock(controller.host.state) do hostvalue

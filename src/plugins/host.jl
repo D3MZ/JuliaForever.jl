@@ -189,7 +189,7 @@ function setpreferences!(host, patch, message)
             return "Use model.options to configure thinking for this protocol."
         end
         current = (; (key => preferencevalue(get(settings, key, (;)), Val(key)) for key in keys(patch))...)
-        updated = settingsconfiguration(configuration(merge(settings, current), patch))
+        updated = resolvesettings(mergesettings(merge(settings, current), patch))
         value[] = merge(value[], (; agent=AgentSpec(value[].agent.plugins, updated)))
         try
             host.savepreferences(model.protocol, patch)

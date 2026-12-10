@@ -3,7 +3,7 @@ const THINKING_LEVELS = ("off", "minimal", "low", "medium", "high", "xhigh", "ma
 
 apppreferences(env=ENV) = get(env, "JF_CONFIG", joinpath(get(env, "XDG_CONFIG_HOME", joinpath(homedir(), ".config")), "jf", "preferences.toml"))
 loadpreferences(::Nothing) = (;)
-loadpreferences(path) = isfile(path) ? readconfig(path) : (;)
+loadpreferences(path) = isfile(path) ? loadsettings(path) : (;)
 
 tomlvalues(value) = value
 tomlvalues(value::NamedTuple) = Dict(string(key) => tomlvalues(entry) for (key, entry) in pairs(value))
@@ -13,7 +13,7 @@ function saveapppreferences(path, protocol, patch)
     model = haskey(patch, :model) ? (models=(; protocol => patch.model),) : (;)
     fast = haskey(patch, :fast) ? (fastmodels=(; protocol => patch.fast),) : (;)
     shared = (; (key => value for (key, value) in pairs(patch) if key ∉ (:model, :fast))...)
-    saved = configuration(loadpreferences(path), merge(model, fast, shared))
+    saved = mergesettings(loadpreferences(path), merge(model, fast, shared))
     atomicwrite(io -> TOML.print(io, tomlvalues(saved); sorted=true), path)
 end
 
@@ -29,19 +29,19 @@ end
 
 function appagent(; path=apppreferences(), saved=loadapppreferences(path), env=ENV, root=pwd(), directory=joinpath(root, ".juliaforever"),
                   plugins=merge(baseplugins(; root, directory), (; logging=RunLog(joinpath(directory, "events.jsonl")))))
-    overrides = environmentconfiguration(env)
+    overrides = environmentsettings(env)
     globalmodel = get(saved, :model, (;))
     protocol = Symbol(get(overrides.model, :protocol, get(globalmodel, :protocol, DEFAULTS.app.protocol)))
-    defaults = baseconfiguration(env)
-    subscription(Val(protocol)) && (defaults = configuration(defaults, DEFAULTS.app.subscription))
+    defaults = basesettings(env)
+    subscription(Val(protocol)) && (defaults = mergesettings(defaults, DEFAULTS.app.subscription))
     globalmodel = Symbol(get(globalmodel, :protocol, protocol)) === protocol ? globalmodel : (;)
     model = merge(globalmodel, (; protocol))
-    model = configuration(model, get(get(saved, :models, (;)), protocol, (;)))
-    fast = configuration(get(saved, :fast, (;)), get(get(saved, :fastmodels, (;)), protocol, (;)))
+    model = mergesettings(model, get(get(saved, :models, (;)), protocol, (;)))
+    fast = mergesettings(get(saved, :fast, (;)), get(get(saved, :fastmodels, (;)), protocol, (;)))
     web = get(saved, :web, (;))
     web = merge((; enabled=get(get(saved, :pairing, (;)), :enabled, DEFAULTS.web.enabled)), web)
     profile = merge(saved, (; model, fast, web))
-    values = plugins.configuration((; defaults, profile, overrides))
+    values = plugins.settings((; defaults, profile, overrides))
     cloudflare = CloudflareSettings(; values.cloudflare...)
     pluginbase = path === nothing ? root : dirname(abspath(path))
     composeagent(merge(cloudflareplugins(cloudflare, env), plugins), merge(values, (; cloudflare)); env, root, directory, pluginbase)

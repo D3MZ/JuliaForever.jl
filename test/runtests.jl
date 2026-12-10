@@ -58,7 +58,7 @@ end
             [codex]
             enabled = false
             """)
-        agent = configuredagent(profile; root=directory)
+        agent = AgentSpec(profile; root=directory)
         @test haskey(agent.plugins, :echo)
         @test haskey(agent.settings.tools, :echo)
 
@@ -129,13 +129,13 @@ end
             [codex]
             enabled = false
             """)
-        inactive = configuredagent(disabledprofile; root=directory)
+        inactive = AgentSpec(disabledprofile; root=directory)
         @test all(role -> !haskey(inactive.plugins, role), (:echo, :web, :shell))
         @test all(name -> !haskey(inactive.settings.tools, name), (:echo, :shell))
         @test_throws ArgumentError serveweb(Host(inactive); port=0)
 
         duplicate = joinpath(extensions, "duplicate.jl")
         write(duplicate, replace(read(joinpath(extensions, "echo.jl"), String), "Plugin(:echo" => "Plugin(:other"))
-        @test_throws ArgumentError configuredagent(profile; root=directory)
+        @test_throws ArgumentError AgentSpec(profile; root=directory)
     end
 end

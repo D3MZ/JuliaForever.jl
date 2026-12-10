@@ -7,8 +7,8 @@ Base.@kwdef struct ResponseSettings
     request_timeout_seconds::Int = DEFAULTS.responses.request_timeout_seconds
 end
 
-responseconfig(values::NamedTuple) = responseconfig(ResponseSettings(; values...))
-function responseconfig(settings::ResponseSettings)
+responsesettings(values::NamedTuple) = responsesettings(ResponseSettings(; values...))
+function responsesettings(settings::ResponseSettings)
     min(settings.connect_timeout_seconds, settings.read_idle_timeout_seconds, settings.request_timeout_seconds) >= 0 || throw(ArgumentError("Responses timeouts must be nonnegative seconds (zero disables the timeout)."))
     settings
 end

@@ -20,7 +20,7 @@ const WEBCOMMANDS = (
     (name="/model", description="Choose a model", value="/model "), (name="/thinking", description="Set thinking effort", value="/thinking "),
     (name="/skills", description="Select instruction resources", value="/skills "),
     (name="/agents", description="Inspect running agents", value="/agents"), (name="/cancel", description="Stop the selected run", value="/cancel"),
-    (name="/compact", description="Append a context summary", value="/compact "), (name="/settings", description="Inspect model configuration", value="/settings"),
+    (name="/compact", description="Append a context summary", value="/compact "), (name="/settings", description="Inspect model settings", value="/settings"),
     (name="/fastmodel", description="Set the Fast model", value="/fastmodel "), (name="/fastthinking", description="Set Fast thinking effort", value="/fastthinking "),
     (name="/themes", description="Choose a theme", value="/themes"),
     (name="/reset-ui", description="Clear display overrides", value="/reset-ui"), (name="/help", description="Show available commands", value="/help"),

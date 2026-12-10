@@ -30,11 +30,11 @@ function composeagent(plugins, values; env=ENV, root=pwd(), directory=joinpath(r
     selection = get(values, :plugins, (;))
     extensions = discoverplugins(BUILTINENTRIES, get(selection, :roots, ()), pluginbase)
     excluded = map(Symbol, get(selection, :disabled, ()))
-    required = (runrequirements()..., hostrequirements()..., configurationrequirements()...)
+    required = (runrequirements()..., hostrequirements()..., settingsrequirements()...)
     blocked = intersect(required, excluded)
     isempty(blocked) || throw(ArgumentError("Cannot disable required plugin roles: $(join(blocked, ", "))."))
     entries = merge(BUILTINENTRIES, extensions)
-    settings = settingsconfiguration(values)
+    settings = resolvesettings(values)
     settings = merge(settings, (; pluginentries=extensions, tools=merge(plugintools(extensions), settings.tools)))
     plugins = merge(instantiateplugins(withoutroles(extensions, excluded), (; root, directory, env)), plugins)
     route = Val(settings.model.protocol)
@@ -52,7 +52,7 @@ function composeagent(plugins, values; env=ENV, root=pwd(), directory=joinpath(r
     agentprofile(AgentSpec(withoutroles(plugins, excluded), settings))
 end
 
-function environmentconfiguration(env)
+function environmentsettings(env)
     model = (; (name => env[variable] for (name, variable) in (:protocol => "JULIAFOREVER_PROTOCOL", :model => "JULIAFOREVER_MODEL", :endpoint => "JULIAFOREVER_ENDPOINT", :thinking => "JULIAFOREVER_THINKING") if haskey(env, variable))...)
     authentication = haskey(env, "JULIAFOREVER_CREDENTIAL") ? (environment=env["JULIAFOREVER_CREDENTIAL"],) : (;)
     fast = (; (name => env[variable] for (name, variable) in (:model => "JULIAFOREVER_FAST_MODEL", :thinking => "JULIAFOREVER_FAST_THINKING") if haskey(env, variable))...)
@@ -65,39 +65,37 @@ function environmentconfiguration(env)
     (; model, authentication, fast, codex)
 end
 
-function baseconfiguration(env)
+function basesettings(env)
     defaults = Base.structdiff(DEFAULTS, NamedTuple{(:app, :providers)})
     pricing = merge(defaults.pricing, (; cache_path=pricecachepath(env)))
     merge(defaults, (; pricing, authentication=(;), tools=basetools(),
         prices=nothing, options=(;), keys=(), theme=Tachikoma.theme().name))
 end
 
-defaultconfiguration(env=ENV) = configuration(baseconfiguration(env), environmentconfiguration(env))
-
-defaultsettings() = settingsconfiguration(defaultconfiguration())
+defaultsettings(env=ENV) = resolvesettings(mergesettings(basesettings(env), environmentsettings(env)))
 AgentSpec(; plugins=baseplugins(), settings=defaultsettings()) = AgentSpec(plugins, settings)
 
-configurationrequirements() = (:configuration,)
+settingsrequirements() = (:settings,)
 
-function configuredagent(path; root=pwd(), directory=joinpath(root, ".juliaforever"), plugins=baseplugins(; root, directory), overrides=(;))
-    profile = readconfig(path)
-    requireplugins(plugins, configurationrequirements())
-    values = plugins.configuration((defaults=defaultconfiguration(), profile, overrides))
+function AgentSpec(path::AbstractString; root=pwd(), directory=joinpath(root, ".juliaforever"), plugins=baseplugins(; root, directory), overrides=(;))
+    profile = loadsettings(path)
+    requireplugins(plugins, settingsrequirements())
+    values = plugins.settings((defaults=mergesettings(basesettings(ENV), environmentsettings(ENV)), profile, overrides))
     composeagent(plugins, values; root, directory, pluginbase=dirname(abspath(path)))
 end
 
-function settingsconfiguration(values)
+function resolvesettings(values)
     bytes = resultbudget(values)
     bytes === nothing || (bytes isa Int && bytes >= 0) || throw(ArgumentError("tool_results.inline_bytes must be a nonnegative integer or \"unlimited\"."))
-    model = modelconfiguration(values.model)
-    authentication = authenticationconfiguration(values.authentication, model.protocol)
+    model = modelsettings(values.model)
+    authentication = authenticationsettings(values.authentication, model.protocol)
     merge(values, (; model, authentication,
         read=readsettings(get(values, :read, (;))), shell=shellsettings(get(values, :shell, (;))),
-        responses=responseconfig(get(values, :responses, (;))), intro=introsettings(get(values, :intro, (;))),
+        responses=responsesettings(get(values, :responses, (;))), intro=introsettings(get(values, :intro, (;))),
         pricing=pricing(get(values, :pricing, (;))), web=websettings(get(values, :web, (;)))))
 end
 
-modelconfiguration(model::Model) = model
-modelconfiguration(model::NamedTuple) = Model(; merge(model, (; protocol=Symbol(get(model, :protocol, DEFAULTS.model.protocol))))...)
-authenticationconfiguration(authentication::Authentication, protocol) = authentication
-authenticationconfiguration(authentication::NamedTuple, protocol) = Authentication(; merge(authentication, (; protocol=Symbol(get(authentication, :protocol, protocol))))...)
+modelsettings(model::Model) = model
+modelsettings(model::NamedTuple) = Model(; merge(model, (; protocol=Symbol(get(model, :protocol, DEFAULTS.model.protocol))))...)
+authenticationsettings(authentication::Authentication, protocol) = authentication
+authenticationsettings(authentication::NamedTuple, protocol) = Authentication(; merge(authentication, (; protocol=Symbol(get(authentication, :protocol, protocol))))...)

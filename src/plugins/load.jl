@@ -4,7 +4,7 @@ export Plugin, AgentSpec, Run, RunHandle, spawnrun, swarm, stop!, PluginRegistry
 export Model, Authentication, authheaders, provider, requestbody, requesturl, responseevent, streamresponse, streamdeltas
 export openaiprofile, openrouterprofile, codexprofile
 export context, contexthistory, spawnplan, usage, limits, toolplan, toolcatalog, basetools, FileTools, ShellTools, CodeMode
-export Journal, MemoryJournal, Skill, discoverskills, loadskills, configuration, readconfig, baseplugins, defaultsettings, configuredagent, terminalactivityprofile
+export Journal, MemoryJournal, Skill, discoverskills, loadskills, mergesettings, loadsettings, baseplugins, defaultsettings, terminalactivityprofile
 export Host, hoststate, activesession, install!, submit, command, commandcompletions, keybindings, keycommand, terminalview, plainview, jsonview, TerminalModel, launchterminal, launchcli, serveweb, terminalbuffer, renderterminal
 
 export ComponentController, componentcatalog, setcomponent!, webstate, DraftAction, SessionLauncher, Screen, Assets, Asset, AttachedMessage
@@ -14,7 +14,7 @@ include("interaction.jl")
 include("Dictation/dictation.jl")
 include("protocol.jl")
 include("plugin.jl")
-include("configuration.jl")
+include("settings.jl")
 include("tools.jl")
 include("assets.jl")
 include("policy.jl")
