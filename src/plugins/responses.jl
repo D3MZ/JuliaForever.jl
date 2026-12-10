@@ -45,7 +45,7 @@ end
 # ChatGPT's direct Responses route can reuse a prefix when both routing hints
 # stay the same across the conversation. Neither changes response storage.
 cacheaffinity(::Val, request) = nothing
-cacheaffinity(::ChatGPT, request) = request.model.cache_affinity ? get(request, :conversation_id, nothing) : nothing
+Base.@nospecializeinfer cacheaffinity(::ChatGPT, @nospecialize(request)) = getfield(request, :model).cache_affinity ? option(request, :conversation_id, nothing) : nothing
 cacheoptions(::Nothing) = (;)
 cacheoptions(id::UUID) = (; prompt_cache_key=string(id))
 cacheheaders(::Nothing) = ()
@@ -54,9 +54,9 @@ cacheheaders(id::UUID) = ("session-id" => string(id),)
 responsecallid(id) = first(split(string(id), '|'; limit=2))
 
 Base.@nospecializeinfer function responsesinput(@nospecialize(request))
-    model = request.model
+    model = getfield(request, :model)
     source = (model.protocol, model.endpoint, responsemodel(Val(model.protocol), model.model))
-    history = request.history
+    history = getfield(request, :history)
     items = NamedTuple[]
     pending = Set{Symbol}()
     for index in 1:length(history)
@@ -82,10 +82,12 @@ Base.@nospecializeinfer function responsesinput(@nospecialize(request))
 end
 
 Base.@nospecializeinfer function requestbody(protocol::NativeResponses, @nospecialize(request))
-    model = responsemodel(protocol, request.model.model)
-    fields = responseinstructions(protocol, request.system, responsesinput(request))
-    tools = isempty(request.tools) ? (;) : (tools=map(tool -> merge((type="function", strict=false), toolschema(tool)), request.tools),)
-    (; model, fields..., tools..., cacheoptions(cacheaffinity(protocol, request))..., stream=true, store=false, include=("reasoning.encrypted_content",), responseoptions(protocol, request.model.thinking)...)
+    settings = getfield(request, :model)
+    model = responsemodel(protocol, settings.model)
+    fields = responseinstructions(protocol, getfield(request, :system), responsesinput(request))
+    catalog = getfield(request, :tools)
+    tools = isempty(catalog) ? (;) : (tools=map(tool -> merge((type="function", strict=false), toolschema(tool)), catalog),)
+    (; model, fields..., tools..., cacheoptions(cacheaffinity(protocol, request))..., stream=true, store=false, include=("reasoning.encrypted_content",), responseoptions(protocol, settings.thinking)...)
 end
 
 # The Responses API pairs encrypted reasoning with its original output items.
@@ -164,10 +166,11 @@ function responsesattempt(url, body, headers, emit; post)
     return terminal
 end
 
-Base.@nospecializeinfer function responsesstream(@nospecialize(request), emit, auth=request.headers; post=HTTP.post)
-    isempty(request.model.model) && return ChatGPTFailure("Choose a model with /model ID or JULIAFOREVER_MODEL.")
-    url = requesturl(request.model)
-    affinity = cacheheaders(cacheaffinity(Val(request.model.protocol), request))
+Base.@nospecializeinfer function responsesstream(@nospecialize(request), emit, auth=getfield(request, :headers); post=HTTP.post)
+    model = getfield(request, :model)
+    isempty(model.model) && return ChatGPTFailure("Choose a model with /model ID or JULIAFOREVER_MODEL.")
+    url = requesturl(model)
+    affinity = cacheheaders(cacheaffinity(Val(model.protocol), request))
     headers = collect(("Content-Type" => "application/json", "Accept" => "text/event-stream", auth..., affinity...))
     # Never permit options to turn native streaming into a stored response.
     body = JSON.json(merge(requestbody(request), (stream=true, store=false)))
@@ -177,7 +180,7 @@ Base.@nospecializeinfer function responsesstream(@nospecialize(request), emit, a
     result isa NamedTuple || return result
     get(result, :status, "completed") in ("completed", "incomplete") || return ChatGPTFailure("The model did not complete the response.")
     try
-        responsesreply(request.model, result)
+        responsesreply(model, result)
     catch error
         error isa InterruptException && rethrow()
         ChatGPTFailure("The model returned an invalid response or tool request.")

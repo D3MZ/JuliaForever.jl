@@ -149,8 +149,8 @@ end
 
 toolschema(tool) = (name=string(tool.name), description=tool.description, parameters=tool.parameters)
 Base.@nospecializeinfer function requestbody(@nospecialize(request))
-    model = request.model
-    merge(requestbody(Val(model.protocol), request), model.options, get(request, :options, (;)))
+    model = getfield(request, :model)
+    merge(requestbody(Val(model.protocol), request), model.options, option(request, :options, (;)))
 end
 requestbody(protocol::Val{:chat}, request) = (model=request.model.model, messages=((role="system", content=request.system), historymessages(protocol, request.history)...), tools=map(tool -> (type="function", var"function"=toolschema(tool)), request.tools), stream=true, stream_options=(include_usage=true,))
 requestbody(protocol::Val{:responses}, request) = (model=request.model.model, instructions=request.system, input=historymessages(protocol, request.history), tools=map(tool -> merge((type="function",), toolschema(tool)), request.tools), stream=true, store=false, include=("reasoning.encrypted_content",))
