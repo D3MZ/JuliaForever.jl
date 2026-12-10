@@ -26,7 +26,8 @@ function terminalhistory(session::Session)
         push!(lines, terminaltext(text))
         push!(styles, style)
     end
-    for (index, event) in enumerate(history)
+    for index in 1:length(history)
+        event = history[index]
         if event isa ToolRequests
             isempty(event.content) || line(event.content, :assistant)
             for call in event.calls

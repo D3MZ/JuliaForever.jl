@@ -3,14 +3,34 @@ struct MessageRef <: Event
 end
 
 messageids(session::Session) = (event.id for event in session.history if event isa MessageRef)
-visible(session::Session) = Session(session.id, filter(event -> !(event isa MessageRef), session.history))
+visible(session::Session) = visible(session, latest(event -> event isa MessageRef, session.history))
+visible(session::Session, ::Nothing) = session
+visible(session::Session, ::MessageRef) = Session(session.id, visible(session.history))
+
+Base.@nospecializeinfer function visible(@nospecialize(history::Tuple))
+    events = Event[]
+    sizehint!(events, length(history))
+    for index in 1:length(history)
+        event = history[index]
+        event isa MessageRef || push!(events, event)
+    end
+    Tuple(events)
+end
+
 contextstep!(history::Vector{Event}, ::MessageRef) = history
 isreceipt(::MessageRef) = true
 
-function reply(session::Session)
-    index = findlast(event -> event isa FinalResponse, session.history)
-    index === nothing ? nothing : eventtext(session.history[index])
+Base.@nospecializeinfer function latest(predicate, @nospecialize(history::Tuple))
+    for index in length(history):-1:1
+        event = history[index]
+        predicate(event) && return event
+    end
+    nothing
 end
+
+reply(session::Session) = reply(latest(event -> event isa FinalResponse, session.history))
+reply(::Nothing) = nothing
+reply(event::FinalResponse) = eventtext(event)
 
 lastreply(session::Session) = something(reply(session), "")
 owner(state, id) = get(state.owners, id, id)
