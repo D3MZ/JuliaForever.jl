@@ -111,14 +111,14 @@ function responsefailure(error::HTTP.TimeoutError)
     ChatGPTFailure("The model request timed out ($(error.operation), $(seconds)s). See [responses] in `jf --settings`.")
 end
 
-function responsetimeout(error, streamed)
+function responsetimeout(error, visible)
     trace = RESPONSE_TRACE[]
     trace === nothing || trace(0, "transport_timeout")
-    streamed ? responsefailure(error) : error
+    visible ? responsefailure(error) : error
 end
 
 function responsesattempt(url, body, headers, emit, settings::ResponseSettings; post)
-    streamed = false
+    visible = false
     terminal = nothing
     code = nothing
     function receive(event)
@@ -131,7 +131,8 @@ function responsesattempt(url, body, headers, emit, settings::ResponseSettings; 
             code = responseerror(chunk)
         elseif terminal === nothing && code === nothing
             for delta in responsedeltas(Val(Symbol(kind)), chunk)
-                streamed = true
+                # The run only executes tools from a completed response. Unfinished reasoning and arguments can be retried without replaying a visible reply or tool action.
+                visible |= delta.kind === :text && !isempty(delta.text)
                 emit(delta)
             end
         end
@@ -141,19 +142,19 @@ function responsesattempt(url, body, headers, emit, settings::ResponseSettings; 
             connect_timeout=settings.connect_timeout_seconds, request_timeout=settings.request_timeout_seconds, read_idle_timeout=settings.read_idle_timeout_seconds).status
     catch error
         error isa InterruptException && rethrow()
-        error isa HTTP.TimeoutError && terminal === nothing && code === nothing && return responsetimeout(error, streamed)
+        error isa HTTP.TimeoutError && terminal === nothing && code === nothing && return responsetimeout(error, visible)
         # A mid-stream socket failure may occur after a complete response was read.
-        terminal === nothing && code === nothing && !streamed && return :interrupted
+        terminal === nothing && code === nothing && !visible && return :interrupted
         200
     end
     trace = RESPONSE_TRACE[]
     (code === nothing || trace === nothing) || trace(status, code)
-    status == 401 && !streamed && return :unauthorized
+    status == 401 && !visible && return :unauthorized
     (status == 429 || code in RESPONSE_LIMITS) && return ChatGPTFailure("Model rate or subscription limit reached.")
     status == 403 && return ChatGPTFailure("This credential does not have access to the requested model.")
     status != 200 && return ChatGPTFailure("The model request failed (HTTP $status).")
     if code in RESPONSE_RETRIES || (code === nothing && terminal === nothing)
-        return streamed ? ChatGPTFailure("The model stream was interrupted after the reply began. Retry the request.") : :interrupted
+        return visible ? ChatGPTFailure("The model stream was interrupted after the reply began. Retry the request.") : :interrupted
     end
     code === nothing || return ChatGPTFailure("The provider rejected the response ($code).")
     return terminal
