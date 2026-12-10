@@ -2,6 +2,9 @@ struct ShellTools
     root::String
 end
 
+workdir(::Any) = nothing
+workdir(shell::ShellTools) = abspath(shell.root)
+
 Base.@kwdef struct ShellSettings
     max_lines::Int = 2000
     max_bytes::Int = 50 * 1024
