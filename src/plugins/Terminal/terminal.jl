@@ -9,6 +9,7 @@ include("chat.jl")
 include("display.jl")
 include("pairing.jl")
 include("themes.jl")
+include("settings.jl")
 
 noticeinitial(notice::Notice) = noticeinitial(Val(notice.kind), notice)
 noticeinitial(::Val{:started}, notice) = notice.value.initial
@@ -97,7 +98,7 @@ mutable struct Terminal{F,B,E,A,P} <: Tachikoma.Model
     pointer::TerminalPointer
     transcript::TerminalTranscript
     theme::Tachikoma.Theme
-    themepicker::Union{Nothing,ThemePicker}
+    picker::Union{Nothing,ThemePicker,SettingsPicker}
     voice::Union{Nothing,TerminalVoice}
     pairing::P
     quit::Bool
@@ -228,14 +229,18 @@ palette(model::Terminal, decoration=get(model.display.sessions, model.selected, 
 function Tachikoma.view(model::Terminal, frame::Tachikoma.Frame)
     resetpair!(model.pairing)
     decoration = get(model.display.sessions, model.selected, nothing)
-    picker = model.themepicker
+    picker = model.picker
     theme = preview(picker, palette(model, decoration))
     withtheme(theme) do
-        painted = decoratedterminal(drawterminalchat, model, frame, picker === nothing ? decoration : nothing)
+        painted = drawsurface(model, frame, decoration, picker)
         painted === nothing && reset!(model.pointer)
         backdrop!(frame, theme)
     end
 end
+
+drawsurface(model, frame, decoration, ::Nothing) = decoratedterminal(drawterminalchat, model, frame, decoration)
+drawsurface(model, frame, decoration, ::ThemePicker) = drawterminalchat(model, frame, frame.area)
+drawsurface(model, frame, decoration, picker::SettingsPicker) = drawsettings!(picker, frame.area, frame.buffer)
 
 function queuestatus(snapshot)
     waiting = length(snapshot.pending) - 1
@@ -268,8 +273,8 @@ function drawterminalchat(model, frame, area)
         Tachikoma.render(Tachikoma.StatusBar(left=[Tachikoma.Span("Julia Forever", accent), Tachikoma.Span(tags, muted)]), available, frame.buffer)
     end
     panel = takeover(decoration)
-    painted = if model.themepicker !== nothing
-        drawthemes!(model.themepicker, transcript, frame.buffer)
+    painted = if model.picker isa ThemePicker
+        drawthemes!(model.picker, transcript, frame.buffer)
     elseif model.hotkeys !== nothing
         model.hotkeys.block = Tachikoma.Block(title="Hotkeys")
         Tachikoma.render(model.hotkeys, transcript, frame.buffer)

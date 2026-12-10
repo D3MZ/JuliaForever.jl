@@ -18,13 +18,15 @@ openrouterprofile() = (model=(protocol=:openrouter,),)
 """Enable Codex media alongside any provider, or also use Codex for inference."""
 codexprofile(; inference=true) = merge(inference ? (model=(protocol=:codex,),) : (;), (codex=(enabled=true,),))
 
+codexenabled(settings) = get(() -> Val(settings.model.protocol) isa Codex || Sys.which("codex") !== nothing, get(settings, :codex, (;)), :enabled)
+
 function composeagent(plugins, values; env=ENV)
     settings = settingsconfiguration(values)
     route = Val(settings.model.protocol)
     if route isa NativeResponses && plugins.provider === provider
         plugins = merge(plugins, (; provider=Base.Fix1(provider, route)))
     end
-    enabled = get(() -> route isa Codex || Sys.which("codex") !== nothing, get(settings, :codex, (;)), :enabled)
+    enabled = codexenabled(settings)
     enabled isa Bool || throw(ArgumentError("codex.enabled must be true or false"))
     if enabled
         directory = plugins.journal isa Journal ? plugins.journal.directory : joinpath(pwd(), ".juliaforever")

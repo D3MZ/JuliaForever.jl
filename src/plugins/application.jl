@@ -12,9 +12,8 @@ tomlvalues(value::Tuple) = [tomlvalues(entry) for entry in value]
 function saveapppreferences(path, protocol, patch)
     model = haskey(patch, :model) ? (models=(; protocol => patch.model),) : (;)
     fast = haskey(patch, :fast) ? (fastmodels=(; protocol => patch.fast),) : (;)
-    skills = haskey(patch, :skills) ? (skills=patch.skills,) : (;)
-    theme = haskey(patch, :theme) ? (; theme=patch.theme) : (;)
-    saved = configuration(loadpreferences(path), merge(model, fast, skills, theme))
+    shared = (; (key => value for (key, value) in pairs(patch) if key ∉ (:model, :fast))...)
+    saved = configuration(loadpreferences(path), merge(model, fast, shared))
     mkpath(dirname(path); mode=0o700)
     mktemp(dirname(path)) do temporary, io
         TOML.print(io, tomlvalues(saved); sorted=true)

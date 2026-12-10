@@ -49,12 +49,15 @@ function paste!(model, raw)
     elseif raw == PASTE_END
         draft = String(take!(model.paste))
         model.paste = nothing
-        model.input.focused && insertdraft!(model.input, draft)
+        pasteinto!(model, model.picker, draft)
     else
         write(model.paste, raw)
     end
     nothing
 end
+
+pasteinto!(model, ::Nothing, draft) = model.input.focused && insertdraft!(model.input, draft)
+pasteinto!(model, ::ThemePicker, draft) = nothing
 
 # Some terminals never send key-up. Only an explicit CSI repeat, not
 # Tachikoma's inference from missing releases, can suppress a shortcut.
@@ -87,10 +90,10 @@ end
 const PRESS_ACTIONS = (:clear, :submit, :hotkeys, :mouse, :tool_details, :dictate, :voice)
 const HELP_ACTIONS = (:cancel, :hotkeys, :history, :scroll, :top, :bottom, :line_start, :line_end, :clear, :mouse)
 
-dispatchkey!(model, event) = dispatchkey!(model, model.themepicker, event)
+dispatchkey!(model, event) = dispatchkey!(model, model.picker, event)
 dispatchkey!(model, picker::ThemePicker, event) = dispatchkey!(model, picker, event, Val(event.key))
 dispatchkey!(model, picker::ThemePicker, event, ::Val) = Tachikoma.handle_key!(picker.list, event)
-dispatchkey!(model, picker::ThemePicker, event, ::Val{:escape}) = applytheme!(model, nothing)
+dispatchkey!(model, picker::ThemePicker, event, ::Val{:escape}) = picker!(model, nothing)
 function dispatchkey!(model, picker::ThemePicker, event, key::Union{Val{:enter},Val{:tab},Val{:backtab}})
     event.action !== Tachikoma.key_repeat && applytheme!(model, pick(picker, key))
 end
@@ -111,7 +114,7 @@ function Tachikoma.update!(model::Terminal, event::Tachikoma.MouseEvent)
         if model.paste !== nothing
             paste!(model, rawinput(model.terminal))
         elseif ismouse(model.terminal)
-            dispatchmouse!(model, model.themepicker, event)
+            dispatchmouse!(model, model.picker, event)
         end
     end
     nothing
@@ -355,6 +358,8 @@ function terminalaction!(model, ::Val{:submit}, event)
         attach!(model, resetdisplay!(model))
     elseif (parsed = terminalcommand(model.submit, draft)).name === :themes
         applytheme!(model, pick(palette(model), parsed.argument))
+    elseif parsed.name === :settings && (settings = terminalsettings(model.submit)) !== nothing
+        picker!(model, SettingsPicker(settings, parsed.argument))
     elseif !paircommand!(model, draft)
         attach!(model, terminalsubmit(model.submit, model, Val(parsed.name), parsed.argument, draft))
         push!(model.history, draft)

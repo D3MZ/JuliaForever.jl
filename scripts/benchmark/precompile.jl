@@ -7,7 +7,7 @@ mktempdir() do directory
     withenv("XDG_STATE_HOME" => directory) do
         host = JuliaForever5.apphost(; path=nothing, env=Dict{String,String}(), root=directory)
         output = IOBuffer()
-        JuliaForever5.appterminal(host; io=output, input=IOBuffer("/settings\rPrecompile submission\r/quit\r"), tty_size=(rows=36, cols=120))
+        JuliaForever5.appterminal(host; io=output, input=IOBuffer("/settings\r\e[27uPrecompile submission\r/quit\r"), tty_size=(rows=36, cols=120))
         @assert occursin("Julia Forever", String(take!(output)))
         state = hoststate(host)
         message = only(JuliaForever5.messageids(state.sessions.main))

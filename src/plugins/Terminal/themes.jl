@@ -31,17 +31,18 @@ function selecttheme!(model, theme)
     end
 end
 
-function applytheme!(model, picker::Union{ThemePicker,Nothing})
+function picker!(model, picker)
     reset!(model.pointer)
     model.input.focused = picker === nothing
-    model.themepicker = picker
+    model.picker = picker
 end
 
+applytheme!(model, picker::ThemePicker) = picker!(model, picker)
 applytheme!(model, status::AbstractString) = attach!(model, status)
 function applytheme!(model, theme::Tachikoma.Theme)
     selecttheme!(model, theme)
     attach!(model, savetheme(model.submit, theme))
-    applytheme!(model, nothing)
+    picker!(model, nothing)
 end
 
 function drawthemes!(picker::ThemePicker, area, buffer)

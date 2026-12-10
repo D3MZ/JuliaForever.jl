@@ -175,6 +175,10 @@ function dispatchcommand(host::Host, selected, ::Val{:resume}, name)
     end
 end
 
+preferencevalue(settings, ::Val) = settings
+preferencevalue(model::Model, ::Val{:model}) = modelvalues(model)
+preferencevalue(settings, ::Union{Val{:pairing},Val{:read}}) = (; (name => getproperty(settings, name) for name in propertynames(settings))...)
+
 function setpreferences!(host, patch, message)
     lock(host.state) do value
         state = currenthost!(host, value)
@@ -183,7 +187,8 @@ function setpreferences!(host, patch, message)
         if haskey(get(patch, :model, (;)), :thinking) && !supportsreasoning(model)
             return "Use model.options to configure thinking for this protocol."
         end
-        updated = settingsconfiguration(configuration(merge(settings, (; model=modelvalues(model))), patch))
+        current = (; (key => preferencevalue(get(settings, key, (;)), Val(key)) for key in keys(patch))...)
+        updated = settingsconfiguration(configuration(merge(settings, current), patch))
         value[] = merge(state, (; agent=AgentSpec(state.agent.plugins, updated)))
         try
             host.savepreferences(model.protocol, patch)
