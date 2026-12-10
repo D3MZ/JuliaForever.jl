@@ -54,7 +54,7 @@ Core role metadata describes presentation and valid disable behavior. It does no
 
 ## Independence and the design matrix
 
-The README's measured matrix is defined over registered callback identities. Replacing `web` changes the `web` callback and preserves the other nineteen base callbacks. Component toggles use that same replacement operation. Tool advertisement and later run results remain dataflow through the fixed kernel; a diagonal replacement matrix does not imply that disabling filesystem access leaves a file-using task's result unchanged.
+The [archived replacement audit](https://github.com/D3MZ/JuliaForever.jl/blob/0ffe4b85bd8c8dd7153d54f3158e58055d38bec5/readme/README.md#component-replacement) measured callback identity: replacing `web` preserved the other callback objects.
 
 Two existing boundaries needed repair:
 

@@ -3,7 +3,7 @@
 [![CI](https://github.com/D3MZ/JuliaForever.jl/actions/workflows/ci.yml/badge.svg)](https://github.com/D3MZ/JuliaForever.jl/actions/workflows/ci.yml)
 [![Julia source tokens](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FD3MZ%2FJuliaForever.jl%2Frefs%2Fheads%2Fgenerated%2Fsource-tokens%2Fsource-tokens.json)](https://github.com/D3MZ/JuliaForever.jl/actions/workflows/source-tokens.yml)
 
-A Julia agent harness designed with [Cordis.jl](https://github.com/D3MZ/Cordis.jl), and leverages the [Information Hiding](https://en.wikipedia.org/wiki/Information_hiding) and [Axiomatic design](https://en.wikipedia.org/wiki/Axiomatic_design), pure history algebra, native threaded runs and some with-batteries plugins (TUI, Web, etc). Requires Julia 1.14.0-beta2 or later.
+A [Cordis.jl](https://github.com/D3MZ/Cordis.jl)-backed Julia agent harness with event histories, threaded runs, and built-in terminal and web interfaces. Its plugin design draws on [information hiding](https://en.wikipedia.org/wiki/Information_hiding) and [axiomatic design](https://en.wikipedia.org/wiki/Axiomatic_design). Requires Julia 1.14.0-beta2 or later.
 
 One agent per prompt. Agents run concurrently in the same chat and can look up other prompts and finished replies with `messages`.
 
@@ -26,11 +26,9 @@ One agent per prompt. Agents run concurrently in the same chat and can look up o
 
 [![Tracked Julia lines colored by when they were last edited](https://raw.githubusercontent.com/D3MZ/JuliaForever.jl/refs/heads/generated/julia-history/charts/default.svg)](https://github.com/D3MZ/JuliaForever.jl/actions/workflows/julia-history.yml)
 
-[![Measured callback replacement matrix](https://raw.githubusercontent.com/D3MZ/JuliaForever.jl/0ffe4b85bd8c8dd7153d54f3158e58055d38bec5/readme/axiomatic.svg)](https://github.com/D3MZ/JuliaForever.jl/blob/0ffe4b85bd8c8dd7153d54f3158e58055d38bec5/readme/README.md#component-replacement)
+## Plugin profiles
 
-[![Behavioral contract audit](https://raw.githubusercontent.com/D3MZ/JuliaForever.jl/0ffe4b85bd8c8dd7153d54f3158e58055d38bec5/readme/contracts.svg)](https://github.com/D3MZ/JuliaForever.jl/blob/0ffe4b85bd8c8dd7153d54f3158e58055d38bec5/readme/README.md#behavioral-contracts)
-
-Pure profile replacement uses Julia directly:
+Use `merge` to replace a callback in an `AgentSpec`:
 
 ```julia
 updated = merge(plugins, (; provider=myprovider))
@@ -47,49 +45,19 @@ profile = pluginprofile(host.registry)
 
 `Cordis.reconcile!` applies callback additions, replacements, and removals. Julia Forever serializes each update and publishes one immutable callback profile per successful change. New submissions capture that profile; running and already-queued runs retain theirs. Children inherit the spawning run’s profile. `install!(host, agent)` replaces both callbacks and settings. An embedded standalone run can use an explicit `AgentSpec` without a host.
 
-Captured callbacks are not resource leases. Retiring a role withdraws its publication but does not stop an active terminal/server, drain its readers, or migrate its private resources.
+Replacing a callback leaves other callback objects unchanged: disabling Shell removes `shell` from the provider's tool list without replacing the provider.
 
-```math
-P_r=P_{\mathrm{caller}}(t_{\mathrm{submit}}),\qquad
-\mathrm{install}(\mathrm{host},P'):\ P_{\mathrm{host}}\gets P'
-```
+Retiring a role does not stop a running interface. Run startup and host command dispatch use Julia's `invokelatest` to see new method definitions.
 
-New method definitions enter at Julia's native `invokelatest` boundaries for run startup and host commands. The rest of the run uses ordinary calls within that world age.
+## History and context
 
-## Pure state
+A `Session` holds an immutable event tuple. `appendhistory` and `restore(commit)` concatenate tuples, and `fork` selects history for a new session. None mutates the original session or copies its event payloads, which can be mutable.
 
-```math
-\begin{aligned}
-H' &= H\mathbin{\Vert}E \\
-\pi &: H\to A^* \\
-\pi(\mathrm{UserMessage}) &= (\mathrm{Infer},) \\
-\pi(\mathrm{ToolRequests}(C)) &= (\mathrm{ExecuteTools}(C),) \\
-\pi(\mathrm{ToolsCompleted}) &= (\mathrm{Infer},) \\
-\pi(\mathrm{FinalResponse}) &= ()
-\end{aligned}
-```
+The default policy reads the last non-receipt event. User messages and tool completions request inference; tool requests schedule execution; a final response schedules no further action.
 
-The protocol plugin defines these history functions:
+[`contexthistory`](src/plugins/context.jl) builds a provider-facing tuple without changing the journal. It skips chat message references, applies compaction, places tool completions before trailing receipts, and can replace oversized tool results with references.
 
-```julia
-fork(session::Session, id::Symbol; select=identity) = Session(id, select(session.history))
-compact(session::Session, summary) = appendhistory(session, (ContextChanged(summary),))
-restore(commit::Commit) = appendhistory(commit.previous, commit.events)
-```
-
-Sessions and event tuples are immutable values. `appendhistory` joins the old and new events in a local buffer before returning a tuple, avoiding a compiled tuple splat for every turn. Payloads are immutable snapshots by contract. Forking selects context explicitly; it does not mutate the parent. Compaction appends a context event while retaining the complete original journal.
-
-The context projection has the semantics of ordinary function composition:
-
-```julia
-contextmap(event::Event) = history -> (history..., event)
-contextmap(event::ContextChanged) = Returns((UserMessage(event.content),))
-contexthistory(history::Tuple) = ∘(reverse(map(contextmap, history))..., identity)(())
-```
-
-The implementation reduces events in chronological order using a local buffer, returning an immutable tuple. It avoids compiling a different composed function as conversation history grows.
-
-The runtime interprets actions, appends returned events, writes the journal, and publishes notices. Provider deltas are transient notices; complete responses and tool results are committed events. `restore` never re-executes a model or tool.
+The runtime executes actions, writes commits, and publishes notices. Provider deltas are transient notices; complete responses and tool results are committed events.
 
 ## Native swarm execution
 
@@ -103,31 +71,11 @@ handles = swarm(agent, (
 ))
 ```
 
-`spawnrun` and `swarm` return handles immediately. Each handle owns a `Task`, a `Channel{Notice}(Inf)`, and a cancellation signal. Every run and tool task is created with `Threads.@spawn`; the harness has no `@async` calls.
+`spawnrun` and `swarm` return handles without waiting for the result. Each handle owns a task, a notice channel, and a cancellation signal. Runs and tool calls use `Threads.@spawn`. Tools in a batch can overlap; results retain request order.
 
-Every root and child publishes the same `:started` notice containing its handle. A native `Base.Event` releases execution after registration. The host therefore owns the handle, selected initial history, and session queue before the first commit:
+The host registers root and child handles on `:started` before a `Base.Event` releases execution. Unlike ordinary chat prompts, an explicit continuation (`spawnrun(agent, handle, input)`) waits for its predecessor and uses its history. `fetch(handle)` waits in the calling task, not across the host.
 
-```math
-\mathrm{register}(r)\prec\mathrm{execute}(r),\qquad
-\mathrm{source}(r_{s,k+1})=\mathrm{result}(r_{s,k})
-```
-
-The ordering applies per session. Selecting a running child, submitting another turn, inspecting `/agents`, and cancelling it use the same host operations as a root agent.
-
-Session IDs and explicitly supplied run IDs identify unique work in a host. The `spawn` tool's `name` supplies both IDs; ordinary host submissions generate fresh run IDs.
-
-```julia
-tasks = map(action.calls) do call
-    Threads.@spawn ToolResult(call.id, perform(run, session, run.agent.plugins.tools((; catalog=run.agent.settings.tools, call))))
-end
-ToolsCompleted(fetch.(tasks))
-```
-
-Tool execution can overlap; results retain request order. Actions that need previous results belong in subsequent rounds. `fetch(handle)` explicitly waits for that result in the calling task. Waiting for one run does not stop other runs or the UI. Submissions to the same session queue through its previous handle so both turns append to one history.
-
-The shared kernel schedules child requests returned by the `spawn` plugin. Children start with empty history by default; `through` explicitly selects an inherited prefix. Child results enter a parent only through an explicit `agentresult` call, including a later turn in the same parent session. Same-session continuations retain the child handle registry. Their notices can share a UI observer without sharing conversations.
-
-For a child ending in `FinalResponse`, `agentresult` returns `(; session, response)`. A child ending without a final response returns `(; session, response=nothing, status=:stopped, history)`, retaining its complete committed history. This covers cooperative cancellation during tool execution, limits, empty histories, and custom policies without treating a tool result or user message as an assistant response.
+The `spawn` tool starts a child with empty history unless `through` selects an inherited prefix. The child's `RunResult` goes to the parent's inbox as an `ActionResult` when the child finishes. The parent can also fetch it (`run`, `session`, `status`, `response`, `error`) with `agentresult`. Continuing from a handle keeps its inbox and child registry.
 
 ```julia
 handle = spawnrun(agent, session, UserMessage("Work on this."))
@@ -148,9 +96,11 @@ jf
 
 Install the optional local Git hooks with `git config --local core.hooksPath scripts/git-hooks`. Commits and merges on `main` then run the same install command. It builds the committed tree, not uncommitted edits, and only switches `jf` after compilation and launcher checks succeed. A failure leaves the commit and the last installed app intact; the hook prints the build log path. The installer does not overwrite an unrelated launcher. Set `git config --local jf.binDir /path/on/PATH` to choose a different bin directory. Builds and logs are kept under `${XDG_DATA_HOME:-$HOME/.local/share}/jf`; keep or delete unused releases as needed.
 
-Run **`jf web`** to start the browser UI at **[http://127.0.0.1:8080](http://127.0.0.1:8080)**. It listens only on this machine and uses the same sign-in, model settings, and working directory as `jf`. Browser sessions run separately from the terminal and are saved under `.juliaforever/web/`. Use `jf web PORT` to choose another port, or press Ctrl+C in the server terminal to stop it.
+Run **`jf web [PORT]`** for a standalone browser UI at **[http://127.0.0.1:8080](http://127.0.0.1:8080)** by default. It shares `jf`'s sign-in and settings and saves sessions under `.juliaforever/web/`. Use `/web` in the terminal UI for a browser link to that running host instead.
 
-The app defaults to **(openai sub) gpt-6.2-sol • max** for Regular work and **gpt-6-luna • low** for Fast summaries. Run **`jf login`** and open the printed URL to sign in with your ChatGPT subscription. Sign in once even if you already use Pi: `jf` gets its own grant, stores it in `${XDG_STATE_HOME:-$HOME/.local/state}/jf/chatgpt.toml`, and refreshes it without reading or modifying Pi's credentials. The browser must be able to reach `127.0.0.1:1455` on the machine running `jf`. Use `jf logout` to remove just the local `jf` grant.
+The listener binds loopback. When `cloudflared` is available, the app also offers a one-time HTTPS sign-in link through a Cloudflare Tunnel. Set `enabled = false` under `[cloudflare]` in preferences to keep access local.
+
+The app defaults to **(openai sub) gpt-6.2-sol • max** for Regular work and **gpt-6-luna • low** for Fast tool labels. Run **`jf login`** and open the printed URL to sign in with your ChatGPT subscription. Sign in once even if you already use Pi: `jf` gets its own grant, stores it in `${XDG_STATE_HOME:-$HOME/.local/state}/jf/chatgpt.toml`, and refreshes it without reading or modifying Pi's credentials. The browser must be able to reach `127.0.0.1:1455` on the machine running `jf`. Use `jf logout` to remove just the local `jf` grant.
 
 The Pi SDK bridge is retired. Login and inference both run in Julia; no Pi install, Node.js, or `JF_PI_SDK` is needed. The existing `jf login` grant still works, and subscription inference never falls back to an API key.
 
@@ -158,7 +108,7 @@ Use `/model ID` and `/thinking LEVEL` for the Regular model, `/fastmodel ID` and
 
 The terminal follows JF3’s compact Tachikoma layout: one header, a prompt divider, and one collapsed activity card per turn with tool calls. The card shows the latest available tool label, call count, and elapsed time from the first tool request until the run ends. **Ctrl+O** expands or collapses all activity. Click the group to see individual calls, then click a call for input and output. Restored turns still group their calls but have no recorded timer.
 
-The prompt divider shows the current run's status and how many runs are waiting in that session (e.g. `Running · 1 queued`). Follow-ups run in submission order.
+The prompt divider shows run status, including concurrent prompts (`2 running`) or queued continuations.
 
 The footer shows session token totals and a Pi-style dollar estimate when prices are known. For subscription models this is the API-equivalent cost of the recorded replies, not a subscription charge.
 
@@ -252,7 +202,7 @@ Julia owns the page, conversation rendering, Markdown, session projections, comp
 
 **Components** reads the host’s Cordis-backed registry. Search matches names, roles, descriptions, and categories. Optional components can be disabled and restored; required contracts show a disabled switch and its reason. Changes apply to new runs and future interface launches. Existing runs retain the profile captured at submission. A browser reload reads the confirmed host state; this does not imply persistence across Julia process restarts.
 
-The host owns `ComponentController`; the web adapter receives snapshot, catalogue, and control callbacks. The adapter never receives the registry or invokes a peer plugin. A newly registered role appears without editing or rebuilding the frontend. Optional metadata supplies its display name, description, category, and advertised tool names. [API, component contracts, and design references](docs/web.md).
+The host owns `ComponentController` and the registry. Web receives snapshot, catalogue, and control callbacks, plus host-provided services such as dictation and live voice. New roles appear without a frontend rebuild. [Web API and component controls](docs/web.md).
 
 ![Live web conversation with a file read, a Julia tool result, and the completed reply](https://raw.githubusercontent.com/D3MZ/JuliaForever.jl/0ffe4b85bd8c8dd7153d54f3158e58055d38bec5/readme/desktop-chat.png)
 
@@ -299,7 +249,7 @@ agent = configuredagent("examples/profile.toml"; plugins)
 | `/skills NAMES` | Select discovered instruction resources |
 | `/agents` | Show task completion states |
 | `/cancel` | Stop further actions in the selected session's active and queued runs, including their children |
-| `/compact [SUMMARY]` | With no argument, summarize earlier context using Fast and keep the newest turn intact. A supplied summary replaces the projected context without making a model request. Both retain the original journal. |
+| `/compact [SUMMARY]` | Replace projected context with a local journal summary or the supplied text. No model call; the original journal entries are retained. |
 | `/settings` | Show model configuration |
 | `/help`, `/quit` | Commands and application exit |
 
@@ -339,9 +289,9 @@ The kernel routes `Invocation{:arithmetic}` to that slot. Neither tool resolutio
 
 ## Persistence and observation
 
-`Journal(directory)` appends serialized `Commit` checkpoints to one file per session. `MemoryJournal()` uses the same callable contract. Checkpoints include the prior prefix and new events, keeping restoration to the pure append formula. Native provider blocks remain in the history, including opaque reasoning and continuation data.
+`Journal(directory)` appends serialized `Commit` checkpoints to one file per session. `MemoryJournal()` uses the same callable contract. Each commit stores the prior session and its new events; `restore(commit)` appends those events. Native provider blocks remain in the history, including opaque reasoning and continuation data.
 
-Restoration uses the same threaded run API with an empty action policy. The worker awaits the preceding session run, reads the journal, and publishes the restored session without re-executing actions. The host lock covers scheduling only. Disk journal locks are scoped to individual sessions.
+Restoration waits for a preceding session run, if any, then loads and publishes the journal state without re-running model or tool calls. The host lock serializes scheduling, prompt journal writes, preference saves, and notice publication. Disk journal reads and writes lock per session.
 
 Logging receives diagnostic notices separately from journal storage; callbacks run synchronously in the publishing task. Skills are instruction resources loaded from selected `SKILL.md` files. Usage projects provider-reported counts from history, with thinking included in total output and exposed separately as reasoning. Imported protocol histories are encoded for the destination; native continuation blocks and signatures remain unchanged.
 
