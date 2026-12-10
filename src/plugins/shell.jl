@@ -132,3 +132,8 @@ function tail(log::IO, settings::ShellSettings)
     end
     utf8(String(bytes[start:stop])), offset + start - 1
 end
+
+builtin!(:shell, options -> ShellTools(options.root); name="Shell", description="Run commands in the workspace.", category="Tools",
+    tools=(
+        shell=ToolSpec(:shell, "Run a shell command from the workspace root. Returns combined stdout and stderr. Set image to view a generated screenshot or render in the same call. When output is truncated, use read on the full log path.", parameters((command=STRINGPROPERTY, timeout=(type="number", description="Time limit in seconds; zero means no timeout"), image=(type="string", description="Path of an output image to view after a successful command")); required=(:command,)), arguments -> Invocation{:shell}(:run, arguments)),
+    ))

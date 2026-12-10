@@ -35,14 +35,15 @@ function Host(agent::AgentSpec=AgentSpec(); session=Session(:main), registry=Plu
     Host(Base.Lockable(Ref{NamedTuple}(state)), Channel{Notice}(Inf), registry, savepreferences)
 end
 
-function currenthost!(host, value)
-    agent = value[].agent
-    plugins = pluginprofile(host.registry).plugins
-    plugins === agent.plugins || (value[] = merge(value[], (; agent=AgentSpec(plugins, agent.settings))))
-    value[]
+hostrequirements() = (:commands, :keybindings)
+
+function currenthost(host, state)
+    (; plugins, disabled) = registrystate(host.registry)
+    agent = agentprofile(state.agent, plugins, disabled)
+    agent === state.agent ? state : merge(state, (; agent))
 end
 
-hoststate(host::Host) = lock(value -> currenthost!(host, value), host.state)
+hoststate(host::Host) = lock(value -> currenthost(host, value[]), host.state)
 activesession(host::Host) = lock(value -> visible(value[].sessions[value[].active]), host.state)
 
 function updatehost(host::Host, change)
@@ -94,7 +95,7 @@ end
 
 function submit(host::Host, selected, event::Event; adapt=identity)
     lock(host.state) do value
-        state = currenthost!(host, value)
+        state = currenthost(host, value[])
         enqueue!(host, state, target(state, selected), adapt(state.agent), event)
     end
 end
@@ -107,7 +108,7 @@ end
 dispatchcommand(host::Host, selected, ::Val{:submit}, text, adapt=identity) = submit(host, selected, UserMessage(text); adapt)
 function dispatchcommand(host::Host, selected, ::Val{:compact}, summary)
     lock(host.state) do value
-        state = currenthost!(host, value)
+        state = currenthost(host, value[])
         get(state.agent.plugins, :compaction, nothing) === nothing ? "Compaction is disabled." : enqueue!(host, state, target(state, selected), state.agent, Compact(summary))
     end
 end
@@ -165,7 +166,7 @@ end
 
 function dispatchcommand(host::Host, selected, ::Val{:resume}, name)
     lock(host.state) do value
-        state = currenthost!(host, value)
+        state = currenthost(host, value[])
         id = Symbol(name)
         source = get(state.runs, id, get(state.sessions, id, Session(id)))
         activate!(value, selected, id)
@@ -181,15 +182,14 @@ preferencevalue(settings, ::Union{Val{:web},Val{:cloudflare},Val{:read},Val{:int
 
 function setpreferences!(host, patch, message)
     lock(host.state) do value
-        state = currenthost!(host, value)
-        settings = state.agent.settings
+        settings = value[].agent.settings
         model = settings.model
         if haskey(get(patch, :model, (;)), :thinking) && !supportsreasoning(model)
             return "Use model.options to configure thinking for this protocol."
         end
         current = (; (key => preferencevalue(get(settings, key, (;)), Val(key)) for key in keys(patch))...)
         updated = settingsconfiguration(configuration(merge(settings, current), patch))
-        value[] = merge(state, (; agent=AgentSpec(state.agent.plugins, updated)))
+        value[] = merge(value[], (; agent=AgentSpec(value[].agent.plugins, updated)))
         try
             host.savepreferences(model.protocol, patch)
             message

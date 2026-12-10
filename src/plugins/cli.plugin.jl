@@ -39,3 +39,5 @@ function cliwait(output, inputs, events::Channel)
         end
     end
 end
+
+builtin!(:cli, _ -> launchcli; name="Command line", description="Launch line-oriented input and output.", category="Interfaces")

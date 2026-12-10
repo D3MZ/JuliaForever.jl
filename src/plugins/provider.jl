@@ -266,3 +266,5 @@ function provider(protocol, request, emit)
     HTTP.post(requesturl(request.model); headers=collect(("Content-Type" => "application/json", "Accept" => "text/event-stream", request.headers...)), body=JSON.json(requestbody(request)), sse_callback=receive, retry=false)
     responseevent(protocol, streamresponse(protocol, chunks))
 end
+
+builtin!(:provider, _ -> provider; name="Model provider", description="Encode requests and stream model responses.", category="Core")

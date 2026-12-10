@@ -18,3 +18,5 @@ authheaders(protocol, authentication::Authentication) = authheaders(protocol, cr
 authheaders(::Union{Val{:chat},Val{:responses}}, token::String) = ("Authorization" => "Bearer $token",)
 authheaders(::Val{:anthropic}, token::String) = ("x-api-key" => token, "anthropic-version" => "2023-06-01")
 authheaders(::Val{:gemini}, token::String) = ("x-goog-api-key" => token,)
+
+builtin!(:authentication, _ -> authheaders; name="Authentication", description="Supply credentials to the selected provider.", category="Core")

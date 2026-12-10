@@ -70,3 +70,8 @@ function displaycell(value, id, bytes)
 end
 
 (code::CodeMode)(request) = withworkspace(scope -> evaluatecode(scope, request), code, request.session.id)
+
+builtin!(:code, _ -> CodeMode(); name="Julia workspace", description="Evaluate Julia in a persistent session workspace.", category="Tools",
+    tools=(
+        julia=ToolSpec(:julia, "Evaluate Julia in this session's persistent workspace. Use `toolresult(id)` with an earlier tool's `ref` to get its original value. Collections return references; use `display=true` to show a small value or slice.", parameters((code=STRINGPROPERTY, display=BOOLEANPROPERTY); required=(:code,)), arguments -> Invocation{:code}(:evaluate, arguments)),
+    ))

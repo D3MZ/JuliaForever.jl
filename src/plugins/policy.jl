@@ -12,3 +12,5 @@ nextactions(event::ToolRequests) = (ExecuteTools(event.calls),)
 nextactions(::ToolsCompleted) = (Infer(),)
 nextactions(::FinalResponse) = ()
 nextactions(::ContextChanged) = ()
+
+builtin!(:policy, _ -> nextactions; name="Run policy", description="Choose the next actions for an agent.", category="Core")

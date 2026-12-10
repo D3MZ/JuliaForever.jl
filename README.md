@@ -208,6 +208,25 @@ The host owns `ComponentController` and the registry. Web receives snapshot, cat
 
 [Component catalogue](https://github.com/D3MZ/JuliaForever.jl/blob/0ffe4b85bd8c8dd7153d54f3158e58055d38bec5/readme/components.png) · [Disabled component](https://github.com/D3MZ/JuliaForever.jl/blob/0ffe4b85bd8c8dd7153d54f3158e58055d38bec5/readme/components-filtered.png) · [Live registration](https://github.com/D3MZ/JuliaForever.jl/blob/0ffe4b85bd8c8dd7153d54f3158e58055d38bec5/readme/components-discovered.png) · [Mobile conversation](https://github.com/D3MZ/JuliaForever.jl/blob/0ffe4b85bd8c8dd7153d54f3158e58055d38bec5/readme/mobile-chat.png)
 
+### Plugin discovery
+
+List plugin directories in a profile or in `jf` preferences. Relative paths resolve from the TOML file's directory.
+
+```toml
+[plugins]
+roots = ["extensions"]
+disabled = ["shell"]
+```
+
+Each Julia file in a configured directory executes at startup and returns one `Plugin`. For example, `extensions/inspector.jl` can return:
+
+```julia
+using JuliaForever5
+Plugin(:inspector, _ -> Returns("Inspection available"); name="Inspection")
+```
+
+The entry declares the role, callback factory, optional display metadata, and any tool definitions. Julia Forever registers selected roles with Cordis. Existing callback overrides still apply. New in-tree plugins can declare their role with `builtin!` in a `.plugin.jl` file under `src/plugins`.
+
 ### Configuration composition
 
 Configuration is recursive, right-biased map composition:

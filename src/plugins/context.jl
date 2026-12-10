@@ -78,3 +78,5 @@ Base.@nospecializeinfer function context(@nospecialize(request))
     system = any(event -> event isa Union{ActionResult,Failure}, history) ? instructions * "\n\n" * REPLY_INSTRUCTIONS : instructions
     (; model=getfield(request, :model), history, system, tools, headers=getfield(request, :headers), options=getfield(request, :options), conversation_id=option(request, :conversation_id, nothing), responses=option(request, :responses, ResponseSettings()))
 end
+
+builtin!(:context, _ -> context; name="Context", description="Build model context from session history.", category="Core")

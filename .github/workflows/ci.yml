@@ -26,3 +26,5 @@ jobs:
           version: '1.14.0-beta2'
       - name: Instantiate and precompile
         run: julia --project --threads=4,1 --color=no -e 'using Pkg; Pkg.instantiate(); Pkg.precompile()'
+      - name: Run tests
+        run: julia --project --threads=4,1 --color=no test/runtests.jl

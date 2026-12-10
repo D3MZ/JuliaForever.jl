@@ -14,3 +14,5 @@ function command(text::AbstractString)
 end
 
 commandcompletions(prefix::AbstractString) = startswith(prefix, "/") ? sort!([name for name in keys(SLASHCOMMANDS) if startswith(name, prefix)]) : String[]
+
+builtin!(:commands, _ -> command; name="Commands", description="Parse session, model, and control commands.", category="Core")

@@ -1,6 +1,6 @@
 export Event, Action, ActionResult, Failure, RunFailure, UserMessage, ToolCall, ToolRequests, ToolResult, ToolsCompleted, FinalResponse, Infer, ExecuteTools, StreamDelta, ContextChanged
 export Session, appendhistory, nextactions, fork, compact, Commit, restore, Notice, ToolSpec, Invocation, SpawnIntent, ResultIntent, StatusIntent
-export AgentSpec, Run, RunHandle, spawnrun, swarm, stop!, PluginRegistry, pluginprofile, pluginvalues, updateplugins!, execute, perform
+export Plugin, AgentSpec, Run, RunHandle, spawnrun, swarm, stop!, PluginRegistry, pluginprofile, pluginvalues, updateplugins!, execute, perform
 export Model, Authentication, authheaders, provider, requestbody, requesturl, responseevent, streamresponse, streamdeltas
 export openaiprofile, openrouterprofile, codexprofile
 export context, contexthistory, spawnplan, usage, limits, toolplan, toolcatalog, basetools, FileTools, ShellTools, CodeMode
@@ -13,18 +13,19 @@ export subscribe, unsubscribe!
 include("interaction.jl")
 include("Dictation/dictation.jl")
 include("protocol.jl")
+include("plugin.jl")
+include("tools.jl")
 include("assets.jl")
 include("policy.jl")
 include("registry.jl")
 include("files.jl")
 include("shell.jl")
+include("code.jl")
 include("runner.jl")
 include("context.jl")
 include("spawn.jl")
 include("usage.jl")
 include("limits.jl")
-include("tools.jl")
-include("code.jl")
 include("screen.jl")
 include("journal.jl")
 include("logging.jl")
@@ -50,6 +51,13 @@ include("themes.jl")
 include("Web/web.jl")
 include("Cloudflare/cloudflare.jl")
 include("Terminal/terminal.jl")
-include("cli.jl")
-include("catalogue.jl")
+include("Web/host.jl")
+
+Base.include_dependency(@__DIR__)
+for path in readdir(@__DIR__)
+    endswith(path, ".plugin.jl") && include(path)
+end
+const BUILTINENTRIES = (; (entry.role => entry for entry in BUILTINPLUGINS)...)
+const DEFAULTENTRIES = filter(entry -> entry.isdefault, Tuple(BUILTINPLUGINS))
+
 include("application.jl")

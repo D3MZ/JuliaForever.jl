@@ -69,3 +69,5 @@ store(assets, name, bytes) = store(assets, name, assetmime(bytes), bytes)
 attachments(event) = ()
 attachments(event::UserMessage{AttachedMessage}) = event.content.files
 attachments(session::Session) = Iterators.flatten(attachments(event) for event in session.history)
+
+builtin!(:assets, options -> Assets(joinpath(options.directory, "assets")); name="Attachments", description="Store sent files and workspace media as session assets.", category="Interfaces")
