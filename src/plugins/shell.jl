@@ -5,12 +5,14 @@ end
 Base.@kwdef struct ShellSettings
     max_lines::Int = 2000
     max_bytes::Int = 50 * 1024
+    timeout_seconds::Int = 0
 end
 
 shellsettings(settings::ShellSettings) = settings
 function shellsettings(values::NamedTuple)
     settings = ShellSettings(; values...)
     min(settings.max_lines, settings.max_bytes) > 0 || throw(ArgumentError("Shell output limits must be positive."))
+    settings.timeout_seconds >= 0 || throw(ArgumentError("Set shell.timeout_seconds to zero or a positive number of seconds."))
     settings
 end
 
@@ -29,19 +31,51 @@ Base.success(output::ShellOutput) = iszero(output.exitcode) && iszero(output.sig
 function (shell::ShellTools)(request)
     command = Cmd(Cmd([get(ENV, "SHELL", "/bin/sh"), "-c", request.arguments.command]); dir=shell.root)
     settings = get(request, :shell_settings, ShellSettings())
+    timeout = something(get(request.arguments, :timeout, nothing), settings.timeout_seconds)
+    timeout isa Real && 0 <= timeout <= typemax(Int) ÷ 1000 || return (; error="Shell timeout must be a nonnegative time in seconds.")
     path, log = mktemp()
     kept = false
     try
-        process = run(pipeline(ignorestatus(command); stdin=devnull, stdout=log, stderr=log))
+        process, expired = shellrun(command, log, iszero(timeout) ? nothing : timeout)
         text, skipped = tail(log, settings)
         kept = skipped > 0
         output = kept ? "$text\n\n[Skipped $skipped bytes. Full output: $path]" : text
-        status = process.termsignal > 0 ? "Command terminated by signal $(process.termsignal)." : "Command exited with code $(process.exitcode)."
-        ShellOutput(success(process) ? output : isempty(output) ? status : "$output\n\n$status", kept ? path : nothing, process.exitcode, process.termsignal)
+        status = expired ? "Command timed out after $timeout seconds." : process.termsignal > 0 ? "Command terminated by signal $(process.termsignal)." : "Command exited with code $(process.exitcode)."
+        ShellOutput(success(process) && !expired ? output : isempty(output) ? status : "$output\n\n$status", kept ? path : nothing, expired ? 124 : process.exitcode, process.termsignal)
     finally
         close(log)
         kept || rm(path; force=true)
     end
+end
+
+shellexec(command, log; wait) = run(pipeline(ignorestatus(command); stdin=devnull, stdout=log, stderr=log); wait)
+shellrun(command, log, ::Nothing) = (shellexec(command, log; wait=true), false)
+
+function shellrun(command, log, timeout::Real)
+    process = shellexec(Cmd(command; detach=Sys.isunix()), log; wait=false)
+    expired = Ref(false)
+    timer = Timer(timeout) do _
+        expired[] = process_running(process)
+        expired[] && killshell(process, Val(Sys.isunix()))
+    end
+    try
+        wait(process)
+    finally
+        close(timer)
+        process_running(process) && killshell(process, Val(Sys.isunix()))
+    end
+    process, expired[]
+end
+
+killshell(process, ::Val{false}) = kill(process, Base.SIGKILL)
+function killshell(process, ::Val{true})
+    pid = try
+        getpid(process)
+    catch error
+        process_exited(process) || rethrow()
+        nothing
+    end
+    isnothing(pid) || ccall(:kill, Cint, (Cint, Cint), -pid, Base.SIGKILL)
 end
 
 function tail(log::IO, settings::ShellSettings)
