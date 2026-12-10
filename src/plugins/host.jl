@@ -222,7 +222,40 @@ function dispatchcommand(host::Host, selected, ::Val{:skills}, names)
     setpreferences!(host, (skills=(; selected),), isempty(selected) ? "No skills selected" : join(selected, ", "))
 end
 
-dispatchcommand(host::Host, selected, ::Val{:agents}, _) = join(("$(id): $(istaskdone(handle.task))" for (id, handle) in pairs(hoststate(host).runs)), "\n")
+function agents(state)
+    runs = collect(values(state.runs))
+    for queued in values(state.pending)
+        append!(runs, queued)
+    end
+    sort!(unique!(run -> run.task, runs); by=run -> run.clock.scheduled, rev=true)
+end
+
+function runstate(run::RunHandle)
+    done = istaskdone(run.task)
+    if istaskfailed(run.task) || (done && step(run.checkpoint[].history) isa Failure)
+        :failed
+    elseif !all(signal -> signal[], run.control)
+        done ? :stopped : :stopping
+    elseif done
+        :complete
+    elseif run.queued && iszero(run.clock.started[])
+        :queued
+    else
+        :running
+    end
+end
+
+function runseconds(run, now=time_ns())
+    finished = run.clock.finished[]
+    ((iszero(finished) ? now : finished) - run.clock.scheduled) ÷ 1_000_000_000
+end
+
+runcaption(state, seconds) = "$(uppercasefirst(string(state))) · $(seconds)s"
+
+function dispatchcommand(host::Host, selected, ::Val{:agents}, _)
+    runs = agents(hoststate(host))
+    isempty(runs) ? "No agent runs." : join(("$(run.session): $(runcaption(runstate(run), runseconds(run)))" for run in runs), '\n')
+end
 dispatchcommand(::Host, selected, ::Val{:login}, _) = "Run `jf login` in your shell to sign in with ChatGPT."
 dispatchcommand(host::Host, selected, ::Val{:settings}, _) = settingsdescription(hoststate(host).agent.settings)
 dispatchcommand(::Host, selected, ::Union{Val{:web},Val{:pair}}, _) = "See the web links in the terminal."

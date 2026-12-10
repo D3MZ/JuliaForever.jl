@@ -38,12 +38,21 @@ struct Run{A,I,E,O,C,K,J,U}
     inbox::ActionInbox
 end
 
+struct RunClock
+    scheduled::UInt64
+    started::Threads.Atomic{UInt64}
+    finished::Threads.Atomic{UInt64}
+end
+
+RunClock() = RunClock(time_ns(), Threads.Atomic{UInt64}(0), Threads.Atomic{UInt64}(0))
+
 struct RunHandle{C,J,U}
     session::Symbol
     id::Symbol
     initial::Session
     input::Union{Event,Nothing}
     queued::Bool
+    clock::RunClock
     task::Task
     events::Channel{Notice}
     control::C
@@ -205,7 +214,8 @@ runend(::Failure) = :provider_error
 
 realize(run::Run, ::StatusIntent, reply) = lock(children -> Tuple((; run=string(id), done=istaskdone(handle.task)) for (id, handle) in children), run.children)
 
-function drive(agent, source, input, id, emit, observe, control, children, checkpoint, account, inbox, scheduled)
+function drive(agent, source, input, id, emit, observe, control, children, checkpoint, account, inbox, clock)
+    scheduled = clock.scheduled
     previous = previoushandle(source)
     logging, sessionid = agent.plugins.logging, checkpoint[].id
     if previous !== nothing && !istaskdone(previous.task)
@@ -214,6 +224,7 @@ function drive(agent, source, input, id, emit, observe, control, children, check
     session = initialsession(source, account, agent.settings.prices)
     isassigned(account) || (account[] = costaccount(agent.plugins.journal))
     checkpoint[] = session
+    clock.started[] = time_ns()
     rundiagnostic(logging, sessionid, id, :run_active, (; queued_ms=elapsedms(scheduled),
         predecessor=previous === nothing ? nothing : previous.id, predecessor_failed=previous !== nothing && istaskfailed(previous.task)))
     run = Run(agent, session, input, id, emit, observe, control, agent.plugins.skills(agent.settings.skills), children, account[], inbox)
@@ -275,27 +286,29 @@ function spawnrun(agent::AgentSpec, source, input::Union{Event,Nothing}=nothing;
     ready = Base.Event()
     initial = initialsnapshot(source)
     checkpoint = Ref(initial)
-    scheduled = time_ns()
+    clock = RunClock()
     previous = previoushandle(source)
     queued = previous !== nothing && !istaskdone(previous.task)
     task = Threads.@spawn begin
         wait(ready)
         session = try
-            Base.invokelatest(drive, agent, source, input, id, emit, observe, signals, children, checkpoint, account, inbox, scheduled)
+            Base.invokelatest(drive, agent, source, input, id, emit, observe, signals, children, checkpoint, account, inbox, clock)
         catch error
             exception = failurefields(error, catch_backtrace())
-            rundiagnostic(agent.plugins.logging, initial.id, id, :run_failed, (; duration_ms=elapsedms(scheduled), exception...))
+            rundiagnostic(agent.plugins.logging, initial.id, id, :run_failed, (; duration_ms=elapsedms(clock.scheduled), exception...))
             failure = RunFailure("Run failed ($(exception.error_type)).")
             Base.invokelatest(complete, runresult(id, initial.id, failure))
             Base.invokelatest(emit, Notice(initial.id, id, :failed, failure.message))
             rethrow()
+        finally
+            clock.finished[] = time_ns()
         end
         Base.invokelatest(complete, runresult(id, session))
         session
     end
     bind(events, task)
     bind(result, task)
-    handle = RunHandle(initial.id, id, initial, input, queued, task, events, signals, children, checkpoint, account, inbox, result)
+    handle = RunHandle(initial.id, id, initial, input, queued, clock, task, events, signals, children, checkpoint, account, inbox, result)
     notice = Notice(handle.session, id, :started, handle)
     Base.invokelatest(agent.plugins.logging, notice)
     emit(notice)

@@ -87,7 +87,7 @@ function Tachikoma.update!(model::Terminal, event::Tachikoma.KeyEvent)
     nothing
 end
 
-const PRESS_ACTIONS = (:clear, :submit, :hotkeys, :mouse, :tool_details, :dictate, :voice)
+const PRESS_ACTIONS = (:clear, :submit, :hotkeys, :mouse, :tool_details, :dictate, :voice, :model, :complete)
 const HELP_ACTIONS = (:cancel, :hotkeys, :history, :scroll, :top, :bottom, :line_start, :line_end, :clear, :mouse)
 
 dispatchkey!(model, event) = dispatchkey!(model, model.picker, event)
@@ -100,7 +100,7 @@ end
 
 function dispatchkey!(model, ::Nothing, event)
     action = keycommand(event, model.bindings)
-    if !(action in PRESS_ACTIONS && event.action === Tachikoma.key_repeat) && (action === :mouse || !voicekey!(model, action))
+    if !(action in PRESS_ACTIONS && event.action === Tachikoma.key_repeat) && (action === :mouse || (!webkey!(model, model.web, event) && !voicekey!(model, action)))
         action === :clear || (model.lastclear = 0)
         if model.hotkeys === nothing || action in HELP_ACTIONS
             terminalaction!(model, Val(action), event)
@@ -120,8 +120,8 @@ function Tachikoma.update!(model::Terminal, event::Tachikoma.MouseEvent)
     nothing
 end
 
-dispatchmouse!(model, picker::ThemePicker, event) = Tachikoma.handle_mouse!(picker.list, event)
-dispatchmouse!(model, ::Nothing, event) = webmouse!(model, model.web, event) || mouse!(model, model.pointer.pane, event)
+dispatchmouse!(model, picker::ThemePicker, event) = selectmouse!(picker.list, event)
+dispatchmouse!(model, ::Nothing, event) = webmouse!(model, model.web, event) || tabmouse!(model, event) || mouse!(model, model.pointer.pane, event)
 
 ismouse(::Nothing) = true
 ismouse(terminal::Tachikoma.Terminal) = terminal.mouse_enabled
@@ -237,9 +237,7 @@ function terminalaction!(model, ::Val{:hotkeys}, event)
     hotkeys!(model, pane)
 end
 
-function terminalaction!(model, ::Val{:model}, event)
-    isempty(Tachikoma.text(model.input)) && Tachikoma.set_text!(model.input, "/model ")
-end
+terminalaction!(model, ::Val{:model}, event) = picker!(model, modelpicker(model))
 
 function terminalaction!(model, ::Val{:copy}, event)
     terminal = model.terminal
@@ -273,15 +271,11 @@ end
 
 function terminalaction!(model, ::Val{:complete}, event)
     draft = Tachikoma.text(model.input)
-    isempty(draft) && return switchsession!(model, 1)
-    options = commandcompletions(draft)
-    isempty(options) && return
-    prefix = first(options)
-    for option in Iterators.drop(options, 1)
-        prefix = String([a for (a, b) in Iterators.takewhile(t -> t[1] == t[2], zip(prefix, option))])
+    if isempty(draft)
+        switchsession!(model, 1)
+    elseif startswith(draft, '/') && !any(isspace, draft)
+        picker!(model, commandpicker(draft))
     end
-    suffix = length(options) == 1 && SLASHCOMMANDS[prefix] in COMMANDS_WITH_ARGUMENTS ? " " : ""
-    Tachikoma.set_text!(model.input, prefix * suffix)
 end
 
 editkey!(model, key) = Tachikoma.handle_key!(model.input, Tachikoma.KeyEvent(key))
@@ -340,13 +334,6 @@ function insertdictation!(input, text)
     nothing
 end
 
-function switchsession!(model, shift)
-    names = sort!(terminalids(model))
-    length(names) > 1 || return
-    select!(model, names[mod1(searchsortedfirst(names, model.selected) + shift, length(names))])
-    terminalswitch(model.submit, model.selected)
-end
-
 function terminalaction!(model, ::Val{:submit}, event)
     draft = Tachikoma.text(model.input)
     text = strip(draft)
@@ -360,6 +347,10 @@ function terminalaction!(model, ::Val{:submit}, event)
         applytheme!(model, pick(palette(model), parsed.argument))
     elseif parsed.name === :settings && (settings = terminalsettings(model.submit)) !== nothing
         picker!(model, SettingsPicker(settings, parsed.argument))
+    elseif parsed.name === :model && isempty(strip(parsed.argument))
+        picker!(model, modelpicker(model))
+    elseif parsed.name === :agents && agenthost(model.submit) !== nothing
+        picker!(model, AgentsPanel())
     elseif !webcommand!(model, Val(parsed.name), parsed.argument)
         attach!(model, terminalsubmit(model.submit, model, Val(parsed.name), parsed.argument, draft))
         push!(model.history, draft)

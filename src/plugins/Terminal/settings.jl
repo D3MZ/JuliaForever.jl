@@ -54,7 +54,7 @@ mutable struct SettingsPicker
     visible::Vector{Int}
     list::Tachikoma.SelectableList
     search::Tachikoma.TextInput
-    editor::Union{Nothing,Tachikoma.TextInput,Tachikoma.SelectableList,ThemePicker}
+    editor::Union{Nothing,Tachikoma.TextInput,Tachikoma.DropDown,ThemePicker}
     pressed::Union{Nothing,Tuple{Int,Int}}
     message::String
 end
@@ -66,7 +66,7 @@ function SettingsPicker(settings, query="")
 end
 
 preview(menu::SettingsPicker, theme) = preview(menu.editor, theme)
-preview(::Union{Tachikoma.TextInput,Tachikoma.SelectableList}, theme) = theme
+preview(::Union{Tachikoma.TextInput,Tachikoma.DropDown}, theme) = theme
 
 function matches(row::Preference, words)
     key = replace("$(row.section) $(row.key)", '_' => ' ')
@@ -112,7 +112,9 @@ end
 editpreference!(model, menu, row, ::Val, theme::Tachikoma.Theme) = menu.editor = ThemePicker(theme)
 function editpreference!(model, menu, row, ::Val{:thinking}, level::String)
     selected = something(findfirst(==(level), THINKING_LEVELS), firstindex(THINKING_LEVELS))
-    menu.editor = Tachikoma.SelectableList([Tachikoma.ListItem(choice, Tachikoma.RESET) for choice in THINKING_LEVELS]; selected, focused=true)
+    list = Tachikoma.DropDown(collect(THINKING_LEVELS); selected)
+    Tachikoma.handle_key!(list, Tachikoma.KeyEvent(:enter))
+    menu.editor = list
 end
 editpreference!(model, menu, row, ::Val, value) = menu.editor = Tachikoma.TextInput(; text=value === nothing ? "" : filter(isprint, string(value)))
 
@@ -125,7 +127,11 @@ function choose!(model, menu::SettingsPicker, ::Nothing)
 end
 
 choose!(model, menu::SettingsPicker, input::Tachikoma.TextInput) = applypreference!(model, menu, parsepreference(currentpreference(menu), strip(Tachikoma.text(input))))
-choose!(model, menu::SettingsPicker, list::Tachikoma.SelectableList) = applypreference!(model, menu, THINKING_LEVELS[Tachikoma.value(list)])
+function choose!(model, menu::SettingsPicker, list::Tachikoma.DropDown)
+    opened = list.open
+    Tachikoma.handle_key!(list, Tachikoma.KeyEvent(:enter))
+    opened && applypreference!(model, menu, Tachikoma.value(list))
+end
 function choose!(model, menu::SettingsPicker, picker::ThemePicker)
     theme = preview(picker)
     selecttheme!(model, theme)
@@ -167,8 +173,8 @@ settingskey!(model, menu, event, ::Val) = settingsedit!(menu, menu.editor, event
 settingskey!(model, menu, event, ::Union{Val{:escape},Val{:ctrl_c}}) = event.action !== Tachikoma.key_repeat && back!(model, menu, menu.editor)
 settingskey!(model, menu, event, ::Union{Val{:enter},Val{:kp_enter}}) = event.action !== Tachikoma.key_repeat && choose!(model, menu, menu.editor)
 function settingskey!(model, menu, event, ::Val{:char})
-    if event.char == ' ' && menu.editor === nothing && isempty(menu.search.buffer)
-        event.action !== Tachikoma.key_repeat && choose!(model, menu, nothing)
+    if event.char == ' ' && (menu.editor isa Tachikoma.DropDown || (menu.editor === nothing && isempty(menu.search.buffer)))
+        event.action !== Tachikoma.key_repeat && choose!(model, menu, menu.editor)
     else
         settingsedit!(menu, menu.editor, event)
     end
@@ -180,7 +186,7 @@ function settingsedit!(menu, ::Nothing, event)
     end
 end
 settingsedit!(menu, input::Tachikoma.TextInput, event) = editinput!(input, event)
-settingsedit!(menu, list::Tachikoma.SelectableList, event) = Tachikoma.handle_key!(list, event)
+settingsedit!(menu, list::Tachikoma.DropDown, event) = Tachikoma.handle_key!(list, event)
 function settingsedit!(menu, picker::ThemePicker, event)
     event.key in (:tab, :backtab) ? (event.action !== Tachikoma.key_repeat && (menu.editor = pick(picker, Val(event.key)))) : Tachikoma.handle_key!(picker.list, event)
 end
@@ -201,38 +207,31 @@ end
 
 pasteinto!(model, menu::SettingsPicker, text) = pastesetting!(menu, menu.editor, text)
 function pastesetting!(menu, ::Nothing, text)
-    pastesetting!(menu, menu.search, text)
+    insertdraft!(menu.search, text)
     filtersettings!(menu)
 end
-function pastesetting!(menu, input::Tachikoma.TextInput, text)
+pastesetting!(menu, input::Tachikoma.TextInput, text) = insertdraft!(input, text)
+pastesetting!(menu, editor, text) = nothing
+
+function insertdraft!(input::Tachikoma.TextInput, text)
     chars = collect(filter(isprint, replace(text, r"[\r\n\t]+" => " ")))
     splice!(input.buffer, (input.cursor + 1):input.cursor, chars)
     input.cursor += length(chars)
     input.error_msg = ""
 end
-pastesetting!(menu, editor, text) = nothing
-
-dispatchmouse!(model, menu::SettingsPicker, event) = settingsmouse!(model, menu, menu.editor, event)
+dispatchmouse!(model, menu::SettingsPicker, event) = !(event.shift || event.alt || event.ctrl) && settingsmouse!(model, menu, menu.editor, event)
 settingsmouse!(model, menu, ::Nothing, event) = Tachikoma.handle_mouse!(menu.search, event) || clicksetting!(model, menu, menu.list, event)
 settingsmouse!(model, menu, input::Tachikoma.TextInput, event) = Tachikoma.handle_mouse!(input, event)
-settingsmouse!(model, menu, list::Tachikoma.SelectableList, event) = clicksetting!(model, menu, list, event)
 settingsmouse!(model, menu, picker::ThemePicker, event) = clicksetting!(model, menu, picker.list, event)
 
-function clicksetting!(model, menu, list, event)
-    if event.button === Tachikoma.mouse_left && event.action === Tachikoma.mouse_press
-        menu.pressed = Tachikoma.handle_mouse!(list, event) ? point(event) : nothing
-        menu.pressed !== nothing
-    elseif event.button === Tachikoma.mouse_left && event.action === Tachikoma.mouse_release
-        pressed, menu.pressed = menu.pressed, nothing
-        pressed === point(event) && choose!(model, menu, menu.editor)
-    elseif event.action === Tachikoma.mouse_press && contains(list.last_area, event.x, event.y) && event.button in (Tachikoma.mouse_scroll_up, Tachikoma.mouse_scroll_down)
-        menu.pressed = nothing
-        Tachikoma.set_value!(list, Tachikoma.value(list) + (event.button === Tachikoma.mouse_scroll_up ? -1 : 1))
-        true
-    else
-        false
-    end
+function settingsmouse!(model, menu, list::Tachikoma.DropDown, event)
+    opened = list.open
+    used = Tachikoma.handle_mouse!(list, event)
+    opened && !list.open && applypreference!(model, menu, Tachikoma.value(list))
+    used
 end
+
+clicksetting!(model, menu, list, event) = clickselect!(menu, list, event) && choose!(model, menu, menu.editor)
 
 function preferencepanel(buffer, area, title, width, height)
     box = Tachikoma.center(area, width + 4, min(height + 4, max(1, area.height - 2)))
@@ -301,11 +300,18 @@ function drawsettings!(menu, area, buffer, input::Tachikoma.TextInput)
     preferenceline!(buffer, footer, hint, muted)
 end
 
-function drawsettings!(menu, area, buffer, list::Tachikoma.SelectableList)
+function drawsettings!(menu, area, buffer, list::Tachikoma.DropDown)
     hint = "↑↓ Move   Enter Apply   Esc Back"
     title = "Settings / $(currentpreference(menu).label)"
-    inner = preferencepanel(buffer, area, title, textwidth(hint), length(list.items) + 2)
+    inner = preferencepanel(buffer, area, title, max(textwidth(title), textwidth(hint)), length(list.items) + 2)
     footer = Tachikoma.anchor(inner, inner.width, Int(inner.height > 1); v=:bottom)
-    drawpreferencelist!(list, Tachikoma.margin(inner; bottom=footer.height), buffer)
+    rows = Tachikoma.margin(inner; bottom=footer.height)
+    list.style = Tachikoma.tstyle(:text)
+    list.selected_style = Tachikoma.tstyle(:primary)
+    list.focused_style = Tachikoma.tstyle(:primary; bold=true)
+    list.max_visible = max(1, rows.height - 1)
+    list.offset = min(list.offset, max(0, length(list.items) - list.max_visible))
+    list.last_area = Tachikoma.Rect()
+    Tachikoma.render(list, rows, buffer)
     preferenceline!(buffer, footer, hint, Tachikoma.tstyle(:text_dim))
 end

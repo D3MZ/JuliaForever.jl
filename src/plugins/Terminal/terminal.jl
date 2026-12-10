@@ -10,6 +10,8 @@ include("display.jl")
 include("web.jl")
 include("themes.jl")
 include("settings.jl")
+include("choice.jl")
+include("agents.jl")
 
 noticeinitial(notice::Notice) = noticeinitial(Val(notice.kind), notice)
 noticeinitial(::Val{:started}, notice) = notice.value.initial
@@ -98,7 +100,7 @@ mutable struct Terminal{F,B,E,A,P} <: Tachikoma.Model
     pointer::TerminalPointer
     transcript::TerminalTranscript
     theme::Tachikoma.Theme
-    picker::Union{Nothing,ThemePicker,SettingsPicker}
+    picker::Union{Nothing,ThemePicker,SettingsPicker,AgentsPanel,ChoicePicker{Val{:commands}},ChoicePicker{Val{:model}}}
     voice::Union{Nothing,TerminalVoice}
     web::P
     quit::Bool
@@ -208,7 +210,7 @@ function receive!(model, notice, kind)
     updated = model.views[notice.session] = present(snapshot, notice, kind)
     rememberchat!(model, chat, snapshot, updated)
     if chat === model.selected
-        kind isa Val{:started} && collapseweb!(model.web)
+        kind isa Val{:started} && collapseweb!(model, model.web)
         (updated.lines !== snapshot.lines || kind isa Val{:tool_label}) && invalidate!(model.transcript, notice.session)
         (updated.streaming !== snapshot.streaming || updated.outbox !== snapshot.outbox) && empty!(model.transcript.layouts)
         notice.kind === :commit && any(event -> event isa ToolRequests, notice.value.events) && queuelabels!(model.activity, notice, updated)
@@ -226,6 +228,7 @@ terminalsettings(callback) = nothing
 palette(model::Terminal, decoration=get(model.display.sessions, model.selected, nothing)) = something(displaytheme(decoration), model.theme)
 
 function Tachikoma.view(model::Terminal, frame::Tachikoma.Frame)
+    resettabs!(model.chat)
     resetweb!(model.web)
     decoration = get(model.display.sessions, model.selected, nothing)
     picker = model.picker
@@ -240,6 +243,8 @@ end
 drawsurface(model, frame, decoration, ::Nothing) = decoratedterminal(drawterminalchat, model, frame, decoration)
 drawsurface(model, frame, decoration, ::ThemePicker) = drawterminalchat(model, frame, frame.area)
 drawsurface(model, frame, decoration, picker::SettingsPicker) = drawsettings!(picker, frame.area, frame.buffer)
+drawsurface(model, frame, decoration, picker::ChoicePicker) = drawchoice!(picker, frame.area, frame.buffer)
+drawsurface(model, frame, decoration, panel::AgentsPanel) = drawagents!(model, panel, frame)
 
 function queuestatus(snapshot)
     waiting = length(snapshot.pending) - 1
@@ -265,11 +270,9 @@ function drawterminalchat(model, frame, area)
     title, transcript, divider, inputarea, foot = Tachikoma.split_layout(Tachikoma.Layout(Tachikoma.Vertical, parts), area)
     decoration = get(model.display.sessions, model.selected, nothing)
     accent, muted = Tachikoma.tstyle(:primary), Tachikoma.tstyle(:text_dim)
-    names = join(sort!(string.([id for id in terminalids(model) if id !== model.selected])), "   ")
     if header
-        tags = isempty(names) ? "  ·  $(snapshot.session)" : "  ·  $(snapshot.session)   [$names]"
         available = webbadge!(model.web, frame, title, accent)
-        Tachikoma.render(Tachikoma.StatusBar(left=[Tachikoma.Span("Julia Forever", accent), Tachikoma.Span(tags, muted)]), available, frame.buffer)
+        drawtabs!(model.chat, model.selected, frame.buffer, available)
     end
     panel = takeover(decoration)
     painted = if model.picker isa ThemePicker
@@ -288,10 +291,7 @@ function drawterminalchat(model, frame, area)
         drawworkspace!(model, decoration, panel, frame, transcript)
     end
     status = decoration === nothing || isempty(decoration.notice) ? terminalstatus(model, snapshot) : decoration.notice
-    draft = Tachikoma.text(model.input)
-    hints = join((name for name in commandcompletions(draft) if name != draft), "  ")
-    label = isempty(hints) ? status : join(filter(!isempty, (status, hints)), "  ·  ")
-    separator && divider.width >= 4 && drawdivider!(frame.buffer, divider, label, muted)
+    separator && divider.width >= 4 && drawdivider!(frame.buffer, divider, status, muted)
     if model.voice === nothing
         if inputarea.width >= 2
             Tachikoma.set_string!(frame.buffer, inputarea.x, inputarea.y, "❯ ", accent, inputarea)

@@ -181,7 +181,7 @@ def rss(pid):
 # Look for the normal composer, then verify it accepts and removes text.
 # No Enter is sent, so the benchmark never requests inference.
 READY = {
-    "Julia Forever": r"(?m)^Julia Forever[\s\S]*^ *❯",
+    "Julia Forever": r"(?m)^(?:\[main\]|Julia Forever)[\s\S]*^ *❯",
     "Pi": r"/ commands[\s\S]*─{10}",
     "DSH": r"(?m)^ *│ *❯[^\n]*\n[\s\S]*dsh-tui v\d",
     "Claude Code": r"(?m)Claude Code v\d[\s\S]*^ *❯",

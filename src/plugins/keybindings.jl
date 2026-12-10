@@ -30,10 +30,10 @@ keylabel(::Val{:ctrl}, character) = "Ctrl+$(uppercase(character))"
 keylabel(::Val{:alt}, character) = "Alt+$(uppercase(character))"
 
 const KEYHELP = (
-    :submit => "Send message", :newline => "Insert newline", :complete => "Complete slash command / next session if empty",
+    :submit => "Send message", :newline => "Insert newline", :complete => "Choose a slash command / next chat if empty",
     :cancel => "Clear selection / close help / stop active run", :clear => "Clear draft / press twice to exit", :exit => "Exit on empty draft / delete forward",
     :dictate => "Record dictation", :voice => "Start or stop live voice",
-    :tool_details => "Expand or collapse tool calls", :thinking => "Cycle thinking level", :model => "Enter a model ID when draft is empty", :copy => "Copy selection or last assistant reply",
+    :tool_details => "Expand or collapse tool calls", :thinking => "Cycle thinking level", :model => "Choose or enter a model ID", :copy => "Copy selection or last assistant reply",
     :mouse => "Toggle mouse controls / native terminal selection",
     :previous => "Previous session", :next => "Next session", :history => "Move up/down / browse sent prompts at the edges",
     :scroll => "Scroll transcript", :top => "Top of transcript", :bottom => "Follow current output", :hotkeys => "Show this list",
@@ -55,7 +55,7 @@ const KeyHints = Vector{Pair{String,Int}}
 
 keyhints(bindings) = ntuple(i -> keyhints(bindings, iseven(i), i > 2), 4)
 function keyhints(bindings, mouse, selecting)
-    groups = ((:submit, "send", 1), (:cancel, selecting ? "deselect" : "stop", 1), (:tool_details, "tools", 1), (:dictate, "dictate", 1), (:voice, "voice", 1), (:hotkeys, "keys", 1), (:mouse, mouse ? "native" : "mouse", 1), (:scroll, "scroll", 1), (:complete, "complete", 1), (:exit, "exit", 1))
+    groups = ((:submit, "send", 1), (:cancel, selecting ? "deselect" : "stop", 1), (:tool_details, "tools", 1), (:dictate, "dictate", 1), (:voice, "voice", 1), (:hotkeys, "keys", 1), (:mouse, mouse ? "native" : "mouse", 1), (:scroll, "scroll", 1), (:complete, "commands", 1), (:model, "model", 1), (:exit, "exit", 1))
     selecting && (groups = ((:copy, "copy", 1), groups...))
     hints = KeyHints()
     for (chords, label) in bindinglabels(bindings, groups)
