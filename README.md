@@ -10,11 +10,13 @@ One agent per prompt. Agents run concurrently in the same chat and can look up o
 <!-- harness-benchmark:start -->
 | Agent | Commit | Cold start | First TUI paint | Session RSS |
 |---|---|---:|---:|---:|
-| **[Julia Forever](https://github.com/D3MZ/JuliaForever.jl/actions/runs/48637104927 "Benchmark run")** | [`7631090`](https://github.com/D3MZ/JuliaForever.jl/commit/76310905deb3c3a489acaaa22cab3ac03d002d3b) | 370.32 ms | 799.40 ms | 501.15 MiB |
-| [Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) | [`1a6ac0b`](https://github.com/earendil-works/pi/commit/1a6ac0bd5f435e21e35f1f9314ac24765664820d) | 265.64 ms | 439.05 ms | 135.94 MiB |
-| [DSH](https://www.npmjs.com/package/@deepseek-ai/dsh) | [`9c2670d`](https://github.com/deepseek-ai/deepseek-harness/commit/9c2670d3bce5275e0d1610272958121af87787bb) / [`55b33ae`](https://github.com/ccch1mneyyy/dsh-TUI/commit/55b33aea793f34e3cab48a5579f3e7595031e72e) | 84.51 ms | 4,617.46 ms | 477.49 MiB |
-| [Claude Code](https://www.npmjs.com/package/@anthropic-ai/claude-code) | [`4278391`](https://github.com/anthropics/claude-code/commit/4278391cc7541415b7cb30a2789a93fdc133aa5d) | 11.48 ms | 124.76 ms | 147.23 MiB |
-| [Codex](https://www.npmjs.com/package/@openai/codex) | [`131c562`](https://github.com/openai/codex/commit/131c5624e2f3e6f26b062c41594b1a53d8eb1981) | 7.38 ms | 313.28 ms | 202.73 MiB |
+| **[Julia Forever](https://github.com/D3MZ/JuliaForever.jl/actions/runs/48639117494 "Benchmark run")** | [`c024a29`](https://github.com/D3MZ/JuliaForever.jl/commit/c024a29ff5d7e57000f2903590cf9979704e1f7d) | 357.79 ms | 736.85 ms | 487.88 MiB |
+| [Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) | [`1a6ac0b`](https://github.com/earendil-works/pi/commit/1a6ac0bd5f435e21e35f1f9314ac24765664820d) | 235.16 ms | 422.00 ms | 133.52 MiB |
+| [DSH](https://www.npmjs.com/package/@deepseek-ai/dsh) | [`9c2670d`](https://github.com/deepseek-ai/deepseek-harness/commit/9c2670d3bce5275e0d1610272958121af87787bb) / [`55b33ae`](https://github.com/ccch1mneyyy/dsh-TUI/commit/55b33aea793f34e3cab48a5579f3e7595031e72e) | 80.88 ms | 4,330.55 ms | 477.80 MiB |
+| [Claude Code](https://www.npmjs.com/package/@anthropic-ai/claude-code) | [`4278391`](https://github.com/anthropics/claude-code/commit/4278391cc7541415b7cb30a2789a93fdc133aa5d) | 8.67 ms | 104.60 ms | 146.29 MiB |
+| [Codex](https://www.npmjs.com/package/@openai/codex) | [`131c562`](https://github.com/openai/codex/commit/131c5624e2f3e6f26b062c41594b1a53d8eb1981) | 6.46 ms | 310.14 ms | 176.37 MiB |
+
+*10-trial medians on Ubuntu x86-64. Third-party commits come from public release tags (DSH: CLI / TUI). [Benchmark method](scripts/benchmark/README.md).*
 <!-- harness-benchmark:end -->
 
 | Harness | Tokens | API equivalent | Time | Passed |
