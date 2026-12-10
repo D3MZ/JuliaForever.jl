@@ -87,17 +87,17 @@ function requestbody(protocol::NativeResponses, request)
     (; model, fields..., tools..., cacheoptions(cacheaffinity(protocol, request))..., stream=true, store=false, include=("reasoning.encrypted_content",), responseoptions(protocol, request.model.thinking)...)
 end
 
+# The Responses API pairs encrypted reasoning with its original output items.
+# Replay full items (not item references) only when the provider and model match.
+responseblock(::Union{ChatGPT,Val{:openai}}, item) = item
+responseblock(protocol, item) = item.type == "reasoning" ? item : Base.structdiff(item, NamedTuple{(:id,)})
+
 function responsesreply(request, response)
     wire = responseevent(Val(:responses), response)
     model = request.model
     id = responsemodel(Val(model.protocol), model.model)
     source = (model.protocol, model.endpoint, id)
-    # Function call IDs are what link results. Output-item IDs are references to
-    # server state; a stateless request must carry the item contents instead.
-    blocks = map(response.output) do item
-        item.type == "reasoning" && return item
-        Base.structdiff(item, NamedTuple{(:id,)})
-    end
+    blocks = map(item -> responseblock(Val(model.protocol), item), response.output)
     reported = asobject(get(response, :usage, nothing))
     input_details = asobject(get(reported, :input_tokens_details, nothing))
     native = (; protocol=model.protocol === :chatgpt ? :openai_subscription : model.protocol,
@@ -142,7 +142,7 @@ function responsesattempt(url, body, headers, emit; post)
         end
     end
     status = try
-        post(url; headers, body, sse_callback=receive, retry=false, redirect=false, status_exception=false,
+        post(url; headers, body, sse_callback=receive, cookies=false, retry=false, redirect=false, status_exception=false,
             connect_timeout=10, request_timeout=300, read_idle_timeout=120).status
     catch error
         error isa InterruptException && rethrow()

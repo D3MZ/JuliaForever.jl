@@ -86,7 +86,7 @@ function chatgpttokens(client_id, grant; post=HTTP.post)
     response = authoperation("Could not reach OpenAI to obtain ChatGPT credentials. Check your connection and retry.") do
         post(CHATGPT_TOKEN_URL; headers=["Content-Type" => "application/x-www-form-urlencoded", "Accept" => "application/json"],
             body=HTTP.escapeuri((; client_id, resource=CHATGPT_RESOURCE, grant...)),
-            retry=false, redirect=false, status_exception=false, connect_timeout=5, request_timeout=15)
+            cookies=false, retry=false, redirect=false, status_exception=false, connect_timeout=5, request_timeout=15)
     end
     if response.status in (400, 401, 403)
         throw(ChatGPTAuthError("OpenAI rejected the ChatGPT authorization. Run `jf login` to sign in again."))
