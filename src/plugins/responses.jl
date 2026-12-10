@@ -138,10 +138,14 @@ function responseerror(chunk)
 end
 
 function responsefailure(error::HTTP.TimeoutError)
-    trace = RESPONSE_TRACE[]
-    trace === nothing || trace(0, "transport_timeout")
     seconds = round(error.timeout_ns / 1_000_000_000; digits=2)
     ChatGPTFailure("The model request timed out ($(error.operation), $(seconds)s). See [responses] in `jf --settings`.")
+end
+
+function responsetimeout(error, streamed)
+    trace = RESPONSE_TRACE[]
+    trace === nothing || trace(0, "transport_timeout")
+    streamed ? responsefailure(error) : error
 end
 
 function responsesattempt(url, body, headers, emit, settings::ResponseSettings; post)
@@ -168,7 +172,7 @@ function responsesattempt(url, body, headers, emit, settings::ResponseSettings; 
             connect_timeout=settings.connect_timeout_seconds, request_timeout=settings.request_timeout_seconds, read_idle_timeout=settings.read_idle_timeout_seconds).status
     catch error
         error isa InterruptException && rethrow()
-        error isa HTTP.TimeoutError && terminal === nothing && code === nothing && return responsefailure(error)
+        error isa HTTP.TimeoutError && terminal === nothing && code === nothing && return responsetimeout(error, streamed)
         # A mid-stream socket failure may occur after a complete response was read.
         terminal === nothing && code === nothing && !streamed && return :interrupted
         200
@@ -196,7 +200,10 @@ Base.@nospecializeinfer function responsesstream(@nospecialize(request), emit, a
     body = JSON.json(merge(requestbody(request), (stream=true, store=false)))
     settings = option(request, :responses, ResponseSettings())
     result = responsesattempt(url, body, headers, emit, settings; post)
-    result === :interrupted && (result = responsesattempt(url, body, headers, emit, settings; post))
+    if result === :interrupted || result isa HTTP.TimeoutError
+        result = responsesattempt(url, body, headers, emit, settings; post)
+    end
+    result isa HTTP.TimeoutError && return responsefailure(result)
     result === :interrupted && return ChatGPTFailure("The model stream ended without a completed reply after retrying.")
     result isa NamedTuple || return result
     get(result, :status, "completed") in ("completed", "incomplete") || return ChatGPTFailure("The model did not complete the response.")
