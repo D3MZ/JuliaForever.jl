@@ -19,7 +19,7 @@ terminalplugins(callback) = (;)
 voiceplugin(::Val{:dictate}) = :dictation
 voiceplugin(::Val{:voice}) = :live_voice
 voiceunavailable(::Val{:dictate}) = "Dictation needs Codex media: the Codex CLI on PATH, `codex login`, and Codex media enabled."
-voiceunavailable(::Val{:voice}) = "Live voice needs OPENAI_API_KEY with Realtime access. Set it before launching jf."
+voiceunavailable(::Val{:voice}) = "Enable Codex media and sign in with ChatGPT through `codex login` to use live voice."
 voicekeys(bindings, plugins) = merge(bindings,
     Dict{Tuple{Symbol,Char},Symbol}(key => action for (key, action, role) in (((:ctrl, 'g'), :dictate, :dictation), ((:ctrl, 't'), :voice, :live_voice))
         if haskey(plugins, role) && !haskey(bindings, key)))
@@ -109,6 +109,8 @@ function recordlivevoice(voice, plugin, update)
     nothing
 end
 
+include("codexvoice.jl")
+
 function startvoice!(model, mode)
     action = Val(mode)
     plugin = get(terminalplugins(model.submit), voiceplugin(action), nothing)
@@ -181,7 +183,7 @@ function voicelabel(voice, elapsed)
     tick = Tachikoma.animations_enabled() ? elapsed ÷ 100_000_000 : 0
     spinner = frames[mod(tick, length(frames)) + 1]
     voice.stop[] ? "$spinner Transcribing…" : voice.mode === :voice ?
-        (voice.listening ? "● Live voice $clock" : "$spinner Connecting to OpenAI…") :
+        (voice.listening ? "● Live voice $clock" : "$spinner Connecting…") :
         (voice.listening ? "● Recording $clock" : "$spinner Opening microphone…")
 end
 

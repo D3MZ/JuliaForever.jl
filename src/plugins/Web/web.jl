@@ -330,7 +330,7 @@ function webupgrade(interface, stream, loopback)
         HTTP.setstatus(stream, denial === nothing ? 404 : denial.status)
         HTTP.startwrite(stream)
     else
-        WS.upgrade(socket -> webvoice(socket, launcher), stream)
+        WS.upgrade(socket -> webvoice(socket, launcher), stream; maxframesize=128 * 1024)
     end
     nothing
 end

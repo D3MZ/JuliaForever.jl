@@ -43,11 +43,10 @@ function composeagent(plugins, values; env=ENV, root=pwd(), directory=joinpath(r
     end
     if codexenabled(settings)
         mediadirectory = plugins.journal isa Journal ? plugins.journal.directory : directory
-        options = (; directory=mediadirectory, env, root)
-        plugins = merge(instantiateplugins((entries.image_generation, entries.dictation), options), plugins)
+        options = (; directory=mediadirectory, env, root, codex=true)
+        plugins = merge(instantiateplugins((entries.image_generation, entries.dictation, entries.live_voice), options), plugins)
         settings = merge(settings, (; tools=merge(entries.image_generation.tools, settings.tools)))
-    end
-    if !isempty(get(env, "OPENAI_API_KEY", ""))
+    elseif !isempty(get(env, "OPENAI_API_KEY", ""))
         plugins = merge(instantiateplugins((entries.live_voice,), (; env)), plugins)
     end
     agentprofile(AgentSpec(withoutroles(plugins, excluded), settings))

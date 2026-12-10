@@ -20,7 +20,7 @@ function preferences(settings)
         Preference(:tool_results, :inline_bytes, "Inline tool result bytes", "Larger Julia tool results are passed by reference. Blank means unlimited.", resultbudget(settings)),
         Preference(:limits, :turns, "Turn limit", "Stop inference at this many model replies in history. Blank means unlimited.", limitcaption(settings.limits.turns)),
         Preference(:limits, :tokens, "Token limit", "Stop inference at this many input + output tokens in history. Blank means unlimited.", limitcaption(settings.limits.tokens)),
-        Preference(:codex, :enabled, "Codex media", "Load Codex media tools. Auto detects the CLI. Restart to apply.", codexcaption(codexmode(settings))),
+        Preference(:codex, :enabled, "Codex media", "Enable images, dictation, and live voice. Restart to apply.", codexcaption(codexmode(settings))),
     ]
     if supportsreasoning(model)
         insert!(rows, 2, Preference(:model, :thinking, "Thinking", "Reasoning effort for the regular model. Default lets the provider choose.", model.thinking))

@@ -3,6 +3,16 @@ using Base64: base64decode
 
 const CODEX_MEDIA_ROOT = "https://chatgpt.com/backend-api"
 
+function codexauthorized(send; credential=codexcredential)
+    token = credential(; refreshToken=false)
+    response = send(token)
+    if response.status == 401
+        token = credential(; refreshToken=true)
+        response = send(token)
+    end
+    (; response, token)
+end
+
 function codexmedia(url, body, contenttype)
     function send(token)
         headers = ["Authorization" => "Bearer $token", "Content-Type" => contenttype,
@@ -11,8 +21,7 @@ function codexmedia(url, body, contenttype)
             connect_timeout=10, request_timeout=90)
     end
     try
-        response = send(codexcredential())
-        response.status == 401 && (response = send(codexcredential(; refreshToken=true)))
+        response = codexauthorized(send).response
         response.status in (401, 403) && throw(CodexError("Codex did not authorize media access. Check `codex login status`."))
         response.status == 200 || throw(CodexError("Codex media returned HTTP $(response.status). Retry the request."))
         jsoninput(String(response.body))
@@ -49,6 +58,8 @@ end
 codexmediatools() = (generate_image=ToolSpec(:generate_image,
     "Generate a PNG from a text prompt using Codex. Return the generated file path to the user. Do not substitute a drawing or an SVG.",
     parameters((prompt=STRINGPROPERTY,)), arguments -> Invocation{:image_generation}(:generate, arguments)),)
+
+include("voice.jl")
 
 builtin!(:image_generation, options -> CodexImages(joinpath(abspath(options.directory), "images")); name="Image generation", description="Generate a PNG using the Codex sign-in.", category="Tools", isdefault=false, tools=codexmediatools())
 
