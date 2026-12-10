@@ -259,6 +259,7 @@ end
 dispatchcommand(::Host, selected, ::Val{:login}, _) = "Run `jf login` in your shell to sign in with ChatGPT."
 dispatchcommand(host::Host, selected, ::Val{:settings}, _) = settingsdescription(hoststate(host).agent.settings)
 dispatchcommand(::Host, selected, ::Union{Val{:web},Val{:pair}}, _) = "See the web links in the terminal."
+dispatchcommand(::Host, selected, ::Val{:voice}, _) = "Use the live voice control in your interface."
 dispatchcommand(::Host, selected, ::Val{:help}, _) = "/new NAME · /switch NAME · /fork NAME [THROUGH] · /resume NAME · /model ID · /thinking LEVEL · /fastmodel ID|off · /fastthinking LEVEL · /skills NAMES · /agents · /cancel · /compact [SUMMARY] · /login · /settings · /themes · /web · /hotkeys · /reset-ui · /quit"
 dispatchcommand(::Host, selected, ::Val{Symbol("reset-ui")}, _) = "/reset-ui is only available in the interactive terminal."
 function dispatchcommand(host::Host, selected, ::Val{:hotkeys}, _)

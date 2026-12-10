@@ -42,20 +42,38 @@ function readaudio(socket)
     message isa Vector{UInt8} ? message : UInt8[]
 end
 
-function webvoice(socket, launcher)
-    stopped = Threads.Atomic{Bool}(false)
-    timer = Timer(_ -> stopped[] = WS.isclosed(socket), 0.05; interval=0.05)
+function webvoice(socket, launcher::SessionLauncher)
     send(value) = WS.send(socket, JSON.json(value))
     try
-        Base.invokelatest(launcher, () -> readaudio(socket),
-            audio -> WS.send(socket, base64decode(audio.data)),
-            (role, text) -> send((; kind="caption", role, text)),
-            () -> send((; kind="ready", rate=LIVE_AUDIO_RATE)), stopped)
+        Base.invokelatest(webvoice, socket, launcher.open, send)
     catch error
         error isa InterruptException && rethrow()
         WS.isclosed(socket) || send((; kind="error", text=voicemessage(error, "Live voice connection ended.")))
+    end
+    nothing
+end
+
+function webvoice(socket, voice, send)
+    stopped = Threads.Atomic{Bool}(false)
+    timer = Timer(_ -> stopped[] = WS.isclosed(socket), 0.05; interval=0.05)
+    try
+        voice(() -> readaudio(socket), audio -> WS.send(socket, base64decode(audio.data)),
+            (role, text) -> send((; kind="caption", role, text)),
+            () -> send((; kind="ready", rate=LIVE_AUDIO_RATE)), stopped)
     finally
         close(timer)
     end
     nothing
+end
+
+function webvoice(socket, voice::CodexVoice, send)
+    timedwait(() -> WS.isready(socket) || WS.isclosed(socket), 10) === :ok ||
+        throw(CodexError("Live voice did not receive a microphone offer."))
+    WS.isclosed(socket) && return
+    message = WS.receive(socket)
+    message isa String || throw(CodexError("Invalid live voice offer."))
+    sdp = get(jsoninput(message), :sdp, nothing)
+    voice(sdp, answer -> send((; kind="answer", sdp=answer)),
+        (role, text) -> send((; kind="caption", role, text)), () -> send((; kind="ready")),
+        () -> !WS.isclosed(socket))
 end

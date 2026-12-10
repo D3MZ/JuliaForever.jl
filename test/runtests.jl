@@ -3,6 +3,40 @@ using JuliaForever5
 
 const JF = JuliaForever5
 
+@testset "Codex media uses the subscription" begin
+    mktempdir() do root
+        agent = JF.appagent(; root, path=nothing, env=Dict("JULIAFOREVER_CODEX" => "1"))
+        @test agent.plugins.dictation isa DraftAction
+        @test agent.plugins.image_generation isa JF.CodexImages
+        @test haskey(agent.settings.tools, :generate_image)
+        @test agent.plugins.live_voice.open isa JF.CodexVoice
+        @test JF.interaction(:live_voice, agent.plugins.live_voice).transport == "webrtc"
+
+        env = Dict("JULIAFOREVER_CODEX" => "1", "OPENAI_API_KEY" => "test-platform-key")
+        @test JF.appagent(; root, path=nothing, env).plugins.live_voice.open isa JF.CodexVoice
+        env["JULIAFOREVER_CODEX"] = "0"
+        @test JF.appagent(; root, path=nothing, env).plugins.live_voice.open isa JF.LiveVoice
+        @test JF.command("/voice").name === :voice
+
+        offer = "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n"
+        refreshes = Bool[]
+        credential(; refreshToken) = (push!(refreshes, refreshToken); refreshToken ? "renewed" : "expired")
+        function post(url; headers, body, redirect, kwargs...)
+            @test url == JF.CODEX_CALL_URL
+            @test !redirect
+            @test JF.jsoninput(body).sdp == offer
+            request = Dict(headers)
+            @test request["openai-alpha"] == "quicksilver=v2"
+            request["Authorization"] == "Bearer expired" && return JF.HTTP.Response(401)
+            JF.HTTP.Response(201, ["Location" => "/v1/live/rtc_fixture"], offer)
+        end
+        call = JF.codexcall(agent.plugins.live_voice.open, offer; credential, post)
+        @test refreshes == [false, true]
+        @test call.id == "rtc_fixture" && call.answer == offer
+        @test Dict(call.headers)["Authorization"] == "Bearer renewed"
+    end
+end
+
 function capability(catalogue, role)
     only(entry for entry in catalogue.components if entry.id == string(role))
 end
