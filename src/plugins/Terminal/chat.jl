@@ -5,7 +5,7 @@ struct TerminalChat
     tabs::Tachikoma.TabBar{Tachikoma.BracketTabs}
 end
 
-chatlabel(id) = [Tachikoma.Span(filter(isprint, terminaltext(string(id))), Tachikoma.RESET)]
+chatlabel(id) = [Tachikoma.Span(terminaltext(string(id), isprint), Tachikoma.RESET)]
 TerminalChat(id::Symbol) = TerminalChat(Dict{Symbol,Symbol}(), Dict(id => Symbol[]), [id], Tachikoma.TabBar([chatlabel(id)]; focused=true))
 terminalowner(submit, id) = id
 terminalowner(callback::Base.Fix1{typeof(submit),H}, id) where {H<:Host} = owner(callback.x, id)
@@ -79,7 +79,7 @@ function rememberchat!(model, chat, previous, snapshot)
     nothing
 end
 
-function terminalstatus(model, snapshot)
+function terminalstatus(snapshot)
     active = get(snapshot, :running, 0)
     active > 1 ? "$active running" : (active == 1 ? "Running" : queuestatus(snapshot))
 end

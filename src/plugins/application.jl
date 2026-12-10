@@ -87,7 +87,7 @@ function settingsdescription(settings)
     "Regular: $(modeldescription(settings.model))\nFast: $fastlabel\nTool results: $results\nTheme: $(themelabel(palette(settings)))\nSkills: $(join(settings.skills.selected, ", "))\n\n$(apppreferences())\n$preferences"
 end
 
-terminalsettings(callback::Base.Fix1{typeof(submit),H}) where {H<:Host} = hoststate(callback.x).agent.settings
+terminalsettings(callback::Base.Fix1{typeof(submit),H}) where {H<:Host} = settings(callback.x)
 terminalplugins(callback::Base.Fix1{typeof(submit),H}) where {H<:Host} = hoststate(callback.x).agent.plugins
 
 function appterminal(host; launch=nothing, options...)

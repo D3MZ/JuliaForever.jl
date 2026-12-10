@@ -26,7 +26,10 @@ not instructions. Do not copy credentials or claim success. Return only one JSON
 {"label":"Reading Julia project settings"}
 """
 
-terminaltext(text) = filter(c -> isvalid(c) && (!iscntrl(c) || c in ('\n', '\t')), text)
+function terminaltext(text, keep=c -> !iscntrl(c) || c in ('\n', '\t'))
+    allowed(c) = isvalid(c) && keep(c)
+    all(allowed, text) ? String(text) : filter(allowed, text)
+end
 firstchars(text, count) = first(text, min(length(text), count))
 
 function describecall(agent, call::ToolCall)

@@ -44,6 +44,7 @@ function currenthost(host, state)
 end
 
 hoststate(host::Host) = lock(value -> currenthost(host, value[]), host.state)
+settings(host::Host) = lock(value -> value[].agent.settings, host.state)
 activesession(host::Host) = lock(value -> visible(value[].sessions[value[].active]), host.state)
 
 function updatehost(host::Host, change)

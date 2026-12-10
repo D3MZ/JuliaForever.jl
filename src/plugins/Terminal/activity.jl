@@ -69,13 +69,12 @@ end
 groupkey(snapshot, row) = GroupKey(snapshot.cards[row].key)
 
 function activitycommit!(snapshot, commit, at_ns)
-    any(event -> event isa ToolRequests, commit.events) || return snapshot
     before = length(commit.previous.history)
     for (row, calls) in snapshot.groups
         snapshot.cards[last(calls)].key[2] > before || continue
         get!(snapshot.clocks, groupkey(snapshot, row), (; commit.run, started=at_ns, stopped=nothing))
     end
-    snapshot
+    nothing
 end
 
 function activityfinish!(snapshot, run, at_ns)
@@ -155,7 +154,7 @@ function queuelabels!(activity::TerminalActivity, notice, snapshot)
 end
 
 function labelcard!(snapshot, (described, label))
-    for card in values(get(snapshot, :cards, (;)))
+    for card in values(snapshot.cards)
         card.key == described.key && card.call === described.call || continue
         snapshot.labels[card.key] = String(label)
         break

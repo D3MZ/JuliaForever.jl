@@ -19,23 +19,20 @@ noticeinitial(::Val{:started}, notice) = notice.value.initial
 noticeinitial(::Val{:snapshot}, notice) = notice.value
 noticeinitial(::Val, notice) = Session(notice.session)
 
-present(snapshot, notice::Notice) = present(snapshot, notice, Val(notice.kind))
 function refreshterminal(snapshot, session, status; usage=snapshot.usage)
     account = get(snapshot, :account, nothing)
     updated = merge(terminalview(session; draft=snapshot.draft, status, usage, account), (; snapshot.outbox, snapshot.pending, snapshot.compaction, running=get(snapshot, :running, 0)))
-    if haskey(snapshot, :cards)
-        # Retain state only for the same calls, not a replacement session using the same ID.
-        for (row, card) in updated.cards
-            previous = get(snapshot.cards, row, nothing)
-            previous === nothing && continue
-            previous.key == card.key && previous.call === card.call || continue
-            haskey(snapshot.labels, card.key) && (updated.labels[card.key] = snapshot.labels[card.key])
-            card.key in snapshot.expanded && push!(updated.expanded, card.key)
-            haskey(updated.groups, row) || continue
-            key = groupkey(updated, row)
-            key in snapshot.expanded && push!(updated.expanded, key)
-            haskey(snapshot.clocks, key) && (updated.clocks[key] = snapshot.clocks[key])
-        end
+    # Retain state only for the same calls, not a replacement session using the same ID.
+    for (row, card) in updated.cards
+        previous = get(snapshot.cards, row, nothing)
+        previous === nothing && continue
+        previous.key == card.key && previous.call === card.call || continue
+        haskey(snapshot.labels, card.key) && (updated.labels[card.key] = snapshot.labels[card.key])
+        card.key in snapshot.expanded && push!(updated.expanded, card.key)
+        haskey(updated.groups, row) || continue
+        key = groupkey(updated, row)
+        key in snapshot.expanded && push!(updated.expanded, key)
+        haskey(snapshot.clocks, key) && (updated.clocks[key] = snapshot.clocks[key])
     end
     updated
 end
@@ -59,8 +56,6 @@ runstatus(snapshot, idle) = isempty(snapshot.pending) ? idle : "Running"
 
 present(snapshot, ::Val{:finished}, session) = refreshterminal(snapshot, session, runstatus(snapshot, something(snapshot.compaction, "Complete")))
 present(snapshot, ::Val{:failed}, status) = merge(snapshot, (; status=runstatus(snapshot, status), streaming=""))
-present(snapshot, notice::Notice, kind::Val{:commit}) =
-    activitycommit!(present(snapshot, kind, notice.value), notice.value, notice.at_ns)
 function present(snapshot, notice::Notice, kind::Union{Val{:failed},Val{:finished}})
     pending = filter(!isequal(notice.run), snapshot.pending)
     next = present(merge(clearecho(snapshot, notice.run), (; pending)), kind, notice.value)
@@ -214,12 +209,14 @@ function receive!(model, notice, kind)
     chat = terminalowner(model.chat, notice)
     register!(model, chat, notice.session)
     updated = model.views[notice.session] = present(snapshot, notice, kind)
+    calls = kind isa Val{:commit} && any(event -> event isa ToolRequests, notice.value.events)
+    calls && activitycommit!(updated, notice.value, notice.at_ns)
     rememberchat!(model, chat, snapshot, updated)
     if chat === model.selected
         kind isa Val{:started} && collapseweb!(model, model.web)
         (updated.lines !== snapshot.lines || kind isa Val{:tool_label}) && invalidate!(model.transcript, notice.session)
         (updated.streaming !== snapshot.streaming || updated.outbox !== snapshot.outbox) && empty!(model.transcript.layouts)
-        notice.kind === :commit && any(event -> event isa ToolRequests, notice.value.events) && queuelabels!(model.activity, notice, updated)
+        calls && queuelabels!(model.activity, notice, updated)
     end
     nothing
 end
@@ -259,7 +256,7 @@ end
 
 function drawdivider!(buffer, area, label, style)
     Tachikoma.render(Tachikoma.Separator(; style), area, buffer)
-    caption = Tachikoma.truncate_to_width(filter(isprint, terminaltext(label)), area.width - 4; ellipsis="")
+    caption = Tachikoma.truncate_to_width(terminaltext(label, isprint), area.width - 4; ellipsis="")
     if !isempty(caption)
         padded = " $caption "
         slot = Tachikoma.center(area, textwidth(padded), 1)
@@ -296,7 +293,7 @@ function drawterminalchat(model, frame, area)
     else
         drawworkspace!(model, decoration, panel, frame, transcript)
     end
-    status = decoration === nothing || isempty(decoration.notice) ? terminalstatus(model, snapshot) : decoration.notice
+    status = decoration === nothing || isempty(decoration.notice) ? terminalstatus(snapshot) : decoration.notice
     separator && divider.width >= 4 && drawdivider!(frame.buffer, divider, status, muted)
     if model.voice === nothing
         if inputarea.width >= 2

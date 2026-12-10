@@ -15,7 +15,6 @@ end
 
 supportsreasoning(model::Model) = Val(model.protocol) isa NativeResponses
 
-subscriptionmodelid(model) = replace(model, r"^openai/" => "")
 subscription(::Val) = false
 subscription(::Union{ChatGPT,Codex}) = true
 subscription(model::Model) = subscription(Val(model.protocol))
@@ -31,7 +30,7 @@ responseoptions(::Union{ChatGPT,Codex}, thinking) = thinking == "off" ? (;) : (r
 responseinstructions(::Val, system, input) = (; instructions=system, input)
 responseinstructions(::ChatGPT, system, input) = (; input=vcat(NamedTuple[(role="developer", content=system)], input))
 responsemodel(::Val, model) = model
-responsemodel(::Union{Val{:openai},ChatGPT,Codex}, model) = subscriptionmodelid(model)
+responsemodel(::Union{Val{:openai},ChatGPT,Codex}, model) = String(chopprefix(model, "openai/"))
 
 # Standard API rates per million tokens, not subscription charges.
 # https://developers.openai.com/api/docs/pricing
@@ -64,7 +63,7 @@ cacheoptions(id::UUID) = (; prompt_cache_key=string(id))
 cacheheaders(::Nothing) = ()
 cacheheaders(id::UUID) = ("session-id" => string(id),)
 
-responsecallid(id) = first(split(string(id), '|'; limit=2))
+responsecallid(id) = first(eachsplit(string(id), '|'; limit=2))
 
 Base.@nospecializeinfer function responsesinput(@nospecialize(request))
     model = getfield(request, :model)

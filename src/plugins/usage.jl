@@ -1,8 +1,6 @@
 using UUIDs: UUID, uuid4
 
 const EMPTYUSAGE = (; input=0, output=0, cached=0, reasoning=0)
-eventusage(event::Union{FinalResponse,ToolRequests}) = event.usage
-eventusage(::Event) = EMPTYUSAGE
 cost(::Nothing, totals) = nothing
 cost(prices, totals) = ((totals.input - totals.cached) * prices.input + totals.cached * prices.cached + totals.output * prices.output) / 1_000_000
 
