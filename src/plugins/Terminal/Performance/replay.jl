@@ -2,16 +2,18 @@ struct StartupScore
     slow_frames::Int
     p95_ns::UInt64
     worst_ns::UInt64
+    lagged::Bool
 end
 
 function StartupScore(frames, budget)
-    gaps = sort!([frame.interval for frame in frames if frame.frame > 1])
-    isempty(gaps) ? nothing : StartupScore(count(gap -> slower(gap, budget), gaps), gaps[cld(95length(gaps), 100)], last(gaps))
+    gaps = [frame.interval for frame in frames if frame.frame > 1]
+    runs = accumulate((previous, interval) -> streak(previous, interval, budget), gaps; init=0)
+    lagged = any(sustained, runs) || any(gap -> severe(gap, budget), gaps)
+    sort!(gaps)
+    isempty(gaps) ? nothing : StartupScore(count(gap -> slower(gap, budget), gaps), gaps[cld(95length(gaps), 100)], last(gaps), lagged)
 end
 
-function wins(before::StartupScore, after::StartupScore, budget)
-    before.slow_frames > 0 && after.slow_frames == 0 && after.worst_ns < before.worst_ns && after.p95_ns <= 2budget
-end
+wins(before::StartupScore, after::StartupScore) = before.lagged && iszero(after.slow_frames)
 
 struct StartupEvidence
     before::StartupScore
@@ -78,14 +80,14 @@ function replayprocess(trace, staged)
     fps = 10^9 / trace.budget
     result = commandoutput(`$(replaycommand(appbinary())) --replay-intro $staged $width $height $fps`)
     score = result === nothing ? nothing : jsoninput(result)
-    score === nothing ? nothing : StartupScore(score.slow_frames, score.p95_ns, score.worst_ns)
+    score === nothing ? nothing : StartupScore(score.slow_frames, score.p95_ns, score.worst_ns, score.lagged)
 end
 
 function verify(trace::FrameTrace)
     any(frame -> frame.loading && slower(frame.interval, trace.budget), trace.frames) || return nothing
     before = replayprocess(trace, false)
     before === nothing && return nothing
-    iszero(before.slow_frames) && return nothing
+    before.lagged || return nothing
     after = replayprocess(trace, true)
-    after !== nothing && wins(before, after, trace.budget) ? StartupEvidence(before, after) : nothing
+    after !== nothing && wins(before, after) ? StartupEvidence(before, after) : nothing
 end

@@ -82,6 +82,8 @@ end
 frameindex(monitor, frame) = mod1(frame, length(monitor.frames))
 slower(interval, budget) = interval > 2budget
 severe(interval, budget) = interval > 4budget
+sustained(streak) = streak >= 3
+streak(previous, interval, budget) = slower(interval, budget) ? previous + 1 : 0
 
 function input!(monitor::Performance)
     iszero(monitor.input) && (monitor.input = time_ns())
@@ -132,10 +134,10 @@ end
 function observe!(monitor::Performance, tick=0; loading=false)
     frame = sample!(monitor, time_ns(), loading)
     inline = frame.inline > monitor.budget && 2frame.inline >= frame.view
-    monitor.streak = !inline && slower(frame.interval, monitor.budget) ? monitor.streak + 1 : 0
+    monitor.streak = inline ? 0 : streak(monitor.streak, frame.interval, monitor.budget)
     # Ignore an isolated scheduling wobble and do not file inline work as a harness regression.
     stalled = severe(frame.interval, monitor.budget)
-    detected = monitor.enabled && !inline && (stalled || monitor.streak >= 3)
+    detected = monitor.enabled && !inline && (stalled || sustained(monitor.streak))
     if detected && frame.phase ∉ monitor.reported
         push!(monitor.reported, frame.phase)
         send!(monitor, trace(monitor, frame.phase, :none, tick; trigger=stalled ? :stall : :sustained))
@@ -143,11 +145,11 @@ function observe!(monitor::Performance, tick=0; loading=false)
     detected
 end
 
-function observe!(monitor::Performance, duration::UInt64, figure, streak)
+function observe!(monitor::Performance, duration::UInt64, figure, previous)
     monitor.inline += duration
-    count = slower(duration, monitor.budget) ? streak + 1 : 0
+    count = streak(previous, duration, monitor.budget)
     stalled = severe(duration, monitor.budget)
-    if monitor.enabled && (stalled || count >= 3)
+    if monitor.enabled && (stalled || sustained(count))
         mark = FrameTiming(monitor.frame + 1, InlineFrames, 0, 0, 0, 0, 0, 0, duration, false)
         return count, send!(monitor, trace(monitor, InlineFrames, figure, 0; trigger=stalled ? :stall : :sustained, current=mark)), true
     end

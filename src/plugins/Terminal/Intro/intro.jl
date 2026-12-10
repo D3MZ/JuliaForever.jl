@@ -72,6 +72,11 @@ Tachikoma.has_pending_output(intro::Intro) = intro.phase isa IntroStarted && Tac
 
 function Tachikoma.cleanup!(intro::Intro)
     restoreinput!(intro)
+    loading = intro.loading
+    if intro.phase === nothing && loading !== nothing
+        # The terminal has been restored; don't exit Julia with its boot task still running.
+        wait(loading; throw=false)
+    end
     closechat!(booted(intro))
 end
 
