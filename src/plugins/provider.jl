@@ -93,7 +93,15 @@ imageparts(protocol, note, mime, ::Nothing) = (wiretext(protocol, note * " Image
 
 toolcontent(protocol, value) = tooloutput(value)
 toolcontent(protocol, value::ImagePage) = imageparts(protocol, value.note, value.mime, pagebytes(value.data))
-toolimages(protocol, event) = Tuple(Iterators.flatten(toolcontent(protocol, result.value) for result in event.results if result.value isa ImagePage))
+function toolcontent(protocol, value::ShellImage)
+    text = value.output.text
+    image = toolcontent(protocol, value.image)
+    isempty(text) ? image : (wiretext(protocol, text), image...)
+end
+outputimages(value) = ()
+outputimages(value::ImagePage) = (value,)
+outputimages(value::ShellImage) = (value.image,)
+toolimages(protocol, event) = Tuple(Iterators.flatten(toolcontent(protocol, image) for result in event.results for image in outputimages(result.value)))
 
 function wireasset(protocol, asset)
     bytes = assetbytes(ASSET_SOURCE[], asset)
@@ -130,7 +138,7 @@ eventcalls(::Event) = ()
 eventcalls(event::ToolRequests) = event.calls
 callname(history, id) = last(Tuple(call.name for event in history for call in eventcalls(event) if call.id == id))
 geminiresult(value) = value
-geminiresult(value::Union{TextPage,ImagePage}) = tooloutput(value)
+geminiresult(value::Union{TextPage,ImagePage,ShellOutput,ShellImage}) = tooloutput(value)
 
 function wiremessages(protocol::Val{:gemini}, event::ToolsCompleted, history)
     parts = map(result -> (functionResponse=(id=string(result.id), name=string(callname(history, result.id)), response=(result=geminiresult(result.value),)),), event.results)
@@ -140,7 +148,10 @@ function wiremessages(protocol::Val{:gemini}, event::ToolsCompleted, history)
 end
 
 toolschema(tool) = (name=string(tool.name), description=tool.description, parameters=tool.parameters)
-requestbody(request) = merge(requestbody(Val(request.model.protocol), request), request.model.options, get(request, :options, (;)))
+Base.@nospecializeinfer function requestbody(@nospecialize(request))
+    model = getfield(request, :model)
+    merge(requestbody(Val(model.protocol), request), model.options, option(request, :options, (;)))
+end
 requestbody(protocol::Val{:chat}, request) = (model=request.model.model, messages=((role="system", content=request.system), historymessages(protocol, request.history)...), tools=map(tool -> (type="function", var"function"=toolschema(tool)), request.tools), stream=true, stream_options=(include_usage=true,))
 requestbody(protocol::Val{:responses}, request) = (model=request.model.model, instructions=request.system, input=historymessages(protocol, request.history), tools=map(tool -> merge((type="function",), toolschema(tool)), request.tools), stream=true, store=false, include=("reasoning.encrypted_content",))
 requestbody(protocol::Val{:anthropic}, request) = (model=request.model.model, system=request.system, messages=historymessages(protocol, request.history), tools=map(tool -> (name=string(tool.name), description=tool.description, input_schema=tool.parameters), request.tools), max_tokens=4096, stream=true)

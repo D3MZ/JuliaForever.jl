@@ -127,7 +127,8 @@ function execute(run::Run, session::Session, ::Infer)
         headers = plugins.authentication(settings.authentication)
         # The journal already persists a distinct opaque UUID for each conversation branch.
         conversation_id = last(run.account.path)
-        request = plugins.context((; history=session.history, model, system=settings.system, tools=toolcatalog(settings.tools), skills=run.skills, headers, options=settings.options, result_bytes=resultbudget(settings), conversation_id))
+        directory = workdir(get(plugins, :shell, nothing))
+        request = plugins.context((; history=session.history, model, system=settings.system, tools=toolcatalog(settings.tools), skills=run.skills, headers, options=settings.options, result_bytes=resultbudget(settings), conversation_id, workdir=directory, responses=get(settings, :responses, ResponseSettings())))
         received = false
         trace = (status, code) -> tracepoint(run, session, :provider_rejected, (; status, code))
         assets = assetsource(get(plugins, :assets, nothing))
@@ -167,10 +168,8 @@ function executetool(run, session, call)
         value = Base.ScopedValues.with(TOOL_TRACE => trace) do
             perform(run, session, invocation, call.id)
         end
-        failed = value isa NamedTuple && haskey(value, :error)
-        outcome = failed && call.name === :shell && get(value, :exitcode, nothing) isa Integer ?
-            (; exitcode=value.exitcode, signal=get(value, :signal, 0)) : (;)
-        tracepoint(run, session, failed ? :tool_failed : :tool_finished, (; fields..., duration_ms=elapsedms(started), outcome...))
+        status, outcome = toolstatus(value, call)
+        tracepoint(run, session, status, (; fields..., duration_ms=elapsedms(started), outcome...))
         ToolResult(call.id, value)
     catch error
         tracepoint(run, session, :tool_failed, (; fields..., duration_ms=elapsedms(started), failurefields(error, catch_backtrace())...))
@@ -179,7 +178,15 @@ function executetool(run, session, call)
     end
 end
 
+toolstatus(value, call) = (:tool_finished, (;))
+function toolstatus(value::NamedTuple, call)
+    failed = haskey(value, :error)
+    details = failed && call.name === :shell && get(value, :exitcode, nothing) isa Integer ? (; value.exitcode, signal=get(value, :signal, 0)) : (;)
+    failed ? (:tool_failed, details) : (:tool_finished, details)
+end
+
 toolsettings(run, ::Val) = (;)
+toolsettings(run, ::Val{:shell}) = merge(toolsettings(run, Val(:files)), (; shell_settings=get(run.agent.settings, :shell, ShellSettings())))
 toolsettings(run, ::Val{:files}) = (; read_settings=get(run.agent.settings, :read, ReadSettings()), assets=assetsource(get(run.agent.plugins, :assets, nothing)))
 
 function perform(run::Run, session::Session, invocation::Invocation{Role}, call_id=nothing) where Role

@@ -23,8 +23,8 @@ function modelcatalogue(protocol::ChatGPT, agent)
     httpmodels(protocol, CHATGPT_RESOURCE * "/models", ("Authorization" => "Bearer $(credential.access)",))
 end
 
-function provider(::ChatGPT, request, emit; authpath=chatgptauthpath(), post=HTTP.post, stream=HTTP.post)
-    isempty(request.model.endpoint) || return ChatGPTFailure("Custom endpoints are not supported in ChatGPT subscription mode.")
+Base.@nospecializeinfer function provider(::ChatGPT, @nospecialize(request), emit; authpath=chatgptauthpath(), post=HTTP.post, stream=HTTP.post)
+    isempty(getfield(request, :model).endpoint) || return ChatGPTFailure("Custom endpoints are not supported in ChatGPT subscription mode.")
     try
         credential = chatgptcredential(authpath; post)
         reply = responsesstream(request, emit, ("Authorization" => "Bearer $(credential.access)",); post=stream)

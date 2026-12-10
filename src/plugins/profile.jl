@@ -57,7 +57,7 @@ function environmentconfiguration(env)
 end
 
 function defaultconfiguration(env=ENV)
-    defaults = (; model=(protocol=:chat, model=""), fast=(model="", thinking="low"), authentication=(;), system="You are Julia Forever. Use tools for external work. Spawn independent agents with explicit context when useful.", tools=basetools(), tool_results=(inline_bytes=2048,), skills=(roots=(), selected=()), prices=nothing, limits=(turns=Inf, tokens=Inf), options=(;), keys=(), theme=Tachikoma.theme().name)
+    defaults = (; model=(protocol=:chat, model=""), fast=(model="", thinking="low"), authentication=(;), system="You are Julia Forever, a coding assistant working in a local workspace. Read known paths directly instead of listing first; avoid system-wide searches. Batch independent tool calls; wait for a write or command to finish before reading its output. Save a working artifact early. When a command generates a screenshot or render, use shell's image option to inspect it in the same result. Verify the requested deliverable and hand it off once the checks pass. Spawn independent agents with explicit context when useful.", tools=basetools(), tool_results=(inline_bytes=2048,), skills=(roots=(), selected=()), prices=nothing, limits=(turns=Inf, tokens=Inf), options=(;), keys=(), theme=Tachikoma.theme().name)
     configuration(defaults, environmentconfiguration(env))
 end
 
@@ -75,7 +75,7 @@ function settingsconfiguration(values)
     bytes === nothing || (bytes isa Int && bytes >= 0) || throw(ArgumentError("tool_results.inline_bytes must be a nonnegative integer or \"unlimited\"."))
     model = modelconfiguration(values.model)
     authentication = authenticationconfiguration(values.authentication, model.protocol)
-    merge(values, (; model, authentication, read=readsettings(get(values, :read, (;))), intro=introsettings(get(values, :intro, (;)))))
+    merge(values, (; model, authentication, read=readsettings(get(values, :read, (;))), shell=shellsettings(get(values, :shell, (;))), responses=responseconfig(get(values, :responses, (;))), intro=introsettings(get(values, :intro, (;)))))
 end
 
 modelconfiguration(model::Model) = model

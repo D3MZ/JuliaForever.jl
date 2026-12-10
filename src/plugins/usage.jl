@@ -11,11 +11,11 @@ addusage(totals, event::Union{FinalResponse,ToolRequests}) =
     NamedTuple{keys(EMPTYUSAGE)}(map(name -> totals[name] + get(event.usage, name, 0), keys(EMPTYUSAGE)))
 
 Base.@nospecializeinfer function usage(@nospecialize(request))
-    totals, history = EMPTYUSAGE, request.history
+    totals, history = EMPTYUSAGE, getfield(request, :history)
     for index in 1:length(history)
         totals = addusage(totals, history[index])
     end
-    (; totals..., cost=cost(request.prices, totals))
+    (; totals..., cost=cost(getfield(request, :prices), totals))
 end
 
 function responseusage(event)
