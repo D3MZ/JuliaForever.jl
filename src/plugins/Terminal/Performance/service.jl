@@ -19,7 +19,10 @@ end
 
 repairpolicy(session) = step(session.history) isa UserMessage ? (Infer(),) : ()
 
-function suggest(agent, trace, payload)
+suggest(agent, trace, payload) = suggest(agent, trace, payload, Val(trace.phase))
+suggest(agent, trace, payload, ::Val{ChatFrames}) = ReportOnly
+
+function suggest(agent, trace, payload, ::Union{Val{IntroFrames},Val{InlineFrames}})
     source = agent.plugins
     plugins = (; source.provider, source.authentication, context, policy=repairpolicy, limits,
         journal=MemoryJournal(), logging=Returns(nothing), usage=Returns(nothing), skills=Returns(()))
