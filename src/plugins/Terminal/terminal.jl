@@ -9,8 +9,9 @@ include("chat.jl")
 include("display.jl")
 include("web.jl")
 include("themes.jl")
-include("settings.jl")
 include("choice.jl")
+include("model.jl")
+include("settings.jl")
 include("agents.jl")
 
 noticeinitial(notice::Notice) = noticeinitial(Val(notice.kind), notice)
@@ -100,7 +101,8 @@ mutable struct Terminal{F,B,E,A,P} <: Tachikoma.Model
     pointer::TerminalPointer
     transcript::TerminalTranscript
     theme::Tachikoma.Theme
-    picker::Union{Nothing,ThemePicker,SettingsPicker,AgentsPanel,ChoicePicker{Val{:commands}},ChoicePicker{Val{:model}}}
+    picker::Union{Nothing,ThemePicker,SettingsPicker,AgentsPanel,ChoicePicker{Val{:commands}},ChoicePicker{ModelSelection}}
+    catalogues::ModelCatalogues
     voice::Union{Nothing,TerminalVoice}
     web::P
     quit::Bool
@@ -117,7 +119,7 @@ function Terminal(submit, snapshot::NamedTuple; bindings=DEFAULTKEYBINDINGS, eve
     model = Terminal(submit, Dict{Symbol,NamedTuple}(snapshot.session => snapshot), TerminalChat(snapshot.session), snapshot.session,
         Dict{Symbol,Tachikoma.ScrollPane}(), Tachikoma.TextArea(text=snapshot.draft), String[], 1, "", UInt64(0),
         nothing, nothing, nothing, mouse, false, nothing, keys, keyhints(keys), Channel{Notice}(Inf), events,
-        Base.Lockable(Ref{Function}(Returns(nothing))), TerminalDisplay(), TerminalActivity(describe, activity_style), TerminalPointer(), TerminalTranscript(), terminaltheme(submit), nothing, nothing, web, false)
+        Base.Lockable(Ref{Function}(Returns(nothing))), TerminalDisplay(), TerminalActivity(describe, activity_style), TerminalPointer(), TerminalTranscript(), terminaltheme(submit), nothing, ModelCatalogues(), nothing, web, false)
     forward!(model, events)
     model
 end
@@ -198,6 +200,12 @@ end
 
 Tachikoma.update!(model::Terminal, notice::Notice) = receive!(model, notice, Val(notice.kind))
 Tachikoma.update!(model::Terminal, event::Tachikoma.TaskEvent{<:Notice}) = Tachikoma.update!(model, event.value)
+function Tachikoma.update!(model::Terminal, event::Tachikoma.TaskEvent{ModelLookup})
+    lookup = event.value
+    model.catalogues[lookup.route] = lookup.catalogue
+    acceptmodels!(model, model.picker, lookup)
+    nothing
+end
 receive!(model, notice, ::Val{:terminal_voice}) = acceptvoice!(model, notice)
 receive!(model, notice, ::Val{:terminal_display}) = acceptdisplay!(model, notice)
 receive!(model, notice, ::Val{:web_link}) = link!(model.web, notice.value...)

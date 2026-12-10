@@ -13,6 +13,16 @@ requesturl(::ChatGPT, _) = CHATGPT_RESOURCE * "/responses"
 credentialname(::ChatGPT) = ""
 authheaders(::ChatGPT, ::Authentication) = ()
 
+modelentries(::ChatGPT, page) = get(page, "models", get(page, "data", nothing))
+listmodel(::ChatGPT, row) = get(row, "visibility", "list") == "list" && get(row, "supported_in_api", true) === true
+modelid(::ChatGPT, row) = get(row, "slug", get(row, "id", nothing))
+modelentry(::ChatGPT, row, id) = ModelEntry(id, modelefforts(row, "supported_reasoning_levels", "effort"), something(get(row, "default_reasoning_level", nothing), "off"))
+
+function modelcatalogue(protocol::ChatGPT, agent)
+    credential = chatgptcredential()
+    httpmodels(protocol, CHATGPT_RESOURCE * "/models", ("Authorization" => "Bearer $(credential.access)",))
+end
+
 function provider(::ChatGPT, request, emit; authpath=chatgptauthpath(), post=HTTP.post, stream=HTTP.post)
     isempty(request.model.endpoint) || return ChatGPTFailure("Custom endpoints are not supported in ChatGPT subscription mode.")
     try

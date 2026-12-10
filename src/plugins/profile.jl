@@ -18,7 +18,13 @@ openrouterprofile() = (model=(protocol=:openrouter,),)
 """Enable Codex media alongside any provider, or also use Codex for inference."""
 codexprofile(; inference=true) = merge(inference ? (model=(protocol=:codex,),) : (;), (codex=(enabled=true,),))
 
-codexenabled(settings) = get(() -> Val(settings.model.protocol) isa Codex || Sys.which("codex") !== nothing, get(settings, :codex, (;)), :enabled)
+codexmode(settings) = get(get(settings, :codex, (;)), :enabled, "auto")
+codexenabled(settings) = codexenabled(settings, codexmode(settings))
+codexenabled(settings, enabled::Bool) = enabled
+function codexenabled(settings, mode)
+    mode == "auto" || throw(ArgumentError("codex.enabled must be true, false, or \"auto\""))
+    Val(settings.model.protocol) isa Codex || Sys.which("codex") !== nothing
+end
 
 function composeagent(plugins, values; env=ENV)
     settings = settingsconfiguration(values)
@@ -26,9 +32,7 @@ function composeagent(plugins, values; env=ENV)
     if route isa NativeResponses && plugins.provider === provider
         plugins = merge(plugins, (; provider=Base.Fix1(provider, route)))
     end
-    enabled = codexenabled(settings)
-    enabled isa Bool || throw(ArgumentError("codex.enabled must be true or false"))
-    if enabled
+    if codexenabled(settings)
         directory = plugins.journal isa Journal ? plugins.journal.directory : joinpath(pwd(), ".juliaforever")
         plugins = merge(codexmediaplugins(directory), plugins)
         settings = merge(settings, (tools=merge(codexmediatools(), settings.tools),))
@@ -68,7 +72,7 @@ end
 
 function settingsconfiguration(values)
     bytes = resultbudget(values)
-    bytes === nothing || (bytes isa Int && bytes >= 0) || throw(ArgumentError("tool_results.inline_bytes must be a nonnegative integer."))
+    bytes === nothing || (bytes isa Int && bytes >= 0) || throw(ArgumentError("tool_results.inline_bytes must be a nonnegative integer or \"unlimited\"."))
     model = modelconfiguration(values.model)
     authentication = authenticationconfiguration(values.authentication, model.protocol)
     merge(values, (; model, authentication, read=readsettings(get(values, :read, (;)))))

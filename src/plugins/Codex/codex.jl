@@ -44,22 +44,43 @@ function initializecodex(process)
     codexsend(process, (method="initialized",))
 end
 
-function codexcredential(; refreshToken=false)
+function withcodex(operation; message)
     process = opencodex()
     timer = Timer(_ -> killprocess(process), 15)
     try
         initializecodex(process)
-        result = codexrpc(process, 2, "getAuthStatus", (; includeToken=true, refreshToken))
-        access = get(result, :authToken, nothing)
-        get(result, :authMethod, nothing) == "chatgpt" && usablebearer(access) || throw(CodexError("Run `codex login` and sign in with ChatGPT."))
-        access
+        operation(process)
     catch error
         error isa Union{CodexError,InterruptException} && rethrow()
-        throw(CodexError("Could not use the Codex CLI sign-in. Run `codex login status` to check it."))
+        throw(CodexError(message))
     finally
         close(timer)
         killprocess(process)
         close(process)
+    end
+end
+
+function codexcredential(; refreshToken=false)
+    withcodex(; message="Could not use the Codex CLI sign-in. Run `codex login status` to check it.") do process
+        result = codexrpc(process, 2, "getAuthStatus", (; includeToken=true, refreshToken))
+        access = get(result, :authToken, nothing)
+        get(result, :authMethod, nothing) == "chatgpt" && usablebearer(access) || throw(CodexError("Run `codex login` and sign in with ChatGPT."))
+        access
+    end
+end
+
+function modelcatalogue(::Codex, agent)
+    withcodex(; message="Could not load the Codex model list. Check `codex login status`.") do process
+        entries = ModelEntry[]
+        cursor, id = nothing, 2
+        while true
+            page = codexrpc(process, id, "model/list", (; cursor, includeHidden=false))
+            append!(entries, (ModelEntry(row.model, String[level.reasoningEffort for level in row.supportedReasoningEfforts], row.defaultReasoningEffort) for row in page.data if ismodelid(row.model)))
+            cursor = get(page, :nextCursor, nothing)
+            cursor === nothing && break
+            id += 1
+        end
+        ModelCatalogue(unique!(entry -> entry.id, entries), isempty(entries) ? "No models advertised by Codex." : "")
     end
 end
 

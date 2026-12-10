@@ -12,16 +12,19 @@ preferences(section, values, fields) = (Preference(section, key, label, detail, 
 function preferences(settings)
     model, fast = settings.model, fastsettings(settings)
     rows = Preference[
-        Preference(:model, :model, "Model", "Regular model ID for $(model.protocol).", model.model),
-        Preference(:fast, :model, "Fast model", "Model for summaries and tool labels. Leave empty to disable.", fast.model),
+        Preference(:model, :model, "Model", "Choose an advertised $(providerlabel(Val(model.protocol))) model or enter a model ID.", model.model),
+        Preference(:fast, :model, "Fast model", "Run summaries and tool labels with this model on the same provider.", fast.model),
         Preference(:appearance, :theme, "Theme", "Preview a palette before applying it.", palette(settings)),
-        Preference(:skills, :selected, "Skills", "Space-separated skill names from your configured roots.", join(settings.skills.selected, ' ')),
-        Preference(:tool_results, :inline_bytes, "Inline tool result bytes", "Larger Julia tool results are passed by reference.", resultbudget(settings)),
-        Preference(:codex, :enabled, "Codex media", "Load Codex media tools. Restart to apply.", codexenabled(settings)),
+        Preference(:skills, :selected, "Skills", "Choose which discovered skills to load for new runs.", join(settings.skills.selected, ", ")),
+        Preference(:skills, :roots, "Skill roots", "Directories to search for SKILL.md. Separate paths with '$(skillseparator())'.", join(settings.skills.roots, skillseparator())),
+        Preference(:tool_results, :inline_bytes, "Inline tool result bytes", "Larger Julia tool results are passed by reference. Blank means unlimited.", resultbudget(settings)),
+        Preference(:limits, :turns, "Turn limit", "Stop inference at this many model replies in history. Blank means unlimited.", limitcaption(settings.limits.turns)),
+        Preference(:limits, :tokens, "Token limit", "Stop inference at this many input + output tokens in history. Blank means unlimited.", limitcaption(settings.limits.tokens)),
+        Preference(:codex, :enabled, "Codex media", "Load Codex media tools. Auto detects the CLI. Restart to apply.", codexcaption(codexmode(settings))),
     ]
     if supportsreasoning(model)
-        insert!(rows, 2, Preference(:model, :thinking, "Thinking", "Reasoning effort for the regular model.", model.thinking))
-        insert!(rows, 4, Preference(:fast, :thinking, "Fast thinking", "Reasoning effort for the fast model.", fast.thinking))
+        insert!(rows, 2, Preference(:model, :thinking, "Thinking", "Reasoning effort for the regular model. Default lets the provider choose.", model.thinking))
+        insert!(rows, 4, Preference(:fast, :thinking, "Fast thinking", "Reasoning effort when the Fast model is enabled.", fast.thinking))
     end
     Val(model.protocol) isa ChatGPT && push!(rows, Preference(:model, :cache_affinity, "Prompt cache affinity", "Keep ChatGPT requests on a stable prompt cache route.", model.cache_affinity))
     append!(rows, preferences(:read, get(settings, :read, nothing), (
@@ -36,7 +39,7 @@ function preferences(settings)
         (:port, "Local web port", "Loopback port for the terminal; 0 picks a free port. Restart to apply."),
     )))
     append!(rows, preferences(:cloudflare, get(settings, :cloudflare, nothing), (
-        (:enabled, "Cloudflare Tunnel", "Add a private HTTPS sign-in link when cloudflared is available. Restart to apply."),
+        (:enabled, "Cloudflare Tunnel", "Add an HTTPS sign-in link to local web when cloudflared is available. Restart to apply."),
         (:executable, "Cloudflare command", "Name or path of the cloudflared executable. Restart to apply."),
     )))
     rows
@@ -47,29 +50,78 @@ preferencecaption(value::Bool) = value ? "On" : "Off"
 preferencecaption(value::String) = isempty(value) ? "—" : filter(isprint, value)
 preferencecaption(::Nothing) = "Unlimited"
 preferencecaption(theme::Tachikoma.Theme) = themelabel(theme)
-preferencecaption(row::Preference) = row.section === :fast && row.key === :model && isempty(row.value) ? "Off" : preferencecaption(row.value)
+preferencecaption(row::Preference) = preferencecaption(row, Val(row.key))
+preferencecaption(row, ::Val) = preferencecaption(row.value)
+preferencecaption(row, ::Val{:model}) = row.section === :fast ? modelcaption(row.value) : preferencecaption(row.value)
+preferencecaption(row, ::Val{:thinking}) = thinkingcaption(row.value)
+preferencecaption(row, ::Val{:port}) = iszero(row.value) ? "Auto" : preferencecaption(row.value)
+preferencecaption(row, ::Val{:selected}) = isempty(row.value) ? "None" : preferencecaption(row.value)
+codexcaption(value::Bool) = preferencecaption(value)
+codexcaption(value) = "Auto"
+limitcaption(value::Int) = value
+limitcaption(value) = isfinite(value) ? string(value) : nothing
+skillseparator() = Sys.iswindows() ? ';' : ':'
+thinkingcaption(value) = value == "off" ? "Default" : value
+
+struct SkillSelection
+    selected::Set{String}
+end
+
+caption(::SkillSelection) = "Skills"
+emptychoices(::SkillSelection) = "No matching skills"
+function choices(kind::SkillSelection, source, query)
+    needle = lowercase(query)
+    [Tachikoma.ListItem(name, Tachikoma.RESET; prefix=name in kind.selected ? "☑ " : "☐ ") for name in source if occursin(needle, lowercase(name))]
+end
+
+function skillpicker(settings)
+    paths = skillpaths(settings.skills.roots)
+    names = Set(skillname(path) for path in paths)
+    selected = Set{String}(settings.skills.selected)
+    message = isempty(names) ? "No skills found. Set Skill roots first." : ""
+    ChoicePicker(SkillSelection(selected), sort!(collect(union(names, selected))); message)
+end
+
+function toggle!(picker::ChoicePicker{SkillSelection}, name::String)
+    selected = picker.kind.selected
+    name in selected ? delete!(selected, name) : push!(selected, name)
+    filterchoices!(picker; selected=name, offset=picker.list.offset)
+end
+toggle!(picker::ChoicePicker{SkillSelection}, ::Nothing) = nothing
 
 mutable struct SettingsPicker
     rows::Vector{Preference}
     visible::Vector{Int}
     list::Tachikoma.SelectableList
     search::Tachikoma.TextInput
-    editor::Union{Nothing,Tachikoma.TextInput,Tachikoma.DropDown,ThemePicker}
-    pressed::Union{Nothing,Tuple{Int,Int}}
+    editor::Union{Nothing,Tachikoma.TextInput,Tachikoma.DropDown,ThemePicker,ChoicePicker{ModelSelection},ChoicePicker{SkillSelection}}
+    apply::Tachikoma.Button{Tachikoma.BracketButton}
+    pressed::Union{Nothing,CellPoint}
     message::String
 end
 
 function SettingsPicker(settings, query="")
-    menu = SettingsPicker(preferences(settings), Int[], Tachikoma.SelectableList(Tachikoma.ListItem[]; focused=true), Tachikoma.TextInput(; text=String(query), label="Filter  "), nothing, nothing, "")
+    menu = SettingsPicker(preferences(settings), Int[], Tachikoma.SelectableList(Tachikoma.ListItem[]; focused=true), Tachikoma.TextInput(; text=String(query), label="Filter  "), nothing, Tachikoma.Button("Apply"), nothing, "")
     filtersettings!(menu)
     menu
 end
 
 preview(menu::SettingsPicker, theme) = preview(menu.editor, theme)
 preview(::Union{Tachikoma.TextInput,Tachikoma.DropDown}, theme) = theme
+function acceptmodels!(model, menu::SettingsPicker, lookup)
+    editor = menu.editor
+    acceptmodels!(model, editor, lookup)
+    if editor isa Tachikoma.DropDown && currentpreference(menu).key === :thinking && lookup.route == modelroute(terminalsettings(model.submit))
+        row = currentpreference(menu)
+        updated = thinkingoptions(model, row)
+        focus = editor.items[editor.focused]
+        updated.focused = something(findfirst(==(focus), updated.items), updated.selected)
+        menu.editor = updated
+    end
+end
 
 function matches(row::Preference, words)
-    key = replace("$(row.section) $(row.key)", '_' => ' ')
+    key = replace("$(row.section) $(row.key)", '_' => ' ') * (row.key === :model ? " models" : "")
     label = lowercase(row.label * " " * key)
     all(word -> occursin(word, label), words)
 end
@@ -110,13 +162,22 @@ function editpreference!(model, menu, row, ::Val, value::Bool)
 end
 
 editpreference!(model, menu, row, ::Val, theme::Tachikoma.Theme) = menu.editor = ThemePicker(theme)
-function editpreference!(model, menu, row, ::Val{:thinking}, level::String)
-    selected = something(findfirst(==(level), THINKING_LEVELS), firstindex(THINKING_LEVELS))
-    list = Tachikoma.DropDown(collect(THINKING_LEVELS); selected)
-    Tachikoma.handle_key!(list, Tachikoma.KeyEvent(:enter))
-    menu.editor = list
-end
+editpreference!(model, menu, row, ::Val{:model}, value::String) = menu.editor = modelpicker(model, row.section)
+editpreference!(model, menu, row, ::Val{:selected}, value::String) = menu.editor = skillpicker(terminalsettings(model.submit))
+editpreference!(model, menu, row, ::Val{:enabled}, value::String) = menu.editor = preferenceoptions(["Auto", "On", "Off"], value)
+editpreference!(model, menu, row, ::Val{:thinking}, level::String) = menu.editor = thinkingoptions(model, row)
 editpreference!(model, menu, row, ::Val, value) = menu.editor = Tachikoma.TextInput(; text=value === nothing ? "" : filter(isprint, string(value)))
+
+function thinkingoptions(model, row)
+    levels = thinkinglevels(selectedmodel(model, row.section))
+    preferenceoptions(thinkingcaption.(levels), thinkingcaption(row.value))
+end
+
+function preferenceoptions(choices, value)
+    list = Tachikoma.DropDown(choices; selected=something(findfirst(==(value), choices), 1))
+    Tachikoma.handle_key!(list, Tachikoma.KeyEvent(:enter))
+    list
+end
 
 function choose!(model, menu::SettingsPicker, ::Nothing)
     if !isempty(menu.visible)
@@ -127,10 +188,19 @@ function choose!(model, menu::SettingsPicker, ::Nothing)
 end
 
 choose!(model, menu::SettingsPicker, input::Tachikoma.TextInput) = applypreference!(model, menu, parsepreference(currentpreference(menu), strip(Tachikoma.text(input))))
+choose!(model, menu::SettingsPicker, picker::ChoicePicker{SkillSelection}) = applypreference!(model, menu, Tuple(sort!(collect(picker.kind.selected))))
+function choose!(model, menu::SettingsPicker, picker::ChoicePicker{ModelSelection})
+    choice = selectedchoice(picker)
+    if choice !== nothing
+        message = savemodel!(model, picker.kind, choice)
+        refreshsettings!(model, menu, message == "$(modellabel(picker.kind.slot)): $(modelcaption(choice))" ? "" : message)
+    end
+end
+
 function choose!(model, menu::SettingsPicker, list::Tachikoma.DropDown)
     opened = list.open
     Tachikoma.handle_key!(list, Tachikoma.KeyEvent(:enter))
-    opened && applypreference!(model, menu, Tachikoma.value(list))
+    opened && applypreference!(model, menu, parsepreference(currentpreference(menu), Tachikoma.value(list)))
 end
 function choose!(model, menu::SettingsPicker, picker::ThemePicker)
     theme = preview(picker)
@@ -141,23 +211,28 @@ end
 
 parsepreference(row, text) = parsepreference(row, Val(row.key), row.value, text)
 parsepreference(row, ::Val, value, text) = String(text)
-parsepreference(row, ::Val{:selected}, ::String, text) = Tuple(String.(split(text)))
-function parsepreference(row, ::Val{:model}, ::String, text)
-    if row.section === :fast && text == "off"
-        ""
-    elseif any(isspace, text) || (isempty(text) && row.section === :model)
-        InvalidCommand("Enter a model ID without spaces.")
-    else
-        String(text)
-    end
+parsepreference(row, ::Val{:thinking}, current::String, text) = text == "Default" ? "off" : String(text)
+parsepreference(row, ::Val{:enabled}, current::String, text) = text == "Auto" ? "auto" : text == "On"
+parsepreference(row, ::Val{:executable}, current::String, text) = isempty(text) ? InvalidCommand("Enter the cloudflared command or path.") : String(text)
+function parsepreference(row, ::Val{:roots}, current::String, text)
+    roots = Tuple(unique(expanduser.(strip.(split(text, skillseparator(); keepempty=false)))))
+    invalid = findfirst(!isdir, roots)
+    invalid === nothing ? roots : InvalidCommand("Not a directory: $(roots[invalid])")
 end
 
 preferencebounds(::Val) = 1:typemax(Int)
 preferencebounds(::Val{:port}) = 0:65535
 preferencebounds(::Val{:max_bytes}) = 1:(typemax(Int) - 1)
-preferencebounds(::Val{:inline_bytes}) = 0:typemax(Int)
-function parsepreference(row, key::Val, current::Union{Int,Nothing}, text)
-    value, bounds = tryparse(Int, text), preferencebounds(key)
+preferencebounds(::Union{Val{:inline_bytes},Val{:turns},Val{:tokens}}) = 0:typemax(Int)
+parsepreference(row, key::Val, current::Union{Int,Nothing}, text) = parsecount(key, text)
+parsepreference(row, key::Union{Val{:turns},Val{:tokens}}, current::String, text) = parsecount(key, text)
+unbounded(text) = isempty(text) || lowercase(text) == "unlimited"
+
+parsecount(key::Val, text) = parsecount(preferencebounds(key), text)
+parsecount(key::Union{Val{:turns},Val{:tokens}}, text) = unbounded(text) ? Inf : parsecount(preferencebounds(key), text)
+parsecount(key::Val{:inline_bytes}, text) = unbounded(text) ? "unlimited" : parsecount(preferencebounds(key), text)
+function parsecount(bounds::AbstractUnitRange, text)
+    value = tryparse(Int, text)
     requirement = last(bounds) == typemax(Int) ? "at least $(first(bounds))" : "between $(first(bounds)) and $(last(bounds))"
     value !== nothing && value in bounds ? value : InvalidCommand("Enter an integer $requirement.")
 end
@@ -173,7 +248,9 @@ settingskey!(model, menu, event, ::Val) = settingsedit!(menu, menu.editor, event
 settingskey!(model, menu, event, ::Union{Val{:escape},Val{:ctrl_c}}) = event.action !== Tachikoma.key_repeat && back!(model, menu, menu.editor)
 settingskey!(model, menu, event, ::Union{Val{:enter},Val{:kp_enter}}) = event.action !== Tachikoma.key_repeat && choose!(model, menu, menu.editor)
 function settingskey!(model, menu, event, ::Val{:char})
-    if event.char == ' ' && (menu.editor isa Tachikoma.DropDown || (menu.editor === nothing && isempty(menu.search.buffer)))
+    if event.char == ' ' && menu.editor isa ChoicePicker{SkillSelection}
+        event.action !== Tachikoma.key_repeat && toggle!(menu.editor, selectedchoice(menu.editor))
+    elseif event.char == ' ' && (menu.editor isa Tachikoma.DropDown || (menu.editor === nothing && isempty(menu.search.buffer)))
         event.action !== Tachikoma.key_repeat && choose!(model, menu, menu.editor)
     else
         settingsedit!(menu, menu.editor, event)
@@ -181,10 +258,14 @@ function settingskey!(model, menu, event, ::Val{:char})
 end
 
 function settingsedit!(menu, ::Nothing, event)
-    if !Tachikoma.handle_key!(menu.list, event) && editinput!(menu.search, event)
+    if Tachikoma.handle_key!(menu.list, event)
+        menu.message = ""
+    elseif editinput!(menu.search, event)
+        menu.message = ""
         filtersettings!(menu)
     end
 end
+settingsedit!(menu, picker::ChoicePicker, event) = choicekey!(picker, event)
 settingsedit!(menu, input::Tachikoma.TextInput, event) = editinput!(input, event)
 settingsedit!(menu, list::Tachikoma.DropDown, event) = Tachikoma.handle_key!(list, event)
 function settingsedit!(menu, picker::ThemePicker, event)
@@ -211,6 +292,7 @@ function pastesetting!(menu, ::Nothing, text)
     filtersettings!(menu)
 end
 pastesetting!(menu, input::Tachikoma.TextInput, text) = insertdraft!(input, text)
+pastesetting!(menu, picker::ChoicePicker, text) = pasteinto!(nothing, picker, text)
 pastesetting!(menu, editor, text) = nothing
 
 function insertdraft!(input::Tachikoma.TextInput, text)
@@ -221,20 +303,29 @@ function insertdraft!(input::Tachikoma.TextInput, text)
 end
 dispatchmouse!(model, menu::SettingsPicker, event) = !(event.shift || event.alt || event.ctrl) && settingsmouse!(model, menu, menu.editor, event)
 settingsmouse!(model, menu, ::Nothing, event) = Tachikoma.handle_mouse!(menu.search, event) || clicksetting!(model, menu, menu.list, event)
-settingsmouse!(model, menu, input::Tachikoma.TextInput, event) = Tachikoma.handle_mouse!(input, event)
+settingsmouse!(model, menu, input::Tachikoma.TextInput, event) = Tachikoma.handle_mouse!(input, event) || (Tachikoma.handle_mouse!(menu.apply, event) && choose!(model, menu, input))
 settingsmouse!(model, menu, picker::ThemePicker, event) = clicksetting!(model, menu, picker.list, event)
+settingsmouse!(model, menu, picker::ChoicePicker{ModelSelection}, event) = Tachikoma.handle_mouse!(picker.input, event) || (clickselect!(picker, picker.list, event) && choose!(model, menu, picker))
+function settingsmouse!(model, menu, picker::ChoicePicker{SkillSelection}, event)
+    if Tachikoma.handle_mouse!(menu.apply, event)
+        choose!(model, menu, picker)
+        true
+    else
+        Tachikoma.handle_mouse!(picker.input, event) || (clickselect!(picker, picker.list, event) && toggle!(picker, selectedchoice(picker)))
+    end
+end
 
 function settingsmouse!(model, menu, list::Tachikoma.DropDown, event)
     opened = list.open
     used = Tachikoma.handle_mouse!(list, event)
-    opened && !list.open && applypreference!(model, menu, Tachikoma.value(list))
+    opened && !list.open && applypreference!(model, menu, parsepreference(currentpreference(menu), Tachikoma.value(list)))
     used
 end
 
 clicksetting!(model, menu, list, event) = clickselect!(menu, list, event) && choose!(model, menu, menu.editor)
 
 function preferencepanel(buffer, area, title, width, height)
-    box = Tachikoma.center(area, width + 4, min(height + 4, max(1, area.height - 2)))
+    box = Tachikoma.center(area, max(width + 4, textwidth(title) + 6), min(height + 4, max(1, area.height - 2)))
     block = Tachikoma.Block(; title=Tachikoma.truncate_to_width(title, box.width - 6; ellipsis=""))
     Tachikoma.margin(Tachikoma.render(block, box, buffer); left=1, right=1, top=1, bottom=1)
 end
@@ -263,8 +354,28 @@ function drawpreferencelist!(list, area, buffer)
     Tachikoma.render(list, area, buffer)
 end
 
-drawsettings!(menu, area, buffer) = drawsettings!(menu, area, buffer, menu.editor)
+function preferencefooter!(buffer, footer, hint, button::Nothing)
+    preferenceline!(buffer, footer, hint, Tachikoma.tstyle(:text_dim))
+end
+
+function preferencefooter!(buffer, footer, hint, button::Tachikoma.Button)
+    width = Tachikoma.intrinsic_size(button)[1]
+    if footer.height > 0 && footer.width >= width
+        area = Tachikoma.anchor(footer, width, footer.height; h=:right)
+        button.button_style = Tachikoma.ButtonStyle(; normal=Tachikoma.tstyle(:primary))
+        Tachikoma.render(button, area, buffer)
+        footer = Tachikoma.margin(footer; right=width + 1)
+    end
+    preferencefooter!(buffer, footer, hint, nothing)
+end
+
+function drawsettings!(menu, area, buffer)
+    menu.apply.last_area = Tachikoma.Rect()
+    drawsettings!(menu, area, buffer, menu.editor)
+end
 drawsettings!(menu, area, buffer, picker::ThemePicker) = drawthemes!(picker, area, buffer)
+drawsettings!(menu, area, buffer, picker::ChoicePicker{ModelSelection}) = drawchoice!(picker, area, buffer; title="Settings / $(caption(picker.kind))", hint="↑↓ Move   Enter Apply   Esc Back")
+drawsettings!(menu, area, buffer, picker::ChoicePicker{SkillSelection}) = drawchoice!(picker, area, buffer; title="Settings / Skills", hint="↑↓ Move   Space Toggle   Enter Apply   Esc Back", apply=menu.apply)
 function drawsettings!(menu, area, buffer, ::Nothing)
     shortcuts = "↑↓ Move   PgUp/PgDn Jump   Enter/Space Edit   Esc Close"
     hint = isempty(menu.search.buffer) ? shortcuts : "↑↓ Move   PgUp/PgDn Jump   Enter Edit   Esc Close"
@@ -290,14 +401,14 @@ function drawsettings!(menu, area, buffer, input::Tachikoma.TextInput)
     row = currentpreference(menu)
     hint = "Enter Apply   Esc Back"
     title = "Settings / $(row.label)"
-    inner = preferencepanel(buffer, area, title, max(textwidth(title), textwidth(row.detail)), 5)
+    inner = preferencepanel(buffer, area, title, max(textwidth(title), textwidth(row.detail), textwidth(hint) + Tachikoma.intrinsic_size(menu.apply)[1] + 2), 5)
     field = Tachikoma.Rect(inner.x, inner.y, inner.width, min(inner.height, 2))
     drawpreferenceinput!(input, field, buffer)
     footer = Tachikoma.anchor(inner, inner.width, Int(inner.height > field.height); v=:bottom)
     detail = Tachikoma.margin(inner; top=field.height, bottom=footer.height)
     muted = Tachikoma.tstyle(:text_dim)
     Tachikoma.render(Tachikoma.Paragraph(row.detail; style=muted, wrap=Tachikoma.word_wrap), detail, buffer)
-    preferenceline!(buffer, footer, hint, muted)
+    preferencefooter!(buffer, footer, hint, menu.apply)
 end
 
 function drawsettings!(menu, area, buffer, list::Tachikoma.DropDown)

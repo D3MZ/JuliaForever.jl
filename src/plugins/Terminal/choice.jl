@@ -3,43 +3,36 @@ mutable struct ChoicePicker{K}
     input::Tachikoma.TextInput
     list::Tachikoma.SelectableList
     source::Vector{String}
+    width::Int
+    message::String
     pressed::Union{Nothing,CellPoint}
 end
 
-function ChoicePicker(kind::Val, source, query="")
-    picker = ChoicePicker(kind, Tachikoma.TextInput(; text=String(query), label="Filter  "), Tachikoma.SelectableList(Tachikoma.ListItem[]; focused=true), source, nothing)
-    filterchoices!(picker)
+function ChoicePicker(kind, source, query=""; message="")
+    picker = ChoicePicker(kind, Tachikoma.TextInput(; text=String(query), label="Filter  "), Tachikoma.SelectableList(Tachikoma.ListItem[]; focused=true), source, choicewidth(source), message, nothing)
+    filterchoices!(picker; selected=initialchoice(kind))
     picker
 end
 
-modelids(::Nothing) = String[]
-modelids(settings) = unique!(filter(!isempty, [settings.model.model, fastsettings(settings).model]))
-modelpicker(model) = ChoicePicker(Val(:model), modelids(terminalsettings(model.submit)))
+choicewidth(source) = maximum(textwidth, source; init=0) + 5
 commandpicker(draft) = ChoicePicker(Val(:commands), sort!(collect(keys(SLASHCOMMANDS))), draft)
 
 caption(::Val{:commands}) = "Commands"
-caption(::Val{:model}) = "Model"
+initialchoice(kind) = nothing
 
 function choices(::Val{:commands}, source, query)
     needle = lowercase(lstrip(query, '/'))
     [Tachikoma.ListItem(name, Tachikoma.RESET) for name in source if occursin(needle, name)]
 end
 
-function choices(::Val{:model}, source, query)
-    needle = lowercase(query)
-    items = [Tachikoma.ListItem(name, Tachikoma.RESET) for name in source if occursin(needle, lowercase(name))]
-    if !isempty(query) && !any(isspace, query) && query ∉ source
-        pushfirst!(items, Tachikoma.ListItem(query, Tachikoma.RESET; prefix="Use "))
-    end
-    items
-end
+selectedchoice(picker::ChoicePicker) = isempty(picker.list.items) ? nothing : picker.list.items[Tachikoma.value(picker.list)].content
 
-function filterchoices!(picker)
+function filterchoices!(picker; selected=nothing, offset=0)
     picker.list.items = choices(picker.kind, picker.source, strip(Tachikoma.text(picker.input)))
     picker.pressed = nothing
-    picker.list.offset = 0
+    picker.list.offset = offset
     picker.list.last_area = Tachikoma.Rect()
-    Tachikoma.set_value!(picker.list, 1)
+    Tachikoma.set_value!(picker.list, something(findfirst(item -> item.content == selected, picker.list.items), 1))
 end
 
 preview(picker::ChoicePicker, theme) = theme
@@ -50,15 +43,9 @@ function choose!(model, ::Val{:commands}, choice)
     picker!(model, nothing)
 end
 
-function choose!(model, action::Val{:model}, choice)
-    picker!(model, nothing)
-    attach!(model, terminalsubmit(model.submit, model, action, choice, "/model $choice"))
-end
-
-function choose!(model, picker::ChoicePicker)
-    list = picker.list
-    isempty(list.items) || choose!(model, picker.kind, list.items[Tachikoma.value(list)].content)
-end
+choose!(model, picker::ChoicePicker, ::Nothing) = nothing
+choose!(model, picker::ChoicePicker, choice) = choose!(model, picker.kind, choice)
+choose!(model, picker::ChoicePicker) = choose!(model, picker, selectedchoice(picker))
 
 function dispatchkey!(model, picker::ChoicePicker, event)
     picker.pressed = nothing
@@ -66,10 +53,15 @@ function dispatchkey!(model, picker::ChoicePicker, event)
         picker!(model, nothing)
     elseif event.key in (:enter, :kp_enter, :tab)
         event.action !== Tachikoma.key_repeat && choose!(model, picker)
-    elseif !Tachikoma.handle_key!(picker.list, event) && editinput!(picker.input, event)
-        filterchoices!(picker)
+    else
+        choicekey!(picker, event)
     end
     nothing
+end
+
+function choicekey!(picker, event)
+    picker.pressed = nothing
+    !Tachikoma.handle_key!(picker.list, event) && editinput!(picker.input, event) && filterchoices!(picker)
 end
 
 function pasteinto!(model, picker::ChoicePicker, draft)
@@ -102,19 +94,22 @@ function dispatchmouse!(model, picker::ChoicePicker, event)
     !(event.shift || event.alt || event.ctrl) && (Tachikoma.handle_mouse!(picker.input, event) || (clickselect!(picker, picker.list, event) && choose!(model, picker)))
 end
 
-function drawchoice!(picker, area, buffer)
-    hint = "↑↓ Move   Enter Select   Esc Close"
-    width = maximum(item -> textwidth(item.content) + textwidth(item.prefix) + 3, picker.list.items; init=textwidth(hint))
-    inner = preferencepanel(buffer, area, caption(picker.kind), width, max(1, length(picker.list.items)) + 2)
+function drawchoice!(picker, area, buffer; title=caption(picker.kind), hint="↑↓ Move   Enter Select   Esc Close", apply=nothing)
+    buttonwidth = apply === nothing ? 0 : Tachikoma.intrinsic_size(apply)[1] + 2
+    width = max(picker.width, textwidth(title), textwidth(picker.message), textwidth(hint) + buttonwidth)
+    status = Int(!isempty(picker.message))
+    inner = preferencepanel(buffer, area, title, width, max(1, length(picker.source)) + 3 + status)
     input = Tachikoma.anchor(inner, inner.width, min(inner.height, 1); v=:top)
     footer = Tachikoma.anchor(inner, inner.width, Int(inner.height >= 3); v=:bottom)
-    rows = Tachikoma.margin(inner; top=input.height, bottom=footer.height)
+    status = min(status, max(0, inner.height - 3))
+    info = Tachikoma.Rect(inner.x, footer.y - status, inner.width, status)
+    rows = Tachikoma.margin(inner; top=input.height, bottom=footer.height + info.height)
     drawpreferenceinput!(picker.input, input, buffer)
     drawpreferencelist!(picker.list, rows, buffer)
     muted = Tachikoma.tstyle(:text_dim)
     isempty(picker.list.items) && preferenceline!(buffer, rows, emptychoices(picker.kind), muted)
-    preferenceline!(buffer, footer, hint, muted)
+    preferenceline!(buffer, info, picker.message, muted)
+    preferencefooter!(buffer, footer, hint, apply)
 end
 
 emptychoices(::Val{:commands}) = "No matching commands"
-emptychoices(::Val{:model}) = "Enter a model ID without spaces"

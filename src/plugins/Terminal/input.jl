@@ -346,9 +346,10 @@ function terminalaction!(model, ::Val{:submit}, event)
     elseif (parsed = terminalcommand(model.submit, draft)).name === :themes
         applytheme!(model, pick(palette(model), parsed.argument))
     elseif parsed.name === :settings && (settings = terminalsettings(model.submit)) !== nothing
+        loadmodels!(model)
         picker!(model, SettingsPicker(settings, parsed.argument))
-    elseif parsed.name === :model && isempty(strip(parsed.argument))
-        picker!(model, modelpicker(model))
+    elseif parsed.name in (:model, :fastmodel) && isempty(strip(parsed.argument))
+        picker!(model, modelpicker(model, parsed.name === :model ? :model : :fast))
     elseif parsed.name === :agents && agenthost(model.submit) !== nothing
         picker!(model, AgentsPanel())
     elseif !webcommand!(model, Val(parsed.name), parsed.argument)

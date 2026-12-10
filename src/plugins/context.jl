@@ -1,4 +1,7 @@
-resultbudget(settings) = get(get(settings, :tool_results, (;)), :inline_bytes, nothing)
+function resultbudget(settings)
+    bytes = get(get(settings, :tool_results, (;)), :inline_bytes, nothing)
+    bytes == "unlimited" ? nothing : bytes
+end
 
 reference(id, value, bytes) = ToolReference(string(id), string(nameof(typeof(value))), resultmetadata(value, bytes))
 
