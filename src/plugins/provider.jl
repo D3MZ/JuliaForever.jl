@@ -144,9 +144,9 @@ Base.@nospecializeinfer function requestbody(@nospecialize(request))
     model = getfield(request, :model)
     merge(requestbody(Val(model.protocol), request), model.options, option(request, :options, (;)))
 end
-requestbody(protocol::Val{:chat}, request) = (model=request.model.model, messages=((role="system", content=request.system), historymessages(protocol, request.history)...), tools=map(tool -> (type="function", var"function"=toolschema(tool)), request.tools), stream=true, stream_options=(include_usage=true,))
-requestbody(protocol::Val{:responses}, request) = (model=request.model.model, instructions=request.system, input=historymessages(protocol, request.history), tools=map(tool -> merge((type="function",), toolschema(tool)), request.tools), stream=true, store=false, include=("reasoning.encrypted_content",))
-requestbody(protocol::Val{:anthropic}, request) = (model=request.model.model, system=request.system, messages=historymessages(protocol, request.history), tools=map(tool -> (name=string(tool.name), description=tool.description, input_schema=tool.parameters), request.tools), max_tokens=providersettings(protocol).max_tokens, stream=true)
+requestbody(protocol::Val{:chat}, request) = (; model=request.model.model, messages=((role="system", content=request.system), historymessages(protocol, request.history)...), tools=map(tool -> (type="function", var"function"=toolschema(tool)), request.tools), stream=true, stream_options=(include_usage=true,), responseoptions(protocol, request.model.thinking)...)
+requestbody(protocol::Val{:responses}, request) = (; model=request.model.model, instructions=request.system, input=historymessages(protocol, request.history), tools=map(tool -> merge((type="function",), toolschema(tool)), request.tools), stream=true, store=false, include=("reasoning.encrypted_content",), responseoptions(protocol, request.model.thinking)...)
+requestbody(protocol::Val{:anthropic}, request) = (; model=request.model.model, system=request.system, messages=historymessages(protocol, request.history), tools=map(tool -> (name=string(tool.name), description=tool.description, input_schema=tool.parameters), request.tools), max_tokens=providersettings(protocol).max_tokens, stream=true, responseoptions(protocol, request.model.thinking)...)
 requestbody(protocol::Val{:gemini}, request) = (systemInstruction=(parts=((text=request.system,),),), contents=historymessages(protocol, request.history), tools=((functionDeclarations=toolschema.(request.tools),),))
 
 requesturl(model::Model) = requesturl(Val(model.protocol), model)

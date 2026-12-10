@@ -114,19 +114,10 @@ function dispatchcommand(host::Host, selected, ::Val{:compact}, summary)
     end
 end
 
-function dispatchcommand(host::Host, selected, ::Val{:fastmodel}, argument)
-    name = strip(argument)
-    (isempty(name) || any(isspace, name)) && return "Usage: /fastmodel ID|off"
-    model = name == "off" ? "" : String(name)
-    setpreferences!(host, (fast=(; model),), isempty(model) ? "Fast model disabled." : "Fast model: $model")
-end
-
-function dispatchcommand(host::Host, selected, ::Val{:fastthinking}, argument)
-    thinking = lowercase(strip(argument))
-    thinking ∈ THINKING_LEVELS || return "Usage: /fastthinking $(join(THINKING_LEVELS, "|"))"
-    supportsreasoning(hoststate(host).agent.settings.model) || return "This provider does not support /fastthinking."
-    setpreferences!(host, (fast=(; thinking),), "Fast thinking: $thinking")
-end
+dispatchcommand(host::Host, selected, ::Val{:model}, argument) = selectmodel!(host, :model, argument)
+dispatchcommand(host::Host, selected, ::Val{:fastmodel}, argument) = selectmodel!(host, :fast, argument)
+dispatchcommand(host::Host, selected, ::Val{:thinking}, argument) = selecteffort!(host, :model, argument)
+dispatchcommand(host::Host, selected, ::Val{:fastthinking}, argument) = selecteffort!(host, :fast, argument)
 
 activate!(value, ::Nothing, id) = (value[] = merge(value[], (; active=id)))
 activate!(value, ::Symbol, id) = nothing
@@ -181,18 +172,19 @@ preferencevalue(settings, ::Val) = settings
 preferencevalue(model::Model, ::Val{:model}) = modelvalues(model)
 preferencevalue(settings, ::Union{Val{:web},Val{:cloudflare},Val{:read},Val{:intro}}) = (; (name => getproperty(settings, name) for name in propertynames(settings))...)
 
-function setpreferences!(host, patch, message)
+setpreferences!(host, patch, message) = setpreferences!(Returns((patch, message)), host)
+
+function setpreferences!(change, host)
     lock(host.state) do value
         settings = value[].agent.settings
-        model = settings.model
-        if haskey(get(patch, :model, (;)), :thinking) && !supportsreasoning(model)
-            return "Use model.options to configure thinking for this protocol."
-        end
+        result = change(settings)
+        result isa AbstractString && return result
+        patch, message = result
         current = (; (key => preferencevalue(get(settings, key, (;)), Val(key)) for key in keys(patch))...)
         updated = settingsconfiguration(configuration(merge(settings, current), patch))
         value[] = merge(value[], (; agent=AgentSpec(value[].agent.plugins, updated)))
         try
-            host.savepreferences(model.protocol, patch)
+            host.savepreferences(settings.model.protocol, patch)
             message
         catch error
             error isa InterruptException && rethrow()
@@ -201,21 +193,43 @@ function setpreferences!(host, patch, message)
     end
 end
 
-function dispatchcommand(host::Host, selected, ::Val{:model}, argument)
-    name = strip(argument)
-    (isempty(name) || any(isspace, name)) && return "Usage: /model ID"
-    setpreferences!(host, (model=(model=String(name),),), "Model: $name")
+function selectmodel!(host, slot, argument)
+    name = String(strip(argument))
+    fast = slot === :fast
+    ismodelid(name) || return fast ? "Usage: /fastmodel ID|off" : "Usage: /model ID"
+    id = fast && name == "off" ? "" : name
+    agent = hoststate(host).agent
+    current = modelslot(agent.settings, Val(slot))
+    catalogue = isempty(id) || id == current.model || isempty(current.thinking) ? nothing : modelcatalogue(agent)
+    selectmodel!(host, slot, id, catalogue)
 end
 
-function dispatchcommand(host::Host, selected, ::Val{:thinking}, argument)
-    thinking = lowercase(strip(argument))
-    if thinking == "next"
-        model = hoststate(host).agent.settings.model
-        previous = something(findfirst(==(model.thinking), THINKING_LEVELS), 0)
-        thinking = THINKING_LEVELS[mod1(previous + 1, length(THINKING_LEVELS))]
+function selectmodel!(host, slot, id, catalogue)
+    entry = modelentry(catalogue, id)
+    label = slot === :fast ? "Fast model" : "Model"
+    setpreferences!(host) do settings
+        current = modelslot(settings, Val(slot))
+        keep = current.model == id || current.thinking in something(entry.efforts, ())
+        thinking = keep ? current.thinking : ""
+        (; slot => (; model=id, thinking)), "$label: $(isempty(id) ? "Off" : id)"
     end
-    thinking ∈ THINKING_LEVELS || return "Usage: /thinking $(join(THINKING_LEVELS, "|"))"
-    setpreferences!(host, (model=(; thinking),), "Thinking: $thinking")
+end
+
+function selecteffort!(host, slot, argument)
+    agent = hoststate(host).agent
+    supportsreasoning(agent.settings.model) || return "Use model.options to configure thinking for this protocol."
+    current = modelslot(agent.settings, Val(slot))
+    isempty(current.model) && return slot === :fast ? "Choose a Fast model first." : "Choose a model first."
+    requested = strip(argument)
+    catalogue = requested == "--default" ? nothing : modelcatalogue(agent)
+    label = slot === :fast ? "Fast thinking" : "Thinking"
+    setpreferences!(host) do settings
+        model = modelslot(settings, Val(slot))
+        isempty(model.model) && return "Choose a model first."
+        entry = modelentry(catalogue, model.model)
+        thinking = selecteffort(entry, requested, model.thinking)
+        thinking === nothing ? efforthelp(entry) : ((; slot => (; thinking)), "$label: $(thinkingcaption(thinking))")
+    end
 end
 
 function dispatchcommand(host::Host, selected, ::Val{:skills}, names)

@@ -13,15 +13,17 @@ function responseconfig(settings::ResponseSettings)
     settings
 end
 
-supportsreasoning(model::Model) = Val(model.protocol) isa NativeResponses
+supportsreasoning(model::Model) = Val(model.protocol) isa Union{NativeResponses,Val{:responses},Val{:chat},Val{:anthropic}}
 
 subscription(::Val) = false
 subscription(::Union{ChatGPT,Codex}) = true
 subscription(model::Model) = subscription(Val(model.protocol))
 
-responseoptions(protocol, thinking) = thinking == "off" ? (;) : (reasoning=(effort=thinking, reasoningoptions(protocol)...),)
-reasoningoptions(::Val) = (;)
-reasoningoptions(::Union{ChatGPT,Codex}) = (; summary="auto")
+responseoptions(protocol, effort) = isempty(effort) ? (;) : effortfields(protocol, effort)
+effortfields(::Val, effort) = (reasoning=(; effort),)
+effortfields(::Union{ChatGPT,Codex}, effort) = (reasoning=(; effort, summary="auto"),)
+effortfields(::Val{:chat}, effort) = (; reasoning_effort=effort)
+effortfields(::Val{:anthropic}, effort) = (output_config=(; effort),)
 responseinstructions(::Val, system, input) = (; instructions=system, input)
 responseinstructions(::ChatGPT, system, input) = (; input=pushfirst!(input, (role="developer", content=system)))
 

@@ -94,7 +94,7 @@ function settingsconfiguration(values)
     merge(values, (; model, authentication,
         read=readsettings(get(values, :read, (;))), shell=shellsettings(get(values, :shell, (;))),
         responses=responseconfig(get(values, :responses, (;))), intro=introsettings(get(values, :intro, (;))),
-        pricing=pricing(get(values, :pricing, (;))), web=websettings(get(values, :web, (;)))))
+        model_catalogue=cataloguepolicy(values), pricing=pricing(get(values, :pricing, (;))), web=websettings(get(values, :web, (;)))))
 end
 
 modelconfiguration(model::Model) = model

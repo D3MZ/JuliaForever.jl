@@ -199,6 +199,11 @@ function Tachikoma.update!(model::Terminal, event::Tachikoma.TaskEvent{ModelLook
     acceptmodels!(model, model.picker, lookup)
     nothing
 end
+function Tachikoma.update!(model::Terminal, event::Tachikoma.TaskEvent{ModelCommand})
+    (; chat, status) = event.value
+    model.views[chat] = merge(model.views[chat], (; status))
+    nothing
+end
 receive!(model, notice, ::Val{:terminal_voice}) = acceptvoice!(model, notice)
 receive!(model, notice, ::Val{:terminal_display}) = acceptdisplay!(model, notice)
 receive!(model, notice, ::Val{:web_link}) = link!(model.web, notice.value...)

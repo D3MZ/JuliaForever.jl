@@ -16,11 +16,31 @@ authheaders(::ChatGPT, ::Authentication) = ()
 modelentries(::ChatGPT, page) = get(page, "models", get(page, "data", nothing))
 listmodel(::ChatGPT, row) = get(row, "visibility", "list") == "list" && get(row, "supported_in_api", true) === true
 modelid(::ChatGPT, row) = get(row, "slug", get(row, "id", nothing))
-modelentry(::ChatGPT, row, id) = ModelEntry(id, modelefforts(row, "supported_reasoning_levels", "effort"), something(get(row, "default_reasoning_level", nothing), "off"))
+function modelentry(::ChatGPT, row, id)
+    levels = modelefforts(get(row, "supported_reasoning_levels", nothing), level -> level isa AbstractDict ? get(level, "effort", nothing) : level)
+    ModelEntry(id, levels, advertisedeffort(get(row, "default_reasoning_level", nothing)))
+end
+
+# Claims scope the local cache only; the provider still authorizes requests.
+function cataloguesubject(access)
+    subject = catalogueio() do
+        parts = split(access, '.'; limit=3)
+        payload = rpad(replace(parts[2], '-' => '+', '_' => '/'), 4 * cld(ncodeunits(parts[2]), 4), '=')
+        claims = JSON.parse(base64decode(payload))
+        (claims["iss"], claims["sub"], claims["scope"])
+    end
+    something(subject, access)
+end
 
 function modelcatalogue(protocol::ChatGPT, agent)
-    credential = chatgptcredential()
-    httpmodels(protocol, CHATGPT_RESOURCE * "/models", ("Authorization" => "Bearer $(credential.access)",))
+    path = chatgptauthpath()
+    current = readchatgptcredential(path)
+    policy = cataloguepolicy(agent.settings)
+    url = CHATGPT_RESOURCE * "/models"
+    cachedcatalogue(policy, (:chatgpt, url, path, current.client_id, cataloguesubject(current.access))) do
+        credential = chatgptcredential(path)
+        httpmodels(protocol, url, ["Authorization" => "Bearer $(credential.access)"], policy)
+    end
 end
 
 Base.@nospecializeinfer function provider(::ChatGPT, @nospecialize(request), emit; authpath=chatgptauthpath(), post=HTTP.post, stream=HTTP.post)

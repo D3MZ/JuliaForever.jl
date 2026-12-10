@@ -209,7 +209,7 @@ end
 terminalaction!(model, ::Val{:quit}, event) = model.quit = true
 terminalaction!(model, ::Val{:next}, event) = switchsession!(model, 1)
 terminalaction!(model, ::Val{:previous}, event) = switchsession!(model, -1)
-terminalaction!(model, ::Val{:thinking}, event) = attach!(model, model.submit("/thinking next"))
+terminalaction!(model, ::Val{:thinking}, event) = queuemodel!(model, Val(:thinking), "--next", "/thinking --next")
 
 function terminalaction!(model, ::Val{:cancel}, event)
     if model.pointer.gesture !== nothing
@@ -360,6 +360,9 @@ function terminalaction!(model, ::Val{:submit}, event)
         picker!(model, SettingsPicker(settings, parsed.argument))
     elseif parsed.name in (:model, :fastmodel) && isempty(strip(parsed.argument))
         picker!(model, modelpicker(model, parsed.name === :model ? :model : :fast))
+    elseif parsed.name in (:model, :fastmodel, :thinking, :fastthinking)
+        queuemodel!(model, Val(parsed.name), parsed.argument, draft)
+        push!(model.history, draft)
     elseif parsed.name === :agents && agenthost(model.submit) !== nothing
         picker!(model, AgentsPanel())
     elseif parsed.name === :voice

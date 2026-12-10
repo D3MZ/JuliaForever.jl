@@ -69,19 +69,31 @@ function codexcredential(; refreshToken=false)
     end
 end
 
-function modelcatalogue(::Codex, agent)
+function codexmodels()
     withcodex(; message="Could not load the Codex model list. Check `codex login status`.") do process
         entries = ModelEntry[]
         cursor, id = nothing, 2
         while true
             page = codexrpc(process, id, "model/list", (; cursor, includeHidden=false))
-            append!(entries, (ModelEntry(row.model, String[level.reasoningEffort for level in row.supportedReasoningEfforts], row.defaultReasoningEffort) for row in page.data if ismodelid(row.model)))
+            for row in page.data
+                ismodelid(get(row, :model, nothing)) || continue
+                levels = modelefforts(get(row, :supportedReasoningEfforts, nothing), level -> get(level, :reasoningEffort, nothing))
+                push!(entries, ModelEntry(row.model, levels, advertisedeffort(get(row, :defaultReasoningEffort, nothing))))
+            end
             cursor = get(page, :nextCursor, nothing)
             cursor === nothing && break
             id += 1
         end
-        ModelCatalogue(unique!(entry -> entry.id, entries), isempty(entries) ? "No models advertised by Codex." : "")
+        ModelCatalogue(unique!(entry -> entry.id, entries))
     end
+end
+
+function modelcatalogue(::Codex, agent)
+    root = get(ENV, "CODEX_HOME", joinpath(homedir(), ".codex"))
+    path = joinpath(root, "auth.json")
+    account = catalogueio(() -> JSON.parsefile(path)["tokens"]["account_id"])
+    scope = (:codex, root, Sys.which("codex"), something(account, mtime(path)), mtime(joinpath(root, "config.toml")))
+    cachedcatalogue(codexmodels, cataloguepolicy(agent.settings), scope)
 end
 
 function provider(::Codex, request, emit)

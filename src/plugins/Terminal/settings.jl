@@ -23,8 +23,8 @@ function preferences(settings)
         Preference(:codex, :enabled, "Codex media", "Enable images, dictation, and live voice. Restart to apply.", codexcaption(codexmode(settings))),
     ]
     if supportsreasoning(model)
-        insert!(rows, 2, Preference(:model, :thinking, "Thinking", "Reasoning effort for the regular model. Default lets the provider choose.", model.thinking))
-        insert!(rows, 4, Preference(:fast, :thinking, "Fast thinking", "Reasoning effort when the Fast model is enabled.", fast.thinking))
+        insert!(rows, 2, Preference(:model, :thinking, "Thinking", "Reasoning effort for the model. Blank uses the provider default.", model.thinking))
+        isempty(fast.model) || insert!(rows, 4, Preference(:fast, :thinking, "Fast thinking", "Reasoning effort for the Fast model. Blank uses the provider default.", fast.thinking))
     end
     Val(model.protocol) isa ChatGPT && push!(rows, Preference(:model, :cache_affinity, "Prompt cache affinity", "Keep ChatGPT requests on a stable prompt cache route.", model.cache_affinity))
     append!(rows, preferences(:read, get(settings, :read, nothing), (
@@ -65,7 +65,6 @@ codexcaption(value) = "Auto"
 limitcaption(value::Int) = value
 limitcaption(value) = isfinite(value) ? string(value) : nothing
 skillseparator() = Sys.iswindows() ? ';' : ':'
-thinkingcaption(value) = value == "off" ? "Default" : value
 
 struct SkillSelection
     selected::Set{String}
@@ -115,12 +114,9 @@ preview(::Union{Tachikoma.TextInput,Tachikoma.DropDown}, theme) = theme
 function acceptmodels!(model, menu::SettingsPicker, lookup)
     editor = menu.editor
     acceptmodels!(model, editor, lookup)
-    if editor isa Tachikoma.DropDown && currentpreference(menu).key === :thinking && lookup.route == modelroute(terminalsettings(model.submit))
+    if editor isa Tachikoma.TextInput && lookup.route == modelroute(terminalsettings(model.submit))
         row = currentpreference(menu)
-        updated = thinkingoptions(model, row)
-        focus = editor.items[editor.focused]
-        updated.focused = something(findfirst(==(focus), updated.items), updated.selected)
-        menu.editor = updated
+        row.key === :thinking && Tachikoma.text(editor) == row.value && (menu.editor = thinkingoptions(model, row))
     end
 end
 
@@ -173,8 +169,11 @@ editpreference!(model, menu, row, ::Val{:thinking}, level::String) = menu.editor
 editpreference!(model, menu, row, ::Val, value) = menu.editor = Tachikoma.TextInput(; text=value === nothing ? "" : filter(isprint, string(value)))
 
 function thinkingoptions(model, row)
-    levels = thinkinglevels(selectedmodel(model, row.section))
-    preferenceoptions(thinkingcaption.(levels), thinkingcaption(row.value))
+    entry = selectedmodel(model, row.section)
+    entry.efforts === nothing && return Tachikoma.TextInput(; text=row.value)
+    levels = thinkinglevels(entry)
+    levels[1] = isempty(entry.default) ? "Provider default" : "Provider default ($(entry.default))"
+    preferenceoptions(levels, isempty(row.value) ? first(levels) : row.value)
 end
 
 function preferenceoptions(choices, value)
@@ -215,7 +214,10 @@ end
 
 parsepreference(row, text) = parsepreference(row, Val(row.key), row.value, text)
 parsepreference(row, ::Val, value, text) = String(text)
-parsepreference(row, ::Val{:thinking}, current::String, text) = text == "Default" ? "off" : String(text)
+function parsepreference(row, ::Val{:thinking}, current::String, text)
+    (isempty(text) || startswith(text, "Provider default")) && return ""
+    ismodelid(text) ? String(text) : InvalidCommand("Enter a thinking effort or leave blank for the provider default.")
+end
 parsepreference(row, ::Val{:enabled}, current::String, text) = text == "Auto" ? "auto" : text == "On"
 parsepreference(row, ::Val{:executable}, current::String, text) = isempty(text) ? InvalidCommand("Enter the cloudflared command or path.") : String(text)
 function parsepreference(row, ::Val{:roots}, current::String, text)

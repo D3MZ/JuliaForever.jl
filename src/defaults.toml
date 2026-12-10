@@ -3,20 +3,21 @@ system = "You are Julia Forever, a coding assistant working in a local workspace
 [model]
 protocol = "chat"
 model = ""
-thinking = "off"
+thinking = ""
 cache_affinity = true
 
 [fast]
 model = ""
-thinking = "low"
+thinking = ""
 
 [app]
 protocol = "chatgpt"
 
-[app.subscription.model]
+[app.models.chatgpt]
 model = "gpt-6.2-sol"
+thinking = "max"
 
-[app.subscription.fast]
+[app.fastmodels.chatgpt]
 model = "gpt-6-luna"
 
 [providers.openai]
