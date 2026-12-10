@@ -1,5 +1,3 @@
-import Tachikoma
-
 include("voice.jl")
 include("usage.jl")
 include("activity.jl")
@@ -95,7 +93,7 @@ mutable struct Terminal{F,B,E,A,P} <: Tachikoma.Model
     hints::NTuple{4,KeyHints}
     inbox::Channel{Notice}
     events::E
-    wake::Base.Lockable{Base.RefValue{Function},ReentrantLock}
+    wake::Mailbox{Base.RefValue{Function}}
     display::TerminalDisplay
     activity::A
     pointer::TerminalPointer
@@ -119,7 +117,7 @@ function Terminal(submit, snapshot::NamedTuple; bindings=DEFAULTKEYBINDINGS, eve
     Terminal(submit, Dict{Symbol,NamedTuple}(snapshot.session => snapshot), TerminalChat(snapshot.session), snapshot.session,
         Dict{Symbol,Tachikoma.ScrollPane}(), Tachikoma.TextArea(text=snapshot.draft), String[], 1, "", UInt64(0),
         nothing, nothing, nothing, mouse, false, nothing, keys, keyhints(keys), Channel{Notice}(Inf), events,
-        Base.Lockable(Ref{Function}(Returns(nothing))), TerminalDisplay(), TerminalActivity(describe, activity_style), TerminalPointer(), TerminalTranscript(), terminaltheme(submit), nothing, ModelCatalogues(), nothing, web, false)
+        Mailbox(Ref{Function}(Returns(nothing))), TerminalDisplay(), TerminalActivity(describe, activity_style), TerminalPointer(), TerminalTranscript(), terminaltheme(submit), nothing, ModelCatalogues(), nothing, web, false)
 end
 
 Terminal(submit, session::Session; options...) = Terminal(submit, terminalview(session); options...)
@@ -131,17 +129,17 @@ Tachikoma.should_quit(model::Terminal) = model.quit
 function Tachikoma.cleanup!(model::Terminal)
     restoreinput!(model)
     stopvoice!(model)
-    model.display.open[] = false
+    close(model.display.open)
     model.submit("/quit")
     nothing
 end
-Tachikoma.set_wake!(model::Terminal, wake::Function) = lock(callback -> callback[] = wake, model.wake)
+Tachikoma.set_wake!(model::Terminal, wake::Function) = request(callback -> callback[] = wake, model.wake)
 Tachikoma.has_pending_output(model::Terminal) = isready(model.inbox)
 Tachikoma.task_queue(model::Terminal) = model.activity.jobs
 
 function queue!(model, notice)
     put!(model.inbox, notice)
-    Base.invokelatest(lock(callback -> callback[], model.wake))
+    Base.invokelatest(request(callback -> callback[], model.wake))
 end
 
 function forward!(model, events::Channel)

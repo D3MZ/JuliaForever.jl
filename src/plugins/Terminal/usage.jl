@@ -1,5 +1,3 @@
-using Printf: @sprintf
-
 # Keep session totals across compaction, but don't use pre-compaction usage to
 # estimate the size of the new context. The next reply provides a fresh count.
 Base.@nospecializeinfer function terminalreport(@nospecialize(history::Tuple))

@@ -1,5 +1,3 @@
-import Tachikoma
-
 mutable struct TerminalFigure
     anchor::Int
     rows::Int
@@ -25,15 +23,15 @@ displaytheme(decoration::TerminalDecoration) = decoration.theme
 
 # Only the terminal task mutates decorations. The generation protects a user's
 # reset from late display requests issued by an already running turn.
-struct TerminalDisplay
+mutable struct TerminalDisplay
     sessions::Dict{Symbol,TerminalDecoration}
-    generation::Threads.Atomic{UInt}
-    open::Threads.Atomic{Bool}
+    generation::UInt
+    open::Channel{Nothing}
 end
-TerminalDisplay() = TerminalDisplay(Dict{Symbol,TerminalDecoration}(), Threads.Atomic{UInt}(0), Threads.Atomic{Bool}(true))
+TerminalDisplay() = TerminalDisplay(Dict{Symbol,TerminalDecoration}(), 0, Channel{Nothing}(0))
 
 function resetdisplay!(model)
-    Threads.atomic_add!(model.display.generation, UInt(1))
+    model.display.generation += one(UInt)
     foreach(id -> delete!(model.display.sessions, id), terminalslots(model.chat, model.selected))
     empty!(model.transcript)
     "Restored the default terminal view."
@@ -67,7 +65,7 @@ traceddisplay(trace, (name, panel)::Pair{Symbol,TerminalPanel}) = name => Termin
 function acceptdisplay!(model, notice)
     generation, update = notice.value
     trace = get(notice.value, 3, nothing)
-    if generation != model.display.generation[]
+    if generation != model.display.generation
         trace === nothing || Base.invokelatest(trace, :display_dropped, (; display_type=displaytype(update), reason=:reset))
         return
     end

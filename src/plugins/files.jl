@@ -1,6 +1,3 @@
-using ImageMagick_jll: magick
-import Unicode
-
 struct FileTools
     root::String
 end

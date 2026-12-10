@@ -1,5 +1,3 @@
-using Logging: @debug, @info, @warn
-
 struct RunDiagnostic{T<:NamedTuple}
     fields::T
 end
@@ -21,26 +19,21 @@ function failurefields(error, backtrace)
        stack=[(; fn=string(frame.func), file=basename(string(frame.file)), line=frame.line) for frame in frames])
 end
 
-struct RunLog
-    path::String
-    warned::Base.Lockable{Base.RefValue{Bool},ReentrantLock}
-end
-
-RunLog(path) = RunLog(abspath(path), Base.Lockable(Ref(false)))
+RunLog(path) = Base.Fix1(logrecord, Mailbox((; path=abspath(path), warned=Ref(false))))
 
 logfields(::Notice) = (;)
 logfields(notice::Notice{<:RunDiagnostic}) = notice.value.fields
 logfields(notice::Notice{<:Commit}) = (; history_length=length(notice.value.previous.history) + length(notice.value.events),
     events=map(event -> string(nameof(typeof(event))), notice.value.events))
 
-function (logging::RunLog)(notice::Notice)
+function logrecord(logging, notice::Notice)
     notice.kind in (:delta, :usage, :failed) && return nothing
-    lock(logging.warned) do warned
+    request(logging) do state
         try
             record = (; unix_time=time(), pid=getpid(), session=notice.session, run=notice.run, event=notice.kind, logfields(notice)...)
             line = JSON.json(record) * "\n"
             flags = Base.JL_O_WRONLY | Base.JL_O_CREAT | Base.JL_O_APPEND
-            file = Base.Filesystem.open(logging.path, flags, 0o600)
+            file = Base.Filesystem.open(state.path, flags, 0o600)
             try
                 write(file, line)
             finally
@@ -48,9 +41,9 @@ function (logging::RunLog)(notice::Notice)
             end
         catch error
             error isa InterruptException && rethrow()
-            if !warned[]
-                warned[] = true
-                @warn "Could not write Julia Forever diagnostics" path=logging.path error_type=typeof(error)
+            if !state.warned[]
+                state.warned[] = true
+                @warn "Could not write Julia Forever diagnostics" path=state.path error_type=typeof(error)
             end
         end
     end

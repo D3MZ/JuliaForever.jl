@@ -1,8 +1,5 @@
-struct CodeMode
-    workspaces::Base.Lockable{Dict{Symbol,Base.Lockable{Module,ReentrantLock}},ReentrantLock}
-end
-
-CodeMode() = CodeMode(Base.Lockable(Dict{Symbol,Base.Lockable{Module,ReentrantLock}}()))
+const CodeMode = Mailbox{Dict{Symbol,Mailbox{Module}}}
+CodeMode() = Mailbox(Dict{Symbol,Mailbox{Module}}())
 
 const TOOL_SESSION = Base.ScopedValues.ScopedValue{Session}()
 
@@ -11,14 +8,12 @@ function codeworkspace()
     lookup = Base.Fix1(toolresult, scope)
     Core.eval(scope, :(const toolresult = $lookup))
     Core.eval(scope, :(const sessionhistory = $sessionhistory))
-    Base.Lockable(scope)
+    Mailbox(scope)
 end
 
 function withworkspace(f, code::CodeMode, session::Symbol)
-    workspace = lock(code.workspaces) do workspaces
-        get!(codeworkspace, workspaces, session)
-    end
-    lock(f, workspace)
+    workspace = request(workspaces -> get!(codeworkspace, workspaces, session), code)
+    request(f, workspace)
 end
 
 resultbinding(id) = Symbol("#toolresult#", id)

@@ -27,10 +27,10 @@ Base.@nospecializeinfer function compacttext(io::IO, @nospecialize(history::Tupl
 end
 
 function beginrun(run::Run, input::Compact)
-    all(signal[] for signal in run.control) || return nothing
+    all(isopen, run.control) || return nothing
     session, plugins = run.initial, run.agent.plugins
     event = plugins.compaction(session, plugins.journal, input.summary)
-    all(signal[] for signal in run.control) ? finishcompaction(run, session, event) : nothing
+    all(isopen, run.control) ? finishcompaction(run, session, event) : nothing
 end
 
 function finishcompaction(run, session, ::Nothing)

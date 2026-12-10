@@ -1,5 +1,4 @@
 using HypertextLiteral: @htl
-import Markdown
 
 const WEBICONS = (
     plus="M9 3v12M3 9h12", close="m4 4 10 10M14 4 4 14", search="M13 8a5 5 0 1 1-10 0 5 5 0 0 1 10 0Zm-1 4 4 4",

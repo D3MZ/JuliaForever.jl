@@ -34,7 +34,7 @@ reply(event::FinalResponse) = eventtext(event)
 
 lastreply(session::Session) = something(reply(session), "")
 owner(state, id) = get(state.owners, id, id)
-owner(host::Host, id) = lock(value -> owner(value[], id), host.state)
+owner(host::Host, id) = request(value -> owner(value[], id), host.state)
 routed(notice::Notice, chat) = Notice(notice.session, notice.run, notice.kind, notice.value, notice.at_ns, chat)
 routed(notice::Notice, chat, message) = notice.session === message ? routed(notice, chat) : notice
 
@@ -78,7 +78,7 @@ function observechat(host, journal, notice, ::Val{:finished})
     ids = Set(messageids(chat))
     known = hoststate(host).sessions
     restored = [restore(journal(:load, id)) for id in messageids(chat) if !haskey(known, id)]
-    lock(host.state) do value
+    request(host.state) do value
         state = value[]
         sessions, owners = state.sessions, state.owners
         for message in restored

@@ -1,5 +1,3 @@
-using UUIDs: UUID, uuid4
-
 const EMPTYUSAGE = (; input=0, output=0, cached=0, reasoning=0)
 eventusage(event::Union{FinalResponse,ToolRequests}) = event.usage
 eventusage(::Event) = EMPTYUSAGE
@@ -49,12 +47,10 @@ Base.@nospecializeinfer function recordedcost(prices, @nospecialize(events::Tupl
     total
 end
 
-struct CostBook{T}
-    totals::Base.Lockable{Dict{UUID,T},ReentrantLock}
-end
+const CostBook{T} = Mailbox{Dict{UUID,T}}
 
 const USD = typeof(1 / 1_000_000)
-CostBook() = CostBook(Base.Lockable(Dict{UUID,USD}()))
+CostBook(records=()) = Mailbox(foldl(addcosts!, records; init=Dict{UUID,USD}()))
 
 struct CostAccount{T}
     book::CostBook{T}
@@ -65,16 +61,15 @@ end
 CostAccount(book::CostBook{T}, path, prior=nothing) where T = CostAccount{T}(book, path, prior)
 branch(account::CostAccount) = CostAccount(account.book, (account.path..., uuid4()))
 
-function charge!(book::CostBook, path::Tuple, amount)
-    lock(book.totals) do totals
-        for key in path
-            totals[key] = get(totals, key, zero(amount)) + amount
-        end
+function addcosts!(totals, (path, amount))
+    for key in path
+        totals[key] = get(totals, key, zero(amount)) + amount
     end
-    nothing
+    totals
 end
 
-cost(account::CostAccount) = addcost(account.prior, lock(totals -> get(totals, last(account.path), nothing), account.book.totals))
+charge!(book::CostBook, path::Tuple, amount) = request(totals -> (addcosts!(totals, (path, amount)); nothing), book)
+cost(account::CostAccount) = addcost(account.prior, request(totals -> get(totals, last(account.path), nothing), account.book))
 
 disabledcallback(::Val{:usage}) = Returns(merge(EMPTYUSAGE, (; cost=nothing)))
 

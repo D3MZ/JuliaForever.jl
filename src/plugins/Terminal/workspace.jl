@@ -92,9 +92,9 @@ function Base.display(screen::TerminalScreen, pixels::AbstractMatrix{Tachikoma.C
 end
 
 function withterminalscreentarget(operation, model, generation, session)
-    active = Threads.Atomic{Bool}(true)
+    active = Channel{Nothing}(0)
     target = TerminalScreen(make -> begin
-        if active[] && model.display.open[] && model.display.generation[] == generation
+        if isopen(active) && isopen(model.display.open)
             anchor = length(terminalhistory(session).lines)
             update = Base.invokelatest(make, anchor)
             trace = TOOL_TRACE[]
@@ -111,7 +111,7 @@ function withterminalscreentarget(operation, model, generation, session)
     try
         Base.ScopedValues.with(operation, SCREEN_TARGET => target)
     finally
-        active[] = false
+        close(active)
     end
 end
 
@@ -166,6 +166,6 @@ function terminalsubmit(callback::Base.Fix1{typeof(submit),H}, model, action, ar
 end
 
 function terminalsubmit(callback::Base.Fix1{typeof(submit),H}, model, action::Val{:submit}, text, draft) where {H<:Host}
-    generation = model.display.generation[]
+    generation = model.display.generation
     dispatchcommand(callback.x, model.selected, action, text, agent -> terminalagent(agent, model, generation))
 end

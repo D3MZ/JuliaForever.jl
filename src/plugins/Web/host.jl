@@ -16,7 +16,7 @@ componententries(settings) = merge(BUILTINENTRIES, get(settings, :pluginentries,
 controllerrequirements() = (runrequirements()..., hostrequirements()..., configurationrequirements()..., webrequirements()...)
 
 function componentcatalog(controller::ComponentController)
-    lock(controller.host.state) do hostvalue
+    request(controller.host.state) do hostvalue
         (; plugins, disabled, generation) = registrystate(controller.host.registry)
         definitions = componententries(hostvalue[].agent.settings)
         requiredroles = controllerrequirements()
@@ -31,7 +31,7 @@ end
 
 function setcomponent!(controller::ComponentController, name::Symbol, enabled::Bool)
     enabled || name ∉ controllerrequirements() || throw(ArgumentError("Required by the active harness."))
-    lock(controller.host.state) do value
+    request(controller.host.state) do value
         entries = componententries(value[].agent.settings)
         metadata = componentinfo(controller, entries, name)
         entry = get(entries, name, nothing)
@@ -43,7 +43,7 @@ end
 sessionhandle(state, id) = get(filter(handle -> !istaskdone(handle.task), get(state.pending, id, ())), 1, get(state.runs, id, nothing))
 sessionstatus(state, session) = sessionstatus(sessionhandle(state, session.id))
 sessionstatus(::Nothing) = "Ready"
-sessionstatus(handle::RunHandle) = istaskfailed(handle.task) ? "Failed" : (all(signal[] for signal in handle.control) ? (istaskdone(handle.task) ? "Complete" : "Running") : (istaskdone(handle.task) ? "Stopped" : "Stopping"))
+sessionstatus(handle::RunHandle) = istaskfailed(handle.task) ? "Failed" : (all(isopen, handle.control) ? (istaskdone(handle.task) ? "Complete" : "Running") : (istaskdone(handle.task) ? "Stopped" : "Stopping"))
 sessionrun(::Nothing) = nothing
 sessionrun(handle::RunHandle) = string(handle.id)
 

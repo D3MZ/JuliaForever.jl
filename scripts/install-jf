@@ -12,39 +12,38 @@ bin=$(CDPATH='' cd -- "$bin" && pwd)
 install=$(CDPATH='' cd -- "$install" && pwd)
 launcher=$bin/jf
 release=$install/releases/$commit
-if [ "$(readlink "$launcher" 2>/dev/null || :)" = "$release/bin/jf" ] && [ -x "$launcher" ]; then
-    exit 0
-fi
+current=$(readlink "$launcher" 2>/dev/null || :)
+case "$current" in
+    "$release/bin/jf"|"$release."*/bin/jf) [ ! -x "$launcher" ] || exit 0 ;;
+esac
 if [ -e "$launcher" ] || [ -L "$launcher" ]; then
-    case "$(readlink "$launcher" 2>/dev/null || :)" in
+    case "$current" in
         "$install"/releases/*/bin/jf) ;;
         *) printf 'Not replacing existing %s. Move it aside first.\n' "$launcher" >&2; exit 1 ;;
     esac
 fi
 
-lock=$install/build.lock
-if ! mkdir "$lock" 2>/dev/null; then
-    printf 'jf: another build holds %s. Run scripts/install-jf after it finishes.\n' "$lock" >&2
-    exit 1
-fi
 stage=
 linkstage=
-trap 'if [ -n "$stage" ]; then rm -rf "$stage"; fi; if [ -n "$linkstage" ]; then rm -rf "$linkstage"; fi; rmdir "$lock"' EXIT
+stagedrelease=
+trap 'if [ -n "$stage" ]; then rm -rf "$stage"; fi; if [ -n "$linkstage" ]; then rm -rf "$linkstage"; fi; if [ -n "$stagedrelease" ]; then rm -rf "$stagedrelease"; fi' EXIT
 trap 'exit 1' HUP INT TERM
 stage=$(mktemp -d "$install/.build.XXXXXX")
+release=$(mktemp -d "$install/releases/$commit.XXXXXX")
+stagedrelease=$release
 mkdir "$stage/source"
 git archive -o "$stage/source.tar" "$commit"
 tar -xf "$stage/source.tar" -C "$stage/source"
 julia=${JF_JULIA:-julia}
-log=$install/build-$commit.log
+log=$install/build-${release##*/}.log
 printf 'jf: compiling %s (log: %s)\n' "$(git rev-parse --short "$commit")" "$log"
 if ! (
     cd "$stage/source"
     "$julia" --startup-file=no --project --threads=4,1 -e 'using Pkg; Pkg.instantiate()' &&
-    "$julia" --startup-file=no --project --threads=4,1 scripts/benchmark/build.jl "$stage/app" &&
-    cp scripts/run-jf "$stage/app/bin/jf" &&
-    "$stage/app/bin/jf" --version &&
-    JF_CONFIG="$stage/preferences.toml" "$stage/app/bin/jf" --settings
+    "$julia" --startup-file=no --project --threads=4,1 scripts/benchmark/build.jl "$release" &&
+    cp scripts/run-jf "$release/bin/jf" &&
+    "$release/bin/jf" --version &&
+    JF_CONFIG="$stage/preferences.toml" "$release/bin/jf" --settings
 ) >"$log" 2>&1; then
     printf 'jf: build or launch check failed; leaving the installed app unchanged. See %s.\n' "$log" >&2
     tail -n 16 "$log" >&2
@@ -54,10 +53,8 @@ if [ "$commit" != "$(git rev-parse HEAD)" ]; then
     printf 'jf: HEAD changed during the build; leaving the installed app unchanged.\n' >&2
     exit 1
 fi
-if [ ! -d "$release" ]; then
-    mv "$stage/app" "$release"
-fi
 linkstage=$(mktemp -d "$bin/.jf.XXXXXX")
 ln -s "$release/bin/jf" "$linkstage/jf"
+stagedrelease=
 mv -f "$linkstage/jf" "$launcher"
 printf 'jf: installed %s at %s\n' "$commit" "$launcher"

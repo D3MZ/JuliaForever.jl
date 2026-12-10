@@ -1,30 +1,21 @@
-struct PluginRegistry
-    runtime::Cordis.Runtime
-    snapshot::Base.Lockable{Base.RefValue{NamedTuple},ReentrantLock}
-end
+const PluginRegistry = Mailbox{@NamedTuple{runtime::Cordis.Runtime, profile::Base.RefValue{NamedTuple}}}
 
 function PluginRegistry(plugins::NamedTuple=(;))
-    registry = PluginRegistry(Cordis.Runtime(), Base.Lockable(Ref{NamedTuple}((; plugins=(;), disabled=(;), generation=0))))
+    registry = Mailbox((; runtime=Cordis.Runtime(), profile=Ref{NamedTuple}((; plugins=(;), disabled=(;), generation=0))))
     updateplugins!(registry, plugins)
     registry
 end
 
-registrystate(registry::PluginRegistry) = lock(getindex, registry.snapshot)
-function pluginprofile(registry::PluginRegistry)
-    (; plugins, generation) = registrystate(registry)
-    (; plugins, generation)
-end
-
-function pluginvalues(registry::PluginRegistry, names::Tuple)
-    plugins = pluginprofile(registry).plugins
-    NamedTuple{names}(map(name -> plugins[name], names))
-end
+registrystate(registry::PluginRegistry) = request(state -> state.profile[], registry)
+pluginprofile(registry::PluginRegistry) = NamedTuple{(:plugins, :generation)}(registrystate(registry))
+pluginvalues(registry::PluginRegistry, names::Tuple) = NamedTuple{names}(pluginprofile(registry).plugins)
 
 Base.@nospecializeinfer function reconcileplugins!(@nospecialize(configure), registry::PluginRegistry)
-    lock(registry.snapshot) do state
-        desired = configure(state[].plugins)
-        disabled = (; (name => entry for (name, entry) in pairs(state[].disabled) if haskey(desired, name) && desired[name] === entry.fallback)...)
-        publishplugins!(registry.runtime, state, desired, disabled)
+    request(registry) do state
+        profile = state.profile[]
+        desired = configure(profile.plugins)
+        disabled = (; (name => entry for (name, entry) in pairs(profile.disabled) if haskey(desired, name) && desired[name] === entry.fallback)...)
+        publishplugins!(state.runtime, state.profile, desired, disabled)
     end
 end
 
@@ -37,7 +28,7 @@ Base.@nospecializeinfer function publishplugins!(runtime, state, @nospecialize(d
     isempty(removed) && isempty(added) && disabled === profile.disabled && return profile
 
     names = Tuple(name for name in union(keys(profile.plugins), keys(desired)) if haskey(desired, name))
-    plugins = NamedTuple{names}(map(name -> Cordis.lookup(context, name), names))
+    plugins = NamedTuple{names}(desired)
     state[] = (; plugins, disabled, generation=profile.generation + 1)
 end
 
@@ -49,17 +40,13 @@ Base.@nospecializeinfer function updateplugins!(registry::PluginRegistry, @nospe
 end
 
 function setplugin!(registry::PluginRegistry, name::Symbol, enabled::Bool, aliases)
-    lock(registry.snapshot) do state
-        (; plugins, disabled) = state[]
+    request(registry) do state
+        (; plugins, disabled) = state.profile[]
         callback = plugins[name]
-        enabled == !haskey(disabled, name) && return state[]
-        if enabled
-            publishplugins!(registry.runtime, state, merge(plugins, (; name => disabled[name].saved)), withoutroles(disabled, (name,)))
-        else
-            fallback = disabledcallback(Val(name))
-            entry = (; saved=callback, fallback, aliases)
-            publishplugins!(registry.runtime, state, merge(plugins, (; name => fallback)), merge(disabled, (; name => entry)))
-        end
+        enabled == !haskey(disabled, name) && return state.profile[]
+        fallback = enabled ? disabled[name].saved : disabledcallback(Val(name))
+        entries = enabled ? withoutroles(disabled, (name,)) : merge(disabled, (; name => (; saved=callback, fallback, aliases)))
+        publishplugins!(state.runtime, state.profile, merge(plugins, (; name => fallback)), entries)
     end
 end
 

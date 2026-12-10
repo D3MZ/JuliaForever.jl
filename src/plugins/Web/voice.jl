@@ -54,13 +54,14 @@ function webvoice(socket, launcher::SessionLauncher)
 end
 
 function webvoice(socket, voice, send)
-    stopped = Threads.Atomic{Bool}(false)
-    timer = Timer(_ -> stopped[] = WS.isclosed(socket), 0.05; interval=0.05)
+    stopped = Channel{Nothing}(0)
+    timer = Timer(_ -> WS.isclosed(socket) && close(stopped), 0.05; interval=0.05)
     try
         voice(() -> readaudio(socket), audio -> WS.send(socket, base64decode(audio.data)),
             (role, text) -> send((; kind="caption", role, text)),
             () -> send((; kind="ready", rate=LIVE_AUDIO_RATE)), stopped)
     finally
+        close(stopped)
         close(timer)
     end
     nothing

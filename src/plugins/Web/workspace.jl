@@ -13,20 +13,18 @@ mutable struct WebScene
 end
 WebScene() = WebScene(0, BrowserOutput[], Pair{Symbol,BrowserOutput}[])
 
-struct WebWorkspace
-    scenes::Base.Lockable{Dict{Symbol,WebScene},ReentrantLock}
-end
-WebWorkspace() = WebWorkspace(Base.Lockable(Dict{Symbol,WebScene}()))
+const WebWorkspace = Mailbox{Dict{Symbol,WebScene}}
+WebWorkspace() = Mailbox(Dict{Symbol,WebScene}())
 
 function scene(workspace, session)
-    lock(workspace.scenes) do scenes
+    request(workspace) do scenes
         scene = get(WebScene, scenes, session)
         (; inline=copy(scene.inline), panels=copy(scene.panels))
     end
 end
 
 function reset!(workspace::WebWorkspace, session, messages)
-    lock(workspace.scenes) do scenes
+    request(workspace) do scenes
         scene = get!(WebScene, scenes, session)
         scene.generation += one(scene.generation)
         empty!(scene.inline)
@@ -46,34 +44,21 @@ struct WebScreen{A,F} <: AbstractDisplay
     notify::F
 end
 
-function applyscreen!(scene, output::ScreenOutput)
-    push!(scene.inline, output)
-    nothing
-end
-
-function applyscreen!(scene, (name, output)::Pair{Symbol})
-    position = findfirst(panel -> first(panel) === name, scene.panels)
-    if output === nothing
-        position === nothing || deleteat!(scene.panels, position)
-    elseif position === nothing
-        push!(scene.panels, name => output)
-    else
-        scene.panels[position] = name => output
-    end
-    nothing
+applyscreen!(scene, output::ScreenOutput) = push!(scene.inline, output)
+applyscreen!(scene, entry::Pair{Symbol,Nothing}) = filter!(panel -> first(panel) !== first(entry), scene.panels)
+function applyscreen!(scene, entry::Pair{Symbol})
+    position = findfirst(panel -> first(panel) === first(entry), scene.panels)
+    position === nothing ? push!(scene.panels, entry) : (scene.panels[position] = entry)
 end
 
 sceneslot(screen, ::ScreenOutput) = screen.session
 sceneslot(screen, ::Pair) = screen.chat
 
 function publishscreen(screen::WebScreen, output)
-    updated = lock(screen.workspace.scenes) do scenes
-        if scenes[screen.chat].generation == screen.generation
-            applyscreen!(get!(WebScene, scenes, sceneslot(screen, output)), output)
-            true
-        else
-            false
-        end
+    updated = request(screen.workspace) do scenes
+        scenes[screen.chat].generation == screen.generation || return false
+        applyscreen!(get!(WebScene, scenes, sceneslot(screen, output)), output)
+        true
     end
     updated ? (screen.notify(screen.session); "Updated workspace.") : (; error="This turn's workspace has been reset.")
 end
@@ -118,9 +103,7 @@ Base.display(screen::WebScreen, (name, value)::Pair{Symbol}) = publishscreen(scr
 Base.display(screen::WebScreen, entry::Pair{Symbol,Nothing}) = publishscreen(screen, entry)
 Base.display(screen::WebScreen, asset::Asset) = publishscreen(screen, ScreenOutput(screen.anchor, asset))
 
-function workspacegeneration(workspace, session)
-    lock(scenes -> get!(WebScene, scenes, session).generation, workspace.scenes)
-end
+workspacegeneration(workspace, session) = request(scenes -> get!(WebScene, scenes, session).generation, workspace)
 
 const WEB_DISPLAY_INSTRUCTIONS = """
 Use the Julia workspace's `screen` to show results:

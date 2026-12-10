@@ -5,18 +5,8 @@ struct AgentSpec{P,S}
     settings::S
 end
 
-struct ActionInbox
-    pending::Base.Lockable{Vector{ActionResult},ReentrantLock}
-end
-
-ActionInbox() = ActionInbox(Base.Lockable(ActionResult[]))
-Base.isempty(inbox::ActionInbox) = lock(isempty, inbox.pending)
-Base.put!(inbox::ActionInbox, result::ActionResult) = (lock(events -> push!(events, result), inbox.pending); result)
-Base.take!(inbox::ActionInbox) = lock(inbox.pending) do events
-    results = Tuple(events)
-    empty!(events)
-    results
-end
+const ActionInbox = Channel{Union{Nothing,ActionResult}}
+receipts(inbox) = (put!(inbox, nothing); Tuple(Iterators.takewhile(!isnothing, inbox)))
 
 struct RunResult{T}
     run::Symbol
@@ -40,13 +30,7 @@ struct Run{A,I,E,O,C,K,J,U}
     inbox::ActionInbox
 end
 
-struct RunClock
-    scheduled::UInt64
-    started::Threads.Atomic{UInt64}
-    finished::Threads.Atomic{UInt64}
-end
-
-RunClock() = RunClock(time_ns(), Threads.Atomic{UInt64}(0), Threads.Atomic{UInt64}(0))
+clocktime(channel) = isready(channel) ? fetch(channel) : zero(UInt64)
 
 struct RunHandle{C,J,U}
     session::Symbol
@@ -54,7 +38,7 @@ struct RunHandle{C,J,U}
     initial::Session
     input::Union{Event,Nothing}
     queued::Bool
-    clock::RunClock
+    clock::@NamedTuple{scheduled::UInt64, started::Channel{UInt64}, finished::Channel{UInt64}}
     task::Task
     events::Channel{Notice}
     control::C
@@ -73,21 +57,20 @@ end
 Base.fetch(handle::RunHandle) = fetch(handle.task)
 Base.wait(handle::RunHandle) = wait(handle.task)
 Base.put!(target::Union{Run,RunHandle}, result::ActionResult) = put!(target.inbox, result)
-stop!(handle::RunHandle) = (last(handle.control)[] = false)
+stop!(handle::RunHandle) = close(last(handle.control))
 
 Base.IteratorSize(::Type{<:Run}) = Base.SizeUnknown()
-Base.IteratorEltype(::Type{<:Run}) = Base.HasEltype()
 Base.eltype(::Type{<:Run}) = Session
 Base.isdone(::Run) = false
-Base.isdone(run::Run, session::Session) = isempty(run.inbox) && planned(run, session) === ()
+Base.isdone(run::Run, session::Session) = !isready(run.inbox) && planned(run, session) === ()
 Base.iterate(run::Run) = beginrun(run, run.input)
-Base.iterate(run::Run, session::Session) = receive(run, session, take!(run.inbox))
+Base.iterate(run::Run, session::Session) = receive(run, session, receipts(run.inbox))
 
 receive(run::Run, session::Session, ::Tuple{}) = advance(run, session, planned(run, session))
 receive(run::Run, session::Session, events::Tuple{ActionResult,Vararg{ActionResult}}) = commitstep(run, session, events)
 
 function planned(run::Run, session::Session)
-    allowed = all(signal[] for signal in run.control) && run.agent.plugins.limits((; history=session.history, run.agent.settings.limits...))
+    allowed = all(isopen, run.control) && run.agent.plugins.limits((; history=session.history, run.agent.settings.limits...))
     allowed ? run.agent.plugins.policy(session) : ()
 end
 
@@ -203,14 +186,12 @@ replyto(inbox::ActionInbox, id::Symbol) = value -> put!(inbox, ActionResult(id, 
 
 function realize(run::Run, intent::SpawnIntent, reply)
     child = spawnrun(run.agent, intent.session, intent.input; id=intent.id, control=run.control, observe=run.observe, account=Ref(branch(run.account)), onresult=reply)
-    lock(run.children) do children
-        children[intent.id] = child
-    end
+    request(children -> children[intent.id] = child, run.children)
     (; run=string(intent.id), session=string(intent.session.id))
 end
 
 function realize(run::Run, intent::ResultIntent, reply)
-    child = lock(children -> children[intent.id], run.children)
+    child = request(children -> children[intent.id], run.children)
     fetch(child.result)
 end
 
@@ -221,11 +202,10 @@ runresult(id, session, event::Failure) = RunResult(id, session, :failed, nothing
 runend(::Union{Event,Nothing}) = :complete
 runend(::Failure) = :provider_error
 
-realize(run::Run, ::StatusIntent, reply) = lock(children -> Tuple((; run=string(id), done=istaskdone(handle.task)) for (id, handle) in children), run.children)
+realize(run::Run, ::StatusIntent, reply) = request(children -> Tuple((; run=string(id), done=istaskdone(handle.task)) for (id, handle) in children), run.children)
 
-function drive(agent, source, input, id, emit, observe, control, children, checkpoint, account, inbox, clock)
+function drive(agent, source, input, id, emit, observe, control, children, checkpoint, account, inbox, clock, previous)
     scheduled = clock.scheduled
-    previous = previoushandle(source)
     logging, sessionid = agent.plugins.logging, checkpoint[].id
     if previous !== nothing && !istaskdone(previous.task)
         rundiagnostic(logging, sessionid, id, :run_waiting, (; predecessor=previous.id))
@@ -233,7 +213,7 @@ function drive(agent, source, input, id, emit, observe, control, children, check
     session = initialsession(source, account, agent.settings.prices)
     isassigned(account) || (account[] = costaccount(agent.plugins.journal))
     checkpoint[] = session
-    clock.started[] = time_ns()
+    put!(clock.started, time_ns())
     rundiagnostic(logging, sessionid, id, :run_active, (; queued_ms=elapsedms(scheduled),
         predecessor=previous === nothing ? nothing : previous.id, predecessor_failed=previous !== nothing && istaskfailed(previous.task)))
     run = Run(agent, session, input, id, emit, observe, control, agent.plugins.skills(agent.settings.skills), children, account[], inbox)
@@ -242,7 +222,7 @@ function drive(agent, source, input, id, emit, observe, control, children, check
         checkpoint[] = next
     end
     current = checkpoint[]
-    outcome = all(signal[] for signal in control) ? runend(step(current.history)) : :stopped
+    outcome = all(isopen, control) ? runend(step(current.history)) : :stopped
     tracepoint(run, current, :run_ended, (; outcome, duration_ms=elapsedms(scheduled)))
     publish(run, current, :finished, current)
     current
@@ -265,43 +245,29 @@ function initialsession(restoration::Restoration, account, prices)
     restore(checkpoint(record))
 end
 
-initialsnapshot(session::Session) = session
-initialsnapshot(handle::RunHandle) = handle.initial
-initialsnapshot(restoration::Restoration) = initialsnapshot(restoration.source)
-previoushandle(::Session) = nothing
-previoushandle(handle::RunHandle) = handle
-previoushandle(source::Restoration) = previoushandle(source.source)
+runresources(session::Session) = (; initial=session, previous=nothing, children=Mailbox(Dict{Symbol,RunHandle}()), account=Ref{CostAccount{USD}}(), inbox=ActionInbox(Inf))
+runresources(handle::RunHandle) = (; initial=handle.initial, previous=handle, handle.children, handle.account, handle.inbox)
+runresources(restoration::Restoration) = runresources(restoration.source)
 
-childruns(::Session) = Base.Lockable(Dict{Symbol,RunHandle}())
-childruns(handle::RunHandle) = handle.children
-childruns(restoration::Restoration) = childruns(restoration.source)
-
-accountref(::Session) = Ref{CostAccount{USD}}()
-accountref(handle::RunHandle) = handle.account
-accountref(restoration::Restoration) = accountref(restoration.source)
-
-actioninbox(::Session) = ActionInbox()
-actioninbox(handle::RunHandle) = handle.inbox
-actioninbox(restoration::Restoration) = actioninbox(restoration.source)
-
-function spawnrun(agent::AgentSpec, source, input::Union{Event,Nothing}=nothing; id::Symbol=gensym(:run), control=(), observe=Returns(nothing), account=accountref(source), onresult=Returns(nothing))
+function spawnrun(agent::AgentSpec, source, input::Union{Event,Nothing}=nothing; id::Symbol=gensym(:run), control=(), observe=Returns(nothing), account=nothing, onresult=Returns(nothing))
     events = Channel{Notice}(Inf)
     result = Channel{RunResult}(1)
-    signals = (control..., Threads.Atomic{Bool}(true))
-    children = childruns(source)
-    inbox = actioninbox(source)
+    signals = (control..., Channel{Nothing}(0))
+    resources = runresources(source)
+    (; initial, previous, children, inbox) = resources
+    account = something(account, resources.account)
     emit = notice -> (observe(notice); put!(events, notice))
     complete = outcome -> (onresult(outcome); put!(result, outcome))
-    ready = Base.Event()
-    initial = initialsnapshot(source)
+    ready = Channel{Nothing}(1)
     checkpoint = Ref(initial)
-    clock = RunClock()
-    previous = previoushandle(source)
+    clock = (; scheduled=time_ns(), started=Channel{UInt64}(1), finished=Channel{UInt64}(1))
     queued = previous !== nothing && !istaskdone(previous.task)
-    task = Threads.@spawn begin
-        wait(ready)
+    # The completed task retains an empty channel, not callbacks owning its Host.
+    operation = Channel{Function}(1)
+    put!(operation, () -> begin
         session = try
-            Base.invokelatest(drive, agent, source, input, id, emit, observe, signals, children, checkpoint, account, inbox, clock)
+            take!(ready)
+            Base.invokelatest(drive, agent, source, input, id, emit, observe, signals, children, checkpoint, account, inbox, clock, previous)
         catch error
             exception = failurefields(error, catch_backtrace())
             rundiagnostic(agent.plugins.logging, initial.id, id, :run_failed, (; duration_ms=elapsedms(clock.scheduled), exception...))
@@ -310,18 +276,23 @@ function spawnrun(agent::AgentSpec, source, input::Union{Event,Nothing}=nothing;
             Base.invokelatest(emit, Notice(initial.id, id, :failed, failure.message))
             rethrow()
         finally
-            clock.finished[] = time_ns()
+            put!(clock.finished, time_ns())
         end
         Base.invokelatest(complete, runresult(id, session))
         session
-    end
+    end)
+    task = Threads.@spawn Base.invokelatest(take!(operation))
     bind(events, task)
     bind(result, task)
     handle = RunHandle(initial.id, id, initial, input, queued, clock, task, events, signals, children, checkpoint, account, inbox, result)
     notice = Notice(handle.session, id, :started, handle)
-    Base.invokelatest(agent.plugins.logging, notice)
-    emit(notice)
-    notify(ready)
+    try
+        Base.invokelatest(agent.plugins.logging, notice)
+        emit(notice)
+        put!(ready, nothing)
+    finally
+        close(ready)
+    end
     handle
 end
 

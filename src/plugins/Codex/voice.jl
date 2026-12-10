@@ -73,10 +73,10 @@ end
 
 function codexvoicestream(socket, caption, ready, active)
     send(packet) = HTTP.WebSockets.send(socket, JSON.json(packet))
-    started = Ref(false)
+    started = Channel{Nothing}(0)
     deadline = time() + 20
     timer = Timer(0.05; interval=0.05) do _
-        if !active() || (!started[] && time() >= deadline)
+        if !active() || (isopen(started) && time() >= deadline)
             try
                 HTTP.WebSockets.isclosed(socket) || send((type="session.close",))
             catch error
@@ -92,13 +92,13 @@ function codexvoicestream(socket, caption, ready, active)
             event = jsoninput(message)
             kind = get(event, :type, "")
             kind == "session.closed" && break
-            if kind in ("session.started", "session.updated") && !started[]
-                started[] = true
+            if kind in ("session.started", "session.updated") && isopen(started)
+                close(started)
                 ready()
             end
             codexvoiceevent(event, send, caption)
         end
-        started[] || !active() || throw(CodexError("Codex voice did not start. Try reconnecting."))
+        !isopen(started) || !active() || throw(CodexError("Codex voice did not start. Try reconnecting."))
     finally
         close(timer)
     end

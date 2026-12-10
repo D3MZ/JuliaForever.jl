@@ -5,7 +5,6 @@ version = "0.1.0"
 [deps]
 Base64 = "2a0f44e3-6c83-55bd-87e4-b1978d98bd5f"
 Cordis = "c64b6f1b-9a11-4bde-9a7a-41d53c21dc91"
-FileWatching = "7b1f6079-737a-58dc-b8bc-7a2ca5c1b5ee"
 HTTP = "cd3eb016-35fb-5094-929b-558a96fad6f3"
 HypertextLiteral = "ac1192a8-f4b3-4bfe-ba22-af5b92cd3ab2"
 ImageMagick_jll = "c73af94c-d91f-53ed-93a7-00f77d67a9d7"
@@ -27,7 +26,6 @@ Cordis = {rev = "b8e8f71acdf0ee50b5c997dc933dfd83ff6066cf", url = "https://githu
 [compat]
 Base64 = "1.11.0"
 Cordis = "0.1"
-FileWatching = "1.11.0"
 HTTP = "2.16.0"
 HypertextLiteral = "1.0.0"
 ImageMagick_jll = "7.1.2011"
@@ -42,3 +40,9 @@ Tachikoma = "2.8.1"
 Unicode = "1.11.0"
 UUIDs = "1.11.0"
 julia = "1.14"
+
+[extras]
+Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
+
+[targets]
+test = ["Test"]

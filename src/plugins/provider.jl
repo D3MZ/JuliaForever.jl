@@ -1,5 +1,3 @@
-import HTTP, JSON
-
 modelfailure(error::HTTP.StatusError) = RunFailure("The model request failed (HTTP $(error.status)).")
 
 # Protocol references: https://developers.openai.com/api/reference/resources/chat

@@ -1,6 +1,3 @@
-using UUIDs: uuid4
-using Base64: base64decode
-
 const CODEX_MEDIA_ROOT = "https://chatgpt.com/backend-api"
 
 function codexauthorized(send; credential=codexcredential)

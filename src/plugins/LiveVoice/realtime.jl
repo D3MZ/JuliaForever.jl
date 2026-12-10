@@ -8,7 +8,7 @@ function livevoice(voice::LiveVoice, readaudio, play, caption, ready, stopped; c
         end
     catch error
         error isa InterruptException && rethrow()
-        stopped[] && return
+        !isopen(stopped) && return
         error isa VoiceError && rethrow()
         throw(VoiceError("Could not connect to OpenAI live voice. Check OPENAI_API_KEY and Realtime access."))
     end
@@ -19,27 +19,27 @@ function realtimevoice(socket, voice, readaudio, play, caption, ready, stopped)
     format = (type="audio/pcm", rate=LIVE_AUDIO_RATE)
     audio = (input=(; format, transcription=(model=voice.transcription,), turn_detection=(type="server_vad",)),
         output=(; format, voice=voice.speaker))
-    timer = Timer(_ -> stopped[] && close(socket), 0.05; interval=0.05)
+    timer = Timer(_ -> !isopen(stopped) && close(socket), 0.05; interval=0.05)
     sender = nothing
-    failure = Ref{Union{Nothing,VoiceError}}(nothing)
+    failure = Channel{VoiceError}(1)
     try
         send((type="session.update", session=(type="realtime", instructions=voice.instructions, output_modalities=("audio",), audio)))
         for message in socket
-            stopped[] && break
+            !isopen(stopped) && break
             event = jsoninput(message)
             kind = event.type
             if kind == "session.updated" && sender === nothing
                 ready()
-                sender = @async try
-                    while !stopped[]
+                sender = Threads.@spawn try
+                    while isopen(stopped)
                         data = readaudio()
                         isempty(data) && break
                         send((type="input_audio_buffer.append", audio=base64encode(data)))
                     end
                 catch error
-                    stopped[] || (failure[] = error isa VoiceError ? error : VoiceError("Live voice audio could not be sent."))
+                    isopen(stopped) && put!(failure, error isa VoiceError ? error : VoiceError("Live voice audio could not be sent."))
                 finally
-                    stopped[] || close(socket)
+                    !isopen(stopped) || close(socket)
                 end
             elseif kind == "response.output_audio.delta"
                 play((data=event.delta, sampleRate=LIVE_AUDIO_RATE, numChannels=1))
@@ -54,5 +54,5 @@ function realtimevoice(socket, voice, readaudio, play, caption, ready, stopped)
     finally
         close(timer)
     end
-    failure[] === nothing || throw(failure[])
+    isready(failure) && throw(take!(failure))
 end

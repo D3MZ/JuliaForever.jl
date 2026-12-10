@@ -1,5 +1,3 @@
-import Tachikoma
-
 themes(light::Bool) = light ? Tachikoma.LIGHT_THEMES : Tachikoma.DARK_THEMES
 islight(theme::Tachikoma.Theme) = theme in Tachikoma.LIGHT_THEMES
 themelabel(theme) = titlecase(replace(theme.name, '_' => ' '))
@@ -16,7 +14,7 @@ palette(settings) = something(findtheme(get(settings, :theme, nothing)), first(T
 
 themestatus(theme) = "Theme: $(themelabel(theme))"
 function settheme!(host::Host, theme::Tachikoma.Theme)
-    lock(host.state) do value
+    request(host.state) do value
         status = setpreferences!(host, (; theme=theme.name), themestatus(theme))
         publishhost(host, Notice(value[].active, :appearance, :theme, theme))
         status

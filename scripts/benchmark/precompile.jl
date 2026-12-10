@@ -27,7 +27,7 @@ mktempdir() do directory
         @assert occursin("[main]", String(take!(output)))
         host = JuliaForever5.booted(intro).submit.x
         state = hoststate(host)
-        message = only(JuliaForever5.messageids(state.sessions.main))
+        message = only(JuliaForever5.messageids(state.sessions[:main]))
         @assert last(fetch(state.runs[message]).history) isa JuliaForever5.ChatGPTFailure
         server = serveweb(host; port=0)
         try

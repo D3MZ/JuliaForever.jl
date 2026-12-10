@@ -7,7 +7,7 @@ end
 
 """Detach a subscription and release its waiting reader; queued notices remain readable."""
 function unsubscribe!(host::Host, events::Channel)
-    lock(host.state) do value
+    request(host.state) do value
         value[] = merge(value[], (; observers=filter(!isequal(events), get(value[], :observers, ()))))
         close(events)
     end
@@ -15,7 +15,7 @@ function unsubscribe!(host::Host, events::Channel)
 end
 
 function publishhost(host::Host, notice::Notice)
-    lock(host.state) do value
+    request(host.state) do value
         observers = filter(isopen, get(value[], :observers, ()))
         value[] = merge(value[], (; observers))
         put!(host.events, notice)

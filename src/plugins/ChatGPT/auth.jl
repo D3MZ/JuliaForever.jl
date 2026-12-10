@@ -1,9 +1,3 @@
-using Base64: base64encode
-using FileWatching.Pidfile: mkpidlock
-using Random: RandomDevice
-using SHA: sha256
-using UUIDs: UUID, uuid4
-
 # OpenAI's direct ChatGPT grant is separate from Codex CLI sign-in.
 const CHATGPT_AUTHORIZE_URL = "https://auth.openai.com/api/accounts/authorize"
 const CHATGPT_TOKEN_URL = "https://auth.openai.com/api/accounts/oauth/token"
@@ -26,6 +20,7 @@ struct ChatGPTCredential
     expires_at::Float64
 end
 Base.show(io::IO, ::ChatGPTCredential) = print(io, "ChatGPTCredential(<redacted>)")
+include("owner.jl")
 
 chatgptauthpath(env=ENV) = joinpath(get(env, "XDG_STATE_HOME", joinpath(homedir(), ".local", "state")), "jf", "chatgpt.toml")
 
@@ -38,28 +33,22 @@ function authoperation(operation, message)
     end
 end
 
-function lockchatgpt(operation, path)
-    mkpath(dirname(path); mode=0o700)
-    mkpidlock(operation, path * ".lock"; stale_age=60)
-end
-
-function writeauthfile(writecontents, path)
+function writeauthfile(writecontents, path; publish=Base.Filesystem.rename)
     mktemp(dirname(path)) do temporary, io
         chmod(temporary, 0o600)
         writecontents(io)
         close(io)
-        Base.Filesystem.rename(temporary, path)
+        publish(temporary, path)
     end
 end
 
-function chatgptdevice(path)
-    lockchatgpt(path) do
-        devicepath = path * ".device"
-        isfile(devicepath) && return UUID(strip(read(devicepath, String)))
-        device = uuid4()
-        writeauthfile(io -> println(io, device), devicepath)
-        device
-    end
+chatgptdevice(path) = UUID(authrequest(path, (; operation="device")))
+function authcommand(path, ::Val{:device}, message, post)
+    devicepath = path * ".device"
+    isfile(devicepath) && return strip(read(devicepath, String))
+    device = string(uuid4())
+    writeauthfile(io -> println(io, device), devicepath)
+    device
 end
 
 function usablebearer(token)
@@ -107,21 +96,30 @@ function chatgpttokens(client_id, grant; post=HTTP.post)
     end
 end
 
+needsrefresh(credential, rejected) = credential.expires_at <= time() + CHATGPT_REFRESH_MARGIN || credential.access == rejected
+
 function chatgptcredential(path=chatgptauthpath(); rejected=nothing, post=HTTP.post)
     authoperation("Could not access jf's ChatGPT credentials. Check file permissions or run `jf login` again.") do
-        needsrefresh(credential) = credential.expires_at <= time() + CHATGPT_REFRESH_MARGIN || credential.access == rejected
         current = readchatgptcredential(path)
-        needsrefresh(current) || return current
-        lockchatgpt(path) do
-            # Once locked, another task/process may already have saved the rotated token.
-            current = readchatgptcredential(path)
-            needsrefresh(current) || return current
-            fresh = chatgpttokens(current.client_id, (grant_type="refresh_token", refresh_token=current.refresh); post)
-            savechatgptcredential(path, fresh)
-            fresh
-        end
+        needsrefresh(current, rejected) || return current
+        credential = authrequest(path, (; operation="credential", rejected); post)
+        ChatGPTCredential(credential.access, credential.refresh, credential.client_id, credential.expires_at)
     end
 end
+
+function authcommand(path, ::Val{:credential}, message, post)
+    current = readchatgptcredential(path)
+    if needsrefresh(current, message.rejected)
+        current = chatgpttokens(current.client_id, (grant_type="refresh_token", refresh_token=current.refresh); post)
+        savechatgptcredential(path, current)
+    end
+    (; current.access, current.refresh, current.client_id, current.expires_at)
+end
+
+function authcommand(path, ::Val{:exchange}, message, post)
+    savechatgptcredential(path, chatgpttokens(message.client_id, message.grant; post))
+end
+authcommand(path, ::Val{:logout}, message, post) = rm(path; force=true)
 
 base64url(bytes) = rstrip(replace(base64encode(bytes), '+' => '-', '/' => '_'), '=')
 oauthrandom() = base64url(rand(RandomDevice(), UInt8, 32))
@@ -138,17 +136,17 @@ function chatgptcallback(state)
     # Only a callback with the matching state can finish login; unrelated browser
     # requests do not consume it. The first valid result wins.
     result = Channel{Union{Nothing,NamedTuple{(:code, :client_id),Tuple{String,String}}}}(1)
-    guard = ReentrantLock()
-    function handler(request)
-        target = HTTP.URI(request.target)
+    replies = Mailbox(result)
+    function handler(message)
+        target = HTTP.URI(message.target)
         target.path == CHATGPT_CALLBACK_PATH || return HTTP.Response(404, "Not found.")
-        request.method == "GET" || return HTTP.Response(405, "Method not allowed.")
+        message.method == "GET" || return HTTP.Response(405, "Method not allowed.")
         query = HTTP.queryparams(target.query)
         get(query, "state", "") == state || return HTTP.Response(400, "Invalid sign-in state.")
         denied = haskey(query, "error")
         code, client_id = get(query, "code", ""), strip(get(query, "client_id", ""))
         denied || (!isempty(code) && !isempty(client_id)) || return HTTP.Response(400, "Incomplete sign-in callback.")
-        lock(guard) do
+        request(replies) do result
             isready(result) && return HTTP.Response(409, "Sign-in was already received.")
             put!(result, denied ? nothing : (; code, client_id=String(client_id)))
             HTTP.Response(denied ? 400 : 200; headers=["Content-Type" => "text/plain; charset=utf-8", "Cache-Control" => "no-store"],
@@ -177,11 +175,8 @@ function chatgptlogin(path=chatgptauthpath(); notify, post=HTTP.post, port=CHATG
     end
     authorization === nothing && throw(ChatGPTAuthError("ChatGPT sign-in was not completed. Run `jf login` to try again."))
     authoperation("Could not save jf's ChatGPT credentials. Check state directory permissions and run `jf login` again.") do
-        lockchatgpt(path) do
-            (; code, client_id) = authorization
-            credential = chatgpttokens(client_id, (grant_type="authorization_code", code, code_verifier=verifier, redirect_uri); post)
-            savechatgptcredential(path, credential)
-        end
+        (; code, client_id) = authorization
+        authrequest(path, (; operation="exchange", client_id, grant=(; grant_type="authorization_code", code, code_verifier=verifier, redirect_uri)); post)
     end
     nothing
 end
@@ -189,6 +184,6 @@ end
 function chatgptlogout(path=chatgptauthpath())
     authoperation("Could not remove jf's ChatGPT credentials. Check state directory permissions.") do
         isdir(dirname(path)) || return nothing
-        lockchatgpt(() -> rm(path; force=true), path)
+        authrequest(path, (; operation="logout"))
     end
 end

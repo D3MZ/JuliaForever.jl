@@ -1,5 +1,3 @@
-import TOML
-
 symbolkeys(value::AbstractDict) = (; (Symbol(key) => symbolkeys(entry) for (key, entry) in value)...)
 symbolkeys(value::AbstractVector) = Tuple(symbolkeys.(value))
 symbolkeys(value) = value

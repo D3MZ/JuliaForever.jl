@@ -1,6 +1,3 @@
-using UUIDs: UUID, uuid4
-using Base64: base64encode
-
 struct Assets
     directory::String
 end

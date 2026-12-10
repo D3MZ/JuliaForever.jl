@@ -78,9 +78,11 @@ The archived browser checks exercised parent/child observation, independently cl
 | `POST /runs` | Submit plain text or a slash command; return immediately with the run/session identity. |
 | `GET /runs/<id>` | Recorded notices and completion for one run. |
 | `GET /events/<cursor>` | Recorded notices after the supplied cursor. |
-| `GET /events/<cursor>?wait=true` | Wait on a native condition for new notices or a bounded heartbeat. |
+| `GET /events/<cursor>?wait=true` | Wait on the current notification channel for new notices or a bounded heartbeat. |
 
 `X-JuliaForever-Session` selects the browser's session for view, state, and submission requests. The view query parameters `sessions`, `components`, `filter`, and `commands` control search and catalogue filtering in Julia. Existing text-only callers and event APIs remain supported. Invalid boundary input produces an HTTP error without creating or selecting a nonexistent session. The default server binds loopback.
+
+A mailbox owns the event feed, completion flags, and cached projections. Each feed generation has one buffered notification channel shared by waiting readers; publication or heartbeat wakes that generation and replaces its channel. Host callbacks run after the web snapshot is captured, outside the web owner.
 
 The server captures the event cursor with its streamed snapshot. The browser rejects outdated responses after a query or selection changes and does not apply views older than its current cursor. The server's feed is in-process observation history; it is separate from committed session journals.
 

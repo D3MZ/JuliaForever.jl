@@ -139,3 +139,7 @@ end
         @test_throws ArgumentError configuredagent(profile; root=directory)
     end
 end
+
+for suite in ("mailbox", "storage_channels", "core_channels", "cli_channels", "web_channels", "terminal_channels", "auth_owner")
+    include(suite * ".jl")
+end

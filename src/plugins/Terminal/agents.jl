@@ -1,5 +1,5 @@
 mutable struct AgentsPanel
-    source::Union{Nothing,SessionTable{RunHandle}}
+    source::Union{Nothing,Base.PersistentDict{Symbol,RunHandle}}
     runs::Vector{RunHandle}
     labels::Vector{String}
     width::Int
@@ -48,7 +48,7 @@ end
 
 function drawagents!(model, panel, frame)
     host = agenthost(model.submit)
-    refresh!(panel, lock(value -> value[], host.state))
+    refresh!(panel, hoststate(host))
     hint = "↑↓ Scroll   Esc Close"
     available = isempty(panel.runs) ? textwidth(hint) : frame.area.width - 4
     inner = preferencepanel(frame.buffer, frame.area, "Agents", available, max(1, length(panel.runs)) + 2)

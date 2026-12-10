@@ -1,42 +1,53 @@
-cliprint(output, line) = lock(stream -> println(stream, line), output)
+cliprint(output, line) = request(state -> println(state.stream, line), output)
 cliprint(output, notice::Notice) = cliprint(output, JSON.json(noticeview(notice)))
 cliinputs(submit, input) = Iterators.takewhile(value -> !(value isa Val{:quit}), (submit(line) for line in eachline(input)))
 
 function launchcli(submit; input=stdin, output=stdout, events=nothing)
-    stream = Base.Lockable(output)
+    stream = Mailbox((; stream=output, pending=Set{Symbol}(), finished=Set{Symbol}()))
     Threads.@spawn cliwait(stream, cliinputs(submit, input), events)
 end
 
-function cliwait(output, inputs, ::Nothing)
-    readers = Task[]
-    for value in inputs
-        if value isa RunHandle
-            push!(readers, Threads.@spawn foreach(notice -> cliprint(output, notice), value.events))
-        else
-            cliprint(output, value)
+function cliread(output, handle::RunHandle)
+    try
+        foreach(notice -> cliprint(output, notice), handle.events)
+    finally
+        @sync for child in request(children -> collect(values(children)), handle.children)
+            Threads.@spawn cliread(output, child)
         end
     end
-    foreach(wait, readers)
 end
 
+function cliwait(output, inputs, ::Nothing)
+    try
+        @sync for value in inputs
+            if value isa RunHandle
+                Threads.@spawn cliread(output, value)
+            else
+                cliprint(output, value)
+            end
+        end
+    finally
+        close(output)
+    end
+end
+
+# The supplied event stream belongs to its caller; its listener lives until closure.
 function cliwait(output, inputs, events::Channel)
-    condition = Threads.Condition()
-    started, finished, submitted = Set{Symbol}(), Set{Symbol}(), Set{Symbol}()
-    Threads.@spawn for notice in events
-        cliprint(output, notice)
-        lock(condition) do
-            notice.kind === :started && push!(started, notice.run)
-            notice.kind in (:finished, :failed) && push!(finished, notice.run)
-            notify(condition)
+    changed = Channel{Nothing}(1)
+    reader = Threads.@spawn for notice in events
+        request(output) do state
+            cliprint(output, notice)
+            notice.kind === :started && push!(state.pending, notice.run)
+            notice.kind in (:finished, :failed) && push!(state.finished, notice.run)
         end
+        isready(changed) || put!(changed, nothing)
     end
+    bind(changed, reader)
     for value in inputs
-        value isa RunHandle ? push!(submitted, value.id) : cliprint(output, value)
+        value isa RunHandle ? request(state -> push!(state.pending, value.id), output) : cliprint(output, value)
     end
-    lock(condition) do
-        while !(submitted ⊆ finished && started ⊆ finished)
-            wait(condition)
-        end
+    while !request(state -> state.pending ⊆ state.finished, output)
+        take!(changed)
     end
 end
 

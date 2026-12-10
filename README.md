@@ -73,7 +73,7 @@ handles = swarm(agent, (
 
 `spawnrun` and `swarm` return handles without waiting for the result. Each handle owns a task, a notice channel, and a cancellation signal. Runs and tool calls use `Threads.@spawn`. Tools in a batch can overlap; results retain request order.
 
-The host registers root and child handles on `:started` before a `Base.Event` releases execution. Unlike ordinary chat prompts, an explicit continuation (`spawnrun(agent, handle, input)`) waits for its predecessor and uses its history. `fetch(handle)` waits in the calling task, not across the host.
+The host registers root and child handles on `:started` before a one-shot channel releases execution. Unlike ordinary chat prompts, an explicit continuation (`spawnrun(agent, handle, input)`) waits for its predecessor and uses its history. `fetch(handle)` waits in the calling task, not across the host.
 
 The `spawn` tool starts a child with empty history unless `through` selects an inherited prefix. The child's `RunResult` goes to the parent's inbox as an `ActionResult` when the child finishes. The parent can also fetch it (`run`, `session`, `status`, `response`, `error`) with `agentresult`. Continuing from a handle keeps its inbox and child registry.
 
@@ -81,6 +81,8 @@ The `spawn` tool starts a child with empty history unless `through` selects an i
 handle = spawnrun(agent, session, UserMessage("Work on this."))
 stop!(handle)
 ```
+
+Shared mutable state belongs to owner tasks that receive channel requests: host, plugin registry, journal, cost book, Julia workspaces, CLI output, and web projections. Host session maps use persistent dictionaries, so earlier snapshots remain stable. Same-owner calls execute directly; queued calls preserve the caller's scoped values and return results or errors through reply channels. Closing an owner drains accepted requests. Cancellation, startup, voice stops, and web notifications use channel state instead of application locks, atomics, or conditions. Julia and dependencies still synchronize their own internals.
 
 Cancellation is cooperative at action boundaries. Child controls include the parent's signal. UI event channels do not impose finite-buffer backpressure on inference. The terminal stays in the interactive thread pool; start Julia with `--threads=auto,1`.
 
@@ -94,13 +96,15 @@ jf --settings
 jf
 ```
 
-Install the optional local Git hooks with `git config --local core.hooksPath scripts/git-hooks`. Commits and merges on `main` then run the same install command. It builds the committed tree, not uncommitted edits, and only switches `jf` after compilation and launcher checks succeed. A failure leaves the commit and the last installed app intact; the hook prints the build log path. The installer does not overwrite an unrelated launcher. Set `git config --local jf.binDir /path/on/PATH` to choose a different bin directory. Builds and logs are kept under `${XDG_DATA_HOME:-$HOME/.local/share}/jf`; keep or delete unused releases as needed.
+Install the optional local Git hooks with `git config --local core.hooksPath scripts/git-hooks`. Commits and merges on `main` then run the same install command. It builds the committed tree, not uncommitted edits, and only switches `jf` after compilation and launcher checks succeed. A failure leaves the commit and the last installed app intact; the hook prints the build log path. The installer does not overwrite an unrelated launcher. Set `git config --local jf.binDir /path/on/PATH` to choose a different bin directory. Builds and logs are kept under `${XDG_DATA_HOME:-$HOME/.local/share}/jf`; keep or delete unused releases as needed. Concurrent installs compile into separate immutable release directories and publish the launcher by atomic symlink replacement.
 
 Run **`jf web [PORT]`** for a standalone browser UI at **[http://127.0.0.1:8080](http://127.0.0.1:8080)** by default. It shares `jf`'s sign-in and settings and saves sessions under `.juliaforever/web/`. Use `/web` in the terminal UI for a browser link to that running host instead.
 
 The listener binds loopback. When `cloudflared` is available, the app also offers a one-time HTTPS sign-in link through a Cloudflare Tunnel. Set `enabled = false` under `[cloudflare]` in preferences to keep access local.
 
 The app defaults to **(openai sub) gpt-6.2-sol • max** for Regular work and **gpt-6-luna • low** for Fast tool labels. Run **`jf login`** and open the printed URL to sign in with your ChatGPT subscription. Sign in once even if you already use Pi: `jf` gets its own grant, stores it in `${XDG_STATE_HOME:-$HOME/.local/state}/jf/chatgpt.toml`, and refreshes it without reading or modifying Pi's credentials. The browser must be able to reach `127.0.0.1:1455` on the machine running `jf`. Use `jf logout` to remove just the local `jf` grant.
+
+Credential changes share one authenticated loopback owner across `jf` processes. Its mailbox serializes refresh, login, device creation, and logout; valid credentials still read directly from the atomically replaced file. **Restart all running `jf` processes together when upgrading to this version:** older builds use a separate file-lock protocol and cannot coordinate with this owner.
 
 The Pi SDK bridge is retired. Login and inference both run in Julia; no Pi install, Node.js, or `JF_PI_SDK` is needed. The existing `jf login` grant still works, and subscription inference never falls back to an API key.
 
@@ -310,9 +314,9 @@ The kernel routes `Invocation{:arithmetic}` to that slot. Neither tool resolutio
 
 `Journal(directory)` appends serialized `Commit` checkpoints to one file per session. `MemoryJournal()` uses the same callable contract. Each commit stores the prior session and its new events; `restore(commit)` appends those events. Native provider blocks remain in the history, including opaque reasoning and continuation data.
 
-Restoration waits for a preceding session run, if any, then loads and publishes the journal state without re-running model or tool calls. The host lock serializes scheduling, prompt journal writes, preference saves, and notice publication. Disk journal reads and writes lock per session.
+Restoration waits for a preceding session run, if any, then loads and publishes the journal state without re-running model or tool calls. The host owner serializes scheduling, prompt journal writes, preference saves, and notice publication through a mailbox. Each journal owner serializes its reads, appends, and cost ledger updates.
 
-Logging receives diagnostic notices separately from journal storage; callbacks run synchronously in the publishing task. Skills are instruction resources loaded from selected `SKILL.md` files. Usage projects provider-reported counts from history, with thinking included in total output and exposed separately as reasoning. Imported protocol histories are encoded for the destination; native continuation blocks and signatures remain unchanged.
+Logging receives diagnostic notices separately from journal storage. The publisher waits for its callback; `RunLog` writes records through its own mailbox. Skills are instruction resources loaded from selected `SKILL.md` files. Usage projects provider-reported counts from history, with thinking included in total output and exposed separately as reasoning. Imported protocol histories are encoded for the destination; native continuation blocks and signatures remain unchanged.
 
 With supplied per-million rates, the cost estimate is:
 
@@ -326,7 +330,7 @@ Core functions assume valid inputs. The HTTP boundary validates browser requests
 
 ## Manual verification
 
-Run `jf` in an isolated workspace using a live ChatGPT subscription and the latest Luna model at `max` thinking. Exercise the behavior in the app and capture screenshots or video with [Tachikoma recording](https://kahliburke.github.io/Tachikoma.jl/dev/recording). For `jf web`, use an isolated browser and capture the equivalent interaction there. Record the build, the steps taken, and what was actually observed. CI precompiles the package; it does not run the manual checks.
+Run `jf` in an isolated workspace using a live ChatGPT subscription and the latest Luna model at `max` thinking. Exercise the behavior in the app and capture screenshots or video with [Tachikoma recording](https://kahliburke.github.io/Tachikoma.jl/dev/recording). For `jf web`, use an isolated browser and capture the equivalent interaction there. Record the build, the steps taken, and what was actually observed. CI precompiles the package and runs `julia --project --threads=4,1 test/runtests.jl`, including concurrent state ownership and independent-process credential tests. It does not run the live-provider manual checks.
 
 [Archived evidence](https://github.com/D3MZ/JuliaForever.jl/tree/b90cb5c8f86f274e7840f32734c4ea5f6685148f) preserves older measurements, reports, and screenshots. Those artifacts describe their recorded builds.
 
@@ -334,16 +338,16 @@ Run `jf` in an isolated workspace using a live ChatGPT subscription and the late
 
 | File | Responsibility |
 |---|---|
-| `src/JuliaForever5.jl` | Import Cordis and load the plugins |
-| `src/plugins/{load,profile,registry}.jl` | Plugin loading, default profile, and Cordis publication |
-| `src/plugins/{protocol,policy,runner,host,observers}.jl` | History, scheduling, sessions, and notice subscriptions |
+| `src/JuliaForever5.jl` | Import dependencies and load the plugins |
+| `src/plugins/{load,plugin,profile,registry}.jl` | Plugin discovery, default profile, and Cordis publication |
+| `src/plugins/{mailbox,protocol,policy,runner,host,observers}.jl` | State ownership, history, scheduling, sessions, and notice subscriptions |
 | `src/plugins/{context,spawn,usage,limits}.jl` | Context, child work, accounting, and limits |
 | `src/plugins/{tools,files,shell,code}.jl` | Tool routing and workspace capabilities |
 | `src/plugins/{journal,logging,skills,configuration}.jl` | Persistence, diagnostics, resources, and configuration |
 | `src/plugins/{provider,responses,authentication}.jl` | Model protocols, SSE transport, and credentials |
 | `src/plugins/ChatGPT/`, `src/plugins/Codex/` | Subscription providers, sign-in, and Codex media |
-| `src/plugins/{commands,keybindings,presentation,cli}.jl` | Commands, shared views, and line-oriented I/O |
+| `src/plugins/{commands,keybindings,presentation}.jl`, `src/plugins/cli.plugin.jl` | Commands, shared views, and line-oriented I/O |
 | `src/plugins/Terminal/` | Tachikoma model, activity, display, usage, voice, and workspace |
-| `src/plugins/Web/`, `src/plugins/catalogue.jl` | HTTP, rendering, component controls, and browser assets |
+| `src/plugins/Web/` | HTTP, rendering, component controls, and browser assets |
 
-References: [MIT Axiomatic Design](https://web.mit.edu/axiom/www/introduction.shtml), [Julia thread pools and task migration](https://docs.julialang.org/en/v1/manual/multi-threading/), [Threads.@spawn](https://docs.julialang.org/en/v1/base/multi-threading/#Base.Threads.@spawn), [Events and ordering](https://docs.julialang.org/en/v1/base/parallel/#Base.Event), [World-age boundaries](https://docs.julialang.org/en/v1/base/base/#Base.invokelatest), [Tachikoma](https://github.com/kahliburke/Tachikoma.jl), [HTTP client/SSE](https://juliaweb.github.io/HTTP.jl/stable/api/client/), [Gemini token accounting](https://aistudio.google.com/api-reference/generate-content), [Gemini imported histories](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/thinking/thought-signatures), [Claude reasoning accounting](https://platform.claude.com/docs/en/build-with-claude/thinking-steering-and-cost).
+References: [MIT Axiomatic Design](https://web.mit.edu/axiom/www/introduction.shtml), [Julia thread pools and task migration](https://docs.julialang.org/en/v1/manual/multi-threading/), [Threads.@spawn](https://docs.julialang.org/en/v1/base/multi-threading/#Base.Threads.@spawn), [Channels and tasks](https://docs.julialang.org/en/v1/manual/asynchronous-programming/), [World-age boundaries](https://docs.julialang.org/en/v1/base/base/#Base.invokelatest), [Tachikoma](https://github.com/kahliburke/Tachikoma.jl), [HTTP client/SSE](https://juliaweb.github.io/HTTP.jl/stable/api/client/), [Gemini token accounting](https://aistudio.google.com/api-reference/generate-content), [Gemini imported histories](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/thinking/thought-signatures), [Claude reasoning accounting](https://platform.claude.com/docs/en/build-with-claude/thinking-steering-and-cost).
