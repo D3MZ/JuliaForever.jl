@@ -63,7 +63,7 @@ end
 (files::FileTools)(operation, request) = files(operation; request.arguments...)
 (files::FileTools)(operation::Val{:read}, request) = files(operation; request.arguments..., settings=get(request, :read_settings, ReadSettings()), assets=get(request, :assets, nothing))
 
-(files::FileTools)(::Val{:list}; path) = readdir(resolve(files, path))
+(files::FileTools)(::Val{:list}; path=".") = readdir(resolve(files, path))
 
 function (files::FileTools)(::Val{:read}; path, start_line=1, end_line=nothing, offset=start_line, limit=nothing, settings=ReadSettings(), assets=nothing)
     firstline = max(1, something(offset, start_line, 1))
@@ -171,6 +171,52 @@ function (files::FileTools)(::Val{:write}; path, content)
     target = resolve(files, path)
     mkpath(dirname(target))
     (; path, bytes=write(target, content))
+end
+
+struct FileReplacement
+    range::UnitRange{Int}
+    text::String
+end
+
+function replacefiletext(source, edits)
+    replacements = FileReplacement[]
+    for (index, edit) in pairs(edits)
+        isempty(edit.oldText) && return (; error="Edit $index needs nonempty oldText.")
+        range = findfirst(edit.oldText, source)
+        isnothing(range) && return (; error="Edit $index did not match the original text.")
+        isnothing(findnext(edit.oldText, source, nextind(source, first(range)))) || return (; error="Edit $index matched more than once.")
+        push!(replacements, FileReplacement(range, edit.newText))
+    end
+    output = IOBuffer(; sizehint=ncodeunits(source))
+    offset = firstindex(source)
+    for edit in sort!(replacements; by=edit -> first(edit.range))
+        first(edit.range) >= offset || return (; error="Edits overlap in the original text.")
+        write(output, SubString(source, offset, prevind(source, first(edit.range))), edit.text)
+        offset = nextind(source, last(edit.range))
+    end
+    write(output, SubString(source, offset))
+    String(take!(output))
+end
+
+function (files::FileTools)(::Val{:edit}; path, edits)
+    target = realpath(readpath(files, path))
+    source = read(target, String)
+    isvalid(source) && !occursin('\0', source) || return (; error="Edit requires a UTF-8 text file.")
+    updated = replacefiletext(source, edits)
+    saveedit(target, source, updated, length(edits))
+end
+
+saveedit(target, source, result::NamedTuple, count) = result
+function saveedit(target, source, updated::String, count)
+    if updated != source
+        mktemp(dirname(target)) do temporary, io
+            write(io, updated)
+            close(io)
+            chmod(temporary, filemode(target) & 0o777)
+            Base.Filesystem.rename(temporary, target)
+        end
+    end
+    (; path=target, edits=count, bytes=ncodeunits(updated))
 end
 
 paths(path) = (joinpath(directory, name) for (directory, _, names) in walkdir(path) for name in names)
