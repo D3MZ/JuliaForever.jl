@@ -1,5 +1,3 @@
-import Tachikoma
-
 const DICTATION_COLUMNS = 96
 
 mutable struct TerminalVoice
@@ -34,8 +32,8 @@ end
 
 function dictationlevel(samples)
     power = sum(abs2 ∘ Int64 ∘ ltoh, samples) / (length(samples) * abs2(Int64(typemin(Int16))))
-    # Give speech room to vary in one row: about 6 dB per glyph step from −60 dBFS.
-    round(UInt8, clamp((10log10(power) + 60) / 6, 0, length(Tachikoma.BARS_V)))
+
+    round(UInt8, clamp((10log10(power) + 60) / 6, 0, length(BARS_V)))
 end
 
 function voicecapture(f, voice, rate)
@@ -53,7 +51,7 @@ end
 function capture(mic, voice, update)
     io = IOBuffer()
     while !voice.stop[] && !eof(mic)
-        chunk = read(mic, 1280) # 40 ms of mono s16le at DICTATION_RATE
+        chunk = read(mic, 1280)
         resize!(chunk, length(chunk) & ~1)
         isempty(chunk) && break
         iszero(position(io)) && update(:listening, true)
@@ -74,7 +72,14 @@ function recorddictation(voice, plugin, update)
     elseif !voice.stop[]
         update(:error, "Microphone capture stopped before dictation was submitted.")
     end
-    nothing
+    voice
+end
+
+readaudio(::Nothing, voice) = UInt8[]
+function readaudio(mic, voice)
+    audio = read(mic, 1920)
+    isempty(audio) && !voice.stop[] && throw(CodexError("Microphone stopped. Check your microphone permissions."))
+    resize!(audio, length(audio) & ~1)
 end
 
 function recordlivevoice(voice, plugin, update)
@@ -83,22 +88,18 @@ function recordlivevoice(voice, plugin, update)
     speaker = mic = nothing
     try
         ready = () -> begin
-            voice.stop[] && return
-            speaker = open(pipeline(ignorestatus(`$ffplay -loglevel error -nodisp -autoexit -analyzeduration 0 -probesize 32 -f s16le -ar $LIVE_AUDIO_RATE -ch_layout mono -i pipe:0`); stdout=devnull, stderr=devnull), "w")
-            mic = microphone(LIVE_AUDIO_RATE)
-            update(:listening, true)
-        end
-        readaudio = () -> begin
-            mic === nothing && return UInt8[]
-            audio = read(mic, 1920)
-            isempty(audio) && !voice.stop[] && throw(CodexError("Microphone stopped. Check your microphone permissions."))
-            resize!(audio, length(audio) & ~1)
+            if !voice.stop[]
+                speaker = open(pipeline(ignorestatus(`$ffplay -loglevel error -nodisp -autoexit -analyzeduration 0 -probesize 32 -f s16le -ar $LIVE_AUDIO_RATE -ch_layout mono -i pipe:0`); stdout=devnull, stderr=devnull), "w")
+                mic = microphone(LIVE_AUDIO_RATE)
+                update(:listening, true)
+            end
+            voice
         end
         play = audio -> begin
             audio.sampleRate == LIVE_AUDIO_RATE && audio.numChannels == 1 || throw(CodexError("OpenAI sent an unsupported live audio format."))
             speaker === nothing || write(speaker, base64decode(audio.data))
         end
-        plugin(readaudio, play, (role, text) -> update(:caption, "$role: $text"), ready, voice.stop)
+        plugin(() -> readaudio(mic, voice), play, (role, text) -> update(:caption, "$role: $text"), ready, voice.stop)
     finally
         for process in (mic, speaker)
             process === nothing && continue
@@ -106,7 +107,7 @@ function recordlivevoice(voice, plugin, update)
             close(process)
         end
     end
-    nothing
+    voice
 end
 
 include("codexvoice.jl")
@@ -115,11 +116,17 @@ function startvoice!(model, mode)
     action = Val(mode)
     plugin = get(terminalplugins(model.submit), voiceplugin(action), nothing)
     if plugin === nothing || plugin isa DisabledCapability
-        return attach!(model, voiceunavailable(action))
+        attach!(model, voiceunavailable(action))
+    else
+        startvoice!(model, mode, plugin)
     end
+    model
+end
+
+function startvoice!(model, mode, plugin)
     voice = model.voice = TerminalVoice(mode, model.selected)
     Threads.@spawn begin
-        update = (kind, value) -> (!voice.stop[] || kind ∈ (:done, :error)) ? queue!(model, Notice(voice.session, :voice, :terminal_voice, (voice, kind, value))) : nothing
+        update = (kind, value) -> (!voice.stop[] || kind ∈ (:done, :error)) ? queue!(model, Notice(voice.session, :voice, :terminal_voice, (voice, kind, value))) : voice
         try
             mode === :voice ? update(:done, recordlivevoice(voice, plugin, update)) : recorddictation(voice, plugin, update)
         catch error
@@ -127,46 +134,46 @@ function startvoice!(model, mode)
             update(:error, voicemessage(error, "Voice session could not finish."))
         end
     end
-    nothing
+    voice
 end
 
-function stopvoice!(model; send=false)
-    voice = model.voice
-    voice === nothing && return
+stopvoice!(model; send=false) = stopvoice!(model, model.voice, send)
+stopvoice!(model, ::Nothing, send) = model
+function stopvoice!(model, voice, send)
     voice.send[] = send
     voice.stop[] = true
     send || (model.voice = nothing)
+    model
 end
 
 function acceptvoice!(model, notice)
     voice, kind, value = notice.value
-    model.voice === voice || return
-    if kind === :listening
-        voice.listening = true
-    elseif kind === :level
-        length(voice.levels) == DICTATION_COLUMNS && popfirst!(voice.levels)
-        push!(voice.levels, value)
-    elseif kind === :caption
-        voice.caption = value
-    else
-        model.voice = nothing
-        if kind === :error
-            attach!(model, value)
-        elseif voice.mode === :dictate
-            if value === nothing || isempty(strip(value))
-                attach!(model, "No speech recognized.")
-            else
-                insertdictation!(model.input, value)
-            end
-        else
-            attach!(model, "Live voice ended.")
-        end
-    end
+    model.voice === voice && acceptvoice!(model, voice, Val(kind), value)
+    model
 end
 
-function voicekey!(model, action)
-    voice = model.voice
-    voice === nothing && return false
+acceptvoice!(model, voice, ::Val{:listening}, value) = voice.listening = true
+acceptvoice!(model, voice, ::Val{:caption}, value) = voice.caption = value
+function acceptvoice!(model, voice, ::Val{:level}, value)
+    length(voice.levels) == DICTATION_COLUMNS && popfirst!(voice.levels)
+    push!(voice.levels, value)
+end
+
+function acceptvoice!(model, voice, kind, value)
+    model.voice = nothing
+    if kind isa Val{:error}
+        attach!(model, value)
+    elseif voice.mode === :dictate
+        value === nothing || isempty(strip(value)) ? attach!(model, "No speech recognized.") : insertdictation!(model.input, value)
+    else
+        attach!(model, "Live voice ended.")
+    end
+    model
+end
+
+voicekey!(model, action) = voicekey!(model, model.voice, action)
+voicekey!(model, ::Nothing, action) = false
+function voicekey!(model, voice, action)
     if action ∈ (:cancel, :clear) || (voice.mode === :voice && action === :voice)
         stopvoice!(model)
         attach!(model, voice.mode === :voice ? "Live voice stopped." : "Dictation canceled.")
@@ -179,8 +186,8 @@ end
 function voicelabel(voice, elapsed)
     minutes, seconds = divrem(elapsed ÷ 1_000_000_000, 60)
     clock = string(minutes, ':', lpad(seconds, 2, '0'))
-    frames = Tachikoma.SPINNER_BRAILLE
-    tick = Tachikoma.animations_enabled() ? elapsed ÷ 100_000_000 : 0
+    frames = SPINNER_BRAILLE
+    tick = animations_enabled() ? elapsed ÷ 100_000_000 : 0
     spinner = frames[mod(tick, length(frames)) + 1]
     voice.stop[] ? "$spinner Transcribing…" : voice.mode === :voice ?
         (voice.listening ? "● Live voice $clock" : "$spinner Connecting…") :
@@ -190,35 +197,39 @@ end
 function drawenvelope!(levels, buffer, area, style, muted)
     width = min(DICTATION_COLUMNS, area.width)
     offset = length(levels) - width
-    bars = map(glyph -> Tachikoma.Cell(glyph, style), Tachikoma.BARS_V)
-    baseline = Tachikoma.Cell(first(Tachikoma.BARS_V), muted)
-    # These single-width glyphs go in the untouched plot slot.
+    bars = map(glyph -> Cell(glyph, style), BARS_V)
+    baseline = Cell(first(BARS_V), muted)
+
     for column in 1:width
         level = get(levels, offset + column, 0x00)
-        Tachikoma.set!(buffer, area.x + column - 1, area.y, iszero(level) ? baseline : bars[level])
+        set!(buffer, area.x + column - 1, area.y, iszero(level) ? baseline : bars[level])
     end
-    nothing
+    buffer
 end
 
 function drawvoice!(voice, buffer, area)
-    Tachikoma.area(area) > 0 || return
-    style = Tachikoma.tstyle(:accent)
-    muted = Tachikoma.tstyle(:text_dim)
+    Tachikoma.area(area) > 0 && drawvoicecontent!(voice, buffer, area)
+    buffer
+end
+
+function drawvoicecontent!(voice, buffer, area)
+    style = tstyle(:accent)
+    muted = tstyle(:text_dim)
     label = voicelabel(voice, time_ns() - voice.started)
-    x = Tachikoma.set_string!(buffer, area.x, area.y, label, style, area) + 2
-    content = Tachikoma.margin(area; left=x - area.x)
+    x = set_string!(buffer, area.x, area.y, label, style, area) + 2
+    content = margin(area; left=x - area.x)
     recording = voice.mode === :dictate && voice.listening && !voice.stop[]
     hint = voice.mode === :dictate && !voice.stop[] ? (recording ? "Enter transcribes · Esc cancels" : "Esc cancels") : "Esc stops"
     columns = textwidth(hint)
     if columns < content.width && (!recording || 2columns <= content.width)
-        slot = Tachikoma.anchor(content, columns, 1; h=:right)
-        Tachikoma.set_string!(buffer, slot.x, slot.y, hint, muted, slot)
-        content = Tachikoma.margin(content; right=columns + 1)
+        slot = anchor(content, columns, 1; h=:right)
+        set_string!(buffer, slot.x, slot.y, hint, muted, slot)
+        content = margin(content; right=columns + 1)
     end
     if voice.mode === :voice
-        Tachikoma.set_string!(buffer, content.x, content.y, terminaltext(voice.caption), muted, content)
+        set_string!(buffer, content.x, content.y, sanitize(voice.caption), muted, content)
     elseif recording
-        drawenvelope!(voice.levels, buffer, content, Tachikoma.tstyle(:primary), muted)
+        drawenvelope!(voice.levels, buffer, content, tstyle(:primary), muted)
     end
-    nothing
+    buffer
 end

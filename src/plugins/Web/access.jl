@@ -15,12 +15,12 @@ mutable struct WebInvitation
 end
 
 struct WebAccess
-    invitation::Base.Lockable{WebInvitation,ReentrantLock}
+    invitation::Lockable{WebInvitation,ReentrantLock}
     credential::String
 end
 
 websecret() = base64url(rand(RandomDevice(), UInt8, 24))
-WebAccess() = WebAccess(Base.Lockable(WebInvitation("", "")), websecret())
+WebAccess() = WebAccess(Lockable(WebInvitation("", "")), websecret())
 
 function weblink(access::WebAccess)
     lock(access.invitation) do invite
@@ -32,7 +32,7 @@ function issue!(access::WebAccess)
     lock(access.invitation) do invite
         !isempty(invite.origin) && isempty(invite.token) && (invite.token = websecret())
     end
-    nothing
+    access
 end
 
 function publish!(access::WebAccess, origin)
@@ -40,13 +40,13 @@ function publish!(access::WebAccess, origin)
         invite.origin = something(origin, "")
         invite.token = origin === nothing ? "" : websecret()
     end
-    nothing
+    access
 end
 
 const WEB_COOKIE = "__Host-jf"
 
 sametoken(a, b) = ncodeunits(a) == ncodeunits(b) && iszero(mapreduce(xor, |, codeunits(a), codeunits(b); init=0x00))
-webunauthorized() = webjson(401, (; error="Open a fresh HTTPS link from jf."))
+webunauthorized() = failure(401, "Open a fresh HTTPS link from jf.")
 
 function webredeem(access, request)
     allowed = lock(access.invitation) do invite
@@ -57,10 +57,13 @@ function webredeem(access, request)
             false
         end
     end
-    allowed || return webunauthorized()
-    response = webjson(200, (; authorized=true))
-    HTTP.setheader(response, "Set-Cookie" => "$WEB_COOKIE=$(access.credential); Path=/; HttpOnly; SameSite=Strict; Secure")
-    response
+    if allowed
+        response = webjson(200, (; authorized=true))
+        HTTP.setheader(response, "Set-Cookie" => "$WEB_COOKIE=$(access.credential); Path=/; HttpOnly; SameSite=Strict; Secure")
+        response
+    else
+        webunauthorized()
+    end
 end
 
 function webauthorized(access, request)
@@ -76,7 +79,6 @@ function webwrite(stream, response)
     foreach(header -> HTTP.setheader(stream, header), response.headers)
     HTTP.startwrite(stream)
     write(stream, response.body)
-    nothing
 end
 
 function webgate(interface, access::WebAccess, handler)
@@ -91,9 +93,9 @@ function webgate(interface, stream, access, handler, redeem)
     source = HTTP.header(request, "Origin", "")
     upgrade = WS.isupgrade(request)
     reading = request.method == "GET" && !upgrade
-    name = chopprefix(first(eachsplit(request.target, '?'; limit=2)), "/")
+    name = chopprefix(webpath(request), "/")
     if isempty(origin) || lowercase(HTTP.header(request, "Host", "")) != authority || !(source == origin || (reading && isempty(source)))
-        webwrite(stream, webjson(403, (; error="A same-origin HTTPS request is required.")))
+        webwrite(stream, failure(403, "A same-origin HTTPS request is required."))
     elseif reading && (name in ("", "index", "index.html") || (haskey(WEBASSETS, name) && !endswith(name, ".jl")))
         asset = isempty(name) ? "index" : name
         webwrite(stream, webasset(asset, request; remote=true, sockets="wss://$authority", theme=webtheme(interface)))

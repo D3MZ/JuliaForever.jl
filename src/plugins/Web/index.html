@@ -1,0 +1,96 @@
+<!doctype html>
+{{theme}}
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  {{color}}
+  <title>Julia Forever</title>
+  {{icon}}
+  <link rel="stylesheet" href="/themes.css">
+  <link rel="stylesheet" href="/style.css">
+  <link rel="modulepreload" href="/themes.js">
+  <link rel="modulepreload" href="/composer.js">
+  <link rel="modulepreload" href="/workspace.js">
+  <link rel="modulepreload" href="/audio.js">
+  <script type="module" src="/app.js"></script>
+</head>
+{{body}}
+  <a class="skip-link" href="#message">Skip to message</a>
+  <main class="access-required" id="access-required" hidden><h1>Sign-in link required</h1><p role="status" id="access-message"></p></main>
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar" aria-label="Sessions">
+      <div class="brand"><span class="brand-mark" aria-hidden="true">jf<span>_</span></span><span>Julia Forever</span><button id='close-sidebar' class='icon-button mobile-only' aria-label='Close sessions'><svg viewBox='0 0 18 18' aria-hidden='true'><use href="/icons.svg#close"></use></svg></button></div>
+      <button class="new-session" id="new-session" aria-label="New session"><span><svg viewBox='0 0 18 18' aria-hidden='true'><use href="/icons.svg#plus"></use></svg></span><span>New session</span><kbd>⌘ N</kbd></button>
+      <label class="session-search"><span><svg viewBox='0 0 18 18' aria-hidden='true'><use href="/icons.svg#search"></use></svg></span><input id="session-search" type="search" aria-label="Search sessions" autocomplete="off"></label>
+      <div class="section-label"><span>Sessions</span><span id="session-count">0</span></div>
+      <nav class="session-list" id="sessions" aria-label="Conversations"></nav>
+      <div class="sidebar-bottom">
+        <button class="navigation-button" id="components-button" aria-label="Components"><span><svg viewBox='0 0 18 18' aria-hidden='true'><use href="/icons.svg#components"></use></svg></span><span>Components</span><span class="count-badge" id="component-count">—</span></button>
+        <button class="navigation-button" id="commands-button"><span><svg viewBox='0 0 18 18' aria-hidden='true'><use href="/icons.svg#command"></use></svg></span><span>Commands</span><kbd>⌘ K</kbd></button>
+        <div class="connection"><span class="status-dot" id="connection-dot" data-status="connecting"></span><span id="connection-label">Connecting</span></div>
+      </div>
+    </aside>
+    <button id="sidebar-scrim" class="sidebar-scrim" aria-label="Close sessions" hidden></button>
+    <main class="workspace" id="main">
+      <header class="topbar">
+        <button id='open-sidebar' class='icon-button mobile-only' aria-label='Open sessions'><svg viewBox='0 0 18 18' aria-hidden='true'><use href="/icons.svg#sidebar"></use></svg></button>
+        <div class="session-heading"><h1 id="session-title"></h1><span class="session-id" id="session-id"></span></div>
+        <div class="topbar-actions">
+          <button id="model-button" class="model-button" aria-label="Model settings"><span class="model-dot"></span><span id="model-name"></span><span><svg viewBox='0 0 18 18' aria-hidden='true'><use href="/icons.svg#chevron"></use></svg></span></button>
+          <button id='reset-workspace' class='icon-button' type='button' aria-label='Reset view' title='Reset view' hidden=''><svg viewBox='0 0 18 18' aria-hidden='true'><use href="/icons.svg#reset"></use></svg></button>
+          <button id='mobile-components' class='icon-button mobile-only' aria-label='Components'><svg viewBox='0 0 18 18' aria-hidden='true'><use href="/icons.svg#components"></use></svg></button>
+        </div>
+      </header>
+      <div class="notice-bar" id="notice-bar" role="status" hidden></div>
+      <section class="live-call" id="live-call" aria-label="Live voice" hidden>
+        <div class="live-header">
+          <span class="live-symbol"><svg viewBox='0 0 18 18' aria-hidden='true'><use href="/icons.svg#voice"></use></svg></span><span id="call-status" role="status"></span>
+          <button id='enable-audio' type='button' aria-label='Enable audio' title='Enable audio' hidden=''><svg viewBox='0 0 18 18' aria-hidden='true'><use href="/icons.svg#speaker"></use></svg></button>
+          <button id='mute-call' type='button' aria-label='Mute microphone' title='Mute microphone' disabled='' aria-pressed='false'><svg viewBox='0 0 18 18' aria-hidden='true'><use href="/icons.svg#mic"></use></svg><svg viewBox='0 0 18 18' aria-hidden='true'><use href="/icons.svg#muted"></use></svg></button>
+          <button id='end-call' type='button' aria-label='End call' title='End call'><svg viewBox='0 0 18 18' aria-hidden='true'><use href="/icons.svg#hangup"></use></svg></button>
+        </div>
+        <div id="call-captions" class="call-captions" role="log" aria-live="polite"></div>
+      </section>
+      <section class="transcript" id="transcript" aria-label="Conversation" tabindex="0">
+        <div class="messages" id="conversation-content" hidden><div id="messages"></div><article id="streaming" class="message assistant" aria-label="Assistant response" hidden><div class="message-avatar"><svg viewBox='0 0 18 18' aria-hidden='true'><use href="/icons.svg#assistant"></use></svg></div><div class="stream-text content-body"><span id="stream-text"></span><span class="streaming-cursor" aria-label="Streaming"></span></div></article><div id="outbox" aria-live="polite"></div></div>
+        <div class="screen-panels" id="screen-panels" hidden></div>
+      </section>
+      <button id='jump-bottom' class='jump-bottom' aria-label='Jump to latest message' title='Jump to latest message' hidden=''><svg viewBox='0 0 18 18' aria-hidden='true'><use href="/icons.svg#down"></use></svg></button>
+      <footer class="composer-area">
+        <div class="run-line" id="run-line"></div>
+        <form class="composer" id="composer">
+          <label class="visually-hidden" for="message">Message</label>
+          <textarea id="message" name="prompt" rows="1" spellcheck="false" autocomplete="off"></textarea>
+          <input id="attachment-input" type="file" multiple hidden>
+          <ul id="draft-files" class="draft-files" aria-label="Draft attachments" hidden></ul>
+          <div class="composer-toolbar">
+            <button id='composer-commands' class='composer-control' type='button' aria-label='Open commands' title='Commands'><svg viewBox='0 0 18 18' aria-hidden='true'><use href="/icons.svg#command"></use></svg></button>
+            <button id='attach-file' class='composer-control' type='button' aria-label='Attach files' title='Attach files' hidden=''><svg viewBox='0 0 18 18' aria-hidden='true'><use href="/icons.svg#attach"></use></svg></button>
+            <button id='dictate-button' class='composer-control' type='button' aria-label='Dictate' title='Dictate' hidden='' aria-pressed='false'><svg viewBox='0 0 18 18' aria-hidden='true'><use href="/icons.svg#mic"></use></svg></button>
+            <button id='voice-button' class='composer-control' type='button' aria-label='Live voice' title='Live voice' hidden='' aria-pressed='false'><svg viewBox='0 0 18 18' aria-hidden='true'><use href="/icons.svg#voice"></use></svg></button>
+            <div class="send-controls"><button id='stop-button' class='stop-button' type='button' aria-label='Stop run' hidden=''><svg viewBox='0 0 18 18' aria-hidden='true'><use href="/icons.svg#stop"></use></svg></button><button id='send-button' class='send-button' type='submit' aria-label='Send message' disabled=''><svg viewBox='0 0 18 18' aria-hidden='true'><use href="/icons.svg#up"></use></svg></button></div>
+          </div>
+        </form>
+        <div class="composer-caption"><span id="composer-context" role="status"></span><button id='cancel-dictation' class='icon-button' type='button' aria-label='Cancel dictation' title='Cancel dictation' hidden=''><svg viewBox='0 0 18 18' aria-hidden='true'><use href="/icons.svg#close"></use></svg></button></div>
+      </footer>
+    </main>
+  </div>
+  <dialog class="component-dialog" id="components-dialog" aria-labelledby="components-title">
+    <header class="dialog-header"><h2 id="components-title">Components <span id="catalogue-total"></span></h2><button id='close-components' class='icon-button' aria-label='Close components'><svg viewBox='0 0 18 18' aria-hidden='true'><use href="/icons.svg#close"></use></svg></button></header>
+    <div class="catalogue-controls"><label class="catalogue-search"><span><svg viewBox='0 0 18 18' aria-hidden='true'><use href="/icons.svg#search"></use></svg></span><input id="component-search" type="search" aria-label="Search components" autocomplete="off"></label><div class="catalogue-filters" id="component-filters" aria-label="Filter components"></div></div>
+    <div class="catalogue-list" id="component-list" aria-live="polite"></div>
+    <footer class="catalogue-footer"><span class="status-dot"></span><span>Changes apply to new runs.</span><span id="enabled-count"></span></footer>
+  </dialog>
+  <dialog class="command-dialog" id="commands-dialog" aria-labelledby="commands-title">
+    <header class="palette-search"><span><svg viewBox='0 0 18 18' aria-hidden='true'><use href="/icons.svg#search"></use></svg></span><label class="visually-hidden" for="command-search" id="commands-title">Commands</label><input id="command-search" aria-label="Search commands" autocomplete="off"><button id='close-commands' class='icon-button' aria-label='Close commands'><svg viewBox='0 0 18 18' aria-hidden='true'><use href="/icons.svg#close"></use></svg></button></header>
+    <div class="command-list" id="command-list"></div>
+  </dialog>
+  <dialog class='settings-dialog' id='model-dialog' aria-labelledby='model-title'><form id='model-form'><header class='dialog-header'><h2 id='model-title'>Model</h2><button id='close-model' class='icon-button' type='button' aria-label='Close model settings'><svg viewBox='0 0 18 18' aria-hidden='true'><use href="/icons.svg#close"></use></svg></button></header><div class='settings-body'><label for='model-input'>Model ID</label><input id='model-input' name='model' autocomplete='off' required><p id='model-protocol'></p><p>Applies to new runs.</p></div><footer class='settings-footer'><button class='primary-button' type='submit'>Save model</button></footer></form></dialog>
+  <dialog class='settings-dialog' id='themes-dialog' aria-labelledby='themes-title'><form id='themes-form'><header class='dialog-header'><h2 id='themes-title'>Themes</h2><button id='close-themes' class='icon-button' type='button' aria-label='Close themes'><svg viewBox='0 0 18 18' aria-hidden='true'><use href="/icons.svg#close"></use></svg></button></header><div class='settings-body'><select id='theme-select' aria-label='Theme'>{{themes}}</select></div><footer class='settings-footer'><button class='primary-button' type='submit'>Apply</button></footer></form></dialog>
+  <dialog class="settings-dialog attachment-dialog" id="attachment-dialog" aria-labelledby="attachment-title">
+    <header class='dialog-header'><h2 id='attachment-title'>Attachment</h2><button id='close-attachment' class='icon-button' type='button' aria-label='Close preview'><svg viewBox='0 0 18 18' aria-hidden='true'><use href="/icons.svg#close"></use></svg></button></header><div id="attachment-preview"></div>
+  </dialog>
+  <div class="toast" id="toast" role="status" hidden></div>
+  <div class="visually-hidden" id="announcements" role="status" aria-live="polite"></div>
+</body>
+</html>

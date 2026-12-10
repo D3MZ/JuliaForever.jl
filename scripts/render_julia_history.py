@@ -14,17 +14,14 @@ from matplotlib import colors, ticker
 import numpy as np
 import yaml
 
-
 def tick_hours(repo):
-    # Hercules stores a dense time × cohort matrix. Use hourly resolution for
-    # short histories and coarsen the buckets before the matrix gets too large.
+
     timestamps = subprocess.check_output(
         ["git", "-C", str(repo), "log", "--first-parent", "--format=%ct"], text=True
     )
     times = [int(stamp) for stamp in timestamps.splitlines()]
     span_hours = (max(times) - min(times)) // 3600 + 1
     return next((hours for hours in (1, 24, 168) if span_hours <= hours * 1000), 672)
-
 
 def read_history(repo, hercules):
     hours = tick_hours(repo)
@@ -42,10 +39,8 @@ def read_history(repo, hercules):
     start = report["hercules"]["begin_unix_time"] // tick_seconds * tick_seconds
     return datetime.fromtimestamp(start, timezone.utc), timedelta(hours=hours), matrix
 
-
 def render_chart(origin, tick, rows, output):
-    # Keep the step edges, not the redundant samples in between. The last row
-    # is the surviving line count at the end of the last recorded bucket.
+
     changed = np.flatnonzero(np.any(rows[1:] != rows[:-1], axis=1)) + 1
     edges = [0, *changed, len(rows)]
     times = [origin + int(index) * tick for index in edges]
@@ -99,7 +94,6 @@ def render_chart(origin, tick, rows, output):
     plt.close(fig)
     return final
 
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", type=Path, default=Path("."))
@@ -108,7 +102,6 @@ def main():
     args = parser.parse_args()
     origin, tick, rows = read_history(args.repo.resolve(), args.hercules.resolve())
     print(f"Rendered {render_chart(origin, tick, rows, args.output):,} Julia lines to {args.output}")
-
 
 if __name__ == "__main__":
     main()

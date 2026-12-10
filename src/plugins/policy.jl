@@ -10,4 +10,7 @@ nextactions(::Union{Nothing,Failure,FinalResponse,ContextChanged}) = ()
 nextactions(::Union{UserMessage,ToolsCompleted}) = (Infer(),)
 nextactions(event::ToolRequests) = (ExecuteTools(event.calls),)
 
-builtin!(:policy, _ -> nextactions; name="Run policy", description="Choose the next actions for an agent.", category="Core")
+struct Policy <: Component end
+implementation(::Policy) = nextactions
+
+componenttitle(::Type{Policy}) = "Run policy"

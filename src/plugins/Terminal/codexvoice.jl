@@ -3,30 +3,30 @@ function codexvoicepackages(executable)
     bin = dirname(path)
     package = dirname(bin)
     if basename(bin) == "MacOS" && basename(dirname(package)) == "CodexCLI.app"
-        return (dirname(dirname(package)),)
+        (dirname(dirname(package)),)
     elseif endswith(path, ".js")
         platform, suffix = Sys.isapple() ? ("darwin", "apple-darwin") :
             Sys.iswindows() ? ("win32", "pc-windows-msvc") : ("linux", "unknown-linux-musl")
         architecture = Sys.ARCH === :aarch64 ? "arm64" : "x64"
         alias = "codex-$platform-$architecture"
         target = "$(Sys.ARCH)-$suffix"
-        return (joinpath(package, "node_modules", "@openai", alias, "vendor", target),
+        (joinpath(package, "node_modules", "@openai", alias, "vendor", target),
             joinpath(dirname(package), alias, "vendor", target), joinpath(package, "vendor", target))
+    else
+        (package, bin)
     end
-    (package, bin)
 end
 
 function codexvoicehost(executable=Sys.which("codex"))
     name = Sys.iswindows() ? "codex-voice-host.exe" : "codex-voice-host"
-    for package in (executable === nothing ? () : codexvoicepackages(executable))
-        directory = joinpath(package, "codex-resources", "voice")
-        helper = joinpath(directory, "bin", name)
-        manifest = joinpath(directory, "manifest.json")
-        isfile(helper) && isfile(manifest) || continue
-        commit = get(jsoninput(read(manifest, String)), :buildCommit, "")
-        occursin(r"^[0-9a-f]{40}$", commit) && return (; helper, commit)
-    end
-    throw(CodexError("Install the current Codex CLI package with native voice support. Live voice is also available in the Julia Forever web interface."))
+    packages = executable === nothing ? () : codexvoicepackages(executable)
+    directories = (joinpath(package, "codex-resources", "voice") for package in packages)
+    paths = ((helper=joinpath(directory, "bin", name), manifest=joinpath(directory, "manifest.json")) for directory in directories)
+    available = Iterators.filter(path -> isfile(path.helper) && isfile(path.manifest), paths)
+    candidates = ((; path.helper, commit=get(jsoninput(read(path.manifest, String)), :buildCommit, "")) for path in available)
+    selected = iterate(Iterators.filter(candidate -> occursin(r"^[0-9a-f]{40}$", candidate.commit), candidates))
+    selected === nothing && throw(CodexError("Install Codex CLI with native voice support, or use live voice in the browser."))
+    first(selected)
 end
 
 function codexvoiceenv(env=ENV)
@@ -53,7 +53,7 @@ function voiceexchange(process, request, expected; timeout=20)
         message
     catch error
         error isa Union{CodexError,InterruptException} && rethrow()
-        throw(CodexError("Codex audio stopped during $(request.type). Check your audio devices and Codex CLI installation."))
+        throw(CodexError("Codex audio stopped during $(request.type). Check audio devices and Codex CLI."))
     finally
         close(timer)
     end
@@ -89,5 +89,5 @@ function recordlivevoice(voice, launcher::SessionLauncher{CodexVoice}, update)
         killprocess(process)
         close(process)
     end
-    nothing
+    voice
 end

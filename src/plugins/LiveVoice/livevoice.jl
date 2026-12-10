@@ -28,5 +28,8 @@ include("realtime.jl")
 voicebackend(::Val{true}, env, settings) = CodexVoice(env; settings)
 voicebackend(::Val{false}, env, settings) = LiveVoice(env; settings)
 
-builtin!(:live_voice, options -> SessionLauncher("Live voice", voicebackend(Val(get(options, :codex, false)), options.env, get(options, :voice, DEFAULTS.live_voice)));
-    name="Live voice", description="Open a separate realtime audio conversation.", category="Interfaces", isdefault=false)
+component(::Type{LiveVoice}, options) = SessionLauncher("Live voice", voicebackend(Val(get(options, :codex, false)), options.env, get(options, :voice, DEFAULTS.live_voice)))
+componentname(::Type{LiveVoice}) = :live_voice
+componentcategory(::Type{LiveVoice}) = "Interfaces"
+componenttitle(::Type{LiveVoice}) = "Live voice"
+componentdefault(::Type{LiveVoice}) = false

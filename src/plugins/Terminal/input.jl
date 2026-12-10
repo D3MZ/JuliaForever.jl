@@ -1,25 +1,24 @@
-# Tachikoma doesn't expose bracketed paste or alternate-screen scroll mode.
 const TERMINAL_INPUT_ON = "\e[?2004h\e[?1007s\e[?1007l"
 const TERMINAL_INPUT_OFF = "\e[?2004l\e[?1007r"
-const PASTE_START = codeunits("\e[200~")
-const PASTE_END = codeunits("\e[201~")
+const PASTE_START = b"\e[200~"
+const PASTE_END = b"\e[201~"
 
 function captureinput!(model, terminal)
     model.terminal = terminal
-    model.rawcapture = Tachikoma.raw_capture_enabled()
-    Tachikoma.enable_raw_capture!()
+    model.rawcapture = raw_capture_enabled()
+    enable_raw_capture!()
     print(terminal.io, TERMINAL_INPUT_ON)
-    nothing
+    model
 end
 
-function startterminal!(model::Terminal, terminal)
-    terminal.mouse_enabled == model.mouse || Tachikoma.toggle_mouse!(terminal)
+function startterminal!(model, terminal)
+    terminal.mouse_enabled == model.mouse || toggle_mouse!(terminal)
     flush(terminal.io)
     forward!(model, model.events)
-    nothing
+    model
 end
 
-function Tachikoma.init!(model::Terminal, terminal::Tachikoma.Terminal)
+function init!(model::Terminal, terminal::Tachikoma.Terminal)
     captureinput!(model, terminal)
     startterminal!(model, terminal)
 end
@@ -29,28 +28,28 @@ function restoreinput(terminal)
         print(terminal.io, TERMINAL_INPUT_OFF)
         flush(terminal.io)
     elseif !terminal.external_size
-        # Tachikoma closes its tty writer before cleanup! runs.
+
         open(io -> print(io, TERMINAL_INPUT_OFF), something(terminal.remote_tty_path, "/dev/tty"), "w")
     end
-    nothing
+    terminal
 end
 
 function restoreinput!(model)
     terminal = model.terminal
     if terminal !== nothing
         model.terminal = nothing
-        model.rawcapture || Tachikoma.disable_raw_capture!()
+        model.rawcapture || disable_raw_capture!()
         try
             restoreinput(terminal)
         catch error
             error isa Base.IOError || error isa SystemError || rethrow()
         end
     end
-    nothing
+    model
 end
 
 rawinput(::Nothing) = ()
-rawinput(::Tachikoma.Terminal) = Tachikoma.last_event_raw()
+rawinput(::Tachikoma.Terminal) = last_event_raw()
 
 function paste!(model, raw)
     if model.paste === nothing
@@ -63,38 +62,36 @@ function paste!(model, raw)
     else
         write(model.paste, raw)
     end
-    nothing
+    model
 end
 
 pasteinto!(model, ::Nothing, draft) = model.input.focused && insertdraft!(model.input, draft)
-pasteinto!(model, ::ThemePicker, draft) = nothing
+pasteinto!(model, ::ThemePicker, draft) = model
 
-# Some terminals never send key-up. Only an explicit CSI repeat, not
-# Tachikoma's inference from missing releases, can suppress a shortcut.
 function keyevent(event, raw)
     if !isempty(raw) && first(raw) == 0x1b
         sequence = String(copy(raw))
         key = terminalkey((event.key, event.char), sequence)
-        action = event.action === Tachikoma.key_repeat && !occursin(r"\A\e\[[\d:]*;\d*:2[;A-Za-z~]", sequence) ? Tachikoma.key_press : event.action
-        Tachikoma.KeyEvent(key..., action)
-    elseif !isempty(raw) && event.action === Tachikoma.key_repeat
-        Tachikoma.KeyEvent(event.key, event.char)
+        action = event.action === key_repeat && !occursin(r"\A\e\[[\d:]*;\d*:2[;A-Za-z~]", sequence) ? key_press : event.action
+        KeyEvent(key..., action)
+    elseif !isempty(raw) && event.action === key_repeat
+        KeyEvent(event.key, event.char)
     else
         event
     end
 end
 
-function Tachikoma.update!(model::Terminal, event::Tachikoma.KeyEvent)
+function update!(model::Terminal, event::KeyEvent)
     if !model.quit
         raw = rawinput(model.terminal)
         if model.paste !== nothing || raw == PASTE_START
             paste!(model, raw)
-        elseif event.action !== Tachikoma.key_release
+        elseif event.action !== key_release
             report = event.key in (:unknown, :f4) && acceptreport!(model.reports, model.terminal, raw)
             report || dispatchkey!(model, keyevent(event, raw))
         end
     end
-    nothing
+    model
 end
 
 const PRESS_ACTIONS = (:clear, :submit, :hotkeys, :mouse, :tool_details, :dictate, :voice, :model, :complete)
@@ -102,24 +99,22 @@ const HELP_ACTIONS = (:cancel, :hotkeys, :history, :scroll, :top, :bottom, :line
 
 dispatchkey!(model, event) = dispatchkey!(model, model.picker, event)
 dispatchkey!(model, picker::ThemePicker, event) = dispatchkey!(model, picker, event, Val(event.key))
-dispatchkey!(model, picker::ThemePicker, event, ::Val) = Tachikoma.handle_key!(picker.list, event)
+dispatchkey!(model, picker::ThemePicker, event, ::Val) = handle_key!(picker.list, event)
 dispatchkey!(model, picker::ThemePicker, event, ::Val{:escape}) = picker!(model, nothing)
-function dispatchkey!(model, picker::ThemePicker, event, key::Union{Val{:enter},Val{:tab},Val{:backtab}})
-    event.action !== Tachikoma.key_repeat && applytheme!(model, pick(picker, key))
-end
+dispatchkey!(model, picker::ThemePicker, event, key::Union{Val{:enter},Val{:tab},Val{:backtab}}) = event.action !== key_repeat && applytheme!(model, pick(picker, key))
 
 function dispatchkey!(model, ::Nothing, event)
     action = keycommand(event, model.bindings)
-    if !(action in PRESS_ACTIONS && event.action === Tachikoma.key_repeat) && (action === :mouse || (!webkey!(model, model.web, event) && !voicekey!(model, action)))
+    if !(action in PRESS_ACTIONS && event.action === key_repeat) && (action === :mouse || (!webkey!(model, model.web, event) && !voicekey!(model, action)))
         action === :clear || (model.lastclear = 0)
         if model.hotkeys === nothing || action in HELP_ACTIONS
-            terminalaction!(model, Val(action), event)
+            act!(model, Val(action), event)
         end
     end
-    nothing
+    model
 end
 
-function Tachikoma.update!(model::Terminal, event::Tachikoma.MouseEvent)
+function update!(model::Terminal, event::MouseEvent)
     if !model.quit
         if model.paste !== nothing
             paste!(model, rawinput(model.terminal))
@@ -127,7 +122,7 @@ function Tachikoma.update!(model::Terminal, event::Tachikoma.MouseEvent)
             dispatchmouse!(model, model.picker, event)
         end
     end
-    nothing
+    model
 end
 
 dispatchmouse!(model, picker::ThemePicker, event) = selectmouse!(picker.list, event)
@@ -136,164 +131,156 @@ dispatchmouse!(model, ::Nothing, event) = webmouse!(model, model.web, event) || 
 ismouse(::Nothing) = true
 ismouse(terminal::Tachikoma.Terminal) = terminal.mouse_enabled
 
-function terminalaction!(model, ::Val{:mouse}, event)
+function act!(model, ::Val{:mouse}, event)
     terminal = model.terminal
     if terminal !== nothing
         reset!(model.pointer)
-        Tachikoma.toggle_mouse!(terminal)
+        toggle_mouse!(terminal)
     end
-    nothing
+    model
 end
 
-keycommand(event::Tachikoma.KeyEvent, bindings=DEFAULTKEYBINDINGS) = keycommand((event.key, event.char), bindings)
+keycommand(event::KeyEvent, bindings=DEFAULTKEYBINDINGS) = keycommand((event.key, event.char), bindings)
 
-# Tachikoma's KeyEvent drops modifiers on most navigation keys and Enter.
-# Recover only chords we use from its per-event raw-byte capture. Default Ghostty
-# encodes Option+Left/Right as the legacy Meta+B/F sequences even in Kitty mode.
+const META_KEYS = Dict("\eb" => (:alt, 'b'), "\ef" => (:alt, 'f'), "\ed" => (:alt, 'd'), "\e\x7f" => (:alt_backspace, '\0'), "\e\x08" => (:alt_backspace, '\0'))
+const ALT_KEYS = (backspace=:alt_backspace, delete=:alt_delete, pageup=:alt_pageup, pagedown=:alt_pagedown)
+const CONTROL_KEYS = (home=:ctrl_home, end_key=:ctrl_end)
+
 function terminalkey(key::Tuple, raw::AbstractString)
-    raw == "\eb" && return (:alt, 'b')
-    raw == "\ef" && return (:alt, 'f')
-    raw == "\ed" && return (:alt, 'd')
-    raw in ("\e\x7f", "\e\x08") && return (:alt_backspace, '\0')
-    startswith(raw, "\e[") || return key
-    chord = match(r"^\e\[(\d+)(?::[\d:]*)?;(\d+)(?::[123])?(?:;([\d:]+))?([A-Za-z~])$", raw)
-    chord === nothing && return key
-    code, mod, text, final = chord.captures
-    modifiers = something(tryparse(Int, mod), 1) - 1
-    # Caps Lock and Num Lock may be included in the Kitty modifier field.
-    modifiers &= 0x3f
-    if (final == "u" && key[1] in (:enter, :kp_enter)) || (final == "~" && code == "27" && text == "13")
-        modifiers == 1 && return (:shift_enter, '\0')
-        # An unsupported modified Enter must never submit a prompt.
-        modifiers != 0 && return (:unknown, '\0')
+    get(META_KEYS, raw) do
+        terminalkey(key, match(r"^\e\[(\d+)(?::[\d:]*)?;(\d+)(?::[123])?(?:;([\d:]+))?([A-Za-z~])$", raw))
     end
-    if modifiers == 2
-        if final == "u" && text === nothing
-            key[1] === :backspace && return (:alt_backspace, '\0')
-            code == "98" && return (:alt, 'b')
-            code == "102" && return (:alt, 'f')
-            code == "100" && return (:alt, 'd')
-        end
-        key[1] === :delete && return (:alt_delete, '\0')
-        key[1] === :pageup && return (:alt_pageup, '\0')
-        key[1] === :pagedown && return (:alt_pagedown, '\0')
-    end
-    if modifiers in (2, 4)
-        key[1] === :left && return (:alt, 'b')
-        key[1] === :right && return (:alt, 'f')
-    end
-    if modifiers == 4
-        key[1] === :home && return (:ctrl_home, '\0')
-        key[1] === :end_key && return (:ctrl_end, '\0')
-    elseif modifiers == 1 && key[1] === :tab
-        return (:backtab, '\0')
-    end
-    key
 end
 
-terminalaction!(model, ::Val{:dictate}, event) = startvoice!(model, :dictate)
-terminalaction!(model, ::Val{:voice}, event) = startvoice!(model, :voice)
-terminalaction!(model, ::Val{:tool_details}, event) = tooltoggle!(model, nothing)
-terminalaction!(model, ::Val{:edit}, event) = Tachikoma.handle_key!(model.input, event)
-terminalaction!(model, ::Val{:scroll}, event) = scrollkey!(model, event)
-terminalaction!(model, ::Val{:top}, event) = scrollkey!(model, :home)
-terminalaction!(model, ::Val{:bottom}, event) = scrollkey!(model, :end_key)
-scrollkey!(model, key::Symbol) = scrollkey!(model, Tachikoma.KeyEvent(key))
-function scrollkey!(model, event::Tachikoma.KeyEvent)
+terminalkey(key, ::Nothing) = key
+function terminalkey(key, chord::RegexMatch)
+    code, modifier, text, final = chord.captures
+    modifiers = (something(tryparse(Int, modifier), 1) - 1) & 0x3f
+    enter = (final == "u" && key[1] in (:enter, :kp_enter)) || (final == "~" && code == "27" && text == "13")
+    if enter && modifiers != 0
+        (modifiers == 1 ? :shift_enter : :unknown, '\0')
+    elseif modifiers == 2 && final == "u" && text === nothing && (key[1] === :backspace || code in ("98", "102", "100"))
+        key[1] === :backspace ? (:alt_backspace, '\0') : (:alt, Char(parse(Int, code)))
+    elseif modifiers == 2 && key[1] in (:delete, :pageup, :pagedown)
+        (ALT_KEYS[key[1]], '\0')
+    elseif modifiers in (2, 4) && key[1] in (:left, :right)
+        (:alt, key[1] === :left ? 'b' : 'f')
+    elseif modifiers == 4 && haskey(CONTROL_KEYS, key[1])
+        (CONTROL_KEYS[key[1]], '\0')
+    elseif modifiers == 1 && key[1] === :tab
+        (:backtab, '\0')
+    else
+        key
+    end
+end
+
+act!(model, ::Val{:dictate}, event) = startvoice!(model, :dictate)
+act!(model, ::Val{:voice}, event) = startvoice!(model, :voice)
+act!(model, ::Val{:tool_details}, event) = tooltoggle!(model, nothing)
+act!(model, ::Val{:edit}, event) = handle_key!(model.input, event)
+act!(model, ::Val{:scroll}, event) = scrollkey!(model, event)
+act!(model, ::Val{:top}, event) = scrollkey!(model, :home)
+act!(model, ::Val{:bottom}, event) = scrollkey!(model, :end_key)
+scrollkey!(model, key::Symbol) = scrollkey!(model, KeyEvent(key))
+function scrollkey!(model, event::KeyEvent)
     pane = activepane(model)
     offset = pane.offset
-    Tachikoma.handle_key!(pane, event)
+    handle_key!(pane, event)
     pane.offset == offset || viewport!(model.pointer, nothing)
-    nothing
+    model
 end
-terminalaction!(model, ::Val{:quit}, event) = model.quit = true
-terminalaction!(model, ::Val{:next}, event) = switchsession!(model, 1)
-terminalaction!(model, ::Val{:previous}, event) = switchsession!(model, -1)
-terminalaction!(model, ::Val{:thinking}, event) = attach!(model, model.submit("/thinking next"))
+act!(model, ::Val{:quit}, event) = model.quit = true
+act!(model, ::Val{:next}, event) = switchsession!(model, 1)
+act!(model, ::Val{:previous}, event) = switchsession!(model, -1)
+act!(model, ::Val{:thinking}, event) = attach!(model, model.submit("/thinking next"))
 
-function terminalaction!(model, ::Val{:cancel}, event)
+function act!(model, ::Val{:cancel}, event)
     if model.pointer.gesture !== nothing
         model.pointer.gesture = nothing
     else
-        model.hotkeys === nothing ? attach!(model, terminalsubmit(model.submit, model, Val(:cancel), "", "/cancel")) : hotkeys!(model, nothing)
+        model.hotkeys === nothing ? attach!(model, submit(model.submit, model, Val(:cancel), "", "/cancel")) : hotkeys!(model, nothing)
     end
+    model
 end
 
-function terminalaction!(model, ::Val{:clear}, event)
+function act!(model, ::Val{:clear}, event)
     if model.hotkeys !== nothing
         hotkeys!(model, nothing)
     elseif !iszero(model.lastclear) && time_ns() - model.lastclear < 500_000_000
         model.quit = true
     else
-        Tachikoma.clear!(model.input)
+        clear!(model.input)
         model.historyindex = length(model.history) + 1
         model.lastclear = time_ns()
     end
 end
 
-function terminalaction!(model, ::Val{:exit}, event)
-    isempty(Tachikoma.text(model.input)) ? (model.quit = true) : editkey!(model, :delete)
-end
+act!(model, ::Val{:exit}, event) = isempty(text(model.input)) ? (model.quit = true) : editkey!(model, :delete)
 
 function hotkeys!(model, pane)
     reset!(model.pointer)
     model.hotkeys = pane
     model.input.focused = pane === nothing
-    nothing
+    model
 end
 
-function terminalaction!(model, ::Val{:hotkeys}, event)
-    pane = model.hotkeys === nothing ? Tachikoma.ScrollPane(bindinghelp(model.bindings); word_wrap=true, following=false, block=Tachikoma.Block(title="Hotkeys")) : nothing
+function act!(model, ::Val{:hotkeys}, event)
+    pane = model.hotkeys === nothing ? ScrollPane(bindinghelp(model.bindings); word_wrap=true, following=false, block=Block(title="Hotkeys")) : nothing
     hotkeys!(model, pane)
 end
 
-terminalaction!(model, ::Val{:model}, event) = picker!(model, modelpicker(model))
+act!(model, ::Val{:model}, event) = picker!(model, modelpicker(model))
 
-function terminalaction!(model, ::Val{:copy}, event)
+function act!(model, ::Val{:copy}, event)
     terminal = model.terminal
     range = selection(model.pointer.gesture)
     selected = range !== nothing && terminal !== nothing
-    text = selected ? selectiontext(Tachikoma.previous_buf(terminal), model.pointer.viewport.area, range) : get(model.views[model.selected], :lastreply, "")
+    text = selected ? selectiontext(previous_buf(terminal), model.pointer.viewport.area, range) : get(model.views[model.selected], :lastreply, "")
     message = selected ? "selected text" : "last assistant reply"
     if isempty(text)
         attach!(model, "No $message to copy.")
     else
-        available = terminal !== nothing && Tachikoma.clipboard_copy!(terminal, text) !== :none
+        available = terminal !== nothing && clipboard_copy!(terminal, text) !== :none
         attach!(model, available ? "Copied $message." : "Clipboard unavailable.")
     end
 end
 
-function terminalaction!(model, ::Val{:history}, event)
-    model.hotkeys === nothing || return scrollkey!(model, event.key)
+act!(model, ::Val{:history}, event) = model.hotkeys === nothing ? historykey!(model, event) : scrollkey!(model, event.key)
+
+function historykey!(model, event)
     input = model.input
     up = event.key === :up
     if up ? input.cursor_row > 1 : input.cursor_row < length(input.lines)
-        return Tachikoma.handle_key!(input, event)
+        handle_key!(input, event)
+    else
+        endindex = length(model.history) + 1
+        index = clamp(model.historyindex + (up ? -1 : 1), 1, endindex)
+        if index != model.historyindex
+            model.historyindex == endindex && (model.unsent = text(input))
+            model.historyindex = index
+            set_text!(input, index == endindex ? model.unsent : model.history[index])
+            up && (input.cursor_row = 1; input.cursor_col = length(first(input.lines)))
+        end
     end
-    endindex = length(model.history) + 1
-    index = clamp(model.historyindex + (up ? -1 : 1), 1, endindex)
-    index == model.historyindex && return
-    model.historyindex == endindex && (model.unsent = Tachikoma.text(input))
-    model.historyindex = index
-    Tachikoma.set_text!(input, index == endindex ? model.unsent : model.history[index])
-    up && (input.cursor_row = 1; input.cursor_col = length(first(input.lines)))
+    model
 end
 
-function terminalaction!(model, ::Val{:complete}, event)
+function act!(model, ::Val{:complete}, event)
     draft = Tachikoma.text(model.input)
     if isempty(draft)
         switchsession!(model, 1)
     elseif startswith(draft, '/') && !any(isspace, draft)
         picker!(model, commandpicker(draft))
     end
+    model
 end
 
-editkey!(model, key) = Tachikoma.handle_key!(model.input, Tachikoma.KeyEvent(key))
-terminalaction!(model, ::Val{:newline}, event) = editkey!(model, :enter)
-terminalaction!(model, ::Val{:left}, event) = editkey!(model, :left)
-terminalaction!(model, ::Val{:right}, event) = editkey!(model, :right)
-terminalaction!(model, ::Val{:line_start}, event) = model.hotkeys === nothing ? editkey!(model, :home) : scrollkey!(model, :home)
-terminalaction!(model, ::Val{:line_end}, event) = model.hotkeys === nothing ? editkey!(model, :end_key) : scrollkey!(model, :end_key)
+editkey!(model, key) = handle_key!(model.input, KeyEvent(key))
+act!(model, ::Val{:newline}, event) = editkey!(model, :enter)
+act!(model, ::Val{:left}, event) = editkey!(model, :left)
+act!(model, ::Val{:right}, event) = editkey!(model, :right)
+act!(model, ::Val{:line_start}, event) = model.hotkeys === nothing ? editkey!(model, :home) : scrollkey!(model, :home)
+act!(model, ::Val{:line_end}, event) = model.hotkeys === nothing ? editkey!(model, :end_key) : scrollkey!(model, :end_key)
 
 wordchar(char) = isletter(char) || isnumeric(char) || char == '_'
 function wordboundary(line, col, direction)
@@ -309,13 +296,13 @@ function wordboundary(line, col, direction)
 end
 
 cursorline(input) = input.lines[input.cursor_row]
-terminalaction!(model, ::Val{:word_left}, event) = moveword!(model.input, -1)
-terminalaction!(model, ::Val{:word_right}, event) = moveword!(model.input, 1)
+act!(model, ::Val{:word_left}, event) = moveword!(model.input, -1)
+act!(model, ::Val{:word_right}, event) = moveword!(model.input, 1)
 moveword!(input, direction) = input.cursor_col = wordboundary(cursorline(input), input.cursor_col, direction)
-terminalaction!(model, ::Val{:delete_word_left}, event) = deletedraft!(model.input, wordboundary(cursorline(model.input), model.input.cursor_col, -1))
-terminalaction!(model, ::Val{:delete_word_right}, event) = deletedraft!(model.input, wordboundary(cursorline(model.input), model.input.cursor_col, 1))
-terminalaction!(model, ::Val{:delete_to_start}, event) = deletedraft!(model.input, 0)
-terminalaction!(model, ::Val{:delete_to_end}, event) = deletedraft!(model.input, length(cursorline(model.input)))
+act!(model, ::Val{:delete_word_left}, event) = deletedraft!(model.input, wordboundary(cursorline(model.input), model.input.cursor_col, -1))
+act!(model, ::Val{:delete_word_right}, event) = deletedraft!(model.input, wordboundary(cursorline(model.input), model.input.cursor_col, 1))
+act!(model, ::Val{:delete_to_start}, event) = deletedraft!(model.input, 0)
+act!(model, ::Val{:delete_to_end}, event) = deletedraft!(model.input, length(cursorline(model.input)))
 
 function deletedraft!(input, to)
     left, right = minmax(input.cursor_col, to)
@@ -324,7 +311,7 @@ function deletedraft!(input, to)
 end
 
 function insertdraft!(input, draft)
-    # Paste is inert even when it contains newlines, tabs or control bytes.
+
     clean = replace(draft, "\r\n" => "\n", '\r' => '\n', '\t' => "    ")
     lines = collect.(split(filter(c -> isvalid(c) && (!iscntrl(c) || c == '\n'), clean), '\n'; keepempty=true))
     line, row, col = cursorline(input), input.cursor_row, input.cursor_col
@@ -341,19 +328,23 @@ function insertdictation!(input, text)
     before = column > 0 && !isspace(line[column]) ? " " : ""
     after = column < length(line) && !isspace(line[column + 1]) ? " " : ""
     insertdraft!(input, before * text * after)
-    nothing
+    input
 end
 
-function terminalaction!(model, ::Val{:submit}, event)
+function act!(model, ::Val{:submit}, event)
     draft = Tachikoma.text(model.input)
     text = strip(draft)
-    isempty(text) && return
+    isempty(text) || submitdraft!(model, event, draft, text)
+    model
+end
+
+function submitdraft!(model, event, draft, text)
     viewport!(model.pointer, nothing)
     if text == "/hotkeys"
-        terminalaction!(model, Val(:hotkeys), event)
+        act!(model, Val(:hotkeys), event)
     elseif text == "/reset-ui"
         attach!(model, resetdisplay!(model))
-    elseif (parsed = terminalcommand(model.submit, draft)).name === :themes
+    elseif (parsed = parsecommand(model.submit, draft)).name === :themes
         applytheme!(model, pick(palette(model), parsed.argument))
     elseif parsed.name === :settings && (settings = terminalsettings(model.submit)) !== nothing
         loadmodels!(model)
@@ -363,11 +354,12 @@ function terminalaction!(model, ::Val{:submit}, event)
     elseif parsed.name === :agents && agenthost(model.submit) !== nothing
         picker!(model, AgentsPanel())
     elseif parsed.name === :voice
-        terminalaction!(model, Val(:voice), event)
+        act!(model, Val(:voice), event)
     elseif !webcommand!(model, Val(parsed.name), parsed.argument)
-        attach!(model, terminalsubmit(model.submit, model, Val(parsed.name), parsed.argument, draft))
+        attach!(model, submit(model.submit, model, Val(parsed.name), parsed.argument, draft))
         push!(model.history, draft)
     end
     model.historyindex = length(model.history) + 1
-    Tachikoma.clear!(model.input)
+    clear!(model.input)
+    model
 end

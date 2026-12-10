@@ -2,20 +2,16 @@ function baseplugins(; root=pwd(), directory=joinpath(root, ".juliaforever"))
     instantiateplugins(DEFAULTENTRIES, (; root, directory))
 end
 
-"""A plugin layer selecting grouped turn activity or flat tool cards in the terminal."""
 function terminalactivityprofile(style=Symbol(DEFAULTS.terminal.activity_style))
     activitygrouped(style)
     terminal = (args...; options...) -> launchterminal(args...; activity_style=style, options...)
     (; terminal)
 end
 
-"""OpenAI's native Responses API, using a key or jf's own ChatGPT login."""
 openaiprofile(; subscription=false) = (model=(protocol=subscription ? :chatgpt : :openai,),)
 
-"""OpenRouter's native Responses API, using OPENROUTER_API_KEY."""
 openrouterprofile() = (model=(protocol=:openrouter,),)
 
-"""Enable Codex media alongside any provider, or also use Codex for inference."""
 codexprofile(; inference=true) = merge(inference ? (model=(protocol=:codex,),) : (;), (codex=(enabled=true,),))
 
 codexmode(settings) = get(get(settings, :codex, (;)), :enabled, DEFAULTS.codex.enabled)
@@ -38,8 +34,8 @@ function composeagent(plugins, values; env=ENV, root=pwd(), directory=joinpath(r
     settings = merge(settings, (; pluginentries=extensions, tools=merge(plugintools(extensions), settings.tools)))
     plugins = merge(instantiateplugins(withoutroles(extensions, excluded), (; root, directory, env)), plugins)
     route = Val(settings.model.protocol)
-    if route isa NativeResponses && plugins.provider === provider
-        plugins = merge(plugins, (; provider=Base.Fix1(provider, route)))
+    if route isa NativeResponses && (plugins.provider isa Provider || plugins.provider === provider)
+        plugins = merge(plugins, (; provider=Fix1(provider, route)))
     end
     if codexenabled(settings)
         mediadirectory = plugins.journal isa Journal ? plugins.journal.directory : directory
@@ -66,10 +62,10 @@ function environmentsettings(env)
 end
 
 function basesettings(env)
-    defaults = Base.structdiff(DEFAULTS, NamedTuple{(:app, :providers)})
+    defaults = Base.structdiff(DEFAULTS, NamedTuple{(:app, :providers, :keybindings)})
     pricing = merge(defaults.pricing, (; cache_path=pricecachepath(env)))
     merge(defaults, (; pricing, authentication=(;), tools=basetools(),
-        prices=nothing, options=(;), keys=(), theme=Tachikoma.theme().name))
+        prices=nothing, options=(;), keys=(), theme=theme().name))
 end
 
 defaultsettings(env=ENV) = resolvesettings(mergesettings(basesettings(env), environmentsettings(env)))
@@ -87,15 +83,10 @@ end
 function resolvesettings(values)
     bytes = resultbudget(values)
     bytes === nothing || (bytes isa Int && bytes >= 0) || throw(ArgumentError("tool_results.inline_bytes must be a nonnegative integer or \"unlimited\"."))
-    model = modelsettings(values.model)
-    authentication = authenticationsettings(values.authentication, model.protocol)
+    model = Model(values.model)
+    authentication = Authentication(values.authentication, model.protocol)
     merge(values, (; model, authentication,
         read=readsettings(get(values, :read, (;))), shell=shellsettings(get(values, :shell, (;))),
         responses=responsesettings(get(values, :responses, (;))), intro=introsettings(get(values, :intro, (;))),
         pricing=pricing(get(values, :pricing, (;))), web=websettings(get(values, :web, (;)))))
 end
-
-modelsettings(model::Model) = model
-modelsettings(model::NamedTuple) = Model(; merge(model, (; protocol=Symbol(get(model, :protocol, DEFAULTS.model.protocol))))...)
-authenticationsettings(authentication::Authentication, protocol) = authentication
-authenticationsettings(authentication::NamedTuple, protocol) = Authentication(; merge(authentication, (; protocol=Symbol(get(authentication, :protocol, protocol))))...)

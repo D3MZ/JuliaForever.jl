@@ -1,5 +1,3 @@
-using UUIDs: UUID, uuid4
-
 const EMPTYUSAGE = (; input=0, output=0, cached=0, reasoning=0)
 cost(::Nothing, totals) = nothing
 cost(prices, totals) = ((totals.input - totals.cached) * prices.input + totals.cached * prices.cached + totals.output * prices.output) / 1_000_000
@@ -8,7 +6,7 @@ addusage(totals, ::Event) = totals
 addusage(totals, event::Union{FinalResponse,ToolRequests}) =
     NamedTuple{keys(EMPTYUSAGE)}(map(name -> totals[name] + get(event.usage, name, 0), keys(EMPTYUSAGE)))
 
-Base.@nospecializeinfer function usage(@nospecialize(request))
+@nospecializeinfer function usage(@nospecialize(request))
     totals, history, prices = EMPTYUSAGE, getfield(request, :history), getfield(request, :prices)
     amount = nothing
     for index in 1:length(history)
@@ -19,16 +17,17 @@ Base.@nospecializeinfer function usage(@nospecialize(request))
     (; totals..., cost=prices === nothing ? amount : cost(prices, totals))
 end
 
-function responseusage(event)
-    native = event.native
-    native isa NamedTuple || return (; cache_write=0, usd=nothing, model_id=nothing, context_window=nothing)
-    protocol = get(native, :protocol, nothing)
-    if protocol === :chatgpt
-        block = first(native.blocks)
-        reported = get(block, :usage, (;))
-        return (; cache_write=get(reported, :cacheWrite, 0), usd=rate(get(asobject(get(reported, :cost, nothing)), :total, nothing)),
-            model_id=get(native, :model_id, get(block, :model, nothing)), context_window=get(native, :context_window, nothing))
-    end
+responseusage(event) = responseusage(event, event.native)
+responseusage(event, native) = (; cache_write=0, usd=nothing, model_id=nothing, context_window=nothing)
+responseusage(event, native::NamedTuple) = responseusage(event, native, Val(get(native, :protocol, nothing)))
+function responseusage(event, native, ::Val{:chatgpt})
+    block = first(native.blocks)
+    reported = get(block, :usage, (;))
+    (; cache_write=get(reported, :cacheWrite, 0), usd=rate(get(asobject(get(reported, :cost, nothing)), :total, nothing)),
+        model_id=get(native, :model_id, get(block, :model, nothing)), context_window=get(native, :context_window, nothing))
+end
+
+function responseusage(event, native, protocol)
     cache_write = get(native, :cache_write, 0)
     model_id = get(native, :model_id, nothing)
     reported = rate(get(native, :usd, nothing))
@@ -41,7 +40,7 @@ responsecost(prices, event::Union{FinalResponse,ToolRequests}) = cost(prices, ad
 responsecost(prices, ::Event) = nothing
 addcost(total, amount) = amount === nothing ? total : total === nothing ? amount : total + amount
 
-Base.@nospecializeinfer function recordedcost(prices, @nospecialize(events::Tuple))
+@nospecializeinfer function recordedcost(prices, @nospecialize(events::Tuple))
     total = nothing
     for i in 1:length(events)
         amount = responsecost(prices, events[i])
@@ -51,11 +50,11 @@ Base.@nospecializeinfer function recordedcost(prices, @nospecialize(events::Tupl
 end
 
 struct CostBook{T}
-    totals::Base.Lockable{Dict{UUID,T},ReentrantLock}
+    totals::Lockable{Dict{UUID,T},ReentrantLock}
 end
 
 const USD = typeof(1 / 1_000_000)
-CostBook() = CostBook(Base.Lockable(Dict{UUID,USD}()))
+CostBook() = CostBook(Lockable(Dict{UUID,USD}()))
 
 struct CostAccount{T}
     book::CostBook{T}
@@ -72,11 +71,14 @@ function charge!(book::CostBook, path::Tuple, amount)
             totals[key] = get(totals, key, zero(amount)) + amount
         end
     end
-    nothing
+    book
 end
 
 cost(account::CostAccount) = addcost(account.prior, lock(totals -> get(totals, last(account.path), nothing), account.book.totals))
 
+struct Usage <: Component end
+implementation(::Usage) = usage
+
 disabledcallback(::Val{:usage}) = Returns(merge(EMPTYUSAGE, (; cost=nothing)))
 
-builtin!(:usage, _ -> usage; name="Usage", description="Project provider-reported tokens and configured costs.", category="Observability")
+componentcategory(::Type{Usage}) = "Observability"

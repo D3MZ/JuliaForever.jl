@@ -8,18 +8,18 @@ end
 
 checkpoint(commit::Commit) = commit
 checkpoint(record::CostCheckpoint) = record.commit
-costbooks() = Base.Lockable(Dict{UUID,CostBook{USD}}())
+costbooks() = Lockable(Dict{UUID,CostBook{USD}}())
 
 struct Journal{B}
     directory::String
-    guards::Base.Lockable{Dict{Symbol,ReentrantLock},ReentrantLock}
+    guards::Lockable{Dict{Symbol,ReentrantLock},ReentrantLock}
     books::B
 end
 
-Journal(directory::AbstractString) = Journal(mkpath(directory), Base.Lockable(Dict{Symbol,ReentrantLock}()), costbooks())
+Journal(directory::AbstractString) = Journal(mkpath(directory), Lockable(Dict{Symbol,ReentrantLock}()), costbooks())
 (journal::Journal)(operation::Symbol, value) = journaloperation(journal, Val(operation), value)
-journalguard(journal::Journal, id::Symbol) = lock(guards -> get!(ReentrantLock, guards, id), journal.guards)
-journalpath(journal::Journal, id) = joinpath(journal.directory, string(id) * ".jls")
+journalguard(journal, id) = lock(guards -> get!(ReentrantLock, guards, id), journal.guards)
+journalpath(journal, id) = joinpath(journal.directory, string(id) * ".jls")
 
 function withjournal(f, journal, id, mode)
     lock(journalguard(journal, id)) do
@@ -31,7 +31,10 @@ journalentries(stream) = Iterators.map(deserialize, Iterators.takewhile(!eof, It
 lastcheckpoint(stream) = foldl((_, record) -> record, journalentries(stream))
 journalcheckpoint(journal, id) = journal(:load, id)
 journalcheckpoint(journal::Journal, id) = withjournal(lastcheckpoint, journal, id, "r")
-journaloperation(journal::Journal, ::Val{:append}, record) = withjournal(io -> serialize(io, record), journal, checkpoint(record).previous.id, "a")
+function journaloperation(journal::Journal, ::Val{:append}, record)
+    withjournal(io -> serialize(io, record), journal, checkpoint(record).previous.id, "a")
+    record
+end
 journaloperation(journal::Journal, ::Val{:load}, id::Symbol) = checkpoint(journalcheckpoint(journal, id))
 
 journaloperation(journal::Journal, ::Val{:list}, _) = Tuple(Symbol(first(splitext(file))) for file in readdir(journal.directory) if endswith(file, ".jls"))
@@ -41,12 +44,12 @@ struct MemoryJournal{R,B}
     books::B
 end
 
-MemoryJournal() = MemoryJournal(Base.Lockable(Dict{Symbol,Union{Commit,CostCheckpoint}}()), costbooks())
+MemoryJournal() = MemoryJournal(Lockable(Dict{Symbol,Union{Commit,CostCheckpoint}}()), costbooks())
 (journal::MemoryJournal)(operation::Symbol, value) = memoryoperation(journal.records, Val(operation), value)
 
 function memoryoperation(records, ::Val{:append}, record)
     lock(values -> setindex!(values, record, checkpoint(record).previous.id), records)
-    nothing
+    record
 end
 
 journalcheckpoint(journal::MemoryJournal, id) = lock(records -> records[id], journal.records)
@@ -60,7 +63,6 @@ costaccount(journal, path=(uuid4(),), prior=nothing) = CostAccount(costbook(jour
 costbook(journal, root) = CostBook()
 costbook(journal::MemoryJournal, root) = lock(books -> get!(CostBook, books, root), journal.books)
 
-# One receipt per paid commit. Each UUID on the path gets that amount once.
 ledgerpath(journal, root) = joinpath(journal.directory, string(root) * ".costs")
 function costbook(journal::Journal, root)
     lock(journal.books) do books
@@ -79,25 +81,29 @@ function costbook(journal::Journal, root)
     end
 end
 
-charge!(journal, account::CostAccount, ::Nothing) = nothing
-charge!(journal, account::CostAccount, amount::Real) = charge!(account.book, account.path, amount)
+charge!(journal, account::CostAccount, ::Nothing) = account
+function charge!(journal, account::CostAccount, amount::Real)
+    charge!(account.book, account.path, amount)
+    account
+end
 function charge!(journal::Journal, account::CostAccount, amount::Real)
     root = first(account.path)
     lock(journalguard(journal, Symbol(string(root)))) do
         open(io -> serialize(io, (account.path, amount)), ledgerpath(journal, root), "a")
         charge!(account.book, account.path, amount)
     end
+    account
 end
 
-# Bare checkpoints predate ancestry; keep their session-local estimate.
 function restoreaccount!(ref, journal, record::Commit, prices)
     isassigned(ref) || (ref[] = costaccount(journal, (uuid4(),), recordedcost(prices, restore(record).history)))
-    nothing
+    ref[]
 end
 
 function restoreaccount!(ref, journal, record::CostCheckpoint, prices)
     ref[] = costaccount(journal, record.path, record.prior)
-    nothing
+    ref[]
 end
 
-builtin!(:journal, options -> Journal(options.directory); name="Session history", description="Commit and restore conversation history.", category="Core")
+component(::Type{Journal}, options) = Journal(options.directory)
+componenttitle(::Type{Journal}) = "Session history"

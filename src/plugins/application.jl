@@ -15,6 +15,7 @@ function saveapppreferences(path, protocol, patch)
     shared = (; (key => value for (key, value) in pairs(patch) if key ∉ (:model, :fast))...)
     saved = mergesettings(loadpreferences(path), merge(model, fast, shared))
     atomicwrite(io -> TOML.print(io, tomlvalues(saved); sorted=true), path)
+    saved
 end
 
 function loadapppreferences(path)
@@ -48,9 +49,11 @@ function appagent(; path=apppreferences(), saved=loadapppreferences(path), env=E
 end
 
 function apphost(; path=apppreferences(), options...)
-    save = path === nothing ? Returns(nothing) : Base.Fix1(saveapppreferences, abspath(path))
+    save = path === nothing ? lastargument : Fix1(saveapppreferences, abspath(path))
     Host(appagent(; path, options...); savepreferences=save)
 end
+
+lastargument(arguments...) = last(arguments)
 
 function modeldescription(model)
     route = model.protocol === :chatgpt ? :openai : model.protocol
@@ -65,7 +68,7 @@ function websettings(settings::WebSettings)
     settings
 end
 
-settingsfields(settings) = (; (key => getfield(settings, key) for key in fieldnames(typeof(settings)))...)
+settingsfields(settings) = NamedTuple{fieldnames(typeof(settings))}(ntuple(index -> getfield(settings, index), fieldcount(typeof(settings))))
 
 function settingsdescription(settings)
     fast = fastsettings(settings)
@@ -81,8 +84,8 @@ function settingsdescription(settings)
     "Regular: $(modeldescription(settings.model))\nFast: $fastlabel\nTool results: $results\nTheme: $(themelabel(palette(settings)))\nSkills: $(join(settings.skills.selected, ", "))\n\n$(apppreferences())\n$preferences"
 end
 
-terminalsettings(callback::Base.Fix1{typeof(submit),H}) where {H<:Host} = settings(callback.x)
-terminalplugins(callback::Base.Fix1{typeof(submit),H}) where {H<:Host} = hoststate(callback.x).agent.plugins
+terminalsettings(callback::HostSubmission) = settings(callback.x)
+terminalplugins(callback::HostSubmission) = hoststate(callback.x).agent.plugins
 
 function appterminal(host; launch=nothing, options...)
     agent = hoststate(host).agent
@@ -95,7 +98,7 @@ function appterminal(host; launch=nothing, options...)
     terminal = get(agent.settings, :terminal, DEFAULTS.terminal)
     localweb = web.enabled && haskey(agent.plugins, :web) && agent.plugins.terminal === launchterminal ? (; web=TerminalWeb(announce -> startweb(host, web.port, announce))) : (;)
     ui = frontend in (Terminal, launchterminal) ? (; activity_style=Symbol(terminal.activity_style), terminal.mouse) : (;)
-    frontend(Base.Fix1(submit, host), initial; bindings, events=host.events, describe, localweb..., ui..., options...)
+    frontend(Fix1(submit, host), initial; bindings, events=host.events, describe, localweb..., ui..., options...)
 end
 
 appintro(load, settings) = Intro(() -> appterminal(load(); launch=Terminal), settings)
@@ -125,24 +128,25 @@ function startweb(harness, port, announce)
 end
 
 function announceweb(output, ::Val{:local}, link)
-    println(output, "Julia Forever is listening at ", link.url, " (Ctrl+C to stop).")
+    println(output, "Listening at ", link.url, " (Ctrl+C to stop).")
     flush(output)
+    link
 end
 
 function announceweb(output, ::Val{:remote}, publication::WebPublication)
     link = publication.link
     if link !== nothing
-        println(output, "HTTPS (private sign-in link): ", link.url)
+        println(output, "HTTPS sign-in: ", link.url)
         flush(output)
     end
-    nothing
+    publication
 end
 
 function appweb(harness=apphost(; directory=joinpath(pwd(), ".juliaforever", "web")); port=settings(harness).web.standalone_port, output=stdout)
-    startweb(harness, port, Base.Fix1(announceweb, output))
+    startweb(harness, port, Fix1(announceweb, output))
 end
 
-const APP_USAGE = "Usage: jf [web [PORT] | login | logout | --help | --version | --settings]\nRun `jf login` to sign in, `jf web` for the browser UI, or launch without arguments for the terminal UI."
+const APP_USAGE = "Usage: jf [web [PORT] | login | logout | --help | --version | --settings]\n`jf login`: sign in. `jf web`: browser. No arguments: terminal."
 
 function appauth(operation, success; output=stdout, errors=stderr)::Cint
     try
@@ -159,40 +163,44 @@ end
 function applogin(; output=stdout, errors=stderr, options...)
     appauth("Signed in with ChatGPT for jf."; output, errors) do
         chatgptlogin(; options..., notify=url -> begin
-            println(output, "Open this URL in your browser to sign in with ChatGPT:\n\n", url, "\n\nWaiting for sign-in (Ctrl-C to cancel)…")
+            println(output, "Open in your browser to sign in with ChatGPT:\n\n", url, "\n\nWaiting (Ctrl-C cancels)…")
             flush(output)
+            url
         end)
     end
 end
 
-function julia_main()::Cint
-    if ARGS == ["--version"]
-        println(APP_VERSION)
-    elseif ARGS == ["--settings"]
-        println(settingsdescription(appagent().settings))
-    elseif ARGS == ["login"]
-        return applogin()
-    elseif ARGS == ["logout"]
-        return appauth(chatgptlogout, "Removed jf's local ChatGPT sign-in.")
-    elseif ARGS == ["--help"] || ARGS == ["-h"]
-        println(APP_USAGE)
-    elseif !isempty(ARGS) && first(ARGS) == "web" && length(ARGS) <= 2
-        port = length(ARGS) == 2 ? tryparse(Int, ARGS[2]) : nothing
-        if length(ARGS) == 2 && (port === nothing || !(0 <= port <= 65535))
-            println(stderr, "Usage: jf web [PORT] (0–65535; 0 picks a free port)")
-            return 2
-        end
-        # Match Julia's script behavior in the compiled launcher: an idle
-        # server can otherwise leave Ctrl+C pending on the waiting task.
+function appprint(text, output=stdout, status=0)
+    println(output, text)
+    status
+end
+
+appcommand(::Val, arguments) = appprint(APP_USAGE, stderr, 2)
+appcommand(::Val{Symbol("--version")}, ::Tuple{}) = appprint(APP_VERSION)
+appcommand(::Val{Symbol("--settings")}, ::Tuple{}) = appprint(settingsdescription(appagent().settings))
+appcommand(::Val{:login}, ::Tuple{}) = applogin()
+appcommand(::Val{:logout}, ::Tuple{}) = appauth(chatgptlogout, "Removed jf's local ChatGPT sign-in.")
+appcommand(::Union{Val{Symbol("--help")},Val{Symbol("-h")}}, ::Tuple{}) = appprint(APP_USAGE)
+appcommand(::Val{:web}, ::Tuple{}) = appwebport()
+appcommand(::Val{:web}, arguments::Tuple{AbstractString}) = appwebport(tryparse(Int, only(arguments)))
+
+function appwebport(port=missing)
+    if ismissing(port) || (port isa Int && 0 <= port <= 65535)
         Base.exit_on_sigint(true)
-        server = port === nothing ? appweb() : appweb(; port)
+        server = ismissing(port) ? appweb() : appweb(; port)
         atexit(() -> stopweb(server))
         wait(server)
-    elseif isempty(ARGS)
-        appterminal()
+        0
     else
-        println(stderr, APP_USAGE)
-        return 2
+        appprint("Usage: jf web [PORT] (0–65535; 0 picks a free port)", stderr, 2)
     end
-    0
+end
+
+function julia_main()::Cint
+    if isempty(ARGS)
+        appterminal()
+        0
+    else
+        appcommand(Val(Symbol(first(ARGS))), Tuple(Iterators.drop(ARGS, 1)))
+    end
 end

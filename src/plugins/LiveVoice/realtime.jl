@@ -2,19 +2,18 @@ function livevoice(voice::LiveVoice, readaudio, play, caption, ready, stopped; c
     (; token, model) = voice
     url = "wss://api.openai.com/v1/realtime"
     try
-        connect(url; query=(; model), headers=["Authorization" => "Bearer $token"], redirect=false,
+        connect(url; query=(; model), headers=collect(bearerheaders(token)), redirect=false,
             connect_timeout=10, response_header_timeout=15, write_idle_timeout=10, suppress_close_error=true) do socket
             realtimevoice(socket, voice, readaudio, play, caption, ready, stopped)
         end
     catch error
         error isa InterruptException && rethrow()
-        stopped[] && return
-        error isa VoiceError && rethrow()
-        throw(VoiceError("Could not connect to OpenAI live voice. Check OPENAI_API_KEY and Realtime access."))
+        stopped[] || throw(error isa VoiceError ? error : VoiceError("Could not connect to OpenAI live voice. Check OPENAI_API_KEY and Realtime access."))
+        voice
     end
 end
 
-function realtimevoice(socket, voice, readaudio, play, caption, ready, stopped)
+function realtimevoice(socket, voice::LiveVoice, readaudio, play, caption, ready, stopped)
     send(packet) = HTTP.WebSockets.send(socket, JSON.json(packet))
     format = (type="audio/pcm", rate=LIVE_AUDIO_RATE)
     audio = (input=(; format, transcription=(model=voice.transcription,), turn_detection=(type="server_vad",)),
@@ -55,4 +54,5 @@ function realtimevoice(socket, voice, readaudio, play, caption, ready, stopped)
         close(timer)
     end
     failure[] === nothing || throw(failure[])
+    voice
 end

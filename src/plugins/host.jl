@@ -1,5 +1,3 @@
-# Copy on update so readers keep a coherent snapshot without specializing on
-# every combination of session names while holding the host lock.
 struct SessionTable{T}
     entries::Dict{Symbol,T}
 end
@@ -13,26 +11,26 @@ Base.keys(table::SessionTable) = keys(getfield(table, :entries))
 Base.values(table::SessionTable) = values(getfield(table, :entries))
 Base.pairs(table::SessionTable) = pairs(getfield(table, :entries))
 
-function withentry(table::SessionTable, id, value)
+function withentry(table, id, value)
     entries = copy(getfield(table, :entries))
     entries[id] = value
     SessionTable(entries)
 end
 
 struct Host{F}
-    state::Base.Lockable{Base.RefValue{NamedTuple},ReentrantLock}
+    state::Lockable{RefValue{NamedTuple},ReentrantLock}
     events::Channel{Notice}
     registry::PluginRegistry
     savepreferences::F
 end
 
-function Host(agent::AgentSpec=AgentSpec(); session=Session(:main), registry=PluginRegistry(agent.plugins), savepreferences=Returns(nothing))
+function Host(agent::AgentSpec=AgentSpec(); session=Session(:main), registry=PluginRegistry(agent.plugins), savepreferences=(_, patch) -> patch)
     sessions = SessionTable(Dict{Symbol,Session}(session.id => session))
     runs = SessionTable(Dict{Symbol,RunHandle}())
     pending = SessionTable(Dict{Symbol,Tuple}())
     owners = SessionTable(Dict{Symbol,Symbol}())
     state = (; agent, active=session.id, sessions, runs, pending, owners)
-    Host(Base.Lockable(Ref{NamedTuple}(state)), Channel{Notice}(Inf), registry, savepreferences)
+    Host(Lockable(Ref{NamedTuple}(state)), Channel{Notice}(Inf), registry, savepreferences)
 end
 
 hostrequirements() = (:commands, :keybindings)
@@ -43,17 +41,17 @@ function currenthost(host, state)
     agent === state.agent ? state : merge(state, (; agent))
 end
 
-hoststate(host::Host) = lock(value -> currenthost(host, value[]), host.state)
+hoststate(host) = lock(value -> currenthost(host, value[]), host.state)
 settings(host::Host) = lock(value -> value[].agent.settings, host.state)
-activesession(host::Host) = lock(value -> visible(value[].sessions[value[].active]), host.state)
+activesession(host) = lock(value -> visible(value[].sessions[value[].active]), host.state)
 
-function updatehost(host::Host, change)
+function updatehost(host, change)
     lock(host.state) do value
         value[] = change(value[])
     end
 end
 
-function install!(host::Host, agent::AgentSpec)
+function install!(host, agent)
     updatehost(host, state -> begin
         profile = reconcileplugins!(Returns(agent.plugins), host.registry)
         merge(state, (; agent=AgentSpec(profile.plugins, agent.settings)))
@@ -61,13 +59,13 @@ function install!(host::Host, agent::AgentSpec)
     agent
 end
 
-remember(host::Host, notice::Notice) = remember(host, Val(notice.kind), notice.value)
-remember(host::Host, ::Val, value) = value
-remember(host::Host, ::Val{:commit}, commit::Commit) = remembersession(host, restore(commit))
-remember(host::Host, ::Val{:finished}, session::Session) = remembersession(host, session)
-remembersession(host::Host, session::Session) = updatehost(host, state -> merge(state, (; sessions=withentry(state.sessions, session.id, session))))
+remember(host, notice::Notice) = remember(host, Val(notice.kind), notice.value)
+remember(host, ::Val, value) = value
+remember(host, ::Val{:commit}, commit::Commit) = remembersession(host, restore(commit))
+remember(host, ::Val{:finished}, session::Session) = remembersession(host, session)
+remembersession(host, session) = updatehost(host, state -> merge(state, (; sessions=withentry(state.sessions, session.id, session))))
 
-function remember(host::Host, ::Val{:started}, handle::RunHandle)
+function remember(host, ::Val{:started}, handle::RunHandle)
     updatehost(host, state -> begin
         pending = filter(handle -> !istaskdone(handle.task), get(state.pending, handle.session, ()))
         session = get(state.sessions, handle.session, handle.initial)
@@ -77,21 +75,24 @@ function remember(host::Host, ::Val{:started}, handle::RunHandle)
     end)
 end
 
-function observehost(host::Host, notice::Notice)
+function observehost(host, notice)
     remember(host, notice)
     publishhost(host, notice)
 end
 
 target(state, selected) = something(selected, state.active)
-parsecommand(agent::AgentSpec, text) = Base.invokelatest(agent.plugins.commands, text)
+parsecommand(agent::AgentSpec, text) = invokelatest(agent.plugins.commands, text)
 
 submit(host::Host, input; options...) = submit(host, nothing, input; options...)
 
 function submit(host::Host, selected, text::AbstractString)
     state = hoststate(host)
-    haskey(state.sessions, target(state, selected)) || return InvalidCommand("Choose an existing session.")
-    parsed = parsecommand(state.agent, text)
-    Base.invokelatest(dispatchcommand, host, selected, Val(parsed.name), parsed.argument)
+    if haskey(state.sessions, target(state, selected))
+        parsed = parsecommand(state.agent, text)
+        invokelatest(dispatchcommand, host, selected, Val(parsed.name), parsed.argument)
+    else
+        InvalidCommand("Choose an existing session.")
+    end
 end
 
 function submit(host::Host, selected, event::Event; adapt=identity)
@@ -103,69 +104,62 @@ end
 
 function enqueue!(host, state, id, agent, event)
     source = get(state.runs, id, state.sessions[id])
-    spawnrun(agent, source, event; observe=Base.Fix1(observehost, host))
+    spawnrun(agent, source, event; observe=Fix1(observehost, host))
 end
 
-dispatchcommand(host::Host, selected, ::Val{:submit}, text, adapt=identity) = submit(host, selected, UserMessage(text); adapt)
-function dispatchcommand(host::Host, selected, ::Val{:compact}, summary)
-    lock(host.state) do value
-        state = currenthost(host, value[])
-        get(state.agent.plugins, :compaction, nothing) === nothing ? "Compaction is disabled." : enqueue!(host, state, target(state, selected), state.agent, Compact(summary))
-    end
-end
-
-function dispatchcommand(host::Host, selected, ::Val{:fastmodel}, argument)
-    name = strip(argument)
-    (isempty(name) || any(isspace, name)) && return "Usage: /fastmodel ID|off"
-    model = name == "off" ? "" : String(name)
-    setpreferences!(host, (fast=(; model),), isempty(model) ? "Fast model disabled." : "Fast model: $model")
-end
-
-function dispatchcommand(host::Host, selected, ::Val{:fastthinking}, argument)
-    thinking = lowercase(strip(argument))
-    thinking ∈ THINKING_LEVELS || return "Usage: /fastthinking $(join(THINKING_LEVELS, "|"))"
-    supportsreasoning(hoststate(host).agent.settings.model) || return "This provider does not support /fastthinking."
-    setpreferences!(host, (fast=(; thinking),), "Fast thinking: $thinking")
-end
+dispatchcommand(host, selected, ::Val{:submit}, text, adapt=identity) = submit(host, selected, UserMessage(text); adapt)
+dispatchcommand(host, selected, ::Val{:compact}, summary) = submit(host, selected, Compact(summary))
 
 activate!(value, ::Nothing, id) = (value[] = merge(value[], (; active=id)))
-activate!(value, ::Symbol, id) = nothing
+activate!(value, ::Symbol, id) = value[]
 
-function dispatchcommand(host::Host, selected, ::Val{:switch}, name)
+function dispatchcommand(host, selected, ::Val{:switch}, name)
     lock(host.state) do value
-        session = get(value[].sessions, Symbol(name), nothing)
-        session === nothing && return InvalidCommand("Choose an existing session.")
-        activate!(value, selected, session.id)
-        visible(session)
+        switchsession!(value, selected, get(value[].sessions, Symbol(name), nothing))
     end
 end
 
-function addsession!(value, selected, session::Session)
-    state = value[]
-    haskey(state.sessions, session.id) && return InvalidCommand("Session $(session.id) already exists.")
-    value[] = merge(state, (; sessions=withentry(state.sessions, session.id, session)))
+switchsession!(value, selected, ::Nothing) = InvalidCommand("Choose an existing session.")
+function switchsession!(value, selected, session::Session)
     activate!(value, selected, session.id)
-    session
+    visible(session)
 end
 
-function dispatchcommand(host::Host, selected, ::Val{:new}, name)
+function addsession!(value, selected, session)
+    state = value[]
+    if haskey(state.sessions, session.id)
+        InvalidCommand("Session $(session.id) already exists.")
+    else
+        value[] = merge(state, (; sessions=withentry(state.sessions, session.id, session)))
+        activate!(value, selected, session.id)
+        session
+    end
+end
+
+function dispatchcommand(host, selected, ::Val{:new}, name)
     id = Symbol(isempty(strip(name)) ? "session-$(uuid4())" : name)
     lock(value -> addsession!(value, selected, Session(id)), host.state)
 end
 
-function dispatchcommand(host::Host, selected, ::Val{:fork}, argument)
+function dispatchcommand(host, selected, ::Val{:fork}, argument)
     arguments = split(argument)
-    length(arguments) in (1, 2) || return InvalidCommand("Enter a new session name and an optional history length.")
+    length(arguments) in (1, 2) ? forksession!(host, selected, arguments) : InvalidCommand("Usage: $(commandsyntax(:fork))")
+end
+
+function forksession!(host, selected, arguments)
     lock(host.state) do value
         parent = visible(value[].sessions[target(value[], selected)])
         through = tryparse(Int, get(arguments, 2, string(length(parent.history))))
-        through !== nothing && through >= 0 || return InvalidCommand("History length must be a non-negative integer.")
-        child = fork(parent, Symbol(first(arguments)); select=history -> Tuple(Iterators.take(history, through)))
-        addsession!(value, selected, child)
+        if through !== nothing && through >= 0
+            child = fork(parent, Symbol(first(arguments)); select=history -> Tuple(Iterators.take(history, through)))
+            addsession!(value, selected, child)
+        else
+            InvalidCommand("History length must be a nonnegative integer.")
+        end
     end
 end
 
-function dispatchcommand(host::Host, selected, ::Val{:resume}, name)
+function dispatchcommand(host, selected, ::Val{:resume}, name)
     lock(host.state) do value
         state = currenthost(host, value[])
         id = Symbol(name)
@@ -178,47 +172,65 @@ function dispatchcommand(host::Host, selected, ::Val{:resume}, name)
 end
 
 preferencevalue(settings, ::Val) = settings
-preferencevalue(model::Model, ::Val{:model}) = modelvalues(model)
-preferencevalue(settings, ::Union{Val{:web},Val{:cloudflare},Val{:read},Val{:intro}}) = (; (name => getproperty(settings, name) for name in propertynames(settings))...)
+preferencevalue(settings, ::Union{Val{:model},Val{:web},Val{:cloudflare},Val{:read},Val{:intro}}) = settingsfields(settings)
 
 function setpreferences!(host, patch, message)
     lock(host.state) do value
-        settings = value[].agent.settings
-        model = settings.model
-        if haskey(get(patch, :model, (;)), :thinking) && !supportsreasoning(model)
-            return "Use model.options to configure thinking for this protocol."
-        end
-        current = (; (key => preferencevalue(get(settings, key, (;)), Val(key)) for key in keys(patch))...)
-        updated = resolvesettings(mergesettings(merge(settings, current), patch))
-        value[] = merge(value[], (; agent=AgentSpec(value[].agent.plugins, updated)))
-        try
-            host.savepreferences(model.protocol, patch)
-            message
-        catch error
-            error isa InterruptException && rethrow()
-            "$message (not saved: unable to write preferences)"
+        state = value[]
+        if haskey(get(patch, :model, (;)), :thinking) && !supportsreasoning(state.agent.settings.model)
+            "Set this provider's thinking in model.options."
+        else
+            settings = patchedsettings(state.agent.settings, patch)
+            value[] = merge(state, (; agent=AgentSpec(state.agent.plugins, settings)))
+            persistpreferences(host, state.agent.settings.model.protocol, patch, message)
         end
     end
 end
 
-function dispatchcommand(host::Host, selected, ::Val{:model}, argument)
-    name = strip(argument)
-    (isempty(name) || any(isspace, name)) && return "Usage: /model ID"
-    setpreferences!(host, (model=(model=String(name),),), "Model: $name")
+function patchedsettings(settings, patch)
+    current = (; (key => preferencevalue(get(settings, key, (;)), Val(key)) for key in keys(patch))...)
+    resolvesettings(mergesettings(merge(settings, current), patch))
 end
 
-function dispatchcommand(host::Host, selected, ::Val{:thinking}, argument)
+function persistpreferences(host, protocol, patch, message)
+    try
+        host.savepreferences(protocol, patch)
+        message
+    catch error
+        error isa InterruptException && rethrow()
+        "$message (preferences write failed)"
+    end
+end
+
+function dispatchcommand(host, selected, action::Union{Val{:model},Val{:fastmodel}}, argument)
+    name = String(strip(argument))
+    fast = action isa Val{:fastmodel}
+    model = fast && name == "off" ? "" : name
+    section, label = fast ? (:fast, "Fast model") : (:model, "Model")
+    message = isempty(model) ? "Fast model disabled." : "$label: $model"
+    isempty(name) || any(isspace, name) ? "Usage: $(commandsyntax(fast ? :fastmodel : :model))" :
+        setpreferences!(host, (; section => (; model)), message)
+end
+
+function dispatchcommand(host, selected, action::Union{Val{:thinking},Val{:fastthinking}}, argument)
     thinking = lowercase(strip(argument))
-    if thinking == "next"
+    fast = action isa Val{:fastthinking}
+    if !fast && thinking == "next"
         model = hoststate(host).agent.settings.model
         previous = something(findfirst(==(model.thinking), THINKING_LEVELS), 0)
         thinking = THINKING_LEVELS[mod1(previous + 1, length(THINKING_LEVELS))]
     end
-    thinking ∈ THINKING_LEVELS || return "Usage: /thinking $(join(THINKING_LEVELS, "|"))"
-    setpreferences!(host, (model=(; thinking),), "Thinking: $thinking")
+    if thinking ∉ THINKING_LEVELS
+        "Usage: /$(fast ? :fastthinking : :thinking) $(join(THINKING_LEVELS, "|"))"
+    elseif fast && !supportsreasoning(hoststate(host).agent.settings.model)
+        "/fastthinking is unsupported by this provider."
+    else
+        section, label = fast ? (:fast, "Fast thinking") : (:model, "Thinking")
+        setpreferences!(host, (; section => (; thinking)), "$label: $thinking")
+    end
 end
 
-function dispatchcommand(host::Host, selected, ::Val{:skills}, names)
+function dispatchcommand(host, selected, ::Val{:skills}, names)
     selected = Tuple(String.(split(names)))
     setpreferences!(host, (skills=(; selected),), isempty(selected) ? "No skills selected" : join(selected, ", "))
 end
@@ -231,7 +243,7 @@ function agents(state)
     sort!(unique!(run -> run.task, runs); by=run -> run.clock.scheduled, rev=true)
 end
 
-function runstate(run::RunHandle)
+function runstate(run)
     done = istaskdone(run.task)
     if istaskfailed(run.task) || (done && step(run.checkpoint[].history) isa Failure)
         :failed
@@ -253,23 +265,23 @@ end
 
 runcaption(state, seconds) = "$(uppercasefirst(string(state))) · $(seconds)s"
 
-function dispatchcommand(host::Host, selected, ::Val{:agents}, _)
+function dispatchcommand(host, selected, ::Val{:agents}, _)
     runs = agents(hoststate(host))
     isempty(runs) ? "No agent runs." : join(("$(run.session): $(runcaption(runstate(run), runseconds(run)))" for run in runs), '\n')
 end
-dispatchcommand(::Host, selected, ::Val{:login}, _) = "Run `jf login` in your shell to sign in with ChatGPT."
-dispatchcommand(host::Host, selected, ::Val{:settings}, _) = settingsdescription(hoststate(host).agent.settings)
-dispatchcommand(::Host, selected, ::Union{Val{:web},Val{:pair}}, _) = "See the web links in the terminal."
-dispatchcommand(::Host, selected, ::Val{:voice}, _) = "Use the live voice control in your interface."
-dispatchcommand(::Host, selected, ::Val{:help}, _) = "/new NAME · /switch NAME · /fork NAME [THROUGH] · /resume NAME · /model ID · /thinking LEVEL · /fastmodel ID|off · /fastthinking LEVEL · /skills NAMES · /agents · /cancel · /compact [SUMMARY] · /login · /settings · /themes · /web · /hotkeys · /reset-ui · /quit"
-dispatchcommand(::Host, selected, ::Val{Symbol("reset-ui")}, _) = "/reset-ui is only available in the interactive terminal."
-function dispatchcommand(host::Host, selected, ::Val{:hotkeys}, _)
+dispatchcommand(host, selected, ::Val{:login}, _) = "ChatGPT sign-in: `jf login` in your shell."
+dispatchcommand(host, selected, ::Val{:settings}, _) = settingsdescription(hoststate(host).agent.settings)
+dispatchcommand(host, selected, ::Union{Val{:web},Val{:pair}}, _) = "Web links appear in the terminal."
+dispatchcommand(host, selected, ::Val{:voice}, _) = "Use your interface's live voice control."
+dispatchcommand(host, selected, ::Val{:help}, _) = commandhelp()
+dispatchcommand(host, selected, ::Val{Symbol("reset-ui")}, _) = "/reset-ui requires the interactive terminal."
+function dispatchcommand(host, selected, ::Val{:hotkeys}, _)
     agent = hoststate(host).agent
-    join(bindinghelp(Base.invokelatest(agent.plugins.keybindings, agent.settings.keys)), '\n')
+    join(bindinghelp(invokelatest(agent.plugins.keybindings, agent.settings.keys)), '\n')
 end
-dispatchcommand(::Host, selected, ::Val{:quit}, _) = Val(:quit)
+dispatchcommand(host, selected, ::Val{:quit}, _) = Val(:quit)
 
-function dispatchcommand(host::Host, selected, ::Val{:cancel}, _)
+function dispatchcommand(host, selected, ::Val{:cancel}, _)
     state = hoststate(host)
     session = target(state, selected)
     ids = Iterators.flatten(((session,), messageids(state.sessions[session])))
@@ -279,11 +291,12 @@ function dispatchcommand(host::Host, selected, ::Val{:cancel}, _)
         previous = get(state.runs, session, nothing)
         rundiagnostic(logging, session, previous === nothing ? :none : previous.id, :cancel_ignored,
             (; last_run_failed=previous !== nothing && istaskfailed(previous.task)))
-        return "No active run to stop."
+        "No active run."
+    else
+        for handle in running
+            rundiagnostic(logging, handle.session, handle.id, :cancel_requested)
+            stop!(handle)
+        end
+        "Stopping at next action boundary."
     end
-    for handle in running
-        rundiagnostic(logging, handle.session, handle.id, :cancel_requested)
-        stop!(handle)
-    end
-    "Stopping at the next action boundary."
 end
