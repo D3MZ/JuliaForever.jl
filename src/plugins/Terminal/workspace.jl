@@ -9,7 +9,7 @@ In this live terminal, use the provided `screen` display target and `Tachikoma` 
 - `display(screen, :name => (; layout, draw))` mounts or replaces a named panel. `layout(area)` returns nonoverlapping `(chat, panel)` rectangles inside the available area; use `Tachikoma.Rect()` for an empty rectangle. Pass `:name => nothing` to remove it. Panels also accept `draw_frame`.
 - `display(screen, "text")` appends plain text. `:workspace => view` replaces the transcript area without hiding the composer.
 - `display(screen, theme)` applies a `Tachikoma.Theme` to this session. Use `Tachikoma.ALL_THEMES` to discover the palettes.
-Compute data in the tool, not in render callbacks. Draw only inside the supplied rectangle. View changes are local to this running terminal and can be cleared with /reset-ui.
+Compute data in the tool, not in render callbacks. Draw only inside the supplied rectangle. Inline `draw` callbacks may run against an isolated buffer on a background thread after a stall; capture style and do not depend on terminal state. View changes are local and can be cleared with /reset-ui.
 """
 
 function screentarget(screen::TerminalScreen, update, message)
@@ -29,7 +29,8 @@ end
 function Base.display(screen::TerminalScreen, spec::NamedTuple)
     rows = get(spec, :rows, 6)
     draw = screendraw(spec)
-    rows isa Integer && rows > 0 ? screentarget(screen, anchor -> TerminalFigure(anchor, Int(rows), draw, false), "Queued inline view.") : (; error="Supply a positive number of rows.")
+    native = haskey(spec, :draw_frame)
+    rows isa Integer && rows > 0 ? screentarget(screen, anchor -> TerminalFigure(anchor, Int(rows), draw, false, InlineRepair(native)), "Queued inline view.") : (; error="Supply a positive number of rows.")
 end
 
 function Base.display(screen::TerminalScreen, (name, spec)::Pair{Symbol,<:NamedTuple})

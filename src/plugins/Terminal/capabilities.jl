@@ -1,4 +1,6 @@
-function terminalapp(model; io=nothing, input=nothing, tty_out=nothing, tty_size=nothing, on_terminal=nothing, fps=DEFAULTS.terminal.fps, options...)
+function terminalapp(model; io=nothing, input=nothing, tty_out=nothing, tty_size=nothing, on_terminal=nothing,
+                     fps=DEFAULTS.terminal.fps, on_incident=repairsink(model), options...)
+    watch!(performance(model), fps, on_incident)
     if Sys.isunix() && io === nothing && input === nothing && tty_out === nothing && stdin isa Base.TTY
         open("/dev/tty", "w") do output
             terminalapp(model, output; on_terminal, fps, options...)
@@ -41,30 +43,31 @@ const TERMINAL_REPORTS = (
     (:kitty, "\e_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\e\\", r"\A\e_Gi=31;([^\e]*)\e\\\z"),
 )
 
-probeterminal!(::Nothing, terminal) = nothing
-function probeterminal!(pending, terminal)
-    if terminal.frame_count == 1
-        Tachikoma._load_sixel_scale!()
-        pixels = Tachikoma._detect_cell_pixels_prefs!() || Tachikoma._detect_cell_pixels_ioctl!()
-        graphics = terminal.graphics_protocol
-        auto = graphics == Tachikoma.gfx_none && lowercase(get(ENV, "TACHIKOMA_GFX", "")) != "none"
-        pixels || push!(pending, :cells, :text)
-        (auto || graphics == Tachikoma.gfx_sixel) && push!(pending, :sixel)
-        auto && push!(pending, :kitty)
-        push!(pending, :keyboard)
-        for (name, query, _) in TERMINAL_REPORTS
-            name in pending && print(terminal.io, query)
-        end
-        flush(terminal.io)
-        # Some older terminals display unsupported Kitty queries as text.
-        auto && (terminal.pending_clear = true)
+probe!(::Nothing, terminal) = nothing
+function probe!(pending, terminal)
+    Tachikoma._load_sixel_scale!()
+    pixels = Tachikoma._detect_cell_pixels_prefs!() || Tachikoma._detect_cell_pixels_ioctl!()
+    graphics = terminal.graphics_protocol
+    auto = graphics == Tachikoma.gfx_none && lowercase(get(ENV, "TACHIKOMA_GFX", "")) != "none"
+    pixels || push!(pending, :cells, :text)
+    (auto || graphics == Tachikoma.gfx_sixel) && push!(pending, :sixel)
+    auto && push!(pending, :kitty)
+    push!(pending, :keyboard)
+    for (name, query, _) in TERMINAL_REPORTS
+        name in pending && print(terminal.io, query)
     end
+    flush(terminal.io)
+    # Some older terminals display unsupported Kitty queries as text.
+    auto && (terminal.pending_clear = true)
     nothing
 end
 
 function Tachikoma.post_render!(model::Terminal)
-    probeterminal!(model.reports, model.terminal)
+    monitor = model.performance
+    !iszero(monitor.budget) && observe!(monitor)
+    model.reports !== nothing && model.terminal.frame_count == 1 && probe!(model.reports, model.terminal)
     startweb!(model.web, model)
+    monitor.finish = time_ns()
     nothing
 end
 

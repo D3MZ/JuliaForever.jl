@@ -5,6 +5,7 @@ mutable struct TerminalFigure
     rows::Int
     draw::Function
     failed::Bool
+    repair::InlineRepair
 end
 
 struct TerminalPanel
@@ -61,7 +62,7 @@ function tracedrender(draw, trace, kind)
 end
 
 traceddisplay(trace, update) = update
-traceddisplay(trace, figure::TerminalFigure) = TerminalFigure(figure.anchor, figure.rows, tracedrender(figure.draw, trace, :inline), figure.failed)
+traceddisplay(trace, figure::TerminalFigure) = TerminalFigure(figure.anchor, figure.rows, tracedrender(figure.draw, trace, :inline), figure.failed, figure.repair)
 traceddisplay(trace, (name, panel)::Pair{Symbol,TerminalPanel}) = name => TerminalPanel(panel.layout, tracedrender(panel.draw, trace, :panel))
 
 function acceptdisplay!(model, notice)
@@ -267,20 +268,33 @@ function transcriptrows!(model, width)
     end
 end
 
-function drawfigure!(figure, frame, area, rows)
-    if !figure.failed
+function drawfigure!(monitor, figure, frame, area, rows)
+    repair = figure.repair
+    if repair.mode !== ReportOnly
+        start = time_ns()
+        paint!(repair, figure.draw, frame, area, rows)
+        monitor.inline += time_ns() - start
+    elseif figure.failed
+        Tachikoma.set_string!(frame.buffer, area.x, area.y, "[Inline view failed]", Tachikoma.tstyle(:text_dim); max_x=Tachikoma.right(area))
+    else
         regions, pixels = length(frame.gfx_regions), length(frame.pixel_snapshots)
+        start = time_ns()
         try
             Base.invokelatest(figure.draw, frame, area, rows)
-            return
         catch error
             error isa InterruptException && rethrow()
             resize!(frame.gfx_regions, regions)
             resize!(frame.pixel_snapshots, pixels)
             figure.failed = true
         end
+        if !figure.failed && !iszero(monitor.budget)
+            duration = time_ns() - start
+            kind = repair.native ? :graphics : :cells
+            repair.streak, advice, stalled = observe!(monitor, duration, kind, repair.streak)
+            stalled && recover!(repair, frame, area, rows, pixels + 1, advice)
+        end
     end
-    Tachikoma.set_string!(frame.buffer, area.x, area.y, "[Inline view failed]", Tachikoma.tstyle(:text_dim); max_x=Tachikoma.right(area))
+    nothing
 end
 
 function drawactivity!(pointer, buffer, buttons, views)
@@ -303,13 +317,13 @@ function drawactivity!(pointer, buffer, buttons, views)
     nothing
 end
 
-function drawfigures!(frame, rect, offset, figures)
+function drawfigures!(monitor, frame, rect, offset, figures)
     for (rows, figure) in figures
         top = max(first(rows), offset + 1)
         bottom = min(last(rows), offset + rect.height)
         top > bottom && continue
         slot = Tachikoma.Rect(rect.x, rect.y + top - offset - 1, rect.width, bottom - top + 1)
-        drawfigure!(figure, frame, slot, (top - first(rows) + 1):(bottom - first(rows) + 1))
+        drawfigure!(monitor, figure, frame, slot, (top - first(rows) + 1):(bottom - first(rows) + 1))
     end
     nothing
 end
@@ -336,6 +350,6 @@ function drawtranscript!(model, snapshot, area, frame)
     paint!(pointer, pane, TerminalViewport(snapshot.session, rect, pane.offset))
     drawactivity!(pointer, frame.buffer, rows.buttons, model.views)
     highlight!(frame.buffer, rect, selection(pointer.gesture))
-    drawfigures!(frame, rect, pane.offset, rows.figures)
+    drawfigures!(model.performance, frame, rect, pane.offset, rows.figures)
     pointer.viewport
 end

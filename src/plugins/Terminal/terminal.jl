@@ -1,11 +1,13 @@
 import Tachikoma
 
+include("Performance/performance.jl")
 include("voice.jl")
 include("usage.jl")
 include("activity.jl")
 include("selection.jl")
 include("links.jl")
 include("chat.jl")
+include("Performance/inline.jl")
 include("display.jl")
 include("web.jl")
 include("themes.jl")
@@ -92,6 +94,7 @@ mutable struct Terminal{F,B,E,A,P} <: Tachikoma.Model
     events::E
     wake::Base.Lockable{Base.RefValue{Function},ReentrantLock}
     display::TerminalDisplay
+    performance::Performance
     activity::A
     pointer::TerminalPointer
     transcript::TerminalTranscript
@@ -114,7 +117,7 @@ function Terminal(submit, snapshot::NamedTuple; bindings=DEFAULTKEYBINDINGS, eve
     Terminal(submit, Dict{Symbol,NamedTuple}(snapshot.session => snapshot), TerminalChat(snapshot.session), snapshot.session,
         Dict{Symbol,Tachikoma.ScrollPane}(), Tachikoma.TextArea(text=snapshot.draft), String[], 1, "", UInt64(0),
         nothing, nothing, nothing, mouse, false, nothing, keys, keyhints(keys), Channel{Notice}(Inf), events,
-        Base.Lockable(Ref{Function}(Returns(nothing))), TerminalDisplay(), TerminalActivity(describe, activity_style), TerminalPointer(), TerminalTranscript(), terminaltheme(submit), nothing, ModelCatalogues(), nothing, web, false)
+        Base.Lockable(Ref{Function}(Returns(nothing))), TerminalDisplay(), Performance(), TerminalActivity(describe, activity_style), TerminalPointer(), TerminalTranscript(), terminaltheme(submit), nothing, ModelCatalogues(), nothing, web, false)
 end
 
 Terminal(submit, session::Session; options...) = Terminal(submit, terminalview(session); options...)
@@ -122,6 +125,7 @@ Terminal(submit, session::Session; options...) = Terminal(submit, terminalview(s
 include("capabilities.jl")
 include("input.jl")
 
+performance(model::Terminal) = model.performance
 Tachikoma.should_quit(model::Terminal) = model.quit
 function Tachikoma.cleanup!(model::Terminal)
     restoreinput!(model)
@@ -181,6 +185,11 @@ end
 attach!(model::Terminal, value) = model.views[model.selected] = merge(model.views[model.selected], (; status=string(value)))
 
 function Tachikoma.pre_render!(model::Terminal)
+    prepare!(model.performance, ChatFrames)
+    pump!(model)
+end
+
+function pump!(model::Terminal)
     resizeterminal!(model.reports, model.terminal)
     # Unlike one-shot tool labels, the provider, display and voice streams
     # need one ordered inbox with a bounded drain per frame.
@@ -236,6 +245,12 @@ terminalsettings(callback) = nothing
 palette(model::Terminal, decoration=get(model.display.sessions, model.selected, nothing)) = something(displaytheme(decoration), model.theme)
 
 function Tachikoma.view(model::Terminal, frame::Tachikoma.Frame)
+    drawperf!(model.performance, frame.area) do
+        drawterminal!(model, frame)
+    end
+end
+
+function drawterminal!(model, frame)
     resettabs!(model.chat)
     resetweb!(model.web)
     decoration = get(model.display.sessions, model.selected, nothing)
@@ -347,5 +362,6 @@ end
 
 include("workspace.jl")
 include("Intro/intro.jl")
+include("Performance/service.jl")
 
 builtin!(:terminal, _ -> launchterminal; name="Terminal", description="Launch the interactive terminal interface.", category="Interfaces")

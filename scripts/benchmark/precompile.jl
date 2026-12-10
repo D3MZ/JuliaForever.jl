@@ -7,6 +7,7 @@ mktempdir() do directory
     withenv("XDG_STATE_HOME" => directory) do
         load = () -> JuliaForever5.apphost(; path=nothing, env=Dict{String,String}(), root=directory)
         intro = JuliaForever5.appintro(load, JuliaForever5.IntroSettings())
+        intro.performance.enabled = false
         output = IOBuffer()
         input = Base.BufferStream()
         sender = @async begin
@@ -38,6 +39,6 @@ mktempdir() do directory
             close(server)
         end
         close(host.events)
-        JuliaForever5.appterminal(host; io=devnull, input=IOBuffer("/quit\r"), tty_size=(rows=36, cols=120))
+        JuliaForever5.appterminal(host; io=devnull, input=IOBuffer("/quit\r"), tty_size=(rows=36, cols=120), on_incident=nothing)
     end
 end

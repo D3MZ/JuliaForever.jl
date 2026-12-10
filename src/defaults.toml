@@ -87,6 +87,7 @@ selected = []
 [intro]
 enabled = true
 motion = true
+boot_after_animation = false
 hit_frames = 8
 hold_frames = 2
 recoil_frames = 7
@@ -98,6 +99,9 @@ confirm_frames = 6
 fps = 60
 activity_style = "grouped"
 mouse = true
+
+[performance]
+repository = "D3MZ/JuliaForever.jl"
 
 [web]
 enabled = true

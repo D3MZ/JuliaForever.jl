@@ -1,6 +1,7 @@
 @kwdef struct IntroSettings
     enabled::Bool = DEFAULTS.intro.enabled
     motion::Bool = DEFAULTS.intro.motion
+    boot_after_animation::Bool = DEFAULTS.intro.boot_after_animation
     hit_frames::Int = DEFAULTS.intro.hit_frames
     hold_frames::Int = DEFAULTS.intro.hold_frames
     recoil_frames::Int = DEFAULTS.intro.recoil_frames
@@ -35,6 +36,8 @@ mutable struct Intro{F,A} <: Tachikoma.Model
     prompt::StartPrompt
     motion::Bool
     tick::Int
+    painted::Int
+    performance::Performance
     loading::Union{Nothing,Task}
     phase::Union{Nothing,IntroReady,IntroStarted}
     terminal::Union{Nothing,Tachikoma.Terminal}
@@ -46,7 +49,8 @@ mutable struct Intro{F,A} <: Tachikoma.Model
 end
 
 function Intro(load, settings::IntroSettings)
-    Intro(load, Overprint(settings), StartPrompt("PRESS ANY KEY TO START"), settings.motion && Tachikoma.animations_enabled(), 0, nothing, nothing, nothing, nothing, false, false, false, Ref{Function}(Returns(nothing)))
+    Intro(load, Overprint(settings), StartPrompt("PRESS ANY KEY TO START"), settings.motion && Tachikoma.animations_enabled(),
+        0, -1, Performance(), nothing, nothing, nothing, nothing, false, false, false, Ref{Function}(Returns(nothing)))
 end
 
 function Tachikoma.init!(intro::Intro, terminal::Tachikoma.Terminal)
@@ -54,6 +58,7 @@ function Tachikoma.init!(intro::Intro, terminal::Tachikoma.Terminal)
     flush(terminal.io)
 end
 
+performance(intro::Intro) = intro.performance
 Tachikoma.set_wake!(intro::Intro, wake::Function) = (intro.wake[] = wake)
 Tachikoma.handle_all_key_actions(::Intro) = true
 booted(intro) = booted(intro, intro.phase)
@@ -79,21 +84,48 @@ function closechat!(model::Terminal)
     end
 end
 
-Tachikoma.pre_render!(intro::Intro) = prepare!(intro, booted(intro))
-prepare!(intro, ::Nothing) = resizeterminal!(intro.reports, intro.terminal)
-prepare!(intro, model::Terminal) = Tachikoma.pre_render!(model)
-Tachikoma.post_render!(intro::Intro) = finish!(intro, booted(intro))
-finish!(intro, model::Terminal) = Tachikoma.post_render!(model)
-function finish!(intro, ::Nothing)
-    probeterminal!(intro.reports, intro.terminal)
-    intro.quit || boot!(intro, intro.loading)
+Tachikoma.pre_render!(intro::Intro) = prepare!(intro, intro.phase)
+function prepare!(intro, state::Union{Nothing,IntroReady})
+    prepare!(intro.performance, IntroFrames)
+    state === nothing ? resizeterminal!(intro.reports, intro.terminal) : pump!(booted(intro, state))
+end
+prepare!(intro, state::IntroStarted) = Tachikoma.pre_render!(booted(intro, state))
+
+Tachikoma.post_render!(intro::Intro) = finish!(intro, intro.phase)
+finish!(intro, state::IntroStarted) = Tachikoma.post_render!(booted(intro, state))
+function finish!(intro, state::Union{Nothing,IntroReady})
+    monitor = intro.performance
+    loading = state === nothing && intro.loading !== nothing
+    stalled = !iszero(monitor.budget) && observe!(monitor, intro.tick - 1; loading)
+    stalled && recover!(intro)
+    state === nothing && !intro.quit && boot!(intro, intro.loading)
+    monitor.finish = time_ns()
     nothing
 end
 
+function recover!(intro)
+    monitor = intro.performance
+    # Advance an animation that is already on screen rather than playing
+    # missed frames back-to-back. Keep its final pose even after a stall.
+    if intro.motion && 1 < intro.tick <= settled(intro.art.settings)
+        elapsed = monitor.frames[frameindex(monitor, monitor.frame)].interval
+        intro.tick = min(settled(intro.art.settings), intro.tick + Int(elapsed ÷ monitor.budget) - 1)
+    end
+    nothing
+end
+
+function starting(intro)
+    staged = intro.art.settings.boot_after_animation || IntroFrames in intro.performance.reported
+    !staged || !intro.motion || intro.tick > settled(intro.art.settings)
+end
+
 function boot!(intro, ::Nothing)
-    # The first frame is already on screen. Only publish the model on the UI thread.
-    load = intro.load
-    intro.loading = Threads.@spawn load()
+    if starting(intro)
+        # Only publish the model on the UI thread. Probes are unnecessary for the splash.
+        probe!(intro.reports, intro.terminal)
+        load = intro.load
+        intro.loading = Threads.@spawn Base.invokelatest(load)
+    end
     nothing
 end
 
@@ -104,6 +136,9 @@ end
 
 function mount!(intro, model::Terminal)
     model.terminal, model.reports, model.rawcapture = intro.terminal, intro.reports, intro.rawcapture
+    model.performance = intro.performance
+    sink = repairsink(model)
+    model.performance.sink === nothing && sink !== nothing && deliver!(model.performance, sink)
     Tachikoma.set_wake!(model, intro.wake[])
     startterminal!(model, model.terminal)
     intro.terminal = nothing
@@ -117,7 +152,10 @@ Tachikoma.update!(intro::Intro, event::Tachikoma.MouseEvent) = intro.phase isa I
 relay!(::Nothing, event) = nothing
 relay!(model::Terminal, event) = Tachikoma.update!(model, event)
 
-Tachikoma.update!(intro::Intro, event::Tachikoma.KeyEvent) = press!(intro, intro.phase, event)
+function Tachikoma.update!(intro::Intro, event::Tachikoma.KeyEvent)
+    input!(intro.performance)
+    press!(intro, intro.phase, event)
+end
 terminaldriver(intro, ::Nothing) = intro.terminal
 terminaldriver(intro, state::IntroReady) = booted(intro, state).terminal
 startable(intro, ::Nothing) = false
@@ -160,16 +198,25 @@ function press!(intro, state::IntroStarted, event)
 end
 
 function Tachikoma.view(intro::Intro, frame::Tachikoma.Frame)
-    draw!(intro, frame, intro.phase)
+    state = intro.phase
+    if state isa IntroStarted
+        draw!(intro, frame, state)
+        intro.performance.output = time_ns()
+    else
+        drawperf!(intro.performance, frame.area) do
+            draw!(intro, frame, state)
+        end
+    end
     intro.tick += 1
     nothing
 end
 
 function splash!(intro, frame)
-    tick = intro.tick
     last = settled(intro.art.settings)
-    if intro.motion ? tick <= last : iszero(tick)
-        paint!(intro.art, intro.motion ? tick : last)
+    tick = intro.motion ? min(intro.tick, last) : last
+    if tick != intro.painted
+        paint!(intro.art, tick)
+        intro.painted = tick
     end
     blit!(frame, intro.art)
 end

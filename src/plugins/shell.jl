@@ -80,11 +80,11 @@ preview(output::ShellOutput, page::TextPage) = previewerror(output, "The request
 preview(output::ShellOutput, failed::NamedTuple) = previewerror(output, failed.error)
 previewerror(output::ShellOutput, message) = ShellOutput(join(filter(!isempty, (output.text, message)), "\n\n"), output.path, output.exitcode, output.signal)
 
-shellexec(command, log; wait) = run(pipeline(ignorestatus(command); stdin=devnull, stdout=log, stderr=log); wait)
-shellrun(command, log, ::Nothing) = (shellexec(command, log; wait=true), false)
+shellexec(command, log; wait, errors=log) = run(pipeline(ignorestatus(command); stdin=devnull, stdout=log, stderr=errors); wait)
+shellrun(command, log, ::Nothing; errors=log) = (shellexec(command, log; wait=true, errors), false)
 
-function shellrun(command, log, timeout::Real)
-    process = shellexec(Cmd(command; detach=Sys.isunix()), log; wait=false)
+function shellrun(command, log, timeout::Real; errors=log)
+    process = shellexec(Cmd(command; detach=Sys.isunix()), log; wait=false, errors)
     expired = Ref(false)
     timer = Timer(timeout) do _
         expired[] = process_running(process)

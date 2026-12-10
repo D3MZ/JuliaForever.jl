@@ -85,6 +85,7 @@ function keyevent(event, raw)
 end
 
 function Tachikoma.update!(model::Terminal, event::Tachikoma.KeyEvent)
+    input!(model.performance)
     if !model.quit
         raw = rawinput(model.terminal)
         if model.paste !== nothing || raw == PASTE_START
@@ -120,6 +121,7 @@ function dispatchkey!(model, ::Nothing, event)
 end
 
 function Tachikoma.update!(model::Terminal, event::Tachikoma.MouseEvent)
+    input!(model.performance)
     if !model.quit
         if model.paste !== nothing
             paste!(model, rawinput(model.terminal))

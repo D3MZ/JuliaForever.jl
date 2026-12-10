@@ -175,6 +175,9 @@ function julia_main()::Cint
         return appauth(chatgptlogout, "Removed jf's local ChatGPT sign-in.")
     elseif ARGS == ["--help"] || ARGS == ["-h"]
         println(APP_USAGE)
+    elseif length(ARGS) == 5 && first(ARGS) == "--replay-intro"
+        size = (parse(Int, ARGS[3]), parse(Int, ARGS[4]))
+        JSON.print(stdout, replayintro(parse(Bool, ARGS[2]), size, parse(Float64, ARGS[5])))
     elseif !isempty(ARGS) && first(ARGS) == "web" && length(ARGS) <= 2
         port = length(ARGS) == 2 ? tryparse(Int, ARGS[2]) : nothing
         if length(ARGS) == 2 && (port === nothing || !(0 <= port <= 65535))
