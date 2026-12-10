@@ -362,6 +362,8 @@ function terminalaction!(model, ::Val{:submit}, event)
         picker!(model, modelpicker(model, parsed.name === :model ? :model : :fast))
     elseif parsed.name === :agents && agenthost(model.submit) !== nothing
         picker!(model, AgentsPanel())
+    elseif parsed.name === :voice
+        terminalaction!(model, Val(:voice), event)
     elseif !webcommand!(model, Val(parsed.name), parsed.argument)
         attach!(model, terminalsubmit(model.submit, model, Val(parsed.name), parsed.argument, draft))
         push!(model.history, draft)

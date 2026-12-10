@@ -14,7 +14,7 @@ function livevoice(voice::LiveVoice, readaudio, play, caption, ready, stopped; c
     end
 end
 
-function realtimevoice(socket, readaudio, play, caption, ready, stopped)
+function realtimevoice(socket, voice, readaudio, play, caption, ready, stopped)
     send(packet) = HTTP.WebSockets.send(socket, JSON.json(packet))
     format = (type="audio/pcm", rate=LIVE_AUDIO_RATE)
     audio = (input=(; format, transcription=(model=voice.transcription,), turn_detection=(type="server_vad",)),

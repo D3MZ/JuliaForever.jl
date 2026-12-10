@@ -25,4 +25,8 @@ end
 (voice::LiveVoice)(arguments...) = livevoice(voice, arguments...)
 include("realtime.jl")
 
-builtin!(:live_voice, options -> SessionLauncher("Live voice", LiveVoice(options.env)); name="Live voice", description="Open a separate realtime audio conversation.", category="Interfaces", isdefault=false)
+voicebackend(::Val{true}, env) = CodexVoice(env)
+voicebackend(::Val{false}, env) = LiveVoice(env)
+
+builtin!(:live_voice, options -> SessionLauncher("Live voice", voicebackend(Val(get(options, :codex, false)), options.env));
+    name="Live voice", description="Open a separate realtime audio conversation.", category="Interfaces", isdefault=false)
