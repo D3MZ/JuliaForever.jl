@@ -29,21 +29,24 @@ function tunneloutput(output, publish)
     announced = false
     try
         for line in eachline(output)
+            announced && continue
+            occursin("Requesting new quick Tunnel", line) && publish(nothing, "Setting up Cloudflare…")
             address = match(r"\|\s+(https://[a-z0-9-]+\.trycloudflare\.com)\s+\|", line)
             address === nothing || (origin = String(only(address.captures)))
-            if !announced && origin !== nothing && occursin("Registered tunnel connection", line)
-                publish(origin)
+            if origin !== nothing && occursin("Registered tunnel connection", line)
+                publish(origin, "Cloudflare connected")
                 announced = true
             end
         end
     finally
         close(output)
-        publish(nothing)
+        publish(nothing, announced ? "Cloudflare disconnected" : "Cloudflare unavailable")
     end
     nothing
 end
 
 function (plugin::Cloudflare)(target, publish)
+    publish(nothing, "Cloudflare detected")
     config = Sys.iswindows() ? "NUL" : "/dev/null"
     command = `$(plugin.executable) tunnel --config $config --no-autoupdate --protocol http2 --grace-period 0s --loglevel info --url $target`
     output = Pipe()
@@ -54,6 +57,7 @@ function (plugin::Cloudflare)(target, publish)
     catch error
         close(output)
         error isa Union{Base.IOError,SystemError} || rethrow()
+        publish(nothing, "Cloudflare unavailable")
         nothing
     end
 end

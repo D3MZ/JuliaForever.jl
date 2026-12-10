@@ -3,16 +3,17 @@ mutable struct TerminalWeb{F}
     task::Union{Nothing,Task}
     loopback::Union{Nothing,WebLink}
     remote::Union{Nothing,WebLink}
+    status::String
     opened::Bool
     focused::Bool
-    buttons::NTuple{4,Tachikoma.Button{Tachikoma.BracketButton}}
-    focus::Tachikoma.FocusRing
+    buttons::Tuple{Tachikoma.Button{Tachikoma.BracketButton},Tachikoma.Button{Tachikoma.PlainButton}}
     pressed::Union{Nothing,Tuple{CellPoint,Int}}
 end
 
 function TerminalWeb(start)
-    buttons = map(Tachikoma.Button, ("Web ↗", "", "", "Copy HTTPS link"))
-    TerminalWeb(start, nothing, nothing, nothing, true, false, buttons, Tachikoma.FocusRing(collect(buttons[2:end])), nothing)
+    badge = Tachikoma.Button("Web ↗")
+    url = Tachikoma.Button(""; button_style=Tachikoma.ButtonStyle(; decoration=Tachikoma.PlainButton()), flash_frames=0)
+    TerminalWeb(start, nothing, nothing, nothing, "", true, false, (badge, url), nothing)
 end
 
 startweb!(::Nothing, model) = nothing
@@ -36,8 +37,10 @@ function link!(ui::TerminalWeb, ::Val{:local}, link)
     nothing
 end
 
-function link!(ui::TerminalWeb, ::Val{:remote}, link)
-    ui.remote = link
+function link!(ui::TerminalWeb, ::Val{:remote}, publication::WebPublication)
+    ui.remote === publication.link || (ui.pressed = nothing)
+    ui.remote = publication.link
+    ui.status = publication.status
     nothing
 end
 
@@ -93,8 +96,8 @@ function showweb!(model, ui)
     focusweb!(model, ui, true)
 end
 
-function drawwebbutton!(button, area, buffer, normal, focused; link="")
-    button.button_style = Tachikoma.ButtonStyle(; normal=restyle(normal; hyperlink=link), focused=restyle(focused; hyperlink=link))
+function drawwebbutton!(button, area, buffer, normal, focused)
+    button.button_style = Tachikoma.ButtonStyle(button.button_style.decoration, normal, focused)
     Tachikoma.render(button, area, buffer)
 end
 
@@ -107,45 +110,34 @@ function webbadge!(ui::TerminalWeb, frame, area, accent)
     Tachikoma.margin(area; right=width)
 end
 
-function drawweblink!(button, area, buffer, link, normal, focused)
-    button.label = link.label
-    drawwebbutton!(button, area, buffer, normal, focused; link=link.url)
-end
+weblink(ui::TerminalWeb) = ui.remote === nothing ? ui.loopback : ui.remote
 
 drawweb!(::Nothing, frame, area, accent, muted) = false
 function drawweb!(ui::TerminalWeb, frame, area, accent, muted)
-    loopback, remote = ui.loopback, ui.remote
-    ui.opened && loopback !== nothing && area.height > 0 || return false
-    rows = min(remote === nothing ? 1 : 3, area.height)
-    hint = ui.focused ? "Tab Move   Enter Activate   Esc Close" : "/web Focus links"
-    y = area.y + (area.height - rows - Int(area.height > rows)) ÷ 2
-    row(offset) = Tachikoma.Rect(area.x, y + offset, area.width, 1)
-    resize!(ui.focus.items, rows)
-    ui.focus.active = clamp(ui.focus.active, 1, rows)
-    for i in 1:rows
-        button = ui.buttons[i + 1]
-        ui.focus.items[i] = button
-        button.focused = ui.focused && i == ui.focus.active
-    end
-    _, localbutton, remotebutton, copybutton = ui.buttons
-    focused = Tachikoma.Style(; fg=Tachikoma.theme().bg, bg=accent.fg, bold=true)
-    drawweblink!(localbutton, row(0), frame.buffer, loopback, accent, focused)
-    rows >= 2 && drawweblink!(remotebutton, row(1), frame.buffer, remote, accent, focused)
-    rows == 3 && drawwebbutton!(copybutton, row(2), frame.buffer, muted, focused)
-    if area.height > rows
-        footer = Tachikoma.center(row(rows), textwidth(hint), 1)
-        Tachikoma.render(Tachikoma.Paragraph(hint; style=muted), footer, frame.buffer)
+    link = weblink(ui)
+    ui.opened && link !== nothing && area.height > 0 || return false
+    rows = min(2, area.height)
+    y = area.y + (area.height - rows) ÷ 2
+    button = ui.buttons[2]
+    button.label = Tachikoma.truncate_to_width(link.label, area.width)
+    button.focused = ui.focused
+    normal = restyle(accent; underline=true, hyperlink=link.url)
+    focused = restyle(normal; fg=Tachikoma.theme().bg, bg=accent.fg)
+    drawwebbutton!(button, Tachikoma.Rect(area.x, y, area.width, 1), frame.buffer, normal, focused)
+    if rows == 2 && !isempty(ui.status)
+        line = Tachikoma.truncate_to_width(ui.status, area.width)
+        row = Tachikoma.center(Tachikoma.Rect(area.x, y + 1, area.width, 1), textwidth(line), 1)
+        Tachikoma.set_string!(frame.buffer, row.x, row.y, line, muted, row)
     end
     true
 end
 
-webaction!(model, ui, i::Int) = webaction!(model, ui, Val((:toggle, :local, :remote, :copy)[i]))
+webaction!(model, ui, i::Int) = webaction!(model, ui, Val((:toggle, :open)[i]))
 webaction!(model, ui, ::Val{:toggle}) = ui.opened ? collapseweb!(model, ui) : showweb!(model, ui)
 
-webaction!(model, ui, ::Val{:local}) = openweb!(model, ui.loopback)
-function webaction!(model, ui, ::Val{:remote})
-    renew!(ui)
-    openweb!(model, ui.remote)
+function webaction!(model, ui, ::Val{:open})
+    ui.remote === nothing || renew!(ui)
+    openweb!(model, weblink(ui))
 end
 openweb!(model, ::Nothing) = nothing
 openweb!(model, link::WebLink) = activate!(model, link.url)
@@ -167,24 +159,17 @@ function webkey!(model, ui::TerminalWeb, event)
     ui.focused || return false
     if event.key in (:escape, :ctrl_c)
         collapseweb!(model, ui)
-    elseif event.key in (:tab, :backtab) && ui.buttons[2].last_area.width > 0
-        Tachikoma.handle_key!(ui.focus, event)
     elseif event.key in (:enter, :kp_enter) || (event.key === :char && event.char === ' ')
-        button = Tachikoma.current(ui.focus)::Tachikoma.Button{Tachikoma.BracketButton}
+        button = ui.buttons[2]
         button.focused = true
         if event.action !== Tachikoma.key_repeat && button.last_area.width > 0 && Tachikoma.handle_key!(button, event.key === :kp_enter ? Tachikoma.KeyEvent(:enter) : event)
-            webaction!(model, ui, ui.focus.active + 1)
+            webaction!(model, ui, Val(:open))
         end
     else
         focusweb!(model, ui, false)
         return false
     end
     true
-end
-
-function webhit!(ui, event)
-    click = press(event)
-    findfirst(button -> Tachikoma.handle_mouse!(button, click), ui.opened ? ui.buttons : (first(ui.buttons),))
 end
 
 webmouse!(model, ::Nothing, event) = false
@@ -194,16 +179,15 @@ function webmouse!(model, ui::TerminalWeb, event)
         return false
     end
     if event.action === Tachikoma.mouse_press
-        index = webhit!(ui, event)
+        buttons = ui.opened ? ui.buttons : (first(ui.buttons),)
+        index = findfirst(button -> Tachikoma.handle_mouse!(button, event), buttons)
         ui.pressed = index === nothing ? nothing : (point(event), index)
         index !== nothing
     elseif event.action === Tachikoma.mouse_release && ui.pressed !== nothing
         (origin, index), ui.pressed = ui.pressed, nothing
-        if origin === point(event) && webhit!(ui, event) === index
-            if index > 1
-                ui.focus.active = index - 1
-                focusweb!(model, ui, true)
-            end
+        button = ui.buttons[index]
+        if origin === point(event) && Tachikoma.contains(button.last_area, event.x, event.y)
+            index == 2 && focusweb!(model, ui, true)
             webaction!(model, ui, index)
         end
         true

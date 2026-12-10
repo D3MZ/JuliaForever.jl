@@ -4,6 +4,11 @@ struct WebLink
 end
 WebLink(url) = WebLink(url, url)
 
+struct WebPublication
+    link::Union{Nothing,WebLink}
+    status::String
+end
+
 mutable struct WebInvitation
     origin::String
     token::String

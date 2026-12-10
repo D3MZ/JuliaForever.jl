@@ -116,11 +116,14 @@ function announceweb(output, ::Val{:local}, link)
     flush(output)
 end
 
-function announceweb(output, ::Val{:remote}, link::WebLink)
-    println(output, "HTTPS (private sign-in link): ", link.url)
-    flush(output)
+function announceweb(output, ::Val{:remote}, publication::WebPublication)
+    link = publication.link
+    if link !== nothing
+        println(output, "HTTPS (private sign-in link): ", link.url)
+        flush(output)
+    end
+    nothing
 end
-announceweb(output, ::Val{:remote}, ::Nothing) = nothing
 
 function appweb(harness=apphost(; directory=joinpath(pwd(), ".juliaforever", "web")); port=8080, output=stdout)
     startweb(harness, port, Base.Fix1(announceweb, output))

@@ -389,9 +389,9 @@ function webpublish(interface, server, publish, announce; options...)
     # The publisher never receives the unrestricted loopback listener.
     origin = weblisten(interface, "127.0.0.1", 0; access, options...)
     tunnel = try
-        publish(weburl(origin), url -> begin
+        publish(weburl(origin), (url, status) -> begin
             publish!(access, url)
-            announce(Val(:remote), weblink(access))
+            announce(Val(:remote), WebPublication(weblink(access), status))
         end)
     catch
         HTTP.forceclose(origin)
