@@ -7,14 +7,12 @@ const INTEGERPROPERTY = (type="integer",)
 const BOOLEANPROPERTY = (type="boolean",)
 parameters(properties; required=Tuple(keys(properties))) = (type="object", properties, required=String.(required))
 
-struct ToolPlan{Role}
-    operation::Symbol
-end
+struct ToolPlan{Role,Operation} end
 
-(plan::ToolPlan{Role})(arguments) where Role = Invocation{Role}(plan.operation, arguments)
+(::ToolPlan{Role,Operation})(arguments) where {Role,Operation} = Invocation{Role}(Operation, arguments)
 
-ToolSpec(role::Symbol, name::Symbol, description, properties; operation=name, options...) =
-    ToolSpec(name, description, parameters(properties; options...), ToolPlan{role}(operation), role)
+ToolSpec(role::Symbol, name::Symbol, description, properties; operation::Symbol=name, options...) =
+    ToolSpec(name, description, parameters(properties; options...), ToolPlan{role,operation}(), role)
 
 basetools() = plugintools(DEFAULTENTRIES)
 

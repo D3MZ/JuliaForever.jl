@@ -55,6 +55,7 @@ Constructors should be be cased the same as the struct that they're constructing
 
 Default to dataflow programming and have the structs and constructors do most of the heavy lifting.
 Every if/else branching needs to be provably impossible to construct without dispatch, they should only be reserved for "business logic" operations.
+Do not implement fallbacks. Resolve required settings, dependencies, and inputs at their source or construction boundary. Missing or invalid required inputs must be surfaced explicitly, never silently replaced with alternate values, implementations, or execution paths.
 Do not wrap code just to fit an 80-character line limit or any other fixed width. Break lines only when it improves readability or clarifies structure.
 
 Be terse. Assume expert users. Keep benchmark write-ups to the results table alone.
@@ -78,13 +79,3 @@ Code must be clear from hydrological, mathematical, and CS perspectives
 Never hardcode Float64: no literal 0.0 or 1.0 in kernels or constructors. Use zero(grid), one(grid), convert(FT, 1//2), or rational literals
 Minimize allocation; favor inline computation
 Dispatch over conditionals: use Julia's type system and multiple dispatch instead of if/else branching. Backend-specific code goes in ext/ extensions, not if branches in src/
-
-## Julia source token budget
-
-Keep `src/**/*.jl` strictly below **100,000 tokens**. Count each file separately with `o200k_base`, including comments and strings. Check before committing source changes; the count includes tracked and non-ignored new Julia files:
-
-```sh
-uv run --no-project --with tiktoken==0.12.0 python scripts/source_tokens.py
-```
-
-If a feature cannot be made small enough without sacrificing readability, simplify existing code elsewhere in the same change until the total is back under budget. Large, human-readable refactors are welcome if they preserve the plug-in architecture, information hiding, axiomatic design, and all other project requirements. Do not minify code or move it out of `src/` to meet the budget.

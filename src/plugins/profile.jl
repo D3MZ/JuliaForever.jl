@@ -62,7 +62,7 @@ function environmentsettings(env)
 end
 
 function basesettings(env)
-    defaults = Base.structdiff(DEFAULTS, NamedTuple{(:app, :providers)})
+    defaults = Base.structdiff(DEFAULTS, NamedTuple{(:app, :providers, :keybindings)})
     pricing = merge(defaults.pricing, (; cache_path=pricecachepath(env)))
     merge(defaults, (; pricing, authentication=(;), tools=basetools(),
         prices=nothing, options=(;), keys=(), theme=theme().name))
