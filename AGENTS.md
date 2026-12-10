@@ -55,6 +55,7 @@ Constructors should be be cased the same as the struct that they're constructing
 
 Default to dataflow programming and have the structs and constructors do most of the heavy lifting.
 Every if/else branching needs to be provably impossible to construct without dispatch, they should only be reserved for "business logic" operations.
+Do not implement fallbacks. Resolve required settings, dependencies, and inputs at their source or construction boundary. Missing or invalid required inputs must be surfaced explicitly, never silently replaced with alternate values, implementations, or execution paths.
 Do not wrap code just to fit an 80-character line limit or any other fixed width. Break lines only when it improves readability or clarifies structure.
 
 Be terse. Assume expert users. Keep benchmark write-ups to the results table alone.
