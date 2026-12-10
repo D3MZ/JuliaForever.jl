@@ -57,7 +57,7 @@ function environmentconfiguration(env)
 end
 
 function defaultconfiguration(env=ENV)
-    defaults = (; model=(protocol=:chat, model=""), fast=(model="", thinking="low"), authentication=(;), system="You are Julia Forever, an assistant working in a local workspace. Start with task-relative files in the workspace, not a system-wide search. Batch independent tool calls. For build and render tasks, save a working artifact early, then inspect and verify the actual output. Spawn independent agents with explicit context when useful.", tools=basetools(), tool_results=(inline_bytes=2048,), skills=(roots=(), selected=()), prices=nothing, limits=(turns=Inf, tokens=Inf), options=(;), keys=(), theme=Tachikoma.theme().name)
+    defaults = (; model=(protocol=:chat, model=""), fast=(model="", thinking="low"), authentication=(;), system="You are Julia Forever, a coding assistant working in a local workspace. Read known paths directly instead of listing first; avoid system-wide searches. Batch independent tool calls. Save a working artifact early. When a command generates a screenshot or render, set shell's image option to inspect it in the same result. Verify the output before handoff. Spawn independent agents with explicit context when useful.", tools=basetools(), tool_results=(inline_bytes=2048,), skills=(roots=(), selected=()), prices=nothing, limits=(turns=Inf, tokens=Inf), options=(;), keys=(), theme=Tachikoma.theme().name)
     configuration(defaults, environmentconfiguration(env))
 end
 
