@@ -16,7 +16,7 @@ authheaders(::Union{Val{:openai},Val{:openrouter}}, token::String) = ("Authoriza
 responseoptions(::Val, thinking) = thinking == "off" ? (;) : (reasoning=(effort=thinking,),)
 responseoptions(::Union{ChatGPT,Codex}, thinking) = thinking == "off" ? (;) : (reasoning=(effort=thinking, summary="auto"),)
 responseinstructions(::Val, system, input) = (; instructions=system, input)
-responseinstructions(::ChatGPT, system, input) = (input=((role="developer", content=system), input...),)
+responseinstructions(::ChatGPT, system, input) = (; input=vcat(NamedTuple[(role="developer", content=system)], input))
 responsemodel(::Val, model) = model
 responsemodel(::Union{Val{:openai},ChatGPT,Codex}, model) = subscriptionmodelid(model)
 
@@ -53,13 +53,14 @@ cacheheaders(id::UUID) = ("session-id" => string(id),)
 
 responsecallid(id) = first(split(string(id), '|'; limit=2))
 
-function responsesinput(request)
+Base.@nospecializeinfer function responsesinput(@nospecialize(request))
     model = request.model
     source = (model.protocol, model.endpoint, responsemodel(Val(model.protocol), model.model))
     history = request.history
     items = NamedTuple[]
     pending = Set{Symbol}()
-    for event in history
+    for index in 1:length(history)
+        event = history[index]
         if event isa Union{FinalResponse,ToolRequests}
             native = event.native
             blocks = native isa NamedTuple && get(native, :source, nothing) == source ? native.blocks : synthesized(Val(:responses), event)
@@ -77,10 +78,10 @@ function responsesinput(request)
             append!(items, wiremessages(Val(:responses), event, history))
         end
     end
-    Tuple(items)
+    items
 end
 
-function requestbody(protocol::NativeResponses, request)
+Base.@nospecializeinfer function requestbody(protocol::NativeResponses, @nospecialize(request))
     model = responsemodel(protocol, request.model.model)
     fields = responseinstructions(protocol, request.system, responsesinput(request))
     tools = isempty(request.tools) ? (;) : (tools=map(tool -> merge((type="function", strict=false), toolschema(tool)), request.tools),)
@@ -92,9 +93,8 @@ end
 responseblock(::Union{ChatGPT,Val{:openai}}, item) = item
 responseblock(protocol, item) = item.type == "reasoning" ? item : Base.structdiff(item, NamedTuple{(:id,)})
 
-function responsesreply(request, response)
+function responsesreply(model::Model, response)
     wire = responseevent(Val(:responses), response)
-    model = request.model
     id = responsemodel(Val(model.protocol), model.model)
     source = (model.protocol, model.endpoint, id)
     blocks = map(item -> responseblock(Val(model.protocol), item), response.output)
@@ -164,7 +164,7 @@ function responsesattempt(url, body, headers, emit; post)
     return terminal
 end
 
-function responsesstream(request, emit, auth=request.headers; post=HTTP.post)
+Base.@nospecializeinfer function responsesstream(@nospecialize(request), emit, auth=request.headers; post=HTTP.post)
     isempty(request.model.model) && return ChatGPTFailure("Choose a model with /model ID or JULIAFOREVER_MODEL.")
     url = requesturl(request.model)
     affinity = cacheheaders(cacheaffinity(Val(request.model.protocol), request))
@@ -177,7 +177,7 @@ function responsesstream(request, emit, auth=request.headers; post=HTTP.post)
     result isa NamedTuple || return result
     get(result, :status, "completed") in ("completed", "incomplete") || return ChatGPTFailure("The model did not complete the response.")
     try
-        responsesreply(request, result)
+        responsesreply(request.model, result)
     catch error
         error isa InterruptException && rethrow()
         ChatGPTFailure("The model returned an invalid response or tool request.")
