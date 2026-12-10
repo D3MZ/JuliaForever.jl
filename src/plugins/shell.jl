@@ -23,7 +23,15 @@ struct ShellOutput
     signal::Int
 end
 
+struct ShellImage{I<:ImagePage}
+    output::ShellOutput
+    image::I
+end
+
 Base.show(io::IO, output::ShellOutput) = print(io, output.text)
+Base.show(io::IO, output::ShellImage) = print(io, tooloutput(output))
+tooloutput(output::ShellImage) = join(filter(!isempty, (output.output.text, output.image.note)), "\n\n")
+toolstatus(output::ShellImage, call) = toolstatus(output.output, call)
 tooloutput(output::ShellOutput) = output.text
 toolstatus(output::ShellOutput, call) = success(output) ? (:tool_finished, (;)) : (:tool_failed, (; output.exitcode, output.signal))
 Base.success(output::ShellOutput) = iszero(output.exitcode) && iszero(output.signal)
@@ -33,6 +41,11 @@ function (shell::ShellTools)(request)
     settings = get(request, :shell_settings, ShellSettings())
     timeout = something(get(request.arguments, :timeout, nothing), settings.timeout_seconds)
     timeout isa Real && 0 <= timeout <= typemax(Int) ÷ 1000 || return (; error="Shell timeout must be a nonnegative time in seconds.")
+    output = capture(command, settings, timeout)
+    preview(output, shell, get(request.arguments, :image, nothing), request)
+end
+
+function capture(command, settings::ShellSettings, timeout)
     path, log = mktemp()
     kept = false
     try
@@ -47,6 +60,22 @@ function (shell::ShellTools)(request)
         kept || rm(path; force=true)
     end
 end
+
+preview(output::ShellOutput, shell, ::Nothing, request) = output
+function preview(output::ShellOutput, shell, path::AbstractString, request)
+    success(output) || return output
+    settings = get(request, :read_settings, ReadSettings())
+    files = FileTools(shell.root)
+    target = readpath(files, path)
+    isfile(target) || return previewerror(output, "Image not found: $path")
+    page = files(Val(:read); path=target, limit=0, settings, assets=get(request, :assets, nothing))
+    preview(output, page)
+end
+
+preview(output::ShellOutput, image::ImagePage) = ShellImage(output, image)
+preview(output::ShellOutput, page::TextPage) = previewerror(output, "The requested output is not a supported image.")
+preview(output::ShellOutput, failed::NamedTuple) = previewerror(output, failed.error)
+previewerror(output::ShellOutput, message) = ShellOutput(join(filter(!isempty, (output.text, message)), "\n\n"), output.path, output.exitcode, output.signal)
 
 shellexec(command, log; wait) = run(pipeline(ignorestatus(command); stdin=devnull, stdout=log, stderr=log); wait)
 shellrun(command, log, ::Nothing) = (shellexec(command, log; wait=true), false)

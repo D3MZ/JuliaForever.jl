@@ -185,7 +185,7 @@ function toolstatus(value::NamedTuple, call)
 end
 
 toolsettings(run, ::Val) = (;)
-toolsettings(run, ::Val{:shell}) = (; shell_settings=get(run.agent.settings, :shell, ShellSettings()))
+toolsettings(run, ::Val{:shell}) = merge(toolsettings(run, Val(:files)), (; shell_settings=get(run.agent.settings, :shell, ShellSettings())))
 toolsettings(run, ::Val{:files}) = (; read_settings=get(run.agent.settings, :read, ReadSettings()), assets=assetsource(get(run.agent.plugins, :assets, nothing)))
 
 function perform(run::Run, session::Session, invocation::Invocation{Role}, call_id=nothing) where Role

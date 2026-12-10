@@ -93,7 +93,15 @@ imageparts(protocol, note, mime, ::Nothing) = (wiretext(protocol, note * " Image
 
 toolcontent(protocol, value) = tooloutput(value)
 toolcontent(protocol, value::ImagePage) = imageparts(protocol, value.note, value.mime, pagebytes(value.data))
-toolimages(protocol, event) = Tuple(Iterators.flatten(toolcontent(protocol, result.value) for result in event.results if result.value isa ImagePage))
+function toolcontent(protocol, value::ShellImage)
+    text = value.output.text
+    image = toolcontent(protocol, value.image)
+    isempty(text) ? image : (wiretext(protocol, text), image...)
+end
+outputimages(value) = ()
+outputimages(value::ImagePage) = (value,)
+outputimages(value::ShellImage) = (value.image,)
+toolimages(protocol, event) = Tuple(Iterators.flatten(toolcontent(protocol, image) for result in event.results for image in outputimages(result.value)))
 
 function wireasset(protocol, asset)
     bytes = assetbytes(ASSET_SOURCE[], asset)
@@ -130,7 +138,7 @@ eventcalls(::Event) = ()
 eventcalls(event::ToolRequests) = event.calls
 callname(history, id) = last(Tuple(call.name for event in history for call in eventcalls(event) if call.id == id))
 geminiresult(value) = value
-geminiresult(value::Union{TextPage,ImagePage,ShellOutput}) = tooloutput(value)
+geminiresult(value::Union{TextPage,ImagePage,ShellOutput,ShellImage}) = tooloutput(value)
 
 function wiremessages(protocol::Val{:gemini}, event::ToolsCompleted, history)
     parts = map(result -> (functionResponse=(id=string(result.id), name=string(callname(history, result.id)), response=(result=geminiresult(result.value),)),), event.results)
