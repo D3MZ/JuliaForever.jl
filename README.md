@@ -18,20 +18,10 @@ One agent per prompt. Agents run concurrently in the same chat and can look up o
 *10-trial medians on Ubuntu x86-64. Third-party commits come from public release tags (DSH: CLI / TUI). [Benchmark method](scripts/benchmark/README.md).*
 <!-- harness-benchmark:end -->
 
-### Task benchmark: Pi vs. Julia Forever
-
-One trial per task on an Apple M1 Max: JF `2bd6f22` (native TUI, cache affinity enabled) vs. Pi 1.9.0 (RPC). Both used identical synthetic prompts and starting files with `gpt-6-luna` at max reasoning via ChatGPT subscriptions. The two long prompts started at 28–45k input tokens per request.
-
 | Harness | Tokens | API equivalent | Time | Passed |
 |---|---|---:|---:|---:|
 | JF | `↑115k ↓18k R611k CH84.1%` | $0.02685 | 9m10 | 3/4 |
 | Pi | `↑113k ↓20k R1.0M CH90.0%` | $0.03128 | 8m59 | 3/4 |
-
-Both scored 22/26 artifact checks: crossed-quote replay (8/8), revision-driven Blender faceplate (10/10), FIFO fill ledger (4/4), and Blender pivot repair (0/4). A task passes if every artifact check passes. Both hit the 1m45 pivot cap without saving the edit. JF also reached the 5m faceplate cap, but its saved files passed grading, including regeneration for a different revision family.
-
-Neither harness had a follow-up cache miss on the long tasks (JF 0/16, Pi 0/24). Across all tasks, JF missed 9/31 follow-up calls and Pi missed 3/31; first calls are excluded.
-
-↑ uncached input · ↓ output including reasoning · R cached input · CH cached share of total input. Time sums turns from submission, excluding startup and grading. Costs use [GPT-6 Luna standard API rates](https://developers.openai.com/api/docs/models/gpt-6-luna#pricing), not subscription charges. Tokens and costs include only usage recorded before cutoff. [Previous suite](https://github.com/D3MZ/JuliaForever.jl/blob/7961abf/README.md#task-benchmark-pi-vs-julia-forever).
 
 [![Tracked Julia lines colored by when they were last edited](https://raw.githubusercontent.com/D3MZ/JuliaForever.jl/refs/heads/generated/julia-history/charts/default.svg)](https://github.com/D3MZ/JuliaForever.jl/actions/workflows/julia-history.yml)
 
