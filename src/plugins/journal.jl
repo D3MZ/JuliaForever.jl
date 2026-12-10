@@ -10,28 +10,65 @@ checkpoint(commit::Commit) = commit
 checkpoint(record::CostCheckpoint) = record.commit
 costbooks() = Base.Lockable(Dict{UUID,CostBook{USD}}())
 
-struct Journal{B}
+struct JournalDelta{R}
+    record::R
+end
+
+withprevious(commit::Commit, session::Session) = Commit(commit.run, session, commit.events)
+withprevious(record::CostCheckpoint, session::Session) = CostCheckpoint(withprevious(record.commit, session), record.path, record.prior)
+checkpoint(_, record::Union{Commit,CostCheckpoint}) = record
+checkpoint(previous, delta::JournalDelta) = withprevious(delta.record, restore(checkpoint(previous)))
+
+mutable struct JournalTail
+    session::Union{Nothing,Session}
+    offset::Int64
+end
+
+struct Journal{G,B}
     directory::String
-    guards::Base.Lockable{Dict{Symbol,ReentrantLock},ReentrantLock}
+    guards::G
     books::B
 end
 
-Journal(directory::AbstractString) = Journal(mkpath(directory), Base.Lockable(Dict{Symbol,ReentrantLock}()), costbooks())
+Journal(directory::AbstractString) = Journal(mkpath(directory), Base.Lockable(Dict{Symbol,Base.Lockable{JournalTail,ReentrantLock}}()), costbooks())
 (journal::Journal)(operation::Symbol, value) = journaloperation(journal, Val(operation), value)
-journalguard(journal::Journal, id::Symbol) = lock(guards -> get!(ReentrantLock, guards, id), journal.guards)
+journalguard(journal::Journal, id::Symbol) = lock(guards -> get!(() -> Base.Lockable(JournalTail(nothing, 0)), guards, id), journal.guards)
 journalpath(journal::Journal, id) = joinpath(journal.directory, string(id) * ".jls")
 
 function withjournal(f, journal, id, mode)
-    lock(journalguard(journal, id)) do
-        open(f, journalpath(journal, id), mode)
+    lock(journalguard(journal, id)) do tail
+        open(io -> f(io, tail), journalpath(journal, id), mode)
     end
 end
 
+function remember!(tail::JournalTail, io, commit)
+    tail.session = restore(commit)
+    tail.offset = position(io)
+    nothing
+end
+
 journalentries(stream) = Iterators.map(deserialize, Iterators.takewhile(!eof, Iterators.repeated(stream)))
-lastcheckpoint(stream) = foldl((_, record) -> record, journalentries(stream))
+checkpoints(stream) = Iterators.accumulate(checkpoint, journalentries(stream))
+lastcheckpoint(stream) = foldl(checkpoint, journalentries(stream))
 journalcheckpoint(journal, id) = journal(:load, id)
-journalcheckpoint(journal::Journal, id) = withjournal(lastcheckpoint, journal, id, "r")
-journaloperation(journal::Journal, ::Val{:append}, record) = withjournal(io -> serialize(io, record), journal, checkpoint(record).previous.id, "a")
+function journalcheckpoint(journal::Journal, id)
+    withjournal(journal, id, "r") do io, tail
+        record = lastcheckpoint(io)
+        remember!(tail, io, checkpoint(record))
+        record
+    end
+end
+
+function journaloperation(journal::Journal, ::Val{:append}, record)
+    commit = checkpoint(record)
+    withjournal(journal, commit.previous.id, "a") do io, tail
+        seekend(io)
+        # Keep full checkpoints at forks or discontinuities; contiguous commits need only new events.
+        contiguous = tail.offset == position(io) && tail.session === commit.previous
+        serialize(io, contiguous ? JournalDelta(withprevious(record, Session(commit.previous.id))) : record)
+        remember!(tail, io, commit)
+    end
+end
 journaloperation(journal::Journal, ::Val{:load}, id::Symbol) = checkpoint(journalcheckpoint(journal, id))
 
 journaloperation(journal::Journal, ::Val{:list}, _) = Tuple(Symbol(first(splitext(file))) for file in readdir(journal.directory) if endswith(file, ".jls"))
@@ -83,7 +120,7 @@ charge!(journal, account::CostAccount, ::Nothing) = nothing
 charge!(journal, account::CostAccount, amount::Real) = charge!(account.book, account.path, amount)
 function charge!(journal::Journal, account::CostAccount, amount::Real)
     root = first(account.path)
-    lock(journalguard(journal, Symbol(string(root)))) do
+    lock(journalguard(journal, Symbol(string(root)))) do _
         open(io -> serialize(io, (account.path, amount)), ledgerpath(journal, root), "a")
         charge!(account.book, account.path, amount)
     end
