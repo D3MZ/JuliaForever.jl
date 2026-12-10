@@ -8,3 +8,7 @@ skillpaths(roots) = Tuple(joinpath(folder, "SKILL.md") for root in roots if isdi
 skillname(path) = basename(dirname(path))
 discoverskills(roots) = map(path -> Skill(skillname(path), path, read(path, String)), skillpaths(roots))
 loadskills(request) = Tuple(skill for skill in discoverskills(request.roots) if skill.name ∈ request.selected)
+
+disabledcallback(::Val{:skills}) = Returns(())
+
+builtin!(:skills, _ -> loadskills; name="Skills", description="Load selected instruction resources.", category="Tools")

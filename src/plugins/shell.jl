@@ -17,3 +17,8 @@ function (shell::ShellTools)(request)
         close(errors)
     end
 end
+
+builtin!(:shell, options -> ShellTools(options.root); name="Shell", description="Run commands in the workspace.", category="Tools",
+    tools=(
+        shell=ToolSpec(:shell, "Run a shell command in the workspace.", parameters((command=STRINGPROPERTY,)), arguments -> Invocation{:shell}(:run, arguments)),
+    ))

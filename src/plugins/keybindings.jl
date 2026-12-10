@@ -82,3 +82,5 @@ end
 function bindinghelp(bindings)
     ["$chords  ·  $label" for (chords, label) in bindinglabels(bindings, ((action, label, typemax(Int)) for (action, label) in KEYHELP)) if !isempty(chords)]
 end
+
+builtin!(:keybindings, _ -> keybindings; name="Key bindings", description="Map input keys to semantic actions.", category="Core")

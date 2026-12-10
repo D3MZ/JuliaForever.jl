@@ -47,9 +47,10 @@ function appagent(; path=apppreferences(), saved=loadapppreferences(path), env=E
     web = websettings(merge((enabled=get(get(saved, :pairing, (;)), :enabled, true),), get(saved, :web, (;))))
     cloudflare = CloudflareSettings(; get(saved, :cloudflare, (;))...)
     profile = (model=configuration(configuration(model, globalmodel), get(models, protocol, (;))), fast=merge(fast, get(fastmodels, protocol, (;))),
-        skills=get(saved, :skills, (;)), codex=get(saved, :codex, (;)), read=get(saved, :read, (;)), tool_results=get(saved, :tool_results, (;)), limits=get(saved, :limits, (;)), theme=get(saved, :theme, defaults.theme), intro=get(saved, :intro, (;)), web, cloudflare)
+        skills=get(saved, :skills, (;)), codex=get(saved, :codex, (;)), read=get(saved, :read, (;)), tool_results=get(saved, :tool_results, (;)), limits=get(saved, :limits, (;)), theme=get(saved, :theme, defaults.theme), intro=get(saved, :intro, (;)), plugins=get(saved, :plugins, (;)), web, cloudflare)
     values = plugins.configuration((; defaults, profile, overrides))
-    composeagent(merge(cloudflareplugins(values.cloudflare, env), plugins), values; env)
+    pluginbase = path === nothing ? root : dirname(abspath(path))
+    composeagent(merge(cloudflareplugins(values.cloudflare, env), plugins), values; env, root, directory, pluginbase)
 end
 
 function apphost(; path=apppreferences(), options...)
@@ -91,11 +92,12 @@ terminalplugins(callback::Base.Fix1{typeof(submit),H}) where {H<:Host} = hoststa
 
 function appterminal(host; launch=nothing, options...)
     agent = hoststate(host).agent
+    requireplugins(agent.plugins, (:terminal, :keybindings))
     bindings = agent.plugins.keybindings(agent.settings.keys)
     initial = terminalview(activesession(host))
     describe = call -> describecall(hoststate(host).agent, call)
     settings = websettings(get(agent.settings, :web, (;)))
-    web = settings.enabled && agent.plugins.terminal === launchterminal ? (; web=TerminalWeb(announce -> startweb(host, settings.port, announce))) : (;)
+    web = settings.enabled && haskey(agent.plugins, :web) && agent.plugins.terminal === launchterminal ? (; web=TerminalWeb(announce -> startweb(host, settings.port, announce))) : (;)
     something(launch, agent.plugins.terminal)(Base.Fix1(submit, host), initial; bindings, events=host.events, describe, web..., options...)
 end
 
@@ -113,6 +115,7 @@ webpublisher(::DisabledCapability) = nothing
 
 function startweb(harness, port, announce)
     plugins = hoststate(harness).agent.plugins
+    requireplugins(plugins, webrequirements())
     if plugins.web === serveweb
         publisher = webpublisher(get(plugins, :cloudflare, nothing))
         serveweb(harness; port, publisher, announce)

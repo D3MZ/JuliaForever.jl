@@ -10,7 +10,7 @@ screenagent(agent, adapter, instructions; bindings=(;)) = screenagent(agent, get
 screenagent(agent, screen, code, tool, adapter, instructions, bindings) = agent
 
 function screenagent(agent, screen::Screen, code::CodeMode, tool::ToolSpec, adapter, instructions, bindings)
-    julia = ToolSpec(tool.name, tool.description * " Use `screen` for workspace views.", tool.parameters, tool.plan)
+    julia = ToolSpec(tool.name, tool.description * " Use `screen` for workspace views.", tool.parameters, tool.plan, tool.owner)
     callback = request -> adapter(request.session) do
         withworkspace(code, request.session.id) do scope
             isdefined(scope, :screen) || Core.eval(scope, :(const screen = $screen))
@@ -23,3 +23,5 @@ function screenagent(agent, screen::Screen, code::CodeMode, tool::ToolSpec, adap
     settings = merge(agent.settings, (; system=agent.settings.system * "\n\n" * instructions, tools=merge(agent.settings.tools, (; julia))))
     AgentSpec(merge(agent.plugins, (; code=callback)), settings)
 end
+
+builtin!(:screen, _ -> Screen(); name="Screen", description="Let the agent display inline output or mount a workspace view.", category="Interfaces")

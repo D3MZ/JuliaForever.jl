@@ -9,7 +9,7 @@ end
 
 function cloudflareplugins(settings, env)
     executable = settings.enabled && haskey(env, "PATH") ? Sys.which(settings.executable) : nothing
-    executable === nothing ? (;) : (; cloudflare=Cloudflare(executable))
+    executable === nothing ? (;) : instantiateplugins((BUILTINENTRIES.cloudflare,), (; executable))
 end
 
 struct QuickTunnel
@@ -61,3 +61,5 @@ function (plugin::Cloudflare)(target, publish)
         nothing
     end
 end
+
+builtin!(:cloudflare, options -> Cloudflare(options.executable); name="Cloudflare Tunnel", description="Publish a private HTTPS sign-in link for this web interface.", category="Interfaces", isdefault=false)

@@ -27,7 +27,7 @@ The small browser module sends actions and query values, applies trusted server-
 
 ## Component catalogue
 
-`ComponentController` projects the published roles in `host.registry`. Display metadata is optional; unknown roles receive a generated label and the Extensions category. The browser never contains a duplicate component catalogue.
+`ComponentController` projects the published roles in `host.registry`. Each plugin can supply display metadata. Roles registered as callbacks receive a generated label and the Extensions category. The browser reads the live registry.
 
 ```julia
 controller = ComponentController(host;
@@ -50,7 +50,7 @@ Opening Components discovers the new role. Completed runs refresh discovery, so 
 | Reload the browser | Retrieve controller state from Julia. |
 | Restart Julia | Recreate the controller; persistent profiles remain a separate configuration concern. |
 
-Core role metadata describes presentation and valid disable behavior. It does not determine discovery: the actual registered roles determine the catalogue. A custom capability can declare `tools=(...)` in its metadata to keep its advertised tool names aligned with its toggle. Current interface instances continue running when an interface capability is disabled for future launches.
+Tools declared by a `Plugin` follow its registered role. A callback registered directly can still list its existing tool names in the controller metadata. Current interface instances continue running when an interface capability is disabled for future launches.
 
 ## Independence and the design matrix
 

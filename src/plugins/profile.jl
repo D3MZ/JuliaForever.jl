@@ -1,5 +1,5 @@
 function baseplugins(; root=pwd(), directory=joinpath(root, ".juliaforever"))
-    (; policy=nextactions, context, compaction=compact, provider, authentication=authheaders, tools=toolplan, code=CodeMode(), screen=Screen(), assets=Assets(joinpath(directory, "assets")), files=FileTools(root), shell=ShellTools(root), journal=Journal(directory), logging=lognotice, skills=loadskills, spawn=spawnplan, usage, limits, configuration, keybindings, commands=command, terminal=launchterminal, web=serveweb, cli=launchcli)
+    instantiateplugins(DEFAULTENTRIES, (; root, directory))
 end
 
 """A plugin layer selecting grouped turn activity or flat tool cards in the terminal."""
@@ -26,21 +26,31 @@ function codexenabled(settings, mode)
     Val(settings.model.protocol) isa Codex || Sys.which("codex") !== nothing
 end
 
-function composeagent(plugins, values; env=ENV)
+function composeagent(plugins, values; env=ENV, root=pwd(), directory=joinpath(root, ".juliaforever"), pluginbase=root)
+    selection = get(values, :plugins, (;))
+    extensions = discoverplugins(BUILTINENTRIES, get(selection, :roots, ()), pluginbase)
+    excluded = map(Symbol, get(selection, :disabled, ()))
+    required = (runrequirements()..., hostrequirements()..., configurationrequirements()...)
+    blocked = intersect(required, excluded)
+    isempty(blocked) || throw(ArgumentError("Cannot disable required plugin roles: $(join(blocked, ", "))."))
+    entries = merge(BUILTINENTRIES, extensions)
     settings = settingsconfiguration(values)
+    settings = merge(settings, (; pluginentries=extensions, tools=merge(plugintools(extensions), settings.tools)))
+    plugins = merge(instantiateplugins(withoutroles(extensions, excluded), (; root, directory, env)), plugins)
     route = Val(settings.model.protocol)
     if route isa NativeResponses && plugins.provider === provider
         plugins = merge(plugins, (; provider=Base.Fix1(provider, route)))
     end
     if codexenabled(settings)
-        directory = plugins.journal isa Journal ? plugins.journal.directory : joinpath(pwd(), ".juliaforever")
-        plugins = merge(codexmediaplugins(directory), plugins)
-        settings = merge(settings, (tools=merge(codexmediatools(), settings.tools),))
+        mediadirectory = plugins.journal isa Journal ? plugins.journal.directory : directory
+        options = (; directory=mediadirectory, env, root)
+        plugins = merge(instantiateplugins((entries.image_generation, entries.dictation), options), plugins)
+        settings = merge(settings, (; tools=merge(entries.image_generation.tools, settings.tools)))
     end
     if !isempty(get(env, "OPENAI_API_KEY", ""))
-        plugins = merge((; live_voice=SessionLauncher("Live voice", LiveVoice(env))), plugins)
+        plugins = merge(instantiateplugins((entries.live_voice,), (; env)), plugins)
     end
-    AgentSpec(plugins, settings)
+    agentprofile(AgentSpec(withoutroles(plugins, excluded), settings))
 end
 
 function environmentconfiguration(env)
@@ -64,10 +74,13 @@ end
 defaultsettings() = settingsconfiguration(defaultconfiguration())
 AgentSpec(; plugins=baseplugins(), settings=defaultsettings()) = AgentSpec(plugins, settings)
 
-function configuredagent(path; plugins=baseplugins(), overrides=(;))
+configurationrequirements() = (:configuration,)
+
+function configuredagent(path; root=pwd(), directory=joinpath(root, ".juliaforever"), plugins=baseplugins(; root, directory), overrides=(;))
     profile = readconfig(path)
+    requireplugins(plugins, configurationrequirements())
     values = plugins.configuration((defaults=defaultconfiguration(), profile, overrides))
-    composeagent(plugins, values)
+    composeagent(plugins, values; root, directory, pluginbase=dirname(abspath(path)))
 end
 
 function settingsconfiguration(values)

@@ -1,3 +1,5 @@
+runrequirements() = (:policy, :context, :provider, :authentication, :tools, :journal, :limits)
+
 struct AgentSpec{P,S}
     plugins::P
     settings::S

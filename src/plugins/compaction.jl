@@ -60,3 +60,7 @@ function contextstep!(history::Vector{Event}, event::ContextSummary)
     push!(history, UserMessage("Summary of earlier conversation:\n" * event.content))
     append!(history, retained)
 end
+
+disabledcallback(::Val{:compaction}) = nothing
+
+builtin!(:compaction, _ -> compact; name="Compaction", description="Compact model context without discarding journal history.", category="Core")

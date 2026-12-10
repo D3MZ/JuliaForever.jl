@@ -418,3 +418,5 @@ function serveweb(submit; host="127.0.0.1", port=8080, events=nothing, snapshot=
         rethrow()
     end
 end
+
+builtin!(:web, _ -> serveweb; name="Web", description="Present this browser interface and HTTP API.", category="Interfaces")

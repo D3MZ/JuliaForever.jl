@@ -50,4 +50,6 @@ codexmediatools() = (generate_image=ToolSpec(:generate_image,
     "Generate a PNG from a text prompt using Codex. Return the generated file path to the user. Do not substitute a drawing or an SVG.",
     parameters((prompt=STRINGPROPERTY,)), arguments -> Invocation{:image_generation}(:generate, arguments)),)
 
-codexmediaplugins(directory) = (; image_generation=CodexImages(joinpath(abspath(directory), "images")), dictation=DraftAction("Dictate", codextranscribe))
+builtin!(:image_generation, options -> CodexImages(joinpath(abspath(options.directory), "images")); name="Image generation", description="Generate a PNG using the Codex sign-in.", category="Tools", isdefault=false, tools=codexmediatools())
+
+builtin!(:dictation, _ -> DraftAction("Dictate", codextranscribe); name="Dictation", description="Transcribe speech into an editable draft.", category="Interfaces", isdefault=false)

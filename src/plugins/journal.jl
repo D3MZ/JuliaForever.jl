@@ -99,3 +99,5 @@ function restoreaccount!(ref, journal, record::CostCheckpoint, prices)
     ref[] = costaccount(journal, record.path, record.prior)
     nothing
 end
+
+builtin!(:journal, options -> Journal(options.directory); name="Session history", description="Commit and restore conversation history.", category="Core")

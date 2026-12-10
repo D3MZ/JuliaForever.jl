@@ -75,3 +75,7 @@ function charge!(book::CostBook, path::Tuple, amount)
 end
 
 cost(account::CostAccount) = addcost(account.prior, lock(totals -> get(totals, last(account.path), nothing), account.book.totals))
+
+disabledcallback(::Val{:usage}) = Returns(merge(EMPTYUSAGE, (; cost=nothing)))
+
+builtin!(:usage, _ -> usage; name="Usage", description="Project provider-reported tokens and configured costs.", category="Observability")

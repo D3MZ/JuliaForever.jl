@@ -198,3 +198,11 @@ function search!(results, root, file, matches::Tuple)
 end
 
 result(path, (line, text)) = (; path, line, text)
+
+builtin!(:files, options -> FileTools(options.root); name="Files", description="Read, write, list, and search workspace files.", category="Tools",
+    tools=(
+        read=ToolSpec(:read, "Read a local text file or image (JPEG, PNG, GIF, WebP, BMP). Images are sent as attachments. Text reads are bounded; follow the continuation offset if needed.", parameters((path=STRINGPROPERTY, offset=(type="integer", description="One-based starting line"), limit=(type="integer", minimum=0, description="Maximum lines to read"), start_line=INTEGERPROPERTY, end_line=INTEGERPROPERTY); required=(:path,)), arguments -> Invocation{:files}(:read, arguments)),
+        write=ToolSpec(:write, "Write a UTF-8 file.", parameters((path=STRINGPROPERTY, content=STRINGPROPERTY)), arguments -> Invocation{:files}(:write, arguments)),
+        list=ToolSpec(:list, "List files in a directory.", parameters((path=STRINGPROPERTY,)), arguments -> Invocation{:files}(:list, arguments)),
+        search=ToolSpec(:search, "Find text in UTF-8 files under a directory.", parameters((path=STRINGPROPERTY, text=STRINGPROPERTY)), arguments -> Invocation{:files}(:search, arguments)),
+    ))

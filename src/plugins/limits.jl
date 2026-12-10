@@ -11,3 +11,5 @@ Base.@nospecializeinfer function limits(@nospecialize(request))
     end
     turns < request.turns && tokens < request.tokens
 end
+
+builtin!(:limits, _ -> limits; name="Execution limits", description="Enforce configured turn and token limits.", category="Core")

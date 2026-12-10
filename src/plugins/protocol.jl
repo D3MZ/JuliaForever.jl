@@ -110,7 +110,10 @@ struct ToolSpec{P,F}
     description::String
     parameters::P
     plan::F
+    owner::Union{Symbol,Nothing}
 end
+
+ToolSpec(name, description, parameters, plan) = ToolSpec(name, description, parameters, plan, nothing)
 
 struct Invocation{Role,T}
     operation::Symbol

@@ -345,3 +345,5 @@ end
 
 include("workspace.jl")
 include("Intro/intro.jl")
+
+builtin!(:terminal, _ -> launchterminal; name="Terminal", description="Launch the interactive terminal interface.", category="Interfaces")

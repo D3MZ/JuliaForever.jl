@@ -56,3 +56,7 @@ function (logging::RunLog)(notice::Notice)
     end
     nothing
 end
+
+disabledcallback(::Val{:logging}) = Returns(nothing)
+
+builtin!(:logging, _ -> lognotice; name="Event logging", description="Record run, model, tool and terminal diagnostics.", category="Observability")

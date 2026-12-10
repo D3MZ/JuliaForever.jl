@@ -24,3 +24,5 @@ end
 
 (voice::LiveVoice)(arguments...) = livevoice(voice, arguments...)
 include("realtime.jl")
+
+builtin!(:live_voice, options -> SessionLauncher("Live voice", LiveVoice(options.env)); name="Live voice", description="Open a separate realtime audio conversation.", category="Interfaces", isdefault=false)
