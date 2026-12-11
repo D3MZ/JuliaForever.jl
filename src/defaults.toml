@@ -51,6 +51,7 @@ endpoint = "https://generativelanguage.googleapis.com/v1beta"
 environment = "GEMINI_API_KEY"
 
 [responses]
+strict_tools = true
 connect_timeout_seconds = 10
 read_idle_timeout_seconds = 120
 request_timeout_seconds = 0
