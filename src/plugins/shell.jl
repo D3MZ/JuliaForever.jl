@@ -42,6 +42,7 @@ toolstatus(output::ShellImage, call) = toolstatus(output.output, call)
 tooloutput(output::ShellOutput) = output.text
 toolstatus(output::ShellOutput, call) = success(output) ? (:tool_finished, (;)) : (:tool_failed, (; output.exitcode, output.signal))
 Base.success(output::ShellOutput) = iszero(output.exitcode) && iszero(output.signal)
+Base.success(output::ShellImage) = success(output.output)
 
 function (shell::ShellTools)(request)
     settings = request.run.agent.settings.shell
@@ -70,8 +71,12 @@ function capture(command, settings::ShellSettings, timeout)
 end
 
 preview(output::ShellOutput, shell, ::Nothing, request) = output
-preview(output::ShellOutput, shell, path::AbstractString, request) = success(output) ? preview(output, imagefile(shell, path, request)) : output
-preview(output::ShellOutput, shell, paths::AbstractVector, request) = success(output) ? previews(output, shell, paths, request) : output
+preview(output::ShellOutput, shell, path::AbstractString, request) = qualify(preview(output, imagefile(shell, path, request)))
+preview(output::ShellOutput, shell, paths::AbstractVector, request) = qualify(previews(output, shell, paths, request))
+
+qualify(output::ShellOutput) = output
+qualify(result::ShellImage) = success(result) ? result :
+    ShellImage(previewerror(result.output, "Command failed; attached files may be from an earlier run."), result.image)
 
 function imagefile(shell, path, request)
     settings = request.run.agent.settings.read
@@ -161,5 +166,5 @@ componentname(::Type{ShellTools}) = :shell
 end
 
 componenttools(::Type{ShellTools}) = (
-    shell=Capability(:shell, :shell, "Run a command at the workspace root (Bash by default, configurable). Attach generated views in the same result with image or images. Read the retained log for truncated stdout/stderr. Timeout is seconds; zero disables it.", RunShell; operation=:run),
+    shell=Capability(:shell, :shell, "Run a command at the workspace root (Bash by default, configurable). Return views and their dimensions in the same result with image or images. On failure, existing attachments may be stale. Read the retained log for truncated stdout/stderr. Timeout is seconds; zero disables it.", RunShell; operation=:run),
 )
