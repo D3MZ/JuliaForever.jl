@@ -17,11 +17,19 @@ One agent per prompt. Agents run concurrently in the same chat and can look up o
 | [Codex](https://www.npmjs.com/package/@openai/codex) | [`bc9a4ef`](https://github.com/openai/codex/commit/bc9a4ef2a0554de1e1f8f31733098cf4879efcab) | 5.34 ms | 301.03 ms | 176.58 MiB |
 <!-- harness-benchmark:end -->
 
-### Task benchmark: Blender radio render
+### Task benchmark: GPT-6 Luna Max
 
-| Harness | Tokens | API equivalent | Time | Passed |
-|---|---|---:|---:|---:|
-| JF | `↑44.5k ↓19.9k R344.6k CH88.6%` | $0.01784 | 9m28 | 7/7 |
-| Pi | `↑120.2k ↓21.6k R720k CH85.7%` | $0.03001 | 9m32 | 7/7 |
+| Task | Harness | Tokens | API equivalent | Time | Passed |
+|---|---|---|---:|---:|---:|
+| **Suite total** | [JF](https://github.com/D3MZ/JuliaForever.jl/commit/1eb5c531bb5bb3151e5ee179c5f8247168baf7c4) | `↑540.1k ↓227.4k R16.14M CH96.8%` | ≥$0.32914 | 100m01 | 18/29 (1/4 tasks) |
+| **Suite total** | [Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent/v/1.9.0) | `↑426.2k ↓218.7k R10.57M CH96.1%` | $0.25766 | 81m47 | 23/29 (1/4 tasks) |
+| Futures tape | JF | `↑126.3k ↓25.6k R1.26M CH90.9%` | $0.03801 | 9m06 | 3/7 |
+| Futures tape | Pi | `↑83.9k ↓20.7k R648.7k CH88.5%` | $0.02523 | 6m56 | 4/7 |
+| Catchment math | JF | `↑44.3k ↓24.6k R455.8k CH91.2%` | $0.02129 | 8m55 | 7/7 |
+| Catchment math | Pi | `↑48.2k ↓32.5k R359.3k CH88.2%` | $0.02467 | 10m39 | 7/7 |
+| Rigged jacket | JF | `↑152.2k ↓50.9k R1.44M CH90.4%` | ≥$0.05509 | 22m00 (cap) | 3/7 |
+| Rigged jacket | Pi | `↑97.5k ↓50.2k R1.52M CH94.0%` | $0.05004 | 21m31 | 6/7 |
+| [64 KiB sea arch](https://www.demetriusmichael.com/posts/64k-demoscene-benchmark/prompts/261208-nature-scene.txt) | JF | `↑217.4k ↓126.3k R12.99M CH98.4%` | ≥$0.21475 | 60m00 (cap) | 5/8 |
+| [64 KiB sea arch](https://www.demetriusmichael.com/posts/64k-demoscene-benchmark/prompts/261208-nature-scene.txt) | Pi | `↑196.6k ↓115.3k R8.04M CH97.6%` | $0.15772 | 42m41 | 6/8 |
 
 [![Tracked Julia lines colored by when they were last edited](https://raw.githubusercontent.com/D3MZ/JuliaForever.jl/refs/heads/generated/julia-history/charts/default.svg)](https://github.com/D3MZ/JuliaForever.jl/actions/workflows/julia-history.yml)
