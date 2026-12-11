@@ -26,14 +26,17 @@ struct ShellOutput
     signal::Int
 end
 
-struct ShellImage{I<:ImagePage}
+struct ShellImage{I<:Union{ImagePage,Tuple}}
     output::ShellOutput
     image::I
 end
 
+imagepages(result::ShellImage) = imagepages(result.image)
+imagepages(page::ImagePage) = (page,)
+imagepages(pages::Tuple) = pages
 Base.show(io::IO, output::ShellOutput) = print(io, output.text)
 Base.show(io::IO, output::ShellImage) = print(io, tooloutput(output))
-tooloutput(output::ShellImage) = join(filter(!isempty, (output.output.text, output.image.note)), "\n\n")
+tooloutput(output::ShellImage) = join(filter(!isempty, (output.output.text, map(page -> page.note, imagepages(output))...)), "\n\n")
 toolstatus(output::ShellImage, call) = toolstatus(output.output, call)
 tooloutput(output::ShellOutput) = output.text
 toolstatus(output::ShellOutput, call) = success(output) ? (:tool_finished, (;)) : (:tool_failed, (; output.exitcode, output.signal))
@@ -43,8 +46,9 @@ function (shell::ShellTools)(request)
     command = Cmd(Cmd([get(ENV, "SHELL", "/bin/sh"), "-c", request.arguments.command]); dir=shell.root)
     settings = request.run.agent.settings.shell
     timeout = something(request.arguments.timeout, settings.timeout_seconds)
+    paths = isnothing(request.arguments.images) ? request.arguments.image : request.arguments.images
     timeout isa Real && 0 <= timeout <= typemax(Int) ÷ 1000 ?
-        preview(capture(command, settings, timeout), shell, request.arguments.image, request) :
+        preview(capture(command, settings, timeout), shell, paths, request) :
         (; error="Shell timeout must be nonnegative seconds.")
 end
 
@@ -65,18 +69,26 @@ function capture(command, settings::ShellSettings, timeout)
 end
 
 preview(output::ShellOutput, shell, ::Nothing, request) = output
-preview(output::ShellOutput, shell, path::AbstractString, request) = success(output) ? previewimage(output, shell, path, request) : output
+preview(output::ShellOutput, shell, path::AbstractString, request) = success(output) ? preview(output, imagefile(shell, path, request)) : output
+preview(output::ShellOutput, shell, paths::AbstractVector, request) = success(output) ? previews(output, shell, paths, request) : output
 
-function previewimage(output, shell, path, request)
+function imagefile(shell, path, request)
     settings = request.run.agent.settings.read
     files = FileTools(shell.root)
     target = readpath(files, path)
-    isfile(target) ? preview(output, files(Val(:read); path=target, limit=0, settings, assets=assetsource(request.run.agent.plugins.assets))) : previewerror(output, "Image not found: $path")
+    isfile(target) ? files(Val(:read); path=target, limit=0, settings, assets=assetsource(request.run.agent.plugins.assets)) : (; error="Image not found: $path")
+end
+
+function previews(output, shell, paths, request)
+    result = foldl((batch, path) -> preview(batch, imagefile(shell, path, request)), paths; init=ShellImage(output, ()))
+    isempty(imagepages(result)) ? result.output : result
 end
 
 preview(output::ShellOutput, image::ImagePage) = ShellImage(output, image)
 preview(output::ShellOutput, page::TextPage) = previewerror(output, "Output is not a supported image.")
 preview(output::ShellOutput, failed::NamedTuple) = previewerror(output, failed.error)
+preview(batch::ShellImage, image::ImagePage) = ShellImage(batch.output, (imagepages(batch)..., image))
+preview(batch::ShellImage, failure::Union{TextPage,NamedTuple}) = ShellImage(preview(batch.output, failure), batch.image)
 previewerror(output::ShellOutput, message) = ShellOutput(join(filter(!isempty, (output.text, message)), "\n\n"), output.path, output.exitcode, output.signal)
 
 shellexec(command, log; wait, errors=log) = run(pipeline(ignorestatus(command); stdin=devnull, stdout=log, stderr=errors); wait)
@@ -144,8 +156,9 @@ componentname(::Type{ShellTools}) = :shell
     command::String
     timeout::Union{Nothing,Int} = nothing
     image::Union{Nothing,String} = nothing
+    images::Union{Nothing,Vector{String}} = nothing
 end
 
 componenttools(::Type{ShellTools}) = (
-    shell=Capability(:shell, :shell, "Run a shell command at the workspace root. Return combined stdout/stderr; image attaches a generated image. Read the retained log for truncated output. Timeout is seconds; zero disables it.", RunShell; operation=:run),
+    shell=Capability(:shell, :shell, "Run a shell command at the workspace root. Attach generated views in the same result with image or images. Read the retained log for truncated stdout/stderr. Timeout is seconds; zero disables it.", RunShell; operation=:run),
 )
