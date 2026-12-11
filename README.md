@@ -10,11 +10,11 @@ One agent per prompt. Agents run concurrently in the same chat and can look up o
 <!-- harness-benchmark:start -->
 | Agent | Commit | Cold start | First TUI paint | Session RSS |
 |---|---|---:|---:|---:|
-| **[Julia Forever](https://github.com/D3MZ/JuliaForever.jl/actions/runs/48689487269 "Benchmark run")** | [`c3ef817`](https://github.com/D3MZ/JuliaForever.jl/commit/c3ef817cafba0709c96362101c41b6cc1551bab3) | 263.49 ms | 542.71 ms | 517.99 MiB |
-| [Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) | [`85d8aa1`](https://github.com/earendil-works/pi/commit/85d8aa1104042064da11f68c1f77cbd931dbb769) | 137.38 ms | 284.79 ms | 133.79 MiB |
-| [DSH](https://www.npmjs.com/package/@deepseek-ai/dsh) | [`9c2670d`](https://github.com/deepseek-ai/deepseek-harness/commit/9c2670d3bce5275e0d1610272958121af87787bb) / [`55b33ae`](https://github.com/ccch1mneyyy/dsh-TUI/commit/55b33aea793f34e3cab48a5579f3e7595031e72e) | 50.41 ms | 2,442.61 ms | 475.09 MiB |
-| [Claude Code](https://www.npmjs.com/package/@anthropic-ai/claude-code) | [`4278391`](https://github.com/anthropics/claude-code/commit/4278391cc7541415b7cb30a2789a93fdc133aa5d) | 6.72 ms | 70.54 ms | 145.82 MiB |
-| [Codex](https://www.npmjs.com/package/@openai/codex) | [`bc9a4ef`](https://github.com/openai/codex/commit/bc9a4ef2a0554de1e1f8f31733098cf4879efcab) | 4.59 ms | 289.74 ms | 176.30 MiB |
+| **[Julia Forever](https://github.com/D3MZ/JuliaForever.jl/actions/runs/48692298097 "Benchmark run")** | [`59ec3ec`](https://github.com/D3MZ/JuliaForever.jl/commit/59ec3ec679b2499de73145f90af254c7a0d4457f) | 312.30 ms | 717.22 ms | 543.49 MiB |
+| [Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) | [`85d8aa1`](https://github.com/earendil-works/pi/commit/85d8aa1104042064da11f68c1f77cbd931dbb769) | 198.35 ms | 370.37 ms | 134.56 MiB |
+| [DSH](https://www.npmjs.com/package/@deepseek-ai/dsh) | [`9c2670d`](https://github.com/deepseek-ai/deepseek-harness/commit/9c2670d3bce5275e0d1610272958121af87787bb) / [`55b33ae`](https://github.com/ccch1mneyyy/dsh-TUI/commit/55b33aea793f34e3cab48a5579f3e7595031e72e) | 69.61 ms | 3,338.73 ms | 475.20 MiB |
+| [Claude Code](https://www.npmjs.com/package/@anthropic-ai/claude-code) | [`4278391`](https://github.com/anthropics/claude-code/commit/4278391cc7541415b7cb30a2789a93fdc133aa5d) | 6.47 ms | 96.74 ms | 146.55 MiB |
+| [Codex](https://www.npmjs.com/package/@openai/codex) | [`bc9a4ef`](https://github.com/openai/codex/commit/bc9a4ef2a0554de1e1f8f31733098cf4879efcab) | 5.34 ms | 301.03 ms | 176.58 MiB |
 <!-- harness-benchmark:end -->
 
 ### Task benchmark: Blender radio render
