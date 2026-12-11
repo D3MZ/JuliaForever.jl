@@ -100,7 +100,9 @@ end
 beginrun(run, input::Event) = commitstep(run, run.initial, (input,))
 beginrun(run, ::Nothing) = (run.initial, run.initial)
 advance(run, session, ::Tuple{}) = ()
-advance(run, session, actions::Tuple{Action,Vararg{Action}}) = commitstep(run, session, map(action -> execute(run, session, action), actions))
+@nospecializeinfer function advance(run, session, @nospecialize(actions::Tuple{Action,Vararg{Action}}))
+    commitstep(run, session, ntuple(index -> execute(run, session, actions[index]), length(actions)))
+end
 
 function publish(run, session, kind, value)
     notice = Notice(session.id, run.id, kind, value)
@@ -108,7 +110,7 @@ function publish(run, session, kind, value)
     run.emit(notice)
 end
 
-function commitstep(run, session, events::Tuple{Event,Vararg{Event}})
+@nospecializeinfer function commitstep(run, session, @nospecialize(events::Tuple{Event,Vararg{Event}}))
     commit = Commit(run.id, session, events)
     next = restore(commit)
     journal = run.agent.journal
@@ -160,12 +162,15 @@ function execute(run, session, ::Infer)
     end
 end
 
-function execute(run, session, action::ExecuteTools)
+@nospecializeinfer function execute(run, session, @nospecialize(action::ExecuteTools))
     pending = Task[]
-    tasks = map(action.calls) do call
-        execute!(pending, get(run.agent.capabilities, call.name, UnknownCapability(call.name)), run, session, call)
+    calls = action.calls
+    tasks = Vector{Task}(undef, length(calls))
+    for index in eachindex(tasks)
+        call = calls[index]
+        tasks[index] = execute!(pending, get(run.agent.capabilities, call.name, UnknownCapability(call.name)), run, session, call)
     end
-    ToolsCompleted(fetch.(tasks))
+    ToolsCompleted(ntuple(index -> fetch(tasks[index]), length(tasks)))
 end
 
 execute!(pending, capability::Capability, run, session, call) = execute!(pending, execution(capability), run, session, call)

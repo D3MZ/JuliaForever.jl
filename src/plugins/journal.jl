@@ -53,7 +53,7 @@ end
 
 Journal(directory::AbstractString) = Journal(abspath(mkpath(directory)), ObjectStore(joinpath(directory, "objects")), Lockable(Dict{Symbol,JournalGuard}()), costbooks())
 journalpath(journal, id) = joinpath(journal.directory, bytes2hex(sha256(string(id))) * ".jls")
-(journal::Journal)(operation::Symbol, value) = journaloperation(journal, Val(operation), value)
+@nospecializeinfer (journal::Journal)(operation::Symbol, @nospecialize(value)) = journaloperation(journal, Val(operation), value)
 
 function Base.write(stream::IO, object::Object)
     write(stream, collect(object.digest), hton(UInt64(object.bytes)))
@@ -114,27 +114,29 @@ function journalcheckpoint(journal::Journal, id)
     end
 end
 
-base(journal, tail, commit, ::Nothing) = write(journal.objects, Event[commit.previous.history...])
+base(journal, tail, previous::Session, ::Nothing) = write(journal.objects, collect(Event, previous.history))
 
-function base(journal, tail, commit, ::Object{JournalRecord})
-    tail.session === commit.previous || throw(JournalConflict(commit.previous.id))
+function base(journal, tail, previous::Session, ::Object{JournalRecord})
+    tail.session === previous || throw(JournalConflict(previous.id))
     tail.base::Object{Vector{Event}}
 end
 
-function journaloperation(journal::Journal, ::Val{:append}, record)
-    commit = checkpoint(record)
-    lock(journalguard(journal, commit.previous.id)) do tail
-        open(journalpath(journal, commit.previous.id), "a") do stream
-            position(seekend(stream)) == tail.offset || throw(JournalConflict(commit.previous.id))
-            inherited = base(journal, tail, commit, tail.head)
-            events = write(journal.objects, Event[commit.events...])
-            entry = JournalRecord(commit.run, commit.previous.id, tail.head, inherited, events, account(record))
+@nospecializeinfer function journaloperation(journal::Journal, ::Val{:append}, @nospecialize(record))
+    commit = checkpoint(record)::Commit
+    run, previous, session = commit.run, commit.previous, restore(commit)
+    events, usage = collect(Event, commit.events), account(record)
+    id = previous.id
+    lock(journalguard(journal, id)) do tail
+        open(journalpath(journal, id), "a") do stream
+            position(seekend(stream)) == tail.offset || throw(JournalConflict(id))
+            inherited = base(journal, tail, previous, tail.head)
+            entry = JournalRecord(run, id, tail.head, inherited, write(journal.objects, events), usage)
             object = write(journal.objects, entry)
             write(stream, object)
             flush(stream)
             tail.head, tail.base = object, inherited
-            tail.previous, tail.session = commit.previous, restore(commit)
-            tail.events = Event[commit.events...]
+            tail.previous, tail.session = previous, session
+            tail.events = events
             tail.offset = position(stream)
         end
     end
@@ -166,7 +168,7 @@ journalcheckpoint(journal::MemoryJournal, id) = lock(records -> records[id], jou
 memoryoperation(records, ::Val{:load}, id::Symbol) = lock(values -> checkpoint(values[id]), records)
 memoryoperation(records, ::Val{:list}, _) = lock(values -> Tuple(keys(values)), records)
 
-savecheckpoint(journal, commit, account) = journal(:append, CostCheckpoint(commit, account.path, account.prior))
+@nospecializeinfer savecheckpoint(journal, @nospecialize(commit::Commit), account) = journal(:append, CostCheckpoint(commit, account.path, account.prior))
 costaccount(journal, path=(uuid4(),), prior=nothing) = CostAccount(costbook(journal, first(path)), path, prior)
 costbook(journal::MemoryJournal, root) = lock(books -> get!(CostBook, books, root), journal.books)
 

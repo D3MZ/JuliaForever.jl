@@ -2,10 +2,10 @@ isreceipt(::Event) = false
 isreceipt(::ActionResult) = true
 step(history, ::Nothing) = nothing
 step(history, index::Int) = history[index]
-step(history::Tuple) = step(history, findlast(!isreceipt, history))
+@nospecializeinfer step(@nospecialize(history::Tuple)) = step(history, findlast(!isreceipt, history))
 
 nextactions(session::Session) = nextactions(session.history)
-nextactions(history::Tuple) = nextactions(step(history))
+@nospecializeinfer nextactions(@nospecialize(history::Tuple)) = nextactions(step(history))
 nextactions(::Union{Nothing,Failure,FinalResponse}) = ()
 nextactions(::Union{UserMessage,ToolsCompleted}) = (Infer(),)
 nextactions(event::ToolRequests) = (ExecuteTools(event.calls),)
