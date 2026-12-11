@@ -175,7 +175,7 @@ function execute!(pending, ::SequentialTools, run, session, call)
     task
 end
 
-function executetool(run, session, call)
+function executetool(run, session, call, operation=perform)
     fields = (; call_id=call.id, tool=call.name)
     started = time_ns()
     tracepoint(run, session, :tool_started, fields)
@@ -184,7 +184,7 @@ function executetool(run, session, call)
         logging, sessionid, runid = run.agent.plugins.logging, session.id, run.id
         trace = (kind, extra) -> rundiagnostic(logging, sessionid, runid, kind, (; fields..., extra...))
         value = ScopedValues.with(TOOL_TRACE => trace) do
-            perform(run, session, invocation, call.id)
+            operation(run, session, invocation, call.id)
         end
         status, outcome = toolstatus(value, call)
         tracepoint(run, session, status, (; fields..., duration_ms=elapsedms(started), outcome...))
@@ -206,10 +206,11 @@ end
 toolsettings(run, ::Val) = (;)
 toolsettings(run, ::Val{:shell}) = merge(toolsettings(run, Val(:files)), (; shell_settings=get(run.agent.settings, :shell, ShellSettings())))
 toolsettings(run, ::Val{:files}) = (; read_settings=get(run.agent.settings, :read, ReadSettings()), assets=assetsource(get(run.agent.plugins, :assets, nothing)))
+toolsettings(run, session, role, id) = toolsettings(run, role)
 
 function perform(run, session, invocation::Invocation{Role}, call_id=nothing) where Role
     reply = replyto(run.inbox, call_id)
-    request = (; session, invocation.operation, invocation.arguments, call_id, reply, result_bytes=resultbudget(run.agent.settings), toolsettings(run, Val(Role))...)
+    request = (; session, invocation.operation, invocation.arguments, call_id, reply, result_bytes=resultbudget(run.agent.settings), toolsettings(run, session, Val(Role), call_id)...)
     realize(run, getproperty(run.agent.plugins, Role)(request), reply)
 end
 

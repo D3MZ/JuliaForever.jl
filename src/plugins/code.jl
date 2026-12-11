@@ -4,13 +4,48 @@ end
 
 CodeMode() = CodeMode(Lockable(Dict{Symbol,Lockable{Module,ReentrantLock}}()))
 
+struct ToolScope{R}
+    run::R
+    session::Session
+    parent::Symbol
+end
+
+ToolScope(run, session, ::Nothing) = ToolScope(run, session, gensym(:julia))
+
+struct ToolExecution{C,R}
+    parent::Symbol
+    call::C
+    result::R
+end
+
 const TOOL_SESSION = ScopedValues.ScopedValue{Session}()
+const TOOL_SCOPE = ScopedValues.ScopedValue{Union{Nothing,ToolScope}}(nothing)
+
+toolcall(name::Symbol; arguments...) = toolcall(TOOL_SCOPE[], name, (; arguments...))
+toolcall(::Nothing, name, arguments) = (; error="Registered tools require an active run.")
+
+function toolcall(scope::ToolScope, name, arguments)
+    call = ToolCall(gensym(name), name, arguments)
+    result = all(signal[] for signal in scope.run.control) ? executetool(scope.run, scope.session, call, performchild) : ToolResult(call.id, (; error="Run stopped."))
+    put!(scope.run, ActionResult(call.id, ToolExecution(scope.parent, call, result)))
+    result.value
+end
+
+performchild(run, session, invocation, id) = perform(run, session, invocation, id)
+performchild(run, session, ::Invocation{:code}, id) = (; error="Run Julia directly in the current cell; recursive Julia tool calls are unavailable.")
+
+toolsettings(run, session, ::Val{:code}, id) = (; toolscope=ToolScope(run, session, id))
+
+contextstep!(history::Vector{Event}, ::ActionResult{<:ToolExecution}) = history
+toolresults(event::ActionResult{<:ToolExecution}) = (event.value.result,)
+eventtext(event::ActionResult{<:ToolExecution}) = string(event.value.call.name, " (", event.value.call.id, ") inside ", event.value.parent)
 
 function codeworkspace()
     scope = Module(gensym(:Workspace))
     lookup = Fix1(toolresult, scope)
     Core.eval(scope, :(const toolresult = $lookup))
     Core.eval(scope, :(const sessionhistory = $sessionhistory))
+    Core.eval(scope, :(const tools = $toolcall))
     Lockable(scope)
 end
 
@@ -49,7 +84,7 @@ function toolresult(scope, ref)
 end
 
 function evaluatecode(scope, request)
-    ScopedValues.with(TOOL_SESSION => request.session) do
+    ScopedValues.with(TOOL_SESSION => request.session, TOOL_SCOPE => get(request, :toolscope, nothing)) do
         value = Core.eval(scope, Meta.parseall(request.arguments.code))
         invokelatest(cellresult, scope, value, get(request, :call_id, nothing), get(request, :result_bytes, nothing), get(request.arguments, :display, false))
     end
@@ -78,6 +113,6 @@ end
 component(::Type{CodeMode}, options) = CodeMode()
 componentname(::Type{CodeMode}) = :code
 componenttools(::Type{CodeMode}) = (
-        julia=ToolSpec(:code, :julia, "Evaluate Julia in this session's persistent workspace. Retrieve original results with `toolresult(ref)`. Collections return references; `display=true` shows a small value or slice.", (code=STRINGPROPERTY, display=BOOLEANPROPERTY); required=(:code,), operation=:evaluate),
+        julia=ToolSpec(:code, :julia, "Evaluate Julia in this session's persistent workspace. Call registered tools with `tools(:read; path=\"file\")`; compose their native results in Julia and return only the needed output. Calls are synchronous; await any tasks you spawn. Recursive Julia calls are unavailable. Retrieve original results with `toolresult(ref)`. Collections return references; `display=true` shows a small value or slice.", (code=STRINGPROPERTY, display=BOOLEANPROPERTY); required=(:code,), operation=:evaluate),
     )
 componenttitle(::Type{CodeMode}) = "Julia workspace"
