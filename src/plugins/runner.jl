@@ -104,7 +104,7 @@ advance(run, session, ::Tuple{}) = ()
     commitstep(run, session, ntuple(index -> execute(run, session, actions[index]), length(actions)))
 end
 
-function publish(run, session, kind, value)
+@nospecializeinfer function publish(run, session, kind, @nospecialize(value))
     notice = Notice(session.id, run.id, kind, value)
     run.agent.plugins.logging(notice)
     run.emit(notice)

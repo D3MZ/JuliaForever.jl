@@ -1,8 +1,12 @@
 isreceipt(::Event) = false
 isreceipt(::ActionResult) = true
-step(history, ::Nothing) = nothing
-step(history, index::Int) = history[index]
-@nospecializeinfer step(@nospecialize(history::Tuple)) = step(history, findlast(!isreceipt, history))
+@nospecializeinfer function step(@nospecialize(history::Tuple))
+    index = length(history)
+    while index > 0 && isreceipt(getfield(history, index))
+        index -= 1
+    end
+    iszero(index) ? nothing : getfield(history, index)
+end
 
 nextactions(session::Session) = nextactions(session.history)
 @nospecializeinfer nextactions(@nospecialize(history::Tuple)) = nextactions(step(history))
