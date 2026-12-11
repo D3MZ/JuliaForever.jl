@@ -78,6 +78,7 @@ function Output(objects::Objects, value, bytes, ::Val{true})
     Output(object, preview(text, object, bytes))
 end
 
+Output(objects::Objects, value::Union{ImagePage,ShellImage}, bytes, ::Val{true}) = Output(objects, value, bytes, Val(false))
 Output(objects::Objects, value, bytes) = Output(objects, value, bytes, Val(false))
 Output(objects::Objects, value::Output, bytes) = value
 Base.read(objects::Objects, output::Output) = read(objects, output.object)
@@ -99,6 +100,6 @@ end
 component(::Type{CodeMode}, options) = CodeMode()
 componentname(::Type{CodeMode}) = :code
 componenttools(::Type{CodeMode}) = (
-    julia=Capability(:code, :julia, "Evaluate Julia in this session's persistent workspace. Compose registered capabilities with tools(:read; path=\"file\"). Read durable native results with read(objects, digest). Use submit(agent.scheduler, Job(f, arguments...)) and Dependency(handle) for computation. Join submitted jobs before returning. sessionhistory() reads original events. display=true previews a value; return durable data.", Evaluate; operation=:evaluate),
+    julia=Capability(:code, :julia, "Evaluate Julia in this session's persistent workspace. Compose registered capabilities with tools(:read; path=\"file\"). Read durable native results with read(objects, digest). Use submit(agent.scheduler, Job(f, arguments...)) and Dependency(handle) for computation. Join submitted jobs before returning. sessionhistory() reads original events. Return the shell result to attach its images; display=true formats other values. Return durable data.", Evaluate; operation=:evaluate),
 )
 componenttitle(::Type{CodeMode}) = "Julia workspace"
