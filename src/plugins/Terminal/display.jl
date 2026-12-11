@@ -157,9 +157,11 @@ function drawpanel!(monitor, panel, frame, area)
     nothing
 end
 
+include("visual.jl")
+
 mutable struct TranscriptRows
     lines::Vector{Vector{Span}}
-    figures::Vector{Pair{UnitRange{Int},TerminalFigure}}
+    figures::Vector{Pair{UnitRange{Int},Union{TerminalFigure,GalleryFigure}}}
     buttons::Vector{Pair{Int,ActivityButton}}
     committed::Int
     streaming::String
@@ -167,11 +169,12 @@ mutable struct TranscriptRows
 end
 
 mutable struct TerminalTranscript
-    key::Union{Nothing,Tuple{Symbol,Int,Theme}}
+    key::Union{Nothing,Tuple{Symbol,Int,Theme,Tachikoma.GraphicsProtocol,Int,Int}}
     layouts::Dict{Int,TranscriptRows}
     slots::Dict{Symbol,Dict{Int,TranscriptRows}}
+    thumbnails::Dict{UUID,Union{Nothing,VisualThumbnail}}
 end
-TerminalTranscript() = TerminalTranscript(nothing, Dict{Int,TranscriptRows}(), Dict{Symbol,Dict{Int,TranscriptRows}}())
+TerminalTranscript() = TerminalTranscript(nothing, Dict{Int,TranscriptRows}(), Dict{Symbol,Dict{Int,TranscriptRows}}(), Dict{UUID,Union{Nothing,VisualThumbnail}}())
 Base.empty!(transcript::TerminalTranscript) = (empty!(transcript.slots); empty!(transcript.layouts); transcript)
 invalidate!(transcript, id) = (delete!(transcript.slots, id); empty!(transcript.layouts); transcript)
 
@@ -180,9 +183,11 @@ function wrap!(visual, text, width, style)
     visual
 end
 
-function TranscriptRows(activity, snapshot, figures, width)
+function TranscriptRows(layout::ReplyLayout, snapshot, figures)
+    width = layout.width
+    activity = layout.activity
     visual = Vector{Span}[]
-    positions = Pair{UnitRange{Int},TerminalFigure}[]
+    positions = Pair{UnitRange{Int},Union{TerminalFigure,GalleryFigure}}[]
     buttons = Pair{Int,ActivityButton}[]
     insert(text, style) = wrap!(visual, text, width, jfstyle(style))
     function insertbutton(button)
@@ -199,7 +204,7 @@ function TranscriptRows(activity, snapshot, figures, width)
             if card === nothing
                 style = snapshot.styles[row]
                 if style === :assistant
-                    append!(visual, replyrows(activity, snapshot.lines[row], width))
+                    appendreply!(visual, positions, layout, snapshot.lines[row])
                 elseif style !== :tool_gap || !activity.grouped
                     insert(snapshot.lines[row], style)
                 end
@@ -229,16 +234,18 @@ function TranscriptRows(activity, snapshot, figures, width)
     TranscriptRows(visual, positions, buttons, length(visual), "", Pair{Symbol,String}[])
 end
 
-function tail!(rows, streaming, outbox, width)
+function tail!(rows, streaming, outbox, layout)
     if rows.streaming !== streaming || rows.outbox !== outbox
         rows.streaming = streaming
         rows.outbox = outbox
         resize!(rows.lines, rows.committed)
-        style = tstyle(:text)
-        isempty(streaming) || wrap!(rows.lines, "│ " * replace(streaming, '\n' => "\n│ "), width, style)
+        while !isempty(rows.figures) && last(first(last(rows.figures))) > rows.committed
+            pop!(rows.figures)
+        end
+        isempty(streaming) || appendreply!(rows.lines, rows.figures, layout, streaming; live=true)
         for (_, line) in outbox
-            wrap!(rows.lines, line, width, tstyle(:primary))
-            wrap!(rows.lines, "", width, style)
+            wrap!(rows.lines, line, layout.width, tstyle(:primary))
+            wrap!(rows.lines, "", layout.width, tstyle(:text))
         end
     end
     rows
@@ -247,12 +254,13 @@ end
 function slotrows!(model, id, width)
     snapshot = model.views[id]
     layouts = get!(Dict{Int,TranscriptRows}, model.transcript.slots, id)
+    layout = ReplyLayout(model.activity, Fix1(thumbnail!, model), width, Tachikoma.graphics_protocol())
     rows = get!(layouts, width) do
         decoration = get(model.display.sessions, id, nothing)
         figures = decoration === nothing ? () : decoration.figures
-        TranscriptRows(model.activity, snapshot, figures, width)
+        TranscriptRows(layout, snapshot, figures)
     end
-    tail!(rows, snapshot.streaming, snapshot.outbox, width)
+    tail!(rows, snapshot.streaming, snapshot.outbox, layout)
     rows
 end
 
@@ -275,7 +283,7 @@ function transcriptrows!(model, width)
     end
 end
 
-function drawfigure!(monitor, figure, frame, area, rows)
+function drawfigure!(monitor, figure::TerminalFigure, frame, area, rows)
     repair = figure.repair
     if !(repair.mode isa ReportOnly)
         start = time_ns()
@@ -339,7 +347,8 @@ drawtranscript!(model, snapshot, area, frame) = area.width > 0 && area.height > 
 
 function drawtranscriptrows!(model, snapshot, area, frame)
     pane, pointer, cache = transcriptpane(model), model.pointer, model.transcript
-    key = (snapshot.session, area.width, theme())
+    cell = cell_pixels()
+    key = (snapshot.session, area.width, theme(), Tachikoma.graphics_protocol(), cell.w, cell.h)
     if cache.key !== key
         empty!(cache)
         cache.key = key

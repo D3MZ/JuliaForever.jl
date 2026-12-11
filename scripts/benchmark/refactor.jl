@@ -49,7 +49,7 @@ function benchmark(directory, samples)
     host = Host(agent)
     snapshot = terminalview(Session(:main, history[1:12]); draft="Review the next change", status="Complete")
     markdown = "A **response** with a [link](https://example.com) and `code`.\n\n| field | value |\n| --- | --- |\n| one | two |"
-    messages = JuliaForever.JSONEvent[(type=iseven(index) ? "FinalResponse" : "UserMessage", content=markdown) for index in 1:100]
+    messages = [JuliaForever.jsonevent(iseven(index) ? FinalResponse(markdown) : UserMessage(markdown)) for index in 1:100]
     conversation = merge(JuliaForever.emptywebsession("main"), (; events=messages))
     browser = (; active="main", sessions=(conversation,), model=(; id="fixture", protocol="openai"), components=())
     [

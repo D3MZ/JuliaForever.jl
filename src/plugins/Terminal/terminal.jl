@@ -228,6 +228,7 @@ function receive!(model, notice, kind)
     if chat === model.selected
         (updated.lines !== snapshot.lines || kind isa Val{:tool_label}) && invalidate!(model.transcript, notice.session)
         (updated.streaming !== snapshot.streaming || updated.outbox !== snapshot.outbox) && empty!(model.transcript.layouts)
+        primethumbnails!(model, notice, kind)
         calls && queuelabels!(model.activity, notice, updated)
     end
     model

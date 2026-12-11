@@ -32,6 +32,17 @@ function register!(model, chat, id)
     model
 end
 
+restoreturns!(model, ::Nothing) = model
+function restoreturns!(model, host::Host)
+    state = hoststate(host)
+    chat = model.selected
+    for id in messageids(state.sessions[chat])
+        get!(() -> terminalview(state.sessions[id]; status="Complete"), model.views, id)
+        register!(model, chat, id)
+    end
+    model
+end
+
 resettabs!(chat) = empty!(chat.tabs._tab_rects)
 
 function drawtabs!(chat, selected, buffer, area)

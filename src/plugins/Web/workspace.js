@@ -2,7 +2,8 @@ export function workspace(transcript) {
   const messages = transcript.querySelector('#messages');
   const panels = transcript.querySelector('#screen-panels');
   const stream = transcript.querySelector('#streaming');
-  const text = stream.querySelector('#stream-text').appendChild(document.createTextNode(''));
+  const prefix = row => row.querySelector('[data-stream-prefix]');
+  const tail = row => row.querySelector('[data-stream-tail]');
   const conversation = transcript.querySelector('#conversation-content');
   const outbox = transcript.querySelector('#outbox');
   const resetView = document.querySelector('#reset-workspace');
@@ -36,14 +37,26 @@ export function workspace(transcript) {
     for (const node of old.values()) node.remove();
   }
 
+  function streamContent(row, { html, text }) {
+    const body = prefix(row);
+    const changed = body.html !== html || tail(row).textContent !== text;
+    if (body.html !== html) {
+      body.html = html;
+      body.innerHTML = html;
+    }
+    tail(row).textContent = text;
+    return changed;
+  }
+
   function visibility() {
     const takeover = panelViews.some(view => view.name === 'workspace');
-    const populated = Boolean(timeline.length || text.length || outbox.childElementCount);
+    const streaming = Boolean(prefix(stream).childElementCount || tail(stream).textContent);
+    const populated = Boolean(timeline.length || streaming || outbox.childElementCount);
     panels.hidden = !panelViews.length;
     panels.dataset.takeover = String(takeover);
     conversation.hidden = takeover || !populated;
     resetView.hidden = !panelViews.length && !timeline.some(item => !item.id.startsWith('message-'));
-    stream.hidden = !text.length;
+    stream.hidden = !streaming;
   }
 
   return {
@@ -53,20 +66,20 @@ export function workspace(transcript) {
         messages.replaceChildren();
         panels.replaceChildren();
       }
-      const moved = timeline.length !== view.timeline.length || text.data !== view.streaming;
+      const streamed = streamContent(stream, view.streaming);
+      const moved = timeline.length !== view.timeline.length || streamed;
       timeline = view.timeline;
       panelViews = view.panels;
       reconcile(messages, timeline);
       reconcile(panels, panelViews);
-      text.data = view.streaming;
       visibility();
       return moved;
     },
     append(delta, id) {
       const row = id ? document.getElementById(`message-stream-${id}`) : stream;
       if (row) {
-        if (id) row.querySelector('[data-stream]').append(document.createTextNode(delta));
-        else text.appendData(delta);
+        if (typeof delta === 'string') tail(row).append(document.createTextNode(delta));
+        else streamContent(row, delta);
         row.hidden = false;
         conversation.hidden = panels.dataset.takeover === 'true';
       }

@@ -86,7 +86,7 @@ Base.show(io::IO, output::Output) = show(io, output.preview)
 preview(value, object, ::Nothing) = value
 preview(value, object, bytes::Int) = object
 preview(value::Union{AbstractString,AbstractChar,Symbol,Number,Nothing,Missing,NamedTuple,Tuple}, object, bytes::Int) = remaining(value, bytes) >= 0 && ncodeunits(tooloutput(value)) <= bytes ? value : object
-preview(value::Union{TextPage,ImagePage,ShellOutput,ShellImage}, object, bytes::Int) = value
+preview(value::Union{TextPage,ImagePage,ShellOutput,ShellImage,Asset}, object, bytes::Int) = value
 preview(value::ToolFailure, object, bytes::Int) = preview((; error=value.error, stack=Tuple(value.stack)), object, bytes)
 
 (code::CodeMode)(request) = withworkspace(scope -> evaluatecode(scope, request), code, request.session.id)

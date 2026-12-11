@@ -30,6 +30,7 @@ foreach(loadplugin, (
     "registry.jl",
     "files.jl",
     "shell.jl",
+    "Visual/visual.jl",
     "code.jl",
     "Agent/agent.jl",
     "runner.jl",

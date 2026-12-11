@@ -17,8 +17,10 @@ eventparts(event::Event) = (eventlabel(event), eventtext(event))
 eventparts(event::ActionResult) = (eventtext(event),)
 eventlines(event) = (eventparts(event)..., "")
 plainview(session) = join(Iterators.flatten(eventlines.(session.history)), "\n")
-const JSONEvent = @NamedTuple{type::String,content::String}
-jsonevent(event) = (; type=string(nameof(typeof(event))), content=eventtext(event))
+const JSONEvent = @NamedTuple{type::String,content::String,prose::String}
+replyprose(event) = ""
+replyprose(event::ToolRequests) = hasvisual(event.content) ? String(event.content) : ""
+jsonevent(event) = (; type=string(nameof(typeof(event))), content=eventtext(event), prose=replyprose(event))
 jsonview(session) = (; session=string(session.id), events=JSONEvent[jsonevent(session.history[i]) for i in 1:length(session.history)])
 function terminalview(session; draft="", status="", usage=nothing, account=nothing)
     session = visible(session)

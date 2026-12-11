@@ -12,6 +12,7 @@ function captureinput!(model, terminal)
 end
 
 function startterminal!(model, terminal)
+    restoreturns!(model, agenthost(model.submit))
     terminal.mouse_enabled == model.mouse || toggle_mouse!(terminal)
     flush(terminal.io)
     forward!(model, model.events)

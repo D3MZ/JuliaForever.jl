@@ -106,44 +106,15 @@ function withscreen(operation, model, generation, session)
     end
 end
 
-function terminalimage(path)
-    bytes = magickread(devnull, "$(path)[0]", "-thumbnail", "480x480>", "-depth", "8", "-format", "%w %h\n", "-write", "info:-", "rgba:-")
-    if isempty(bytes)
-        Matrix{ColorRGBA}(undef, 0, 0)
-    else
-        input = IOBuffer(bytes)
-        width, height = parse.(Int, split(readline(input)))
-        permutedims(reshape(reinterpret(ColorRGBA, read(input)), width, height))
-    end
-end
-
-function terminalmedia(agent, model, generation)
-    images = get(agent.plugins, :image_generation, nothing)
-    enabled = images isa CodexImages && get(agent.plugins, :screen, nothing) isa Screen
-    enabled ? terminalmedia(agent, model, generation, images) : agent
-end
-
-function terminalmedia(agent, model, generation, images)
-    callback = function (request)
-        result = images(request)
-        if haskey(result, :path)
-            try
-                pixels = terminalimage(result.path)
-                isempty(pixels) || withscreen(model, generation, request.session) do
-                    display(Screen(), pixels)
-                end
-            catch error
-                error isa InterruptException && rethrow()
-            end
-        end
-        result
-    end
-    Agent(merge(agent.plugins, (; image_generation=callback)), agent.settings; scheduler=agent.scheduler)
+function update!(model::Terminal, event::TaskEvent{VisualThumbnail})
+    model.transcript.thumbnails[event.value.id] = event.value
+    empty!(model.transcript)
+    model
 end
 
 function terminalagent(agent, model, generation)
     adapter = (operation, session) -> withscreen(operation, model, generation, session)
-    screenagent(terminalmedia(agent, model, generation), adapter, :terminal_display; bindings=(; Tachikoma))
+    screenagent(agent, adapter, :terminal_display; bindings=(; Tachikoma))
 end
 
 parsecommand(callback::HostSubmission, text) = parsecommand(hoststate(callback.x).agent, text)

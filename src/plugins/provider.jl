@@ -27,6 +27,8 @@ jsoninput(value::AbstractString) = symbolkeys(JSON.parse(value))
 tooloutput(value::AbstractString) = value
 tooloutput(value::TextPage) = value.text
 tooloutput(value::ImagePage) = value.note
+assetresult(asset) = (; asset=string(asset.id), asset.name, asset.mime)
+tooloutput(asset::Asset) = JSON.json(assetresult(asset))
 tooloutput(value::Output) = tooloutput(value.preview)
 tooloutput(value::Object{T}) where T = JSON.json((; ref=string(value), type=string(nameof(T)), bytes=value.bytes))
 tooloutput(value) = JSON.json(value)
@@ -137,6 +139,7 @@ callname(history, id) = last(Tuple(call.name for event in history for call in ev
 geminiresult(value) = value
 geminiresult(value::Output) = geminiresult(value.preview)
 geminiresult(value::Object) = jsoninput(tooloutput(value))
+geminiresult(value::Asset) = assetresult(value)
 geminiresult(value::Union{TextPage,ImagePage,ShellOutput,ShellImage}) = tooloutput(value)
 
 function wiremessages(protocol::Gemini, event::ToolsCompleted, history)

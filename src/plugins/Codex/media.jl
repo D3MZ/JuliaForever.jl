@@ -34,13 +34,20 @@ end
 
 function (images::CodexImages)(request)
     prompt = strip(request.arguments.prompt)
-    isempty(prompt) ? (; error="Enter an image prompt.") : generateimage(images, prompt)
+    assets = assetsource(get(request.run.agent.plugins, :assets, nothing))
+    isempty(prompt) ? (; error="Enter an image prompt.") : generated(assets, images, generateimage(prompt))
 end
 
-function generateimage(images, prompt)
+function generateimage(prompt)
     response = codexmedia("$CODEX_MEDIA_ROOT/codex/images/generations", JSON.json((; prompt)), "application/json")
     bytes = base64decode(only(response.data).b64_json)
     imagemime(bytes) == "image/png" || throw(CodexError("Codex returned an invalid PNG."))
+    bytes
+end
+
+generated(assets::Assets, images, bytes) = store(assets, "generated.png", "image/png", bytes)
+
+function generated(::Nothing, images, bytes)
     mkpath(images.directory; mode=0o700)
     path = joinpath(images.directory, string(uuid4()) * ".png")
     write(path, bytes)
@@ -56,7 +63,7 @@ function codextranscribe(audio)
 end
 
 codexmediatools() = (generate_image=Capability(:image_generation, :generate_image,
-    "Generate a PNG from a text prompt using Codex and return its file path.", Prompt; operation=:generate),)
+    "Generate a PNG using Codex. With Attachments enabled, returns an asset ID for a reply gallery; otherwise returns the PNG path.", Prompt; operation=:generate),)
 
 include("voice.jl")
 

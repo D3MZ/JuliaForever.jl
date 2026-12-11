@@ -60,6 +60,7 @@ end
 (files::FileTools)(request) = files(Val(request.operation), request)
 (files::FileTools)(operation, request) = files(operation; pairs(request.arguments)...)
 (files::FileTools)(operation::Val{:read}, request) = files(operation; pairs(request.arguments)..., settings=request.run.agent.settings.read, assets=assetsource(request.run.agent.plugins.assets))
+(files::FileTools)(::Val{:image_asset}, request) = imageasset(files, request.arguments.path, request.run.agent.settings.read, assetsource(get(request.run.agent.plugins, :assets, nothing)))
 
 (files::FileTools)(::Val{:list}; path=".") = readdir(resolve(files, path))
 
@@ -184,6 +185,22 @@ function imagepage(assets, name, mime, bytes, size, original)
     ImagePage(mime, imagepayload(assets, name, mime, bytes), "Image $name [$mime, $(width)×$(height)].$resized")
 end
 
+imageasset(files, path, settings, ::Nothing) = (; error="Enable Attachments to publish an image.")
+
+function imageasset(files, path, settings, assets::Assets)
+    target = readpath(files, path)
+    open(target; lock=false) do input
+        header = read(input, 32)
+        seekstart(input)
+        mime = imagemime(header)
+        mime === nothing ? (; error="Not a supported raster image: $(basename(target))") :
+            imageasset(readpage(input, mime, header, basename(target), 1, 0, settings, assets))
+    end
+end
+
+imageasset(page::ImagePage) = page.data
+imageasset(failure::NamedTuple) = failure
+
 function (files::FileTools)(::Val{:write}; path, content)
     target = resolve(files, path)
     mkpath(dirname(target))
@@ -280,6 +297,10 @@ componentname(::Type{FileTools}) = :files
     limit::Union{Nothing,Int} = nothing
 end
 
+@kwdef struct ImageAsset <: Arguments
+    path::String
+end
+
 @kwdef struct WriteFile <: Arguments
     path::String
     content::String
@@ -306,6 +327,7 @@ end
 
 componenttools(::Type{FileTools}) = (
     read=Capability(:files, :read, "Read text or images. Text is bounded; continue at the returned offset.", ReadFile; execution=ParallelTools()),
+    image_asset=Capability(:files, :image_asset, "Register a local raster image for embedding in a reply gallery. Returns an asset ID without attaching pixels to model context.", ImageAsset; execution=ParallelTools()),
     write=Capability(:files, :write, "Write a UTF-8 file.", WriteFile),
     edit=Capability(:files, :edit, "Replace exact, unique, nonoverlapping text against the original UTF-8 file.", EditFile),
     list=Capability(:files, :list, "List directory files; omitted path selects the workspace.", ListFiles; execution=ParallelTools()),

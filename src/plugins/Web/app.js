@@ -73,8 +73,13 @@ function applyDelta(view) {
   if (view.active !== current.active) return;
   cursor = view.cursor;
   if (!connected) connect(true);
-  if (view.delta) pendingDelta.set('', (pendingDelta.get('') ?? '') + view.delta);
-  for (const { id, text } of view.deltas ?? []) pendingDelta.set(id, (pendingDelta.get(id) ?? '') + text);
+  const append = (id, text) => {
+    const pending = pendingDelta.get(id);
+    pendingDelta.set(id, pending?.html !== undefined ? { html: pending.html, text: pending.text + text } : (pending ?? '') + text);
+  };
+  if (view.delta) append('', view.delta);
+  for (const { id, text } of view.deltas ?? []) append(id, text);
+  for (const { id, html, text } of view.visuals ?? []) pendingDelta.set(id, { html, text });
   if (!pendingDelta.size) return;
   if (!streamFrame) streamFrame = requestAnimationFrame(() => {
     streamFrame = 0;

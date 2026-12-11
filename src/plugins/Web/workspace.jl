@@ -109,21 +109,7 @@ function webagent(agent, workspace, session, signal)
         scope = WebScreen(workspace, current.id, session, generation, length(current.history), assets, signal)
         ScopedValues.with(operation, SCREEN_TARGET => scope, SCREEN_ATTACHMENTS => current, ASSET_SOURCE => assets)
     end
-    displays = screenagent(agent, adapter, :web_display; bindings=(attachments=scopedattachments, attachment=readattachment))
-    webmedia(displays, get(displays.plugins, :image_generation, nothing), adapter, assets)
-end
-
-webmedia(agent, images, adapter, assets) = agent
-webmedia(agent, images::CodexImages, adapter, assets::Assets) = get(agent.plugins, :screen, nothing) isa Screen ? webimages(agent, images, adapter, assets) : agent
-
-function webimages(agent, images, adapter, assets)
-    generate = request -> begin
-        result = images(request)
-        asset = store(assets, "generated.png", "image/png", read(result.path))
-        adapter(() -> display(Screen(), asset), request.session)
-        (; artifact=asset.id, mime=asset.mime)
-    end
-    Agent(merge(agent.plugins, (; image_generation=generate)), agent.settings; scheduler=agent.scheduler)
+    screenagent(agent, adapter, :web_display; bindings=(attachments=scopedattachments, attachment=readattachment))
 end
 
 outputassets(scene) = (item.content for item in Iterators.flatten((scene.inline, (last(panel) for panel in scene.panels))) if item.content isa Asset)

@@ -20,7 +20,8 @@ function loadwebviews!()
     end
 end
 
-emptywebsession(id) = (; id, chat=id, title=id, events=JSONEvent[], streaming=IOBuffer(), status="Ready", run=nothing, pending=(), usage=merge(EMPTYUSAGE, (; cost=nothing)))
+webdraft() = (; streaming=IOBuffer(), visual=false, marker="")
+emptywebsession(id) = (; id, chat=id, title=id, events=JSONEvent[], webdraft()..., status="Ready", run=nothing, pending=(), usage=merge(EMPTYUSAGE, (; cost=nothing)))
 function webtitle(events, fallback)
     prompt = findfirst(event -> event.type == "UserMessage", events)
     first(split(prompt === nothing || isempty(strip(events[prompt].content)) ? fallback : events[prompt].content, '\n'; limit=2))
@@ -28,18 +29,22 @@ end
 webprojection(previous, ::Val, event) = previous
 webprojection(previous, ::Val{:started}, event) = merge(previous, (; status="Running", run=something(previous.run, event.run), pending=Tuple(union(previous.pending, (event.run,)))))
 webprojection(previous, ::Val{:snapshot}, event) = merge(previous, (; events=event.value.events))
-webprojection(previous, ::Val{:commit}, event) = merge(previous, (; events=event.value.events, streaming=IOBuffer(), status="Running", run=event.run))
+webprojection(previous, ::Val{:commit}, event) = merge(previous, webdraft(), (; events=event.value.events, status="Running", run=event.run))
 function webprojection(previous, kind::Union{Val{:finished},Val{:failed}}, event)
     status = kind isa Val{:finished} ? "Complete" : "Failed"
     fields = kind isa Val{:finished} ? (; events=event.value.events) : (;)
-    finishprojection(previous, event.run, status, "Queued", (; run=event.run, streaming=IOBuffer(), fields...))
+    finishprojection(previous, event.run, status, "Queued", (; run=event.run, webdraft()..., fields...))
 end
 webprojection(previous, ::Val{:usage}, event) = merge(previous, (; usage=event.value))
 webprojection(previous, ::Val{:delta}, event) = webdelta(previous, Val(Symbol(event.value.kind)), event)
 webdelta(previous, ::Val, event) = previous
 function webdelta(previous, ::Val{:text}, event)
-    write(previous.streaming, event.value.text)
-    merge(previous, (; status="Streaming", run=event.run))
+    text = event.value.text
+    write(previous.streaming, text)
+    scanned = previous.visual ? "" : previous.marker * text
+    visual = previous.visual || hasvisual(scanned)
+    marker = visual ? "" : String(last(scanned, length(VISUAL_FENCE) - 1))
+    merge(previous, (; status="Streaming", run=event.run, visual, marker))
 end
 
 struct Web{F,E,S,C,U,T,P,I}
@@ -192,16 +197,14 @@ function webmergeprojection(interface, session)
     merge(session, (; turns, title=webtitle(session.events, fallback), streaming=webstreaming(projected, session), status=webstatus(projected, session)))
 end
 
-function webstreaming(projected, session)
-    if session.status ∈ ("Running", "Streaming", "Stopping") && projected.run == session.run
-        seekstart(projected.streaming)
-        text = read(projected.streaming, String)
-        seekend(projected.streaming)
-        text
-    else
-        ""
-    end
+function webtext(projected)
+    seekstart(projected.streaming)
+    text = read(projected.streaming, String)
+    seekend(projected.streaming)
+    text
 end
+
+webstreaming(projected, session) = session.status ∈ ("Running", "Streaming", "Stopping") && projected.run == session.run ? webtext(projected) : ""
 function webstatus(projected, session)
     if projected.run == session.run && projected.status ∈ ("Complete", "Queued")
         pending = get(session, :pending, get(projected, :pending, ()))
@@ -296,14 +299,24 @@ webviewresponse(interface, batch::HTTP.Response, selected, query, offset, waitin
 function webviewresponse(interface, batch, selected, query, offset, waiting)
     if waiting && !isempty(selected) && all(event -> event.kind in ("delta", "account"), batch.events)
         text = [event for event in batch.events if event.kind == "delta" && event.chat == selected && event.value.kind == "text"]
-        delta = join(event.value.text for event in text if event.session == selected)
-        deltas = [(; id=event.session, event.value.text) for event in text if event.session != selected]
-        webjson(200, (; active=selected, batch.cursor, delta, deltas))
-    else
-        snapshot = websnapshot(interface, selected)
-        view = invokelatest(webviews, snapshot; sessionquery=get(query, "sessions", ""), componentquery=get(query, "components", ""), componentfilter=get(query, "filter", "All"), commandquery=get(query, "commands", ""))
-        webjson(200, merge(view, (; snapshot.cursor, theme=webtheme(interface).name, notices=webnotices(interface, offset, snapshot.cursor))))
+        drafts = lock(interface.condition) do
+            batch.cursor == length(interface.feed) ?
+                Dict(id => webtext(interface.projections[id]) for id in unique(event.session for event in text) if interface.projections[id].visual) : nothing
+        end
+        drafts === nothing || return webdeltaview(interface, selected, batch.cursor, text, drafts)
     end
+    snapshot = websnapshot(interface, selected)
+    view = invokelatest(webviews, snapshot; sessionquery=get(query, "sessions", ""), componentquery=get(query, "components", ""), componentfilter=get(query, "filter", "All"), commandquery=get(query, "commands", ""), asset=interface.targeted.asset)
+    webjson(200, merge(view, (; snapshot.cursor, theme=webtheme(interface).name, notices=webnotices(interface, offset, snapshot.cursor))))
+end
+
+function webdeltaview(interface, selected, cursor, events, drafts)
+    rich = Dict(id => invokelatest(webstreamcontent, text, selected, interface.targeted.asset) for (id, text) in drafts)
+    plain = filter(event -> !haskey(rich, event.session), events)
+    delta = join(event.value.text for event in plain if event.session == selected)
+    deltas = [(; id=event.session, event.value.text) for event in plain if event.session != selected]
+    visuals = [(; id=id == selected ? "" : id, draft...) for (id, draft) in rich]
+    webjson(200, (; active=selected, cursor, delta, deltas, visuals))
 end
 
 function webnotices(interface, offset, cursor)

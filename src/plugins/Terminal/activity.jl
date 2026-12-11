@@ -62,7 +62,7 @@ function terminalhistory(session)
             line(join(eventparts(event), ": "), :muted)
         end
     end
-    (; lines, styles, cards, groups)
+    (; lines, styles, cards, groups, assets=collect(Asset, visualassets(session)))
 end
 
 groupkey(snapshot, row) = GroupKey(snapshot.cards[row].key)
