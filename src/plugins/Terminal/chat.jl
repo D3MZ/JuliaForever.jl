@@ -62,7 +62,6 @@ end
 function selecttab!(model)
     id = terminalids(model)[value(model.chat.tabs)]
     select!(model, id)
-    collapseweb!(model, model.web)
     terminalswitch(model.submit, id)
     true
 end

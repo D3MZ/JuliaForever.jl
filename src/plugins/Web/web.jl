@@ -170,7 +170,7 @@ respond(interface, ::Val{:GET}, ::Val{:state}, request, path) = webjson(200, web
 function websnapshot(interface, selected="")
     lock(interface.condition) do
         snapshot = isempty(selected) ? interface.snapshot() : interface.targeted.snapshot(Symbol(selected))
-        sources = Dict(id => projected for (id, projected) in interface.projections if id == projected.chat)
+        sources = Dict{String,NamedTuple}(id => projected for (id, projected) in interface.projections if id == projected.chat)
         foreach(session -> sources[session.id] = session, snapshot.sessions)
         sessions = map(session -> webmergeprojection(interface, session), sort!(collect(values(sources)); by=session -> session.id))
         active = isempty(selected) ? snapshot.active : selected

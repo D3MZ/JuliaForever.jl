@@ -61,7 +61,7 @@ function webslot(state, session, workspace)
     session = visible(session)
     pending = Tuple(string(handle.id) for handle in get(state.pending, session.id, ()) if !istaskdone(handle.task))
     id, events = jsonview(session)
-    files = Dict(index => attachments(event) for (index, event) in enumerate(session.history) if !isempty(attachments(event)))
+    files = Dict(index => attached for index in 1:length(session.history) for attached in (attachments(session.history[index]),) if !isempty(attached))
     display = workspace === nothing ? nothing : scene(workspace, session.id)
     (; id, title=webtitle(events, id), events, files, display, status=sessionstatus(state, session), run=sessionrun(sessionhandle(state, session.id)), pending)
 end
@@ -72,7 +72,7 @@ function webconversation(state, session, workspace)
     turns = [webslot(state, message, workspace) for message in messages]
     pending = Tuple(Iterators.flatten((view.pending, (id for turn in turns for id in turn.pending))))
     status = isempty(turns) ? view.status : (isempty(pending) ? "Complete" : (any(turn -> turn.status == "Running", turns) ? "Running" : "Stopping"))
-    history = Tuple(Iterators.flatten((session.history, (event for message in messages for event in message.history))))
+    history = Event[source.history[index] for source in Iterators.flatten(((session,), messages)) for index in 1:length(source.history)]
     usage = state.agent.plugins.usage((; history, prices=state.agent.settings.prices))
     merge(view, (; turns, pending, status, usage))
 end

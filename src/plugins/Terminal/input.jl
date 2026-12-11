@@ -106,7 +106,7 @@ dispatchkey!(model, picker::ThemePicker, event, key::Union{Val{:enter},Val{:tab}
 
 function dispatchkey!(model, ::Nothing, event)
     action = keycommand(event, model.bindings)
-    if !(action in PRESS_ACTIONS && event.action === key_repeat) && (action === :mouse || (!webkey!(model, model.web, event) && !voicekey!(model, action)))
+    if !(action in PRESS_ACTIONS && event.action === key_repeat) && (action === :mouse || !voicekey!(model, action))
         action === :clear || (model.lastclear = 0)
         if model.hotkeys === nothing || action in HELP_ACTIONS
             act!(model, Val(action), event)

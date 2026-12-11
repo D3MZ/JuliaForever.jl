@@ -209,7 +209,7 @@ function update!(model::Terminal, event::TaskEvent{ModelCommand})
 end
 receive!(model, notice, ::Val{:terminal_voice}) = acceptvoice!(model, notice)
 receive!(model, notice, ::Val{:terminal_display}) = acceptdisplay!(model, notice)
-receive!(model, notice, ::Val{:web_link}) = link!(model.web, notice.value...)
+receive!(model, notice, ::Val{:web_link}) = link!(model, model.web, notice.value...)
 receive!(model, notice, ::Val{:theme}) = selecttheme!(model, notice.value)
 
 function receive!(model, notice, kind)
@@ -221,7 +221,6 @@ function receive!(model, notice, kind)
     calls && activitycommit!(updated, notice.value, notice.at_ns)
     rememberchat!(model, chat, snapshot, updated)
     if chat === model.selected
-        kind isa Val{:started} && collapseweb!(model, model.web)
         (updated.lines !== snapshot.lines || kind isa Val{:tool_label}) && invalidate!(model.transcript, notice.session)
         (updated.streaming !== snapshot.streaming || updated.outbox !== snapshot.outbox) && empty!(model.transcript.layouts)
         calls && queuelabels!(model.activity, notice, updated)
@@ -300,8 +299,6 @@ function drawterminalchat(model, frame, area)
         pane = transcript.width > 2 && transcript.height > 2 ? model.hotkeys : nothing
         paint!(model.pointer, pane, nothing)
         pane === nothing ? frame : pane
-    elseif drawweb!(model.web, frame, transcript, accent, muted)
-        frame
     elseif panel === nothing
         drawtranscript!(model, snapshot, transcript, frame)
     else

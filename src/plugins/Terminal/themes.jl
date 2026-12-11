@@ -36,7 +36,7 @@ function picker!(model, picker)
     reset!(model.pointer)
     model.input.focused = picker === nothing
     model.picker = picker
-    focusweb!(model, model.web, false)
+    model
 end
 
 applytheme!(model, picker::ThemePicker) = picker!(model, picker)

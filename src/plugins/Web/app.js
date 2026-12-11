@@ -9,7 +9,7 @@ const message = find('#message');
 const transcript = find('#transcript');
 const dialogs = [...document.querySelectorAll('dialog')];
 const patches = new Map(), outbox = new Map();
-let selected = sessionStorage.getItem('juliaforever.session') ?? '';
+let selected = new URLSearchParams(location.search).get('session') ?? '';
 let cursor = 0, revision = 0, filter = 'All', connected = false, closing = false, following = true, switching = false;
 let current = { running: false, model: {}, interactions: [] }, subscription, toastTimer;
 let streamFrame = 0;
@@ -111,7 +111,11 @@ function apply(view) {
   switching = false;
   transcript.removeAttribute('aria-busy');
   transcript.removeAttribute('data-switching');
-  sessionStorage.setItem('juliaforever.session', selected);
+  if (switched) {
+    const url = new URL(location.href);
+    url.searchParams.set('session', selected);
+    history.replaceState(history.state, '', url);
+  }
   document.title = view.title || 'Julia Forever';
   appearance.sync(view.theme);
   drafts.enable(view.assets);
@@ -139,12 +143,7 @@ async function refresh(bootstrap = false) {
 
 async function bootstrap() {
   cursor = 0;
-  try { await refresh(true); }
-  catch (error) {
-    if (error.status !== 400 || !selected) throw error;
-    selected = '';
-    await refresh(true);
-  }
+  await refresh(true);
 }
 
 async function select(session) {
