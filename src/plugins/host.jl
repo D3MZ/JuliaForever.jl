@@ -17,11 +17,12 @@ function withentry(table, id, value)
     SessionTable(entries)
 end
 
-struct Host{F}
+struct Host{F,R}
     state::Lockable{RefValue{NamedTuple},ReentrantLock}
     events::Channel{Notice}
     registry::PluginRegistry
     savepreferences::F
+    repair::R
 end
 
 Session(journal::Journal, id::Symbol) = lock(tail -> tail.session, journalguard(journal, id))
@@ -29,7 +30,7 @@ Session(journal::MemoryJournal, id::Symbol) = lock(records -> Session(id, get(re
 Session(id::Symbol, ::Nothing) = Session(id)
 Session(id::Symbol, record::Union{Commit,CostCheckpoint}) = Session(id, restore(checkpoint(record)).history)
 
-function Host(agent::Agent=Agent(); session=Session(agent.journal, :main), registry=PluginRegistry(agent.plugins), savepreferences=(_, patch) -> patch)
+function Host(agent::Agent=Agent(); session=Session(agent.journal, :main), registry=PluginRegistry(agent.plugins), savepreferences=(_, patch) -> patch, repair=nothing)
     entries = Dict{Symbol,Session}(id => restore(agent.journal(:load, id)) for id in messageids(session))
     entries[session.id] = session
     sessions = SessionTable(entries)
@@ -37,7 +38,7 @@ function Host(agent::Agent=Agent(); session=Session(agent.journal, :main), regis
     pending = SessionTable(Dict{Symbol,Tuple}())
     owners = SessionTable(Dict{Symbol,Symbol}(id => session.id for id in messageids(session)))
     state = (; agent, active=session.id, sessions, runs, pending, owners)
-    Host(Lockable(Ref{NamedTuple}(state)), Channel{Notice}(Inf), registry, savepreferences)
+    Host(Lockable(Ref{NamedTuple}(state)), Channel{Notice}(Inf), registry, savepreferences, repair)
 end
 
 hostrequirements() = (:commands, :keybindings)
@@ -103,9 +104,11 @@ function submit(host::Host, selected, text::AbstractString)
 end
 
 function submit(host::Host, selected, event::Event; adapt=identity)
-    lock(host.state) do value
-        state = currenthost(host, value[])
-        enqueue!(host, state, target(state, selected), adapt(state.agent), event)
+    ScopedValues.with(RUN_INCIDENTS => repairsink(host)) do
+        lock(host.state) do value
+            state = currenthost(host, value[])
+            enqueue!(host, state, target(state, selected), adapt(state.agent), event)
+        end
     end
 end
 
@@ -174,7 +177,9 @@ function dispatchcommand(host, selected, ::Val{:resume}, name)
         activate!(value, selected, id)
         agent = Agent(merge(state.agent.plugins, (; policy=Returns(()))), state.agent.settings; scheduler=state.agent.scheduler)
         journal = state.agent.journal
-        submit(agent, Restoration(source, journal); observe=notice -> observechat(host, journal, notice, Val(notice.kind)))
+        ScopedValues.with(RUN_INCIDENTS => repairsink(host)) do
+            submit(agent, Restoration(source, journal); observe=notice -> observechat(host, journal, notice, Val(notice.kind)))
+        end
     end
 end
 

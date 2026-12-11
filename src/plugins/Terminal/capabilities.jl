@@ -1,12 +1,18 @@
 function terminalapp(model; io=nothing, input=nothing, tty_out=nothing, tty_size=nothing, on_terminal=nothing,
                      fps=DEFAULTS.terminal.fps, on_incident=repairsink(model), options...)
-    watch!(performance(model), fps, on_incident)
-    if Sys.isunix() && io === nothing && input === nothing && tty_out === nothing && stdin isa Base.TTY
-        open("/dev/tty", "w") do output
-            terminalapp(model, output; on_terminal, fps, options...)
+    monitor = performance(model)
+    watch!(monitor, fps, on_incident)
+    try
+        if Sys.isunix() && io === nothing && input === nothing && tty_out === nothing && stdin isa Base.TTY
+            open("/dev/tty", "w") do output
+                terminalapp(model, output; on_terminal, fps, options...)
+            end
+        else
+            app(model; default_bindings=false, io, input, tty_out, tty_size, on_terminal, fps, options...)
         end
-    else
-        app(model; default_bindings=false, io, input, tty_out, tty_size, on_terminal, fps, options...)
+    catch error
+        report!(incidents(monitor), :terminal, :app, error, catch_backtrace())
+        rethrow()
     end
 end
 

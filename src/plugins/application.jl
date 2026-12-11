@@ -47,9 +47,11 @@ function appagent(; path=apppreferences(), saved=loadapppreferences(path), env=E
     composeagent(merge(cloudflareplugins(cloudflare, env), plugins), merge(values, (; cloudflare)); env, root, directory, pluginbase)
 end
 
-function apphost(; path=apppreferences(), options...)
+function apphost(; path=apppreferences(), env=ENV, repair=true, options...)
     save = path === nothing ? lastargument : Fix1(saveapppreferences, abspath(path))
-    Host(appagent(; path, options...); savepreferences=save)
+    agent = appagent(; path, env, options...)
+    service = repair === true ? RepairService(agent.settings.performance; env) : repair
+    Host(agent; savepreferences=save, repair=service)
 end
 
 lastargument(arguments...) = last(arguments)
@@ -74,7 +76,7 @@ function settingsdescription(settings)
     fastlabel = fastenabled(settings) ? "$(fast.model) • $(thinkingcaption(fast.thinking))" : "Off"
     bytes = resultbudget(settings)
     results = bytes === nothing ? "unlimited inline" : "up to $bytes bytes inline"
-    sections = (:web, :cloudflare, :read, :shell, :limits, :intro, :responses, :pricing, :model_catalogue, :terminal, :codex, :live_voice)
+    sections = (:web, :cloudflare, :read, :shell, :limits, :intro, :responses, :pricing, :model_catalogue, :terminal, :performance, :codex, :live_voice)
     fields = (; (name => settingsfields(get(settings, name, get(DEFAULTS, name, (;)))) for name in sections)...)
     model = settings.model
     fields = merge(fields, (model=(; protocol=string(model.protocol), model.endpoint, model.cache_affinity),
@@ -96,7 +98,7 @@ function appterminal(host; launch=nothing, options...)
     web = websettings(get(agent.settings, :web, (;)))
     terminal = get(agent.settings, :terminal, DEFAULTS.terminal)
     localweb = web.enabled && haskey(agent.plugins, :web) && agent.plugins.terminal === launchterminal ? (; web=TerminalWeb(announce -> startweb(host, web.port, announce))) : (;)
-    ui = frontend in (Terminal, launchterminal) ? (; activity_style=Symbol(terminal.activity_style), terminal.mouse) : (;)
+    ui = frontend in (Terminal, launchterminal) ? (; activity_style=Symbol(terminal.activity_style), terminal.mouse, terminal.slice_events) : (;)
     frontend(Fix1(submit, host), initial; bindings, events=host.events, describe, localweb..., ui..., options...)
 end
 
@@ -183,6 +185,12 @@ appcommand(::Union{Val{Symbol("--help")},Val{Symbol("-h")}}, ::Tuple{}) = apppri
 function appcommand(::Val{Symbol("--replay-intro")}, arguments::NTuple{4,AbstractString})
     staged, columns, rows, fps = arguments
     JSON.print(stdout, replayintro(parse(Bool, staged), (parse(Int, columns), parse(Int, rows)), parse(Float64, fps)))
+    0
+end
+
+function appcommand(::Val{Symbol("--replay-chat")}, arguments::NTuple{5,AbstractString})
+    sliced, columns, rows, fps, notices = arguments
+    JSON.print(stdout, replaychat(parse(Bool, sliced), (parse(Int, columns), parse(Int, rows)), parse(Float64, fps), parse(Int, notices)))
     0
 end
 appcommand(::Val{:web}, ::Tuple{}) = appwebport()

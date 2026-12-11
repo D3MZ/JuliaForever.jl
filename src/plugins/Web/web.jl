@@ -42,7 +42,7 @@ function webdelta(previous, ::Val{:text}, event)
     merge(previous, (; status="Streaming", run=event.run))
 end
 
-struct Web{F,E,S,C,U,T,P}
+struct Web{F,E,S,C,U,T,P,I}
     submit::F
     events::E
     snapshot::S
@@ -50,6 +50,7 @@ struct Web{F,E,S,C,U,T,P}
     configure::U
     targeted::T
     service::P
+    incidents::I
     runs::Lockable{Dict{String,NamedTuple},ReentrantLock}
     feed::Vector{NamedTuple}
     projections::Dict{String,NamedTuple}
@@ -61,10 +62,10 @@ websnapshot() = (active="main", sessions=(), model=(id="", protocol=""), tools=(
 webcatalogue() = (components=(), generation=0)
 webunconfigured(name, enabled) = throw(ArgumentError("Component mergesettings is unavailable."))
 
-function Web(submit; events=nothing, snapshot=websnapshot, catalogue=webcatalogue, configure=webunconfigured, targeted=nothing, service=Returns(nothing))
+function Web(submit; events=nothing, snapshot=websnapshot, catalogue=webcatalogue, configure=webunconfigured, targeted=nothing, service=Returns(nothing), on_incident=nothing)
     fallback = (; submit=(session, text) -> submit(text), snapshot=session -> snapshot(), asset=(session, id) -> nothing, exists=Returns(true), chat=identity)
     scoped = merge(fallback, something(targeted, (;)))
-    Web(submit, events, snapshot, catalogue, configure, scoped, service, Lockable(Dict{String,NamedTuple}()), NamedTuple[], Dict{String,NamedTuple}(), Threads.Condition())
+    Web(submit, events, snapshot, catalogue, configure, scoped, service, on_incident, Lockable(Dict{String,NamedTuple}()), NamedTuple[], Dict{String,NamedTuple}(), Threads.Condition())
 end
 
 function webappend(interface, event)
@@ -107,7 +108,12 @@ end
 
 function webobserve(interface, events::Channel)
     Threads.@spawn for notice in events
-        webrecord(interface, notice)
+        try
+            webrecord(interface, notice)
+        catch error
+            report!(interface.incidents, :web, :projection, error, catch_backtrace())
+            rethrow()
+        end
     end
 end
 
@@ -280,7 +286,10 @@ function respond(interface, ::Val{:GET}, ::Val{:view}, request, path)
     offset = tryparse(Int, get(path, 2, string(lock(() -> length(interface.feed), interface.condition))))
     waiting = get(query, "wait", "false") == "true"
     batch = webbatch(interface, offset, waiting)
-    webviewresponse(interface, batch, selected, query, offset, waiting)
+    started = time_ns()
+    response = webviewresponse(interface, batch, selected, query, offset, waiting)
+    waiting && observeweb!(interface.incidents, :view, response, time_ns() - started)
+    response
 end
 
 webviewresponse(interface, batch::HTTP.Response, selected, query, offset, waiting) = batch
@@ -322,14 +331,31 @@ webpath(request) = first(eachsplit(request.target, '?'; limit=2))
 
 function respond(interface, request; loopback=false)
     denied = webdenial(request, loopback)
+    isempty(denied) || return only(denied)
     path = split(webpath(request), '/'; keepempty=false)
-    isempty(denied) ? webcatch(() -> respond(interface, Val(Symbol(request.method)), Val(Symbol(get(path, 1, "index"))), request, path)) : only(denied)
+    route = Symbol(get(path, 1, "index"))
+    area = route in (:index, :state, :view, :events, :runs, :components) ? route : :request
+    waiting = area in (:events, :view) && occursin("wait=true", request.target)
+    started = time_ns()
+    response = webcatch(interface.incidents, area) do
+        respond(interface, Val(Symbol(request.method)), Val(route), request, path)
+    end
+    waiting || observeweb!(interface.incidents, area, response, time_ns() - started)
+    response
 end
 
-function webcatch(operation)
+observeweb!(::Nothing, area, response, duration) = nothing
+function observeweb!(sink, area, response, duration)
+    200 <= response.status < 400 && duration > repairoptions(sink).web_response_ms * 10^6 && report!(sink, :web, area, duration)
+    nothing
+end
+
+const InvalidWebRequest = Union{ArgumentError,KeyError,BoundsError,JSON.ParseError}
+function webcatch(operation, sink, area)
     try
         operation()
     catch error
+        error isa InvalidWebRequest || report!(sink, :web, area, error, catch_backtrace())
         webrequesterror(error)
     end
 end
@@ -428,9 +454,9 @@ function webpublish(interface, server, publish, announce; options...)
     end
 end
 
-function serveweb(submit; host="127.0.0.1", port=DEFAULTS.web.standalone_port, events=nothing, snapshot=websnapshot, catalogue=webcatalogue, configure=webunconfigured, targeted=nothing, service=Returns(nothing), publisher=nothing, announce=(kind, link) -> link, options...)
+function serveweb(submit; host="127.0.0.1", port=DEFAULTS.web.standalone_port, events=nothing, snapshot=websnapshot, catalogue=webcatalogue, configure=webunconfigured, targeted=nothing, service=Returns(nothing), on_incident=nothing, publisher=nothing, announce=(kind, link) -> link, options...)
     loadwebviews!()
-    interface = Web(submit; events, snapshot, catalogue, configure, targeted, service)
+    interface = Web(submit; events, snapshot, catalogue, configure, targeted, service, on_incident)
     server = weblisten(interface, host, port; options...)
     try
         webobserve(interface, events)

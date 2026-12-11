@@ -1,5 +1,13 @@
 @enum RenderPhase IntroFrames ChatFrames InlineFrames
-@enum RepairAction ReportOnly StageStartup BufferInline HoldInline
+
+struct StageStartup <: RepairAction end
+struct SliceEvents <: RepairAction end
+struct BufferInline <: RepairAction end
+struct HoldInline <: RepairAction end
+recipe(::StageStartup) = "Defer host construction and terminal capability probes until the splash animation settles."
+recipe(::SliceEvents) = "Time-slice notice processing to leave part of each frame for input and painting. Choose this for expensive notice processing, not slow drawing or I/O."
+recipe(::BufferInline) = "Draw cell animations into independent buffers off the UI thread."
+recipe(::HoldInline) = "Hold the last good frame when the animation cannot safely run in parallel."
 
 struct FrameTiming
     frame::Int
@@ -11,12 +19,14 @@ struct FrameTiming
     previous_finish::UInt64
     input::UInt64
     inline::UInt64
+    notices::Int
     loading::Bool
 end
 
-struct FrameTrace
+struct FrameTrace <: Incident
     phase::RenderPhase
     figure::Symbol
+    stage::Symbol
     trigger::Symbol
     budget::UInt64
     size::Tuple{Int,Int}
@@ -37,32 +47,42 @@ mutable struct Performance
     finish::UInt64
     input::UInt64
     inline::UInt64
+    notices::Int
     streak::Int
-    reported::Set{RenderPhase}
+    sustained_frames::Int
+    reported::Set{Tuple{RenderPhase,Symbol}}
     pending::Vector{FrameTrace}
-    sink::Union{Nothing,Function}
+    sink::Union{Nothing,Function,RepairSink}
     enabled::Bool
+    slice_events::Bool
+    advice::Union{Nothing,Channel{RepairAction}}
 end
 
-function Performance()
-    Performance(0, FrameTiming[], 0, IntroFrames, (0, 0), 0, 0, 0, 0, 0, 0, 0, 0, Set{RenderPhase}(), FrameTrace[], nothing, true)
+function Performance(slice_events=DEFAULTS.terminal.slice_events)
+    Performance(0, FrameTiming[], 0, IntroFrames, (0, 0), 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        DEFAULTS.performance.sustained_frames, Set{Tuple{RenderPhase,Symbol}}(), FrameTrace[], nothing, true, slice_events, nothing)
 end
 
 performance(model) = nothing
+incidents(::Nothing) = nothing
+incidents(monitor::Performance) = monitor.sink
 watch!(::Nothing, fps, sink) = nothing
 function watch!(monitor::Performance, fps, sink)
     monitor.budget = round(UInt64, 10^9 / fps)
-    resize!(monitor.frames, ceil(Int, fps))
+    options = repairoptions(sink)
+    monitor.sustained_frames = options.sustained_frames
+    resize!(monitor.frames, min(ceil(Int, fps), options.trace_frames))
     monitor.frame = monitor.sent = monitor.finish = monitor.input = monitor.streak = 0
     empty!(monitor.reported)
     empty!(monitor.pending)
+    monitor.advice = nothing
     monitor.sink = sink
     nothing
 end
 
 function prepare!(monitor::Performance, phase::RenderPhase)
     monitor.start = time_ns()
-    monitor.inline = 0
+    monitor.inline = monitor.notices = 0
     if monitor.phase !== phase
         monitor.phase = phase
         monitor.streak = 0
@@ -82,7 +102,7 @@ end
 frameindex(monitor, frame) = mod1(frame, length(monitor.frames))
 slower(interval, budget) = interval > 2budget
 severe(interval, budget) = interval > 4budget
-sustained(streak) = streak >= 3
+sustained(streak, frames=DEFAULTS.performance.sustained_frames) = streak >= frames
 streak(previous, interval, budget) = slower(interval, budget) ? previous + 1 : 0
 
 function input!(monitor::Performance)
@@ -99,31 +119,30 @@ function sample!(monitor::Performance, sent, loading)
     input = iszero(monitor.input) ? zero(sent) : sent - monitor.input
     monitor.input = 0
     frame = FrameTiming(monitor.frame, monitor.phase, interval, monitor.view - monitor.start, monitor.output - monitor.view,
-        sent - monitor.output, iszero(recent) || iszero(prior) ? zero(sent) : recent - prior, input, monitor.inline, loading)
+        sent - monitor.output, iszero(recent) || iszero(prior) ? zero(sent) : recent - prior, input, monitor.inline, monitor.notices, loading)
     monitor.frames[frameindex(monitor, frame.frame)] = frame
     frame
 end
 
-function trace(monitor::Performance, phase, figure, tick; trigger=:replay, current=nothing)
+function trace(monitor::Performance, phase, figure, tick; stage=:replay, trigger=:replay, current=nothing)
     last = monitor.frame
     first = max(1, last - length(monitor.frames) + 1)
     frames = [monitor.frames[frameindex(monitor, frame)] for frame in first:last]
     current === nothing || push!(frames, current)
-    FrameTrace(phase, figure, trigger, monitor.budget, monitor.size, tick, frames)
+    FrameTrace(phase, figure, stage, trigger, monitor.budget, monitor.size, tick, frames)
 end
 
 function send!(monitor::Performance, trace::FrameTrace)
     sink = monitor.sink
-    if sink !== nothing
-        Threads.@spawn Base.invokelatest(sink, trace)
-    elseif trace.phase !== InlineFrames
+    if sink === nothing && trace.phase === IntroFrames
         push!(monitor.pending, trace)
-        nothing
     end
+    incident!(sink, trace)
 end
 
 function deliver!(monitor::Performance, sink)
     monitor.sink = sink
+    monitor.sustained_frames = repairoptions(sink).sustained_frames
     for incident in monitor.pending
         send!(monitor, incident)
     end
@@ -131,27 +150,46 @@ function deliver!(monitor::Performance, sink)
     nothing
 end
 
+function framestage(frame, budget)
+    times = (frame.prepare, frame.view, frame.output, frame.previous_finish)
+    index = argmax(times)
+    times[index] > budget ? (:prepare, :draw, :output, :post)[index] : :schedule
+end
+
 function observe!(monitor::Performance, tick=0; loading=false)
     frame = sample!(monitor, time_ns(), loading)
     inline = frame.inline > monitor.budget && 2frame.inline >= frame.view
-    monitor.streak = inline ? 0 : streak(monitor.streak, frame.interval, monitor.budget)
-    # Ignore an isolated scheduling wobble and do not file inline work as a harness regression.
-    stalled = severe(frame.interval, monitor.budget)
-    detected = monitor.enabled && !inline && (stalled || sustained(monitor.streak))
-    if detected && frame.phase ∉ monitor.reported
-        push!(monitor.reported, frame.phase)
-        send!(monitor, trace(monitor, frame.phase, :none, tick; trigger=stalled ? :stall : :sustained))
+    latency = max(frame.interval, frame.input)
+    monitor.streak = inline ? 0 : streak(monitor.streak, latency, monitor.budget)
+    stalled = severe(latency, monitor.budget)
+    detected = monitor.enabled && !inline && (stalled || sustained(monitor.streak, monitor.sustained_frames))
+    if detected
+        stage = framestage(frame, monitor.budget)
+        key = (frame.phase, stage)
+        if key ∉ monitor.reported
+            push!(monitor.reported, key)
+            response = send!(monitor, trace(monitor, frame.phase, :none, tick; stage, trigger=stalled ? :stall : :sustained))
+            frame.phase === ChatFrames && stage === :prepare && (monitor.advice = response)
+        end
     end
     detected
+end
+
+function applyadvice!(monitor::Performance)
+    answer = advice(monitor.advice)
+    if answer !== nothing
+        answer isa SliceEvents && (monitor.slice_events = true)
+        monitor.advice = nothing
+    end
 end
 
 function observe!(monitor::Performance, duration::UInt64, figure, previous)
     monitor.inline += duration
     count = streak(previous, duration, monitor.budget)
     stalled = severe(duration, monitor.budget)
-    if monitor.enabled && (stalled || sustained(count))
-        mark = FrameTiming(monitor.frame + 1, InlineFrames, 0, 0, 0, 0, 0, 0, duration, false)
-        return count, send!(monitor, trace(monitor, InlineFrames, figure, 0; trigger=stalled ? :stall : :sustained, current=mark)), true
+    if monitor.enabled && (stalled || sustained(count, monitor.sustained_frames))
+        mark = FrameTiming(monitor.frame + 1, InlineFrames, 0, 0, 0, 0, 0, 0, duration, 0, false)
+        return count, send!(monitor, trace(monitor, InlineFrames, figure, 0; stage=:draw, trigger=stalled ? :stall : :sustained, current=mark)), true
     end
     count, nothing, false
 end
@@ -161,12 +199,19 @@ phase(::Val{ChatFrames}) = :chat
 phase(::Val{InlineFrames}) = :inline
 phase(value::RenderPhase) = phase(Val(value))
 
-function tracejson(trace::FrameTrace, revision)
+signature(trace::FrameTrace) = (phase(trace.phase), trace.figure === :none ? :frames : trace.figure, trace.stage)
+incidenttitle(trace::FrameTrace) = "JF $(phase(trace.phase)) frame $(trace.trigger) during $(trace.stage)"
+sessiononly(trace::FrameTrace) = trace.phase === InlineFrames
+repairmenu(trace::FrameTrace) = repairmenu(trace, Val(trace.phase))
+repairmenu(trace, ::Val{IntroFrames}) = any(frame -> frame.loading, trace.frames) ? (StageStartup(),) : ()
+repairmenu(trace, ::Val{ChatFrames}) = trace.stage === :prepare && any(frame -> frame.phase === ChatFrames && frame.notices > 1 && frame.prepare > trace.budget, trace.frames) ? (SliceEvents(),) : ()
+repairmenu(trace, ::Val{InlineFrames}) = trace.figure === :cells ? (BufferInline(), HoldInline()) : (HoldInline(),)
+
+function tracedata(trace::FrameTrace)
     frames = map(trace.frames) do frame
         (; frame.frame, phase=phase(frame.phase), interval_ns=frame.interval, prepare_ns=frame.prepare, view_ns=frame.view,
-            output_ns=frame.output, previous_post_ns=frame.previous_finish, input_to_output_ns=frame.input, inline_ns=frame.inline, host_loading=frame.loading)
+            output_ns=frame.output, previous_post_ns=frame.previous_finish, input_to_output_ns=frame.input, inline_ns=frame.inline, frame.notices, host_loading=frame.loading)
     end
-    JSON.json((; schema=1, revision, julia=string(VERSION), tachikoma=string(Base.pkgversion(Tachikoma)),
-        os=string(Sys.KERNEL), arch=string(Sys.ARCH), phase=phase(trace.phase), trace.figure, trace.trigger, trace.tick,
-        cols=first(trace.size), rows=last(trace.size), frame_budget_ns=trace.budget, frames))
+    (; tachikoma=string(Base.pkgversion(Tachikoma)), component=:terminal, phase=phase(trace.phase), trace.figure, trace.stage, trace.trigger, trace.tick,
+        cols=first(trace.size), rows=last(trace.size), frame_budget_ns=trace.budget, frames)
 end

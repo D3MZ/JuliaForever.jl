@@ -99,9 +99,16 @@ confirm_frames = 6
 fps = 60
 activity_style = "grouped"
 mouse = true
+slice_events = false
 
 [performance]
 repository = "D3MZ/JuliaForever.jl"
+request_seconds = 120
+web_response_ms = 500
+sustained_frames = 3
+trace_frames = 60
+stack_frames = 12
+diagnosis_bytes = 2048
 
 [web]
 enabled = true

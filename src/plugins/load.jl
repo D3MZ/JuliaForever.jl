@@ -58,6 +58,7 @@ foreach(loadplugin, (
     "host.jl",
     "chat.jl",
     "observers.jl",
+    "Repair/repair.jl",
     "themes.jl",
     "Web/web.jl",
     "Cloudflare/cloudflare.jl",

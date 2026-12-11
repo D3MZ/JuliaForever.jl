@@ -105,13 +105,13 @@ end
 
 const TerminalModel = Terminal
 
-function Terminal(submit, snapshot::NamedTuple; bindings=DEFAULTKEYBINDINGS, events=nothing, describe=nothing, activity_style=:grouped, mouse::Bool=true, web=nothing)
+function Terminal(submit, snapshot::NamedTuple; bindings=DEFAULTKEYBINDINGS, events=nothing, describe=nothing, activity_style=:grouped, mouse::Bool=true, web=nothing, slice_events=DEFAULTS.terminal.slice_events)
     snapshot = merge(terminalview(Session(snapshot.session)), (; styles=fill(:text, length(snapshot.lines))), snapshot)
     keys = voicekeys(bindingmap(bindings), terminalplugins(submit))
     Terminal(submit, Dict{Symbol,NamedTuple}(snapshot.session => snapshot), TerminalChat(snapshot.session), snapshot.session,
         Dict{Symbol,ScrollPane}(), TextArea(text=snapshot.draft), String[], 1, "", UInt64(0),
         nothing, nothing, nothing, mouse, false, nothing, keys, keyhints(keys), Channel{Notice}(Inf), events,
-        Lockable(Ref{Function}(Returns(false))), TerminalDisplay(), Performance(), TerminalActivity(describe, activity_style), TerminalPointer(), TerminalTranscript(), terminaltheme(submit), nothing, ModelCatalogues(), nothing, web, false)
+        Lockable(Ref{Function}(Returns(false))), TerminalDisplay(), Performance(slice_events), TerminalActivity(describe, activity_style), TerminalPointer(), TerminalTranscript(), terminaltheme(submit), nothing, ModelCatalogues(), nothing, web, false)
 end
 
 Terminal(submit, session::Session; options...) = Terminal(submit, terminalview(session); options...)
@@ -120,6 +120,7 @@ include("capabilities.jl")
 include("input.jl")
 
 performance(model::Terminal) = model.performance
+repairsink(model::Terminal) = repairsink(agenthost(model.submit))
 should_quit(model::Terminal) = model.quit
 function cleanup!(model::Terminal)
     restoreinput!(model)
@@ -181,15 +182,19 @@ attach!(model::Terminal, value) = model.views[model.selected] = merge(model.view
 
 function pre_render!(model::Terminal)
     prepare!(model.performance, ChatFrames)
+    applyadvice!(model.performance)
     pump!(model)
 end
 
 function pump!(model::Terminal)
+    monitor = model.performance
     resizeterminal!(model.reports, model.terminal)
 
     for _ in 1:64
         isready(model.inbox) || break
         update!(model, take!(model.inbox))
+        monitor.notices += 1
+        monitor.slice_events && !iszero(monitor.budget) && time_ns() - monitor.start >= monitor.budget ÷ 2 && break
     end
     model
 end
@@ -327,8 +332,8 @@ function drawterminalchat(model, frame, area)
     painted
 end
 
-function launchterminal(submit, initial=Session(:main); bindings=DEFAULTKEYBINDINGS, events=nothing, describe=nothing, activity_style=:grouped, mouse::Bool=true, web=nothing, options...)
-    model = Terminal(submit, initial; bindings, events, describe, activity_style, mouse, web)
+function launchterminal(submit, initial=Session(:main); bindings=DEFAULTKEYBINDINGS, events=nothing, describe=nothing, activity_style=:grouped, mouse::Bool=true, web=nothing, slice_events=DEFAULTS.terminal.slice_events, options...)
+    model = Terminal(submit, initial; bindings, events, describe, activity_style, mouse, web, slice_events)
     try
         terminalapp(model; options...)
     finally
@@ -354,7 +359,7 @@ end
 
 include("workspace.jl")
 include("Intro/intro.jl")
-include("Performance/service.jl")
+include("Performance/replay.jl")
 
 component(::Type{Terminal}, options) = launchterminal
 componentcategory(::Type{Terminal}) = "Interfaces"

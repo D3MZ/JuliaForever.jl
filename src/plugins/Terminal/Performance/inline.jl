@@ -5,14 +5,14 @@ end
 
 mutable struct InlineRepair
     native::Bool
-    mode::RepairAction
+    mode::Union{ReportOnly,BufferInline,HoldInline}
     streak::Int
     last::Union{Nothing,InlineFrame}
     work::Union{Nothing,Task}
-    advice::Union{Nothing,Task}
+    advice::Union{Nothing,Channel{RepairAction}}
 end
 
-InlineRepair(native) = InlineRepair(native, ReportOnly, 0, nothing, nothing, nothing)
+InlineRepair(native) = InlineRepair(native, ReportOnly(), 0, nothing, nothing, nothing)
 
 function blit!(buffer::Tachikoma.Buffer, area, rows, image::InlineFrame)
     saved = image.buffer
@@ -53,7 +53,7 @@ canbuffer(repair::InlineRepair) = !repair.native && (Threads.nthreads(:default) 
 function recover!(repair::InlineRepair, frame, area, rows, firstpixel, advice)
     repair.last = capture(frame, area, rows, firstpixel)
     repair.advice = advice
-    repair.mode = canbuffer(repair) ? BufferInline : HoldInline
+    repair.mode = canbuffer(repair) ? BufferInline() : HoldInline()
     nothing
 end
 
@@ -65,15 +65,15 @@ function renderinline(draw, area, rows)
 end
 
 function paint!(repair::InlineRepair, draw, frame, area, rows)
-    advice = repair.advice
-    if advice !== nothing && istaskdone(advice)
-        !istaskfailed(advice) && fetch(advice) === HoldInline && (repair.mode = HoldInline)
+    answer = advice(repair.advice)
+    if answer !== nothing
+        answer isa HoldInline && (repair.mode = answer)
         repair.advice = nothing
     end
     work = repair.work
     if work !== nothing && istaskdone(work)
         if istaskfailed(work)
-            repair.mode = HoldInline
+            repair.mode = HoldInline()
         else
             repair.last = fetch(work)::InlineFrame
         end
@@ -81,7 +81,7 @@ function paint!(repair::InlineRepair, draw, frame, area, rows)
     end
     image = repair.last
     image === nothing || blit!(frame.buffer, area, rows, image)
-    if repair.mode === BufferInline && repair.work === nothing
+    if repair.mode isa BufferInline && repair.work === nothing
         repair.work = Threads.@spawn :default renderinline(draw, area, rows)
     end
     nothing

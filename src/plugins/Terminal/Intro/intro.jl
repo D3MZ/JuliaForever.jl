@@ -118,7 +118,7 @@ function recover!(intro::Intro)
 end
 
 function starting(intro)
-    staged = intro.art.settings.boot_after_animation || IntroFrames in intro.performance.reported
+    staged = intro.art.settings.boot_after_animation || any(mark -> first(mark) === IntroFrames, intro.performance.reported)
     !staged || !intro.motion || intro.tick > settled(intro.art.settings)
 end
 
@@ -138,6 +138,7 @@ end
 
 function mount!(intro, model::Terminal)
     model.terminal, model.reports, model.rawcapture = intro.terminal, intro.reports, intro.rawcapture
+    intro.performance.slice_events = model.performance.slice_events
     model.performance = intro.performance
     sink = repairsink(model)
     model.performance.sink === nothing && sink !== nothing && deliver!(model.performance, sink)

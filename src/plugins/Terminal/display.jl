@@ -9,7 +9,10 @@ end
 struct TerminalPanel
     layout::Function
     draw::Function
+    repair::InlineRepair
 end
+
+TerminalPanel(layout, draw) = TerminalPanel(layout, draw, InlineRepair(true))
 
 mutable struct TerminalDecoration
     figures::Vector{TerminalFigure}
@@ -59,7 +62,7 @@ end
 
 traceddisplay(trace, update) = update
 traceddisplay(trace, figure::TerminalFigure) = TerminalFigure(figure.anchor, figure.rows, tracedrender(figure.draw, trace, :inline), figure.failed, figure.repair)
-traceddisplay(trace, (name, panel)::Pair{Symbol,TerminalPanel}) = name => TerminalPanel(panel.layout, tracedrender(panel.draw, trace, :panel))
+traceddisplay(trace, (name, panel)::Pair{Symbol,TerminalPanel}) = name => TerminalPanel(panel.layout, tracedrender(panel.draw, trace, :panel), panel.repair)
 
 function acceptdisplay!(model, notice)
     generation, update = notice.value
@@ -102,11 +105,11 @@ function decoratedterminal(drawchat, model, frame, decoration::TerminalDecoratio
             next, area = invokelatest(panel.layout, chat)
             fitsdisplay(chat, next) && fitsdisplay(chat, area) && !overlapdisplay(next, area) && next.height >= min(chat.height, 4) ||
                 throw(ArgumentError("panel and chat must fit without hiding the composer"))
-            Tachikoma.area(area) == 0 || invokelatest(panel.draw, frame, area)
+            Tachikoma.area(area) == 0 || drawpanel!(model.performance, panel, frame, area)
             chat = next
         catch error
             error isa InterruptException && rethrow()
-
+            report!(incidents(model.performance), :terminal, :panel, error, catch_backtrace(); session=true)
             empty!(frame.gfx_regions)
             empty!(frame.pixel_snapshots)
             Tachikoma.reset!(frame.buffer)
@@ -128,13 +131,30 @@ end
 function drawworkspace!(model, decoration, panel, frame, area)
     reset!(model.pointer)
     try
-        Tachikoma.area(area) > 0 && invokelatest(panel.draw, frame, area)
+        Tachikoma.area(area) > 0 && drawpanel!(model.performance, panel, frame, area)
     catch error
         error isa InterruptException && rethrow()
+        report!(incidents(model.performance), :terminal, :panel, error, catch_backtrace(); session=true)
         applydisplay!(decoration, :workspace => nothing)
         decoration.notice = "Workspace view stopped; restored chat."
     end
     frame
+end
+
+function drawpanel!(monitor, panel, frame, area)
+    repair = panel.repair
+    rows = 1:area.height
+    if repair.mode isa HoldInline
+        return paint!(repair, panel.draw, frame, area, rows)
+    end
+    firstpixel = length(frame.pixel_snapshots) + 1
+    started = time_ns()
+    Base.invokelatest(panel.draw, frame, area)
+    if !iszero(monitor.budget)
+        repair.streak, answer, stalled = observe!(monitor, time_ns() - started, :panel, repair.streak)
+        stalled && recover!(repair, frame, area, rows, firstpixel, answer)
+    end
+    nothing
 end
 
 mutable struct TranscriptRows
@@ -257,7 +277,7 @@ end
 
 function drawfigure!(monitor, figure, frame, area, rows)
     repair = figure.repair
-    if repair.mode !== ReportOnly
+    if !(repair.mode isa ReportOnly)
         start = time_ns()
         paint!(repair, figure.draw, frame, area, rows)
         monitor.inline += time_ns() - start
@@ -268,6 +288,7 @@ function drawfigure!(monitor, figure, frame, area, rows)
             invokelatest(figure.draw, frame, area, rows)
         catch error
             error isa InterruptException && rethrow()
+            report!(incidents(monitor), :terminal, :inline, error, catch_backtrace(); session=true)
             resize!(frame.gfx_regions, regions)
             resize!(frame.pixel_snapshots, pixels)
             figure.failed = true

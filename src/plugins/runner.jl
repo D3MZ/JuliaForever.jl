@@ -152,8 +152,10 @@ function execute(run, session, ::Infer)
         tracepoint(run, session, providerend(response), (; duration_ms=elapsedms(started), result_type=string(nameof(typeof(response)))))
         settings.prices === nothing ? priced(response, model, get(settings, :pricing, nothing), requested_at) : response
     catch error
-        tracepoint(run, session, :provider_failed, (; duration_ms=elapsedms(started), failurefields(error, catch_backtrace())...))
+        backtrace = catch_backtrace()
+        tracepoint(run, session, :provider_failed, (; duration_ms=elapsedms(started), failurefields(error, backtrace)...))
         error isa InterruptException && rethrow()
+        error isa Union{MethodError,UndefVarError,TypeError,BoundsError} && report!(RUN_INCIDENTS[], :runner, :inference, error, backtrace)
         modelfailure(error)
     end
 end
@@ -324,8 +326,10 @@ function submit(agent::Agent, source, input::Union{Event,Nothing}=nothing; id::S
         session = try
             invokelatest(drive, agent, source, input, id, emit, observe, signals, children, checkpoint, account, inbox, clock)
         catch error
-            exception = failurefields(error, catch_backtrace())
+            backtrace = catch_backtrace()
+            exception = failurefields(error, backtrace)
             rundiagnostic(agent.plugins.logging, initial.id, id, :run_failed, (; duration_ms=elapsedms(clock.scheduled), exception...))
+            report!(RUN_INCIDENTS[], :runner, :run, error, backtrace)
             failure = modelfailure(error)
             invokelatest(complete, runresult(id, initial.id, failure))
             invokelatest(emit, Notice(initial.id, id, :failed, failure.message))
