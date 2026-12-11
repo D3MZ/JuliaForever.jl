@@ -123,3 +123,5 @@ visualassets(session::Session) = Iterators.flatten(visualassets(event) for event
 visualassets(event) = Iterators.filter(isimage, attachments(event))
 visualassets(event::ToolsCompleted) = Iterators.flatten(visualassets(result.value.preview) for result in event.results)
 visualassets(asset::Asset) = isimage(asset) ? (asset,) : ()
+visualassets(page::ImagePage) = visualassets(page.data)
+visualassets(result::ShellImage) = Iterators.flatten(visualassets(page) for page in imagepages(result))
