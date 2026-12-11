@@ -6,6 +6,9 @@ struct Settings{T,W}
     seeds::Vector{String}
     token_file::String
     replicas::Int
+    fanout::Int
+    sync_batch::Int
+    scrub_seconds::T
     interval_seconds::T
     timeout_seconds::T
     freshness_seconds::T
@@ -29,9 +32,9 @@ struct Settings{T,W}
 end
 
 function Settings(values)
-    intervals = float.((values.interval_seconds, values.timeout_seconds, values.freshness_seconds, values.wait_seconds, values.retry_seconds, values.restart_seconds))
+    intervals = float.((values.interval_seconds, values.timeout_seconds, values.freshness_seconds, values.wait_seconds, values.retry_seconds, values.restart_seconds, values.scrub_seconds))
     all(value -> isfinite(value) && value > zero(value), intervals) || throw(ArgumentError("Mesh intervals must be positive and finite."))
-    min(values.replicas, values.max_body_bytes, values.max_attempts, values.restart_attempts) > 0 || throw(ArgumentError("Mesh redundancy and limits must be positive."))
+    min(values.replicas, values.fanout, values.sync_batch, values.max_body_bytes, values.max_attempts, values.restart_attempts) > 0 || throw(ArgumentError("Mesh redundancy and limits must be positive."))
     0 <= values.port <= 65535 || throw(ArgumentError("Invalid mesh port."))
     all(role -> role in ("files", "shell"), values.auto_tools) || throw(ArgumentError("Automatic tool routing supports files and shell; stateful roles retain their native owner."))
     values.allow_plaintext || values.bind in ("127.0.0.1", "::1", "localhost") || throw(ArgumentError("Bind to loopback behind TLS, or explicitly enable plaintext for an encrypted private overlay."))
@@ -39,7 +42,7 @@ function Settings(values)
     price = values.cost == "unknown" ? missing : float(values.cost)
     ismissing(price) || isfinite(price) && price >= zero(price) || throw(ArgumentError("Mesh cost must be nonnegative or unknown."))
     Settings(values.enabled, String(values.bind), values.port, String(values.advertise), String[values.seeds...], String(values.token_file),
-        values.replicas, intervals[1], intervals[2], intervals[3], intervals[4], values.max_body_bytes, values.max_attempts, intervals[5], intervals[6], values.restart_attempts,
+        values.replicas, values.fanout, values.sync_batch, intervals[7], intervals[1], intervals[2], intervals[3], intervals[4], values.max_body_bytes, values.max_attempts, intervals[5], intervals[6], values.restart_attempts,
         values.allow_plaintext, String[values.runtimes...], String[values.tags...], String(values.workspace), price,
         String[values.auto_tools...], values.auto_agents, values.auto_inference, String(values.ssh_config), String[values.ssh_hosts...], weights)
 end
@@ -71,10 +74,29 @@ function Work(value::AbstractDict)
         Requirements(value["requirements"]), Bool(value["replayable"]), float(value["created"]), String(value["nonce"]))
 end
 
+mutable struct Replica
+    epoch::String
+    offset::Int
+    blocks::Set{String}
+    versions::Set{String}
+end
+
+Replica() = Replica("", 0, Set{String}(), Set{String}())
+
+function reset!(replica::Replica, epoch)
+    replica.epoch = epoch
+    replica.offset = 0
+    empty!(replica.blocks)
+    empty!(replica.versions)
+    replica
+end
+
 mutable struct State{T}
     peers::Dict{String,Peer{T}}
     endpoints::Set{String}
-    inventories::Dict{String,Set{String}}
+    replicas::Dict{String,Replica}
+    epoch::String
+    rotation::Int
     active::Dict{String,Requirements{T}}
     tasks::Dict{String,Task}
     progress::Dict{String,Progress}
@@ -90,6 +112,7 @@ struct Node{E,S,T,L}
     token::String
     execute::E
     state::Channel{State{T}}
+    exchanges::Channel{Nothing}
     running::Threads.Atomic{Bool}
     server::Base.RefValue{HTTP.Server}
     maintenance::Base.RefValue{Task}
@@ -102,6 +125,10 @@ bytes(value) = collect(codeunits(canonical(value)))
 function access(operation, node::Node)
     state = take!(node.state)
     try
+        if state.epoch != node.store.index[].epoch
+            foreach(replica -> reset!(replica, ""), values(state.replicas))
+            state.epoch = node.store.index[].epoch
+        end
         operation(state)
     finally
         put!(node.state, state)
@@ -123,9 +150,10 @@ function endpoint(address, settings)
 end
 
 function Node(root, directory, settings::Settings, execute)
-    store = Store(directory)
-    lease = Lease(joinpath(store.directory, "daemon.lock"))
+    rootdirectory = mkpath(abspath(directory); mode=0o700)
+    lease = Lease(joinpath(rootdirectory, "daemon.lock"))
     try
+        store = Store(rootdirectory)
         id = secret(joinpath(store.directory, "identity"), () -> string(uuid4()))
         tokenpath = isempty(settings.token_file) ? joinpath(store.directory, "token") : abspath(expanduser(settings.token_file))
         token = secret(tokenpath, () -> bytes2hex(rand(RandomDevice(), UInt8, 32)))
@@ -134,10 +162,12 @@ function Node(root, directory, settings::Settings, execute)
         known = isfile(knownpath) ? String[JSON.parse(read(knownpath, String))...] : String[]
         addresses = Set(endpoint(value, settings) for value in union(settings.seeds, known))
         measure = zero(clock())
-        state = State(Dict{String,Peer{typeof(measure)}}(), addresses, Dict{String,Set{String}}(), Dict{String,Requirements{typeof(measure)}}(), Dict{String,Task}(), Dict{String,Progress}(), Dict{String,String}(), "")
+        state = State(Dict{String,Peer{typeof(measure)}}(), addresses, Dict{String,Replica}(), store.index[].epoch, 1, Dict{String,Requirements{typeof(measure)}}(), Dict{String,Task}(), Dict{String,Progress}(), Dict{String,String}(), "")
         channel = Channel{typeof(state)}(1)
         put!(channel, state)
-        Node(id, abspath(root), store, settings, token, execute, channel, Threads.Atomic{Bool}(false), Ref{HTTP.Server}(), Ref{Task}(), lease)
+        exchanges = Channel{Nothing}(1)
+        put!(exchanges, nothing)
+        Node(id, abspath(root), store, settings, token, execute, channel, exchanges, Threads.Atomic{Bool}(false), Ref{HTTP.Server}(), Ref{Task}(), lease)
     catch
         close(lease)
         rethrow()
@@ -145,51 +175,11 @@ function Node(root, directory, settings::Settings, execute)
 end
 
 struct Inventory
-    blocks::Vector{String}
-    versions::Vector{String}
+    blocks::Set{String}
+    versions::Set{String}
 end
 
-dependencies(store, record::Version) = dependencies(store, record, Val(startswith(record.key, "result/")))
-dependencies(store, record, ::Val{false}) = String[]
-
-function dependencies(store, record, ::Val{true})
-    payload = JSON.parse(String(read(store, record.value)))
-    ids = get(payload, "dependencies", String[])
-    ids isa AbstractVector || throw(ArgumentError("Result dependencies must be an array of version addresses."))
-    String[checkedhash(id) for id in ids]
-end
-
-function inventory(node, state)
-    healthy = String[]
-    for id in blocks(node.store)
-        try
-            read(node.store, id)
-            push!(healthy, id)
-            delete!(state.failures, "block/" * id)
-        catch error
-            state.failures["block/" * id] = sprint(showerror, error)
-        end
-    end
-    available = Set(healthy)
-    records = [version(node.store, id) for id in versions(node.store) if id in available]
-    required = Dict{String,Vector{String}}()
-    for record in records
-        record.value in available || continue
-        try
-            required[record.id] = dependencies(node.store, record)
-            delete!(state.failures, "version/" * record.id)
-        catch error
-            state.failures["version/" * record.id] = sprint(showerror, error)
-        end
-    end
-    complete = Set{String}()
-    ready = filter(record -> haskey(required, record.id) && all(in(complete), record.parents) && all(in(complete), required[record.id]), records)
-    for _ in Iterators.takewhile(_ -> !isempty(ready), Iterators.repeated(node))
-        union!(complete, (record.id for record in ready))
-        ready = filter(record -> record.id ∉ complete && haskey(required, record.id) && all(in(complete), record.parents) && all(in(complete), required[record.id]), records)
-    end
-    Inventory(healthy, sort!(collect(complete)))
-end
+inventory(node, state) = Inventory(node.store.index[].blocks, node.store.index[].complete)
 
 function localpeer(node, state, content=inventory(node, state))
     capabilities = assess(node.root; runtimes=node.settings.runtimes, tags=node.settings.tags, workspace=node.settings.workspace)
@@ -205,33 +195,117 @@ function snapshot(node::Node, state, content=inventory(node, state))
     Snapshot(sort!(peers; by=value -> value.id), clock(), node.settings.freshness_seconds)
 end
 
-snapshot(node::Node) = access(state -> snapshot(node, state), node)
-
-function manifest(node::Node)
+function snapshot(node::Node)
     access(node) do state
-        content = inventory(node, state)
-        Dict("schema" => 1, "peer" => wire(localpeer(node, state, content)), "endpoints" => sort!(collect(state.endpoints)),
-            "versions" => content.versions, "blocks" => content.blocks)
+        view = snapshot(node, state)
+        Snapshot(copy.(view.peers), view.at, view.freshness)
     end
 end
 
-function remember!(node, value, elapsed)
-    value["schema"] == 1 || throw(ArgumentError("Incompatible mesh protocol."))
+struct SyncCursor
+    epoch::String
+    offset::Int
+end
+
+SyncCursor(value::AbstractDict) = SyncCursor(String(value["epoch"]), Int(value["offset"]))
+SyncCursor(replica::Replica) = SyncCursor(replica.epoch, replica.offset)
+wire(cursor::SyncCursor) = Dict("epoch" => cursor.epoch, "offset" => cursor.offset)
+
+struct SyncPage
+    epoch::String
+    offset::Int
+    total::Int
+    changes::Vector{Change}
+    function SyncPage(epoch, offset, total, changes)
+        0 <= offset <= offset + length(changes) <= total || throw(ArgumentError("Invalid mesh delta range."))
+        new(epoch, offset, total, changes)
+    end
+end
+
+Change(value::AbstractVector) = Change(checkedhash(value[1]), value[2]::Bool)
+SyncPage(value::AbstractDict) = SyncPage(String(value["epoch"]), Int(value["offset"]), Int(value["total"]), Change[Change(change) for change in value["changes"]])
+through(page::SyncPage) = page.offset + length(page.changes)
+blockids(page::SyncPage) = String[change.id for change in page.changes if !change.version]
+versionids(page::SyncPage) = String[change.id for change in page.changes if change.version]
+wire(page::SyncPage) = Dict("epoch" => page.epoch, "offset" => page.offset, "total" => page.total, "changes" => [(change.id, change.version) for change in page.changes])
+
+function page(index::Index, cursor::SyncCursor, limit)
+    offset = cursor.epoch == index.epoch ? cursor.offset : 0
+    total = length(index.changes)
+    0 <= offset <= total || throw(ArgumentError("Mesh cursor exceeds its inventory."))
+    SyncPage(index.epoch, offset, total, index.changes[(offset + 1):min(total, offset + limit)])
+end
+
+function replica!(state, address, epoch)
+    replica = get!(Replica, state.replicas, address)
+    replica.epoch == epoch ? replica : reset!(replica, epoch)
+end
+
+function learn!(node, state, addresses)
+    previous = length(state.endpoints)
+    union!(state.endpoints, (endpoint(address, node.settings) for address in addresses))
+    delete!(state.endpoints, state.endpoint)
+    if length(state.endpoints) != previous
+        persist(joinpath(node.store.directory, "peers.json"), bytes(sort!(collect(state.endpoints))))
+        notify(node.store.changed)
+    end
+    state
+end
+
+function remember!(node, state, value, elapsed, epoch)
+    value["schema"] == 2 || throw(ArgumentError("Incompatible mesh protocol."))
     remote = value["peer"]
     address = endpoint(String(remote["endpoint"]), node.settings)
+    remote["id"] != node.id || throw(ArgumentError("Peer identity is duplicated; each machine needs its own state directory."))
+    replica = replica!(state, address, epoch)
     peer = Peer(String(remote["id"]), address, Capabilities(remote["capabilities"]), Int(remote["slots"]), Int64(remote["free_memory"]),
-        float(elapsed), restorecost(remote["cost"]), clock(), true, String[remote["blocks"]...])
-    peer.id == node.id && throw(ArgumentError("Peer identity is duplicated; each machine needs its own state directory."))
-    access(node) do state
-        state.peers[peer.id] = peer
-        state.inventories[peer.id] = Set(String[value["versions"]...])
-        union!(state.endpoints, (endpoint(String(item), node.settings) for item in value["endpoints"]))
-        push!(state.endpoints, address)
-        delete!(state.endpoints, state.endpoint)
-        delete!(state.failures, address)
-        persist(joinpath(node.store.directory, "peers.json"), bytes(sort!(collect(state.endpoints))))
-        peer
-    end
+        float(elapsed), restorecost(remote["cost"]), clock(), true, replica.blocks)
+    state.peers[peer.id] = peer
+    learn!(node, state, [address; String.(value["endpoints"])])
+    delete!(state.failures, address)
+    peer
+end
+
+function manifest(node, state, address)
+    Dict("schema" => 2, "id" => node.id, "endpoint" => state.endpoint, "endpoints" => sort!(collect(state.endpoints)),
+        "epoch" => node.store.index[].epoch, "cursor" => wire(SyncCursor(get!(Replica, state.replicas, address))), "limit" => node.settings.sync_batch)
+end
+
+function manifest(node, state, request::AbstractDict)
+    request["schema"] == 2 || throw(ArgumentError("Incompatible mesh protocol."))
+    request["id"] != node.id || throw(ArgumentError("Duplicate peer identity."))
+    address = endpoint(String(request["endpoint"]), node.settings)
+    limit = min(node.settings.sync_batch, Int(request["limit"]))
+    limit > 0 || throw(ArgumentError("Mesh delta limit must be positive."))
+    learn!(node, state, [address; String.(request["endpoints"])])
+    replica = replica!(state, address, String(request["epoch"]))
+    delta = page(node.store.index[], SyncCursor(request["cursor"]), limit)
+    Dict("schema" => 2, "peer" => peerinfo(localpeer(node, state)), "endpoints" => sort!(collect(state.endpoints)),
+        "page" => wire(delta), "cursor" => wire(SyncCursor(replica)), "limit" => limit)
+end
+
+function apply!(node, state, address, delta::SyncPage)
+    replica = state.replicas[address]
+    replica.epoch == delta.epoch && delta.offset <= replica.offset || throw(ArgumentError("Mesh delta cursor changed; reconcile again."))
+    length(delta.changes) <= node.settings.sync_batch || throw(ArgumentError("Mesh delta exceeds the configured batch."))
+    blocks = blockids(delta)
+    versions = versionids(delta)
+    all(id -> haskey(node.store, id), blocks) || throw(ArgumentError("Mesh delta has missing blocks."))
+    merge!(node.store, versions)
+    all(in(node.store.index[].complete), versions) || throw(ArgumentError("Mesh delta has incomplete version dependencies."))
+    union!(replica.blocks, blocks)
+    union!(replica.versions, versions)
+    replica.offset = max(replica.offset, through(delta))
+    SyncCursor(replica)
+end
+
+function acknowledge!(state, address, delta, reply)
+    cursor = SyncCursor(reply["cursor"])
+    cursor.epoch == delta.epoch && cursor.offset >= through(delta) || throw(ArgumentError("Peer did not acknowledge the mesh delta."))
+    replica = replica!(state, address, String(reply["epoch"]))
+    union!(replica.blocks, blockids(delta))
+    union!(replica.versions, versionids(delta))
+    replica
 end
 
 struct LimitedBuffer <: IO
@@ -264,23 +338,30 @@ end
 
 function exchange!(node::Node, address)
     started = clock()
-    remote = JSON.parse(String(request(node, address, "POST", "/exchange", bytes(manifest(node)))))
-    remember!(node, remote, clock() - started)
-    own = access(state -> inventory(node, state).blocks, node)
-    theirs = String[remote["blocks"]...]
-    for id in setdiff(theirs, own)
-        payload = request(node, address, "GET", "/blocks/" * checkedhash(id))
+    requestdata = access(state -> manifest(node, state, address), node)
+    remote = JSON.parse(String(request(node, address, "POST", "/exchange", bytes(requestdata))))
+    incoming = SyncPage(remote["page"])
+    peer = access(state -> remember!(node, state, remote, clock() - started, incoming.epoch), node)
+    missing = access(_ -> filter(id -> !haskey(node.store, id), blockids(incoming)), node)
+    for id in missing
+        payload = request(node, address, "GET", "/blocks/" * id)
         access(_ -> put!(node.store, id, payload), node)
     end
-    access(_ -> merge!(node.store, String[remote["versions"]...]), node)
-    for id in setdiff(own, theirs)
-        payload = access(_ -> read(node.store, id), node)
-        request(node, address, "PUT", "/blocks/" * id, payload)
+    access(state -> apply!(node, state, peer.endpoint, incoming), node)
+    outgoing = access(_ -> page(node.store.index[], SyncCursor(remote["cursor"]), Int(remote["limit"])), node)
+    if !isempty(outgoing.changes)
+        offered = blockids(outgoing)
+        missing = String.(JSON.parse(String(request(node, address, "POST", "/missing", bytes(offered)))))
+        issubset(missing, offered) || throw(ArgumentError("Peer requested unadvertised blocks."))
+        for id in missing
+            payload = access(_ -> read(node.store, id), node)
+            request(node, address, "PUT", "/blocks/" * id, payload)
+        end
+        reply = JSON.parse(String(request(node, address, "POST", "/delta", bytes(Dict("endpoint" => requestdata["endpoint"], "page" => wire(outgoing))))))
+        access(state -> acknowledge!(state, peer.endpoint, outgoing, reply), node)
     end
-    registered = access(state -> inventory(node, state).versions, node)
-    confirmed = JSON.parse(String(request(node, address, "POST", "/versions", bytes(registered))))
-    access(state -> state.inventories[String(remote["peer"]["id"])] = Set(String[confirmed["versions"]...]), node)
-    remote
+    (through(incoming) < incoming.total || through(outgoing) < outgoing.total) && notify(node.store.changed)
+    peer
 end
 
 function failure!(node, address, error)
@@ -295,23 +376,39 @@ function failure!(node, address, error)
     end
 end
 
-function repair!(node::Node)
-    addresses = access(state -> sort!(collect(state.endpoints)), node)
-    @sync for address in addresses
-        Threads.@spawn try
-            exchange!(node, address)
-        catch error
-            failure!(node, address, error)
+function neighbors!(state, fanout, target)
+    addresses = sort!(collect(state.endpoints))
+    preferred = String[address for address in addresses if address == target]
+    candidates = filter(!=(target), addresses)
+    count = min(length(candidates), fanout - length(preferred))
+    selected = String[candidates[mod1(state.rotation + offset, length(candidates))] for offset in 0:(count - 1)]
+    state.rotation = mod1(state.rotation + count, max(1, length(candidates)))
+    [preferred; selected]
+end
+
+function repair!(node::Node; target="")
+    take!(node.exchanges)
+    try
+        addresses = access(state -> neighbors!(state, node.settings.fanout, target), node)
+        @sync for address in addresses
+            Threads.@spawn try
+                exchange!(node, address)
+            catch error
+                error isa InterruptException && rethrow()
+                failure!(node, address, error)
+            end
         end
+    finally
+        put!(node.exchanges, nothing)
     end
-    status(node)
+    node
 end
 
 function receipt(node, record::Version)
     access(node) do state
         islocal = record.id in inventory(node, state).versions
-        confirmed = [fill(node.id, Int(islocal)); sort!([id for (id, inventory) in state.inventories if record.id in inventory &&
-            haskey(state.peers, id) && state.peers[id].reachable && clock() - state.peers[id].observed <= node.settings.freshness_seconds])]
+        confirmed = [fill(node.id, Int(islocal)); sort!([peer.id for peer in values(state.peers) if peer.reachable && clock() - peer.observed <= node.settings.freshness_seconds &&
+            haskey(state.replicas, peer.endpoint) && record.id in state.replicas[peer.endpoint].versions])]
         Dict("version" => record.id, "locally_durable" => islocal, "confirmed_peers" => confirmed, "replicas" => length(confirmed),
             "desired_replicas" => node.settings.replicas, "repair_deficit" => max(0, node.settings.replicas - length(confirmed)))
     end
@@ -321,7 +418,7 @@ function status(node::Node)
     view = snapshot(node)
     access(node) do state
         Dict("id" => node.id, "endpoint" => state.endpoint, "snapshot" => wire(view), "active" => sort!(collect(keys(state.active))),
-            "failures" => copy(state.failures), "versions" => length(versions(node.store)), "blocks" => length(blocks(node.store)),
+            "failures" => merge(node.store.index[].failures, state.failures), "versions" => length(node.store.index[].registered), "blocks" => length(node.store.index[].blocks),
             "desired_replicas" => node.settings.replicas)
     end
 end
@@ -335,25 +432,25 @@ function submit!(node::Node, kind, payload; requirements=Requirements(), target=
         work = Work(Dict("schema" => 1, "owner" => decision.selected, "target" => String(target), "kind" => String(kind), "payload" => payload,
             "requirements" => wire(requirements), "replayable" => replayable, "created" => time(), "nonce" => string(uuid4())))
         record = access(_ -> commit!(node.store, "task/" * work.id, bytes(wire(work)); parents=String[], author=node.id), node)
-        repair!(node)
+        address = decision.selected == node.id ? "" : only(peer.endpoint for peer in view.peers if peer.id == decision.selected)
+        repair!(node; target=address)
         step!(node)
         Dict("id" => work.id, "status" => "submitted", "route" => wire(decision), "snapshot" => wire(view), "durability" => receipt(node, record))
     end
 end
 
 function records(node, state, prefix, content=inventory(node, state))
-    entries = [version(node.store, id) for id in content.versions]
-    selected = filter(record -> startswith(record.key, prefix), entries)
+    store = node.store
+    keys = endswith(prefix, "/") ? filter(key -> startswith(key, prefix), collect(Base.keys(store.index[].bykey))) : (prefix,)
+    selected = [record for key in keys for record in entries(store, key) if record.id in content.versions]
     superseded = Set(parent for record in selected for parent in record.parents)
-    [MemoryValue(record, read(node.store, record.value)) for record in selected if record.id ∉ superseded]
+    [MemoryValue(record, read(store, record.value)) for record in selected if record.id ∉ superseded]
 end
 
 records(node, prefix) = access(state -> records(node, state, prefix), node)
 
 function resultrecords(node, id, content)
-    available = Set(content.blocks)
-    entries = [version(node.store, versionid) for versionid in versions(node.store) if versionid in available]
-    selected = filter(record -> record.key == "result/" * id && record.value in available, entries)
+    selected = filter(record -> record.id in content.blocks && record.value in content.blocks, entries(node.store, "result/" * id))
     superseded = Set(parent for record in selected for parent in record.parents)
     [MemoryValue(record, read(node.store, record.value)) for record in selected if record.id ∉ superseded]
 end
@@ -426,7 +523,7 @@ function reserve!(node, work)
         localattempts = filter(value -> value["peer"] == node.id, attempts)
         retry = work.replayable && length(attempts) < node.settings.max_attempts &&
             all(value -> time() - value["at"] >= node.settings.retry_seconds, localattempts)
-        iscomplete = length(content.versions) == length(versions(node.store))
+        iscomplete = length(content.versions) == length(node.store.index[].registered)
         isavailable = node.running[] && selected(node, work, view) == node.id && !haskey(state.active, work.id) && isempty(reasons(peer, work.requirements, view)) &&
             (work.replayable || iscomplete) && (isempty(attempts) || retry) && isempty(resultrecords(node, work.id, content)) &&
             isempty(records(node, state, "cancel/" * work.id, content)) && all(in(content.blocks), work.requirements.data)
@@ -469,27 +566,42 @@ end
 function step!(node::Node)
     access(state -> filter!(entry -> !istaskdone(last(entry)), state.tasks), node)
     access(state -> prune!(node, state), node)
-    for value in records(node, "task/")
+    jobs = access(_ -> collect(node.store.index[].jobs), node)
+    for id in jobs
         try
-            work = Work(JSON.parse(String(value.bytes)))
-            value.version.key == "task/" * work.id || throw(ArgumentError("Task address mismatch."))
-            reserve!(node, work)
+            for value in records(node, "task/" * id)
+                work = Work(JSON.parse(String(value.bytes)))
+                value.version.key == "task/" * work.id || throw(ArgumentError("Task address mismatch."))
+                reserve!(node, work)
+            end
         catch error
-            access(state -> state.failures[value.version.key] = sprint(showerror, error), node)
+            error isa InterruptException && rethrow()
+            access(state -> state.failures["task/" * id] = sprint(showerror, error), node)
         end
     end
-    status(node)
+    node
 end
 
 function maintain!(node)
-    for _ in Iterators.takewhile(_ -> node.running[], Iterators.repeated(node))
-        try
-            repair!(node)
-            step!(node)
-        catch error
-            access(state -> state.failures["maintenance"] = sprint(showerror, error), node)
+    timer = Timer(_ -> notify(node.store.changed), node.settings.interval_seconds; interval=node.settings.interval_seconds)
+    lastscrub = clock()
+    try
+        for _ in Iterators.takewhile(_ -> node.running[], Iterators.repeated(node))
+            try
+                if clock() - lastscrub >= node.settings.scrub_seconds
+                    access(_ -> scrub!(node.store), node)
+                    lastscrub = clock()
+                end
+                repair!(node)
+                step!(node)
+            catch error
+                error isa InterruptException && rethrow()
+                access(state -> state.failures["maintenance"] = sprint(showerror, error), node)
+            end
+            wait(node.store.changed)
         end
-        sleep(node.settings.interval_seconds)
+    finally
+        close(timer)
     end
     node.id
 end
@@ -522,6 +634,7 @@ end
 
 function Base.close(node::Node)
     node.running[] = false
+    notify(node.store.changed)
     isassigned(node.server) && HTTP.forceclose(node.server[])
     isassigned(node.maintenance) && settle!(node, node.maintenance[], "maintenance")
     tasks = access(state -> collect(state.tasks), node)
@@ -558,19 +671,24 @@ dispatch(node, ::Val{:PUT}, ::Val{:block}, id, body) = response(Dict("hash" => a
 
 function dispatch(node, ::Val{:POST}, ::Val{:exchange}, body)
     value = JSON.parse(String(body))
-    value["schema"] == 1 || throw(ArgumentError("Incompatible mesh protocol."))
-    addresses = [String(value["peer"]["endpoint"]); String[value["endpoints"]...]]
-    access(node) do state
-        union!(state.endpoints, (endpoint(address, node.settings) for address in addresses))
-        delete!(state.endpoints, state.endpoint)
-        persist(joinpath(node.store.directory, "peers.json"), bytes(sort!(collect(state.endpoints))))
-    end
-    response(manifest(node))
+    response(access(state -> manifest(node, state, value), node))
 end
 
-function dispatch(node, ::Val{:POST}, ::Val{:versions}, body)
-    pending = access(_ -> merge!(node.store, String[JSON.parse(String(body))...]), node)
-    response(Dict("pending" => pending, "versions" => access(state -> inventory(node, state).versions, node)))
+function dispatch(node, ::Val{:POST}, ::Val{:missing}, body)
+    ids = checkedhash.(JSON.parse(String(body)))
+    length(ids) <= node.settings.sync_batch || throw(ArgumentError("Mesh delta exceeds the configured batch."))
+    response(access(_ -> filter(id -> !haskey(node.store, id), ids), node))
+end
+
+function dispatch(node, ::Val{:POST}, ::Val{:delta}, body)
+    value = JSON.parse(String(body))
+    address = endpoint(String(value["endpoint"]), node.settings)
+    delta = SyncPage(value["page"])
+    reply = access(node) do state
+        cursor = apply!(node, state, address, delta)
+        Dict("epoch" => node.store.index[].epoch, "cursor" => wire(cursor))
+    end
+    response(reply)
 end
 
 function dispatch(node, ::Val{:POST}, ::Val{:progress}, body)

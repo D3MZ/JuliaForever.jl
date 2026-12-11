@@ -1,10 +1,46 @@
+struct Version
+    id::String
+    key::String
+    value::String
+    parents::Vector{String}
+    author::String
+    deleted::Bool
+end
+
+struct Change
+    id::String
+    version::Bool
+end
+
+struct Index
+    epoch::String
+    blocks::Set{String}
+    registered::Set{String}
+    records::Dict{String,Version}
+    bykey::Dict{String,Vector{String}}
+    complete::Set{String}
+    dependencies::Dict{String,Vector{String}}
+    waiting::Dict{String,Set{String}}
+    dependents::Dict{String,Vector{String}}
+    changes::Vector{Change}
+    damaged::Set{String}
+    failures::Dict{String,String}
+    jobs::Set{String}
+end
+
+Index() = Index(string(uuid4()), Set{String}(), Set{String}(), Dict{String,Version}(), Dict{String,Vector{String}}(), Set{String}(),
+    Dict{String,Vector{String}}(), Dict{String,Set{String}}(), Dict{String,Vector{String}}(), Change[], Set{String}(), Dict{String,String}(), Set{String}())
+
 struct Store
     directory::String
+    index::Base.RefValue{Index}
+    changed::Base.Event
     function Store(directory::AbstractString)
         root = abspath(directory)
         foreach(path -> mkpath(path; mode=0o700), (root, joinpath(root, "blocks"), joinpath(root, "versions")))
         foreach(path -> syncdirectory(path, Val(Sys.iswindows())), (root, dirname(root)))
-        new(root)
+        store = new(root, Ref(Index()), Base.Event(true))
+        scrub!(store)
     end
 end
 
@@ -74,11 +110,24 @@ end
 
 blockpath(store::Store, id) = joinpath(store.directory, "blocks", checkedhash(id))
 versionpath(store::Store, id) = joinpath(store.directory, "versions", checkedhash(id))
-Base.haskey(store::Store, id::AbstractString) = isfile(blockpath(store, id))
+Base.haskey(store::Store, id::AbstractString) = id in store.index[].blocks
+blocks(store::Store) = sort!(collect(store.index[].blocks))
+versions(store::Store) = sort!(collect(store.index[].registered))
+diskids(store, name) = sort!(filter(ishash, readdir(joinpath(store.directory, name))))
+
+function index!(index::Index, id::String)
+    push!(index.blocks, id)
+    push!(index.changes, Change(id, false))
+    id
+end
 
 function Base.put!(store::Store, bytes::Vector{UInt8})
     id = digest(bytes)
-    persist(blockpath(store, id), bytes)
+    if !haskey(store, id)
+        persist(blockpath(store, id), bytes)
+        id in store.index[].damaged ? scrub!(store) : index!(store.index[], id)
+        notify(store.changed)
+    end
     id
 end
 
@@ -87,22 +136,20 @@ function Base.put!(store::Store, id::AbstractString, bytes::Vector{UInt8})
     put!(store, bytes)
 end
 
-function Base.read(store::Store, id::AbstractString)
+function readblock(store, id)
     bytes = read(blockpath(store, id))
     digest(bytes) == id || throw(ArgumentError("Corrupt mesh block $id."))
     bytes
 end
 
-blocks(store::Store) = sort!(filter(ishash, readdir(joinpath(store.directory, "blocks"))))
-versions(store::Store) = sort!(filter(ishash, readdir(joinpath(store.directory, "versions"))))
-
-struct Version
-    id::String
-    key::String
-    value::String
-    parents::Vector{String}
-    author::String
-    deleted::Bool
+function Base.read(store::Store, id::AbstractString)
+    try
+        readblock(store, id)
+    catch error
+        error isa InterruptException && rethrow()
+        haskey(store, id) && scrub!(store)
+        rethrow()
+    end
 end
 
 function Version(id::AbstractString, payload::AbstractDict)
@@ -115,12 +162,108 @@ function Version(id::AbstractString, payload::AbstractDict)
     Version(checkedhash(id), payload["key"], checkedhash(payload["value"]), parents, payload["author"], payload["deleted"])
 end
 
-version(store::Store, id::AbstractString) = Version(id, JSON.parse(String(read(store, id))))
+function version(store::Store, id::AbstractString)
+    get(store.index[].records, id) do
+        Version(id, JSON.parse(String(read(store, id))))
+    end
+end
+
+function dependencies(store, record::Version)
+    get(store.index[].dependencies, record.id) do
+        dependencies(store, record, Val(startswith(record.key, "result/")))
+    end
+end
+
+dependencies(store, record, ::Val{false}) = String[]
+
+function dependencies(store, record, ::Val{true})
+    payload = JSON.parse(String(readblock(store, record.value)))
+    ids = get(payload, "dependencies", String[])
+    ids isa AbstractVector || throw(ArgumentError("Result dependencies must be an array of version addresses."))
+    String[checkedhash(id) for id in ids]
+end
+
+function markwork!(index, record::Version)
+    key = record.key
+    if startswith(key, "task/")
+        id = String(chopprefix(key, "task/"))
+        !haskey(index.bykey, "result/" * id) && !haskey(index.bykey, "cancel/" * id) && push!(index.jobs, id)
+    elseif startswith(key, "result/") || startswith(key, "cancel/")
+        delete!(index.jobs, String(last(split(key, '/'; limit=2))))
+    end
+    index
+end
+
+function promote!(index::Index, id)
+    ready = [id]
+    for current in ready
+        delete!(index.waiting, current)
+        push!(index.complete, current)
+        push!(index.changes, Change(current, true))
+        markwork!(index, index.records[current])
+        for dependent in pop!(index.dependents, current, String[])
+            remaining = index.waiting[dependent]
+            delete!(remaining, current)
+            isempty(remaining) && push!(ready, dependent)
+        end
+    end
+    index
+end
+
+function index!(index::Index, store, record::Version)
+    index.records[record.id] = record
+    push!(get!(Vector{String}, index.bykey, record.key), record.id)
+    if record.value in index.blocks
+        deps = dependencies(store, record, Val(startswith(record.key, "result/")))
+        index.dependencies[record.id] = deps
+        missing = setdiff(Set([record.parents; deps]), index.complete)
+        index.waiting[record.id] = missing
+        foreach(id -> push!(get!(Vector{String}, index.dependents, id), record.id), missing)
+        isempty(missing) && promote!(index, record.id)
+    else
+        push!(index.damaged, record.value)
+        index.failures["block/" * record.value] = "Missing version value."
+    end
+    record
+end
+
+function scrub!(store::Store)
+    previous, index = store.index[], Index()
+    for id in diskids(store, "blocks")
+        try
+            readblock(store, id)
+            index!(index, id)
+        catch error
+            error isa InterruptException && rethrow()
+            push!(index.damaged, id)
+            index.failures["block/" * id] = sprint(showerror, error)
+        end
+    end
+    union!(index.registered, diskids(store, "versions"))
+    if index.blocks != previous.blocks || index.registered != previous.registered
+        for id in sort!(collect(index.registered))
+            try
+                record = Version(id, JSON.parse(String(readblock(store, id))))
+                index!(index, store, record)
+            catch error
+                error isa InterruptException && rethrow()
+                id ∉ index.blocks && push!(index.damaged, id)
+                index.failures["version/" * id] = sprint(showerror, error)
+            end
+        end
+        store.index[] = index
+        notify(store.changed)
+    else
+        merge!(previous.failures, index.failures)
+        union!(previous.damaged, index.damaged)
+    end
+    store
+end
 
 function validate(store::Store, record::Version)
-    read(store, record.value)
+    haskey(store, record.value) || throw(ArgumentError("Missing memory value $(record.value)."))
     for parent in record.parents
-        isfile(versionpath(store, parent)) || throw(ArgumentError("Missing memory parent $parent."))
+        parent in store.index[].registered || throw(ArgumentError("Missing memory parent $parent."))
         version(store, parent).key == record.key || throw(ArgumentError("Memory parents must refer to the same key."))
     end
     record
@@ -128,7 +271,14 @@ end
 
 function ingest!(store::Store, id::AbstractString)
     record = validate(store, version(store, id))
-    persist(versionpath(store, id), UInt8[])
+    index = store.index[]
+    if id ∉ index.registered
+        dependencies(store, record)
+        persist(versionpath(store, id), UInt8[])
+        push!(index.registered, id)
+        index!(index, store, record)
+        notify(store.changed)
+    end
     record
 end
 
@@ -138,8 +288,11 @@ function commit!(store::Store, key::AbstractString, bytes::Vector{UInt8}; parent
     ingest!(store, put!(store, collect(codeunits(payload))))
 end
 
+entries(store::Store, key) = [store.index[].records[id] for id in get(store.index[].bykey, key, String[])]
+
 function heads(store::Store, key::AbstractString)
-    records = filter(record -> record.key == key, version.(Ref(store), versions(store)))
+    length(store.index[].records) == length(store.index[].registered) || throw(ArgumentError("Mesh has unreadable version metadata; repair before resolving heads."))
+    records = entries(store, key)
     superseded = Set(parent for record in records for parent in record.parents)
     filter(record -> record.id ∉ superseded, records)
 end
@@ -151,16 +304,11 @@ end
 
 readmemory(store::Store, key::AbstractString) = [MemoryValue(record, read(store, record.value)) for record in heads(store, key)]
 
-function Base.keys(store::Store)
-    sort!(unique(record.key for record in version.(Ref(store), versions(store))))
-end
-
-function isready(store::Store, record::Version)
-    haskey(store, record.value) && all(parent -> isfile(versionpath(store, parent)), record.parents)
-end
+Base.keys(store::Store) = sort!(collect(keys(store.index[].bykey)))
+isready(store::Store, record::Version) = haskey(store, record.value) && all(in(store.index[].registered), record.parents)
 
 function Base.merge!(store::Store, ids::AbstractVector{<:AbstractString})
-    pending = setdiff(checkedhash.(ids), versions(store))
+    pending = setdiff(checkedhash.(ids), store.index[].registered)
     ready = filter(id -> haskey(store, id) && isready(store, version(store, id)), pending)
     for _ in Iterators.takewhile(_ -> !isempty(ready), Iterators.repeated(store))
         foreach(id -> ingest!(store, id), ready)

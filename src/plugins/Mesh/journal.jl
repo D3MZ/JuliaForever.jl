@@ -62,8 +62,7 @@ function MeshCheckpoint(journal, version::Fabric.Version)
 end
 
 function meshentries(journal, id)
-    versions = [Fabric.version(journal.node.store, version) for version in Fabric.versions(journal.node.store)]
-    [MeshCheckpoint(journal, version) for version in versions if version.key == meshkey(id)]
+    [MeshCheckpoint(journal, version) for version in Fabric.entries(journal.node.store, meshkey(id))]
 end
 
 function meshancestors(store, ids)

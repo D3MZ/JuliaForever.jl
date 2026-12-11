@@ -192,7 +192,11 @@ end
 requirements(values) = Fabric.Requirements(; (Symbol(key) => value for (key, value) in pairs(values))...)
 (mesh::Mesh{<:Fabric.Node})(request) = meshcall(mesh, Val(Symbol(request.arguments.operation)), request.arguments)
 meshcall(mesh, ::Val{:status}, arguments) = Fabric.status(mesh.node)
-meshcall(mesh, ::Val{:repair}, arguments) = Fabric.repair!(mesh.node)
+function meshcall(mesh, ::Val{:repair}, arguments)
+    Fabric.access(_ -> Fabric.scrub!(mesh.node.store), mesh.node)
+    Fabric.repair!(mesh.node)
+    Fabric.status(mesh.node)
+end
 meshcall(mesh, ::Val{:result}, arguments) = Fabric.outcome(mesh.node, arguments.id)
 
 function meshcall(mesh, ::Val{:retry}, arguments)
@@ -307,7 +311,7 @@ function meshcall(mesh, ::Val{:bootstrap}, arguments)
     delivered = sprint(io -> TOML.print(io, configuration; sorted=true))
     result = Fabric.bootstrap(plan, delivered; script="using JuliaForever5; JuliaForever5.meshdaemon(only(ARGS))")
     if result.success
-        Fabric.access(state -> push!(state.endpoints, address), mesh.node)
+        Fabric.access(state -> Fabric.learn!(mesh.node, state, (address,)), mesh.node)
         Fabric.repair!(mesh.node)
     end
     (; provisioning=Fabric.wire(result), mesh=Fabric.status(mesh.node), endpoint=address)

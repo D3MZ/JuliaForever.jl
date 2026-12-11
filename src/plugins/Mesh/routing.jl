@@ -28,6 +28,9 @@ function assess(root; runtimes, tags, workspace)
     Capabilities(systemname(Val(Sys.KERNEL)), string(Sys.ARCH), Sys.CPU_THREADS, Int64(Sys.total_memory()), Int64(Sys.free_memory()), executables, sort!(unique!(String.(collect(tags)))), fingerprint, workspace)
 end
 
+blockset(blocks::Set{String}) = blocks
+blockset(blocks) = Set{String}(blocks)
+
 struct Peer{T<:AbstractFloat}
     id::String
     endpoint::String
@@ -38,14 +41,16 @@ struct Peer{T<:AbstractFloat}
     cost::Union{Missing,T}
     observed::T
     reachable::Bool
-    blocks::Vector{String}
+    blocks::Set{String}
     function Peer(id, endpoint, capabilities, slots, free_memory, latency::T, cost::Union{Missing,T}, observed::T, reachable, blocks) where {T<:AbstractFloat}
         !isempty(id) && slots >= 0 && free_memory >= 0 || throw(ArgumentError("A peer needs an identity and nonnegative available capacity."))
         isfinite(latency) && latency >= zero(latency) && isfinite(observed) || throw(ArgumentError("Peer observations must be finite; latency must be nonnegative."))
         ismissing(cost) || isfinite(cost) && cost >= zero(cost) || throw(ArgumentError("Peer cost must be unknown or finite and nonnegative."))
-        new{T}(id, endpoint, capabilities, slots, free_memory, latency, cost, observed, reachable, blocks)
+        new{T}(id, endpoint, capabilities, slots, free_memory, latency, cost, observed, reachable, blockset(blocks))
     end
 end
+
+Base.copy(peer::Peer) = Peer(peer.id, peer.endpoint, peer.capabilities, peer.slots, peer.free_memory, peer.latency, peer.cost, peer.observed, peer.reachable, copy(peer.blocks))
 
 struct Snapshot{T<:AbstractFloat}
     peers::Vector{Peer{T}}
@@ -178,8 +183,9 @@ replacecost(cost::Real) = cost
 restorecost(::Nothing) = missing
 restorecost(cost::Real) = cost
 
-wire(peer::Peer) = Dict("id" => peer.id, "endpoint" => peer.endpoint, "capabilities" => wire(peer.capabilities), "slots" => peer.slots, "free_memory" => peer.free_memory,
-    "latency" => peer.latency, "cost" => replacecost(peer.cost), "observed" => peer.observed, "reachable" => peer.reachable, "blocks" => peer.blocks)
+peerinfo(peer::Peer) = Dict("id" => peer.id, "endpoint" => peer.endpoint, "capabilities" => wire(peer.capabilities), "slots" => peer.slots, "free_memory" => peer.free_memory,
+    "latency" => peer.latency, "cost" => replacecost(peer.cost), "observed" => peer.observed, "reachable" => peer.reachable)
+wire(peer::Peer) = merge(peerinfo(peer), Dict("blocks" => sort!(collect(peer.blocks))))
 
 wire(snapshot::Snapshot) = Dict("peers" => wire.(snapshot.peers), "at" => snapshot.at, "freshness" => snapshot.freshness)
 wire(value::RouteScore) = Dict("peer" => value.peer, "capacity" => value.capacity, "latency" => value.latency, "locality" => value.locality, "cost" => value.cost,
