@@ -154,10 +154,25 @@ function execute(run, session, ::Infer)
 end
 
 function execute(run, session, action::ExecuteTools)
+    pending = Task[]
     tasks = map(action.calls) do call
-        Threads.@spawn executetool(run, session, call)
+        execute!(pending, execution(get(run.agent.settings.tools, call.name, nothing)), run, session, call)
     end
     ToolsCompleted(fetch.(tasks))
+end
+
+function execute!(pending, ::ParallelTools, run, session, call)
+    task = Threads.@spawn executetool(run, session, call)
+    push!(pending, task)
+    task
+end
+
+function execute!(pending, ::SequentialTools, run, session, call)
+    foreach(wait, pending)
+    empty!(pending)
+    task = Threads.@spawn executetool(run, session, call)
+    wait(task)
+    task
 end
 
 function executetool(run, session, call)

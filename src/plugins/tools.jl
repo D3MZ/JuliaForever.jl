@@ -11,6 +11,13 @@ struct ToolPlan{Role,Operation} end
 
 (::ToolPlan{Role,Operation})(arguments) where {Role,Operation} = Invocation{Role}(Operation, arguments)
 
+struct ParallelTools end
+struct SequentialTools end
+
+execution(plan) = SequentialTools()
+execution(tool::ToolSpec) = execution(tool.plan)
+execution(::Union{ToolPlan{:files,:read},ToolPlan{:files,:list},ToolPlan{:files,:search}}) = ParallelTools()
+
 ToolSpec(role::Symbol, name::Symbol, description, properties; operation::Symbol=name, options...) =
     ToolSpec(name, description, parameters(properties; options...), ToolPlan{role,operation}(), role)
 
