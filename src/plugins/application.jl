@@ -86,7 +86,7 @@ function settingsdescription(settings)
 end
 
 terminalsettings(callback::HostSubmission) = settings(callback.x)
-terminalplugins(callback::HostSubmission) = hoststate(callback.x).agent.plugins
+terminalplugins(callback::HostSubmission) = registrystate(callback.x.registry).plugins
 
 function appterminal(host; launch=nothing, options...)
     agent = hoststate(host).agent

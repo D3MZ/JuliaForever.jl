@@ -183,7 +183,18 @@ function wrap!(visual, text, width, style)
     visual
 end
 
-function TranscriptRows(layout::ReplyLayout, snapshot, figures)
+struct TranscriptContent
+    lines::Vector{String}
+    styles::Vector{Symbol}
+    cards::Dict{Int,TerminalCard}
+    groups::Dict{Int,Vector{Int}}
+    labels::Dict{CardKey,String}
+    expanded::Set{ActivityKey}
+end
+
+TranscriptContent(view) = TranscriptContent(view.lines, view.styles, view.cards, view.groups, view.labels, view.expanded)
+
+function TranscriptRows(layout::ReplyLayout, snapshot::TranscriptContent, figures)
     width = layout.width
     activity = layout.activity
     visual = Vector{Span}[]
@@ -252,14 +263,14 @@ function tail!(rows, streaming, outbox, layout)
 end
 
 function slotrows!(model, id, width)
-    snapshot = model.views[id]
     layouts = get!(Dict{Int,TranscriptRows}, model.transcript.slots, id)
     layout = ReplyLayout(model.activity, Fix1(thumbnail!, model), width, Tachikoma.graphics_protocol())
     rows = get!(layouts, width) do
         decoration = get(model.display.sessions, id, nothing)
         figures = decoration === nothing ? () : decoration.figures
-        TranscriptRows(layout, snapshot, figures)
+        TranscriptRows(layout, TranscriptContent(model.views[id]), figures)
     end
+    snapshot = model.views[id]
     tail!(rows, snapshot.streaming, snapshot.outbox, layout)
     rows
 end

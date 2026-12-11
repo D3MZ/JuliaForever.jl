@@ -8,7 +8,7 @@ function terminalapp(model; io=nothing, input=nothing, tty_out=nothing, tty_size
                 terminalapp(model, output; on_terminal, fps, options...)
             end
         else
-            app(model; default_bindings=false, io, input, tty_out, tty_size, on_terminal, fps, options...)
+            runterminal(model; io, input, tty_out, tty_size, on_terminal, fps, options...)
         end
     catch error
         report!(incidents(monitor), :terminal, :app, error, catch_backtrace())
@@ -17,18 +17,15 @@ function terminalapp(model; io=nothing, input=nothing, tty_out=nothing, tty_size
 end
 
 function terminalapp(model, io; on_terminal, on_stdout=nothing, on_stderr=nothing, options...)
-
     input = Base.TTY(Base.Libc.dup(RawFD(0)))
-    previous = INPUT_IO[]
     model.reports = Set{Symbol}()
     set_raw_mode!(true)
     try
-        app(model; default_bindings=false, io, input, tty_size=terminal_size(), on_terminal,
+        runterminal(model; io, input, tty_size=terminal_size(), on_terminal,
             on_stdout=something(on_stdout, identity), on_stderr=something(on_stderr, identity), options...)
     finally
         model.reports = nothing
         set_raw_mode!(false)
-        INPUT_IO[] = previous
         close(input)
         restoreinput!(model)
     end

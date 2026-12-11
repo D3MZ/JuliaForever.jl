@@ -17,8 +17,14 @@ function withentry(table, id, value)
     SessionTable(entries)
 end
 
+mutable struct HostState
+    @atomic value::NamedTuple
+end
+Base.getindex(state::HostState) = @atomic state.value
+Base.setindex!(state::HostState, value) = @atomic state.value = value
+
 struct Host{F,R}
-    state::Lockable{RefValue{NamedTuple},ReentrantLock}
+    state::Lockable{HostState,ReentrantLock}
     events::Channel{Notice}
     registry::PluginRegistry
     savepreferences::F
@@ -38,7 +44,7 @@ function Host(agent::Agent=Agent(); session=Session(agent.journal, :main), regis
     pending = SessionTable(Dict{Symbol,Tuple}())
     owners = SessionTable(Dict{Symbol,Symbol}(id => session.id for id in messageids(session)))
     state = (; agent, active=session.id, sessions, runs, pending, owners)
-    Host(Lockable(Ref{NamedTuple}(state)), Channel{Notice}(Inf), registry, savepreferences, repair)
+    Host(Lockable(HostState(state)), Channel{Notice}(Inf), registry, savepreferences, repair)
 end
 
 hostrequirements() = (:commands, :keybindings)
@@ -50,7 +56,7 @@ function currenthost(host, state)
 end
 
 hoststate(host) = lock(value -> currenthost(host, value[]), host.state)
-settings(host::Host) = lock(value -> value[].agent.settings, host.state)
+settings(host::Host) = host.state.value[].agent.settings
 activesession(host) = lock(value -> visible(value[].sessions[value[].active]), host.state)
 
 function updatehost(host, change)
@@ -103,7 +109,9 @@ function submit(host::Host, selected, text::AbstractString)
     end
 end
 
-function submit(host::Host, selected, event::Event; adapt=identity)
+submit(host::Host, selected, event::Event; adapt=identity) = enqueue!(host, selected, event, adapt)
+
+function enqueue!(host::Host, selected, event, adapt)
     ScopedValues.with(RUN_INCIDENTS => repairsink(host)) do
         lock(host.state) do value
             state = currenthost(host, value[])

@@ -117,12 +117,40 @@ function terminalagent(agent, model, generation)
     screenagent(agent, adapter, :terminal_display; bindings=(; Tachikoma))
 end
 
-parsecommand(callback::HostSubmission, text) = parsecommand(hoststate(callback.x).agent, text)
+parsecommand(callback::HostSubmission, text) = invokelatest(terminalplugins(callback).commands, text)
 terminalswitch(::HostSubmission, session) = session
 
-submit(callback::HostSubmission, model, action, argument, draft) = invokelatest(dispatchcommand, callback.x, model.selected, action, argument)
+drain(::Nothing) = nothing
+drain(task::Task) = wait(task; throw=false)
 
-function submit(callback::HostSubmission, model, action::Val{:submit}, text, draft)
-    generation = model.display.generation[]
-    dispatchcommand(callback.x, model.selected, action, text, agent -> terminalagent(agent, model, generation))
+function submit(callback::HostSubmission, model, action, argument, draft)
+    drain(model.submission)
+    invokelatest(dispatchcommand, callback.x, model.selected, action, argument)
+end
+
+function send!(model, callback::HostSubmission, ::Val{:submit}, text, _)
+    message = ChatMessage(UserMessage(text))
+    chat, generation = model.selected, model.display.generation[]
+    snapshot = model.views[message.id] = terminalview(Session(message); status="Queued")
+    register!(model, chat, message.id)
+    rememberchat!(model, chat, snapshot, snapshot)
+    handle_key!(transcriptpane(model), KeyEvent(:end_key))
+
+    previous = model.submission
+    model.submission = errormonitor(Threads.@spawn begin
+        drain(previous)
+        invokelatest(submit!, model, callback.x, chat, message, generation)
+    end)
+    model
+end
+
+function submit!(model::Terminal, host, chat, message, generation)
+    try
+        handle = submit(host, chat, message; adapt=agent -> terminalagent(agent, model, generation))
+        attach!(model, handle, model.events)
+    catch error
+        error isa InterruptException && rethrow()
+        queue!(model, Notice(message.id, message.id, :failed, sprint(showerror, error), time_ns(), chat))
+        report!(repairsink(host), :terminal, :submit, error, catch_backtrace())
+    end
 end

@@ -66,10 +66,21 @@ function chatagent(agent, host, state, chat)
     Agent(plugins, settings; scheduler=agent.scheduler)
 end
 
-function enqueue!(host, state, session, agent, input::UserMessage)
+struct ChatMessage{T}
+    id::Symbol
+    input::UserMessage{T}
+end
+
+ChatMessage(input::UserMessage) = ChatMessage(Symbol(uuid4()), input)
+Session(message::ChatMessage) = Session(message.id, (message.input,))
+
+submit(host::Host, selected, input::UserMessage; options...) = submit(host, selected, ChatMessage(input); options...)
+submit(host::Host, selected, message::ChatMessage; adapt=identity) = enqueue!(host, selected, message, adapt)
+
+function enqueue!(host, state, session, agent, message::ChatMessage)
     chat = state.sessions[session]
-    id = Symbol(uuid4())
-    prompt = Commit(id, Session(id), (input,))
+    id = message.id
+    prompt = Commit(id, Session(id), (message.input,))
     link = Commit(id, chat, (MessageRef(id),))
     journal = agent.journal
     journal(:append, prompt)

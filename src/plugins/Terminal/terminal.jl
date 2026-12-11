@@ -88,6 +88,7 @@ mutable struct Terminal{F,B,E,A,P} <: Tachikoma.Model
     bindings::B
     hints::NTuple{4,KeyHints}
     inbox::Channel{Notice}
+    submission::Union{Nothing,Task}
     events::E
     wake::Lockable{RefValue{Function},ReentrantLock}
     display::TerminalDisplay
@@ -110,12 +111,13 @@ function Terminal(submit, snapshot::NamedTuple; bindings=DEFAULTKEYBINDINGS, eve
     keys = voicekeys(bindingmap(bindings), terminalplugins(submit))
     Terminal(submit, Dict{Symbol,NamedTuple}(snapshot.session => snapshot), TerminalChat(snapshot.session), snapshot.session,
         Dict{Symbol,ScrollPane}(), TextArea(text=snapshot.draft), String[], 1, "", UInt64(0),
-        nothing, nothing, nothing, mouse, false, nothing, keys, keyhints(keys), Channel{Notice}(Inf), events,
+        nothing, nothing, nothing, mouse, false, nothing, keys, keyhints(keys), Channel{Notice}(Inf), nothing, events,
         Lockable(Ref{Function}(Returns(false))), TerminalDisplay(), Performance(slice_events), TerminalActivity(describe, activity_style), TerminalPointer(), TerminalTranscript(), terminaltheme(submit), nothing, ModelCatalogues(), nothing, web, false)
 end
 
 Terminal(submit, session::Session; options...) = Terminal(submit, terminalview(session); options...)
 
+include("loop.jl")
 include("capabilities.jl")
 include("input.jl")
 
@@ -125,6 +127,7 @@ should_quit(model::Terminal) = model.quit
 function cleanup!(model::Terminal)
     restoreinput!(model)
     stopvoice!(model)
+    drain(model.submission)
     model.display.open[] = false
     model.submit("/quit")
     model
@@ -238,6 +241,7 @@ transcriptpane(model) = get!(() -> ScrollPane(String[]), model.panes, model.sele
 activepane(model) = model.hotkeys === nothing ? transcriptpane(model) : model.hotkeys
 
 submit(callback, model, action, argument, draft) = callback(draft)
+send!(model, callback, action, argument, draft) = attach!(model, submit(callback, model, action, argument, draft))
 parsecommand(callback, text) = command(text)
 terminalswitch(callback, session) = callback("/switch $session")
 terminalsettings(callback) = nothing

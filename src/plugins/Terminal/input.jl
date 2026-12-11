@@ -362,7 +362,7 @@ function submitdraft!(model, event, draft, text)
     elseif parsed.name === :voice
         act!(model, Val(:voice), event)
     elseif !webcommand!(model, Val(parsed.name), parsed.argument)
-        attach!(model, submit(model.submit, model, Val(parsed.name), parsed.argument, draft))
+        send!(model, model.submit, Val(parsed.name), parsed.argument, draft)
         push!(model.history, draft)
     end
     model.historyindex = length(model.history) + 1
