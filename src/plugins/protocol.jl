@@ -22,7 +22,7 @@ struct FinalResponse{T,U,N} <: Event
     native::N
 end
 
-FinalResponse(content; usage=(input=0, output=0, cached=0, reasoning=0), native=nothing) = FinalResponse(content, usage, native)
+FinalResponse(content; usage=EMPTYUSAGE, native=nothing) = FinalResponse(content, usage, native)
 
 struct ToolCall{T}
     id::Symbol
@@ -37,7 +37,7 @@ struct ToolRequests{T<:Tuple,C,U,N} <: Event
     native::N
 end
 
-ToolRequests(calls::Tuple; content="", usage=(input=0, output=0, cached=0, reasoning=0), native=nothing) = ToolRequests(calls, content, usage, native)
+ToolRequests(calls::Tuple; content="", usage=EMPTYUSAGE, native=nothing) = ToolRequests(calls, content, usage, native)
 modelreply(content, ::Tuple{}, usage, native) = FinalResponse(content; usage, native)
 modelreply(content, calls::Tuple, usage, native) = ToolRequests(calls; content, usage, native)
 
@@ -78,9 +78,7 @@ end
 
 Session(id::Symbol) = Session(id, ())
 
-Base.@nospecializeinfer function appendhistory(session::Session, @nospecialize(events::Tuple{Vararg{Event}}))
-    Session(session.id, (session.history..., events...))
-end
+@nospecializeinfer appendhistory(session::Session, @nospecialize(events::Tuple{Vararg{Event}})) = Session(session.id, (session.history..., events...))
 
 fork(session::Session, id::Symbol; select=identity) = Session(id, select(session.history))
 compact(session::Session, summary) = appendhistory(session, (ContextChanged(summary),))

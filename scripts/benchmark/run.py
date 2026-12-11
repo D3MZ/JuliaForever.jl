@@ -104,10 +104,14 @@ def install(name, app, root, log, version, env, workspace):
 def session(name, command, env, workspace, log):
     home = Path(env["HOME"])
     if name == "Julia Forever":
-        # Measure the composer directly, not time spent waiting at the title.
+
         config = home / "jf.toml"
         config.write_text("[intro]\nenabled = false\n")
         env["JF_CONFIG"] = str(config)
+    if name == "Pi":
+        config = home / ".pi/agent/settings.json"
+        config.parent.mkdir(parents=True, exist_ok=True)
+        config.write_text(json.dumps({"radiusIntroShown": True}))
     if name == "DSH":
         plugin = "@deepseek-harness-tui/dsh-tui"
         version = latest(plugin)
@@ -124,7 +128,7 @@ def session(name, command, env, workspace, log):
         env["DSH_TUI_WORKSPACE_TARGET"] = str(workspace)
         return command + ["--profile", "dsh-tui"], version
     if name == "Claude Code":
-        # Use the supported gateway path with a placeholder, never a real key.
+
         env.update(ANTHROPIC_BASE_URL=OFFLINE_URL, ANTHROPIC_AUTH_TOKEN="benchmark-offline",
                    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1")
         (home / ".claude.json").write_text(json.dumps({
@@ -147,7 +151,7 @@ requires_openai_auth = false
 [projects.{json.dumps(str(workspace))}]
 trust_level = "trusted"
 ''')
-        # Include the app server in each sample, with no shared daemon to reuse.
+
         return command + ["--no-daemon"], None
     return command, None
 
@@ -183,8 +187,6 @@ def rss(pid):
             pass
     return sum(sizes)
 
-# Look for the normal composer, then verify it accepts and removes text.
-# No Enter is sent, so the benchmark never requests inference.
 READY = {
     "Julia Forever": r"(?m)^(?:\[main\]|Julia Forever)[\s\S]*^ *❯",
     "Pi": r"/ commands[\s\S]*─{10}",
@@ -229,7 +231,7 @@ def terminal(name, command, environment, workspace, screenpath):
                 continue
             now = time.monotonic()
             if first is None and not termios.tcgetattr(descriptor)[3] & termios.ECHO:
-                # A PTY's kernel echo alone must not satisfy the readiness test.
+
                 first = (now - start) * 1000
                 os.write(descriptor, SENTINEL.encode())
             elif first is not None and not erased and SENTINEL in display:
@@ -255,7 +257,7 @@ def terminal(name, command, environment, workspace, screenpath):
 
 def med(trials, key):
     values = [trial[key] for trial in trials if key in trial]
-    # A partial sample is not a comparable median.
+
     return statistics.median(values) if values and len(values) == len(trials) else None
 
 def formatted(value, divisor, unit):

@@ -20,11 +20,11 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - name: Count Julia source tokens
         run: |
           python -m pip install 'tiktoken==0.12.0'
-          python scripts/source_tokens.py --badge "$RUNNER_TEMP/source-tokens.json" | tee -a "$GITHUB_STEP_SUMMARY"
+          python scripts/source_tokens.py --badge "$RUNNER_TEMP/source-tokens.json" --svg "$RUNNER_TEMP/source-tokens.svg" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Publish badge data
         run: |
           ref=refs/heads/generated/source-tokens
@@ -36,7 +36,8 @@ jobs:
             git switch --orphan generated/source-tokens
           fi
           cp "$RUNNER_TEMP/source-tokens.json" source-tokens.json
-          git add -- source-tokens.json
+          cp "$RUNNER_TEMP/source-tokens.svg" source-tokens.svg
+          git add -- source-tokens.json source-tokens.svg
           if git diff --cached --quiet; then
             exit 0
           fi

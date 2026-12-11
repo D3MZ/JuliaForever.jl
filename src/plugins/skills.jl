@@ -4,11 +4,14 @@ struct Skill
     content::String
 end
 
-skillpaths(roots) = Tuple(joinpath(folder, "SKILL.md") for root in roots if isdir(root) for (folder, _, names) in walkdir(root; onerror=Returns(nothing)) if "SKILL.md" ∈ names)
+skillpaths(roots) = Tuple(joinpath(folder, "SKILL.md") for root in roots if isdir(root) for (folder, _, names) in walkdir(root; onerror=identity) if "SKILL.md" ∈ names)
 skillname(path) = basename(dirname(path))
 discoverskills(roots) = map(path -> Skill(skillname(path), path, read(path, String)), skillpaths(roots))
 loadskills(request) = Tuple(skill for skill in discoverskills(request.roots) if skill.name ∈ request.selected)
 
+struct Skills <: Component end
+implementation(::Skills) = loadskills
+
 disabledcallback(::Val{:skills}) = Returns(())
 
-builtin!(:skills, _ -> loadskills; name="Skills", description="Load selected instruction resources.", category="Tools")
+componentcategory(::Type{Skills}) = "Tools"

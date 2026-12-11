@@ -34,7 +34,7 @@ function suggest(agent, trace, payload, ::Union{Val{IntroFrames},Val{InlineFrame
     hold-inline — inline only: retain the last good frame if the animation can't safely run in parallel (including native graphics).
     report — no verified repair fits. Do not invent timings or request shell access.
     """
-    model = Model(; merge(modelvalues(agent.settings.model), (options=(;),))...)
+    model = Model(merge(settingsfields(agent.settings.model), (options=(;),)))
     settings = merge(agent.settings, (; model, system, tools=(;), options=(;)))
     child = spawnrun(AgentSpec(plugins, settings), Session(gensym(:performance)), UserMessage(payload))
     result = fetch(child.result)

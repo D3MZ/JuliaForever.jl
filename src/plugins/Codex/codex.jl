@@ -19,23 +19,23 @@ end
 
 function killprocess(process)
     process_running(process) && kill(process)
+    process
 end
 
 function codexsend(process, packet)
     println(process, JSON.json(packet))
     flush(process)
+    process
 end
 
 function codexrpc(process, id, method, params)
     codexsend(process, (; id, method, params))
-    for line in eachline(process)
-        event = jsoninput(line)
-        if get(event, :id, nothing) == id
-            haskey(event, :result) || throw(CodexError("Codex rejected $method. Check that Codex CLI is up to date."))
-            return event.result
-        end
-    end
-    throw(CodexError("Codex disconnected during $method."))
+    events = Iterators.filter(event -> get(event, :id, nothing) == id, (jsoninput(line) for line in eachline(process)))
+    found = iterate(events)
+    found === nothing && throw(CodexError("Codex disconnected during $method."))
+    event = first(found)
+    haskey(event, :result) || throw(CodexError("Codex rejected $method. Check that Codex CLI is up to date."))
+    event.result
 end
 
 function initializecodex(process)
@@ -84,7 +84,7 @@ function codexmodels()
             cursor === nothing && break
             id += 1
         end
-        ModelCatalogue(unique!(entry -> entry.id, entries))
+        ModelCatalogue(unique!(entry -> entry.id, entries), isempty(entries) ? "No models advertised by Codex." : "")
     end
 end
 
@@ -96,18 +96,20 @@ function modelcatalogue(::Codex, agent)
     cachedcatalogue(codexmodels, cataloguepolicy(agent.settings), scope)
 end
 
-function provider(::Codex, request, emit)
-    isempty(request.model.endpoint) || return ChatGPTFailure("Custom endpoints are not supported in Codex mode.")
+provider(::Codex, request, emit) = isempty(request.model.endpoint) ? codexresponse(request, emit) : ChatGPTFailure("Custom endpoints are not supported in Codex mode.")
+
+function codexresponse(request, emit)
     try
-        headers(access) = ("Authorization" => "Bearer $access", "originator" => "julia_forever")
+        headers(access) = (bearerheaders(access)..., "originator" => "julia_forever")
         reply = responsesstream(request, emit, headers(codexcredential()))
-        reply === :unauthorized || return reply
-        reply = responsesstream(request, emit, headers(codexcredential(; refreshToken=true)))
+        reply === :unauthorized && (reply = responsesstream(request, emit, headers(codexcredential(; refreshToken=true))))
         reply === :unauthorized ? ChatGPTFailure("Codex authorization failed. Run `codex login` again.") : reply
     catch error
         error isa CodexError || rethrow()
         ChatGPTFailure(error.message)
     end
 end
+
+modelcatalogueerror(error::CodexError) = ModelCatalogue(error.message)
 
 include("media.jl")

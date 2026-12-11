@@ -2,7 +2,7 @@ import Dates
 
 pricecachepath(env=ENV) = joinpath(get(env, "XDG_CACHE_HOME", joinpath(homedir(), ".cache")), "jf", "prices.json")
 
-Base.@kwdef struct Pricing
+@kwdef struct Pricing
     enabled::Bool = DEFAULTS.pricing.enabled
     endpoint::String = DEFAULTS.pricing.endpoint
     refresh_seconds::Int = DEFAULTS.pricing.refresh_seconds
@@ -65,13 +65,14 @@ override(next, previous) = isnothing(next) ? previous : next
 function cost(prices::ModelPrice, usage, written, utc)
     input, output, cached = get(usage, :input, 0), get(usage, :output, 0), get(usage, :cached, 0)
     tokens = (input - cached - written, cached, written, output)
-    minimum(tokens) >= 0 && any(!iszero, tokens) || return nothing
-    clock = 100 * Dates.hour(utc) + Dates.minute(utc)
-    day = lowercase(Dates.dayname(utc))
-    applicable = Iterators.filter(tier -> matches(tier, input, clock, day), prices.tiers)
-    rates = foldl((base, tier) -> map(override, tier.rates, base), applicable; init=prices.rates)
-    amounts = map((n, unit) -> iszero(n) ? zero(USD) : isnothing(unit) ? nothing : n * unit, tokens, rates)
-    any(isnothing, amounts) ? nothing : sum(amounts)
+    if minimum(tokens) >= 0 && any(!iszero, tokens)
+        clock = 100 * Dates.hour(utc) + Dates.minute(utc)
+        day = lowercase(Dates.dayname(utc))
+        applicable = Iterators.filter(tier -> matches(tier, input, clock, day), prices.tiers)
+        rates = foldl((base, tier) -> map(override, tier.rates, base), applicable; init=prices.rates)
+        amounts = map((n, unit) -> iszero(n) ? zero(USD) : isnothing(unit) ? nothing : n * unit, tokens, rates)
+        any(isnothing, amounts) ? nothing : sum(amounts)
+    end
 end
 
 mutable struct PriceCache
@@ -80,7 +81,7 @@ mutable struct PriceCache
 end
 
 PriceCache() = PriceCache(Dict{String,ModelPrice}(), -Inf)
-const PRICE_CACHES = Base.Lockable(Dict{Tuple{String,String,Int,Int},Base.Lockable{PriceCache,ReentrantLock}}())
+const PRICE_CACHES = Lockable(Dict{Tuple{String,String,Int,Int},Lockable{PriceCache,ReentrantLock}}())
 
 function priceio(operation)
     try
@@ -131,7 +132,7 @@ end
 
 function priceindex(settings::Pricing)
     key = (settings.endpoint, settings.cache_path, settings.refresh_seconds, settings.retry_seconds)
-    cache = lock(caches -> get!(() -> Base.Lockable(PriceCache()), caches, key), PRICE_CACHES)
+    cache = lock(caches -> get!(() -> Lockable(PriceCache()), caches, key), PRICE_CACHES)
     lock(cache) do entry
         now = time()
         now < entry.next_check ? entry.models : refresh!(entry, settings, now)
@@ -145,13 +146,16 @@ function priced(event::Union{FinalResponse,ToolRequests}, model, settings::Prici
     protocol = Val(model.protocol)
     namespace = get(providersettings(protocol), :pricing_namespace, nothing)
     official = rstrip(model.endpoint, '/') == defaultendpoint(protocol)
-    settings.enabled && details.usd === nothing && namespace !== nothing && official && event.native isa NamedTuple || return event
-    get(event.usage, :input, 0) + get(event.usage, :output, 0) > 0 || return event
-    models = priceindex(settings)
-    requested = catalogueid(namespace, model.model)
-    reported = get(event.native, :resolved_model, nothing)
-    actual = ismodelid(reported) ? catalogueid(namespace, reported) : requested
-    prices = get(models, actual, get(models, requested, nothing))
-    estimate = prices === nothing ? nothing : cost(prices, event.usage, details.cache_write, Dates.unix2datetime(started))
-    estimate === nothing ? event : modelreply(event.content, eventcalls(event), event.usage, merge(event.native, (; estimate)))
+    if settings.enabled && details.usd === nothing && namespace !== nothing && official && event.native isa NamedTuple &&
+        get(event.usage, :input, 0) + get(event.usage, :output, 0) > 0
+        models = priceindex(settings)
+        requested = catalogueid(namespace, model.model)
+        reported = get(event.native, :resolved_model, nothing)
+        actual = ismodelid(reported) ? catalogueid(namespace, reported) : requested
+        prices = get(models, actual, get(models, requested, nothing))
+        estimate = prices === nothing ? nothing : cost(prices, event.usage, details.cache_write, Dates.unix2datetime(started))
+        estimate === nothing ? event : modelreply(event.content, eventcalls(event), event.usage, merge(event.native, (; estimate)))
+    else
+        event
+    end
 end

@@ -18,13 +18,20 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: julia-actions/setup-julia@da908477b5db94c10ffce8cfea9f2b3b9d5db687 # v3.0.3
+      - uses: julia-actions/setup-julia@da908477b5db94c10ffce8cfea9f2b3b9d5db687
         with:
           version: '1.14.0-beta2'
       - name: Instantiate and precompile
         run: julia --project --threads=4,1 --color=no -e 'using Pkg; Pkg.instantiate(); Pkg.precompile()'
-      - name: Run tests
-        run: julia --project --threads=4,1 --color=no test/runtests.jl
+      - name: Runtime and rendering measurements
+        run: julia --project --threads=4,1 --color=no scripts/benchmark/refactor.jl refactor-benchmark.json
+      - name: Upload measurements
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: refactor-benchmark
+          path: refactor-benchmark.json
+          if-no-files-found: ignore

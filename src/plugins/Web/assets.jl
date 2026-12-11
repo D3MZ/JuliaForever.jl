@@ -3,9 +3,9 @@ function submission(request, assets)
     startswith(type, "multipart/form-data") ? submission(assets, HTTP.parse_multipart_form(request)) : String(request.body)
 end
 
-submission(assets, ::Nothing) = nothing
-submission(::Nothing, parts) = nothing
-submission(::Nothing, ::Nothing) = nothing
+submission(assets, ::Nothing) = ""
+submission(::Nothing, parts) = ""
+submission(::Nothing, ::Nothing) = ""
 
 function submission(assets::Assets, parts::AbstractVector)
     text = join(String(read(part.data)) for part in parts if part.name == "text" && part.filename === nothing)
@@ -18,11 +18,11 @@ const WORKSPACE_CSP = "sandbox allow-scripts; default-src 'none'; script-src 'un
 function assetresponse(assets, asset)
     path = pathofasset(assets, asset)
     if isfile(path)
-        inline = isimage(asset) || asset.mime == "text/html"
-        mime = asset.mime == "text/html" ? "text/html; charset=utf-8" : inline ? asset.mime : "application/octet-stream"
-        headers = ["Content-Type" => mime, "Cache-Control" => "private, no-store", "X-Content-Type-Options" => "nosniff",
-            "Content-Disposition" => (inline ? "inline" : "attachment; filename*=UTF-8''$(HTTP.escapeuri(asset.name))"),
-            "Content-Security-Policy" => WORKSPACE_CSP]
+        preview = isimage(asset) || asset.mime == "text/html"
+        mime = asset.mime == "text/html" ? "text/html; charset=utf-8" : preview ? asset.mime : "application/octet-stream"
+        headers = webheaders(mime, "private, no-store",
+            "Content-Disposition" => (preview ? "inline" : "attachment; filename*=UTF-8''$(HTTP.escapeuri(asset.name))"),
+            "Content-Security-Policy" => WORKSPACE_CSP)
         io = open(path)
         push!(headers, "Content-Length" => string(filesize(io)))
         HTTP.Response(200, headers, HTTP.CallbackBody(bytes -> readbytes!(io, bytes), () -> close(io)))
@@ -31,7 +31,7 @@ function assetresponse(assets, asset)
     end
 end
 
-function webresponse(interface, ::Val{:GET}, ::Val{:assets}, request, path)
+function respond(interface, ::Val{:GET}, ::Val{:assets}, request, path)
     assets = assetsource(interface.service(:assets))
     if assets === nothing || length(path) != 3
         webmissing()

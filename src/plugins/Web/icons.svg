@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg">
+  <symbol id="plus" viewBox="0 0 18 18">
+    <path d="M9 3v12M3 9h12"/>
+  </symbol>
+  <symbol id="close" viewBox="0 0 18 18">
+    <path d="m4 4 10 10M14 4 4 14"/>
+  </symbol>
+  <symbol id="search" viewBox="0 0 18 18">
+    <path d="M13 8a5 5 0 1 1-10 0 5 5 0 0 1 10 0Zm-1 4 4 4"/>
+  </symbol>
+  <symbol id="components" viewBox="0 0 18 18">
+    <path d="M2.5 2.5h5v5h-5zM10.5 2.5h5v5h-5zM2.5 10.5h5v5h-5zM10.5 10.5h5v5h-5z"/>
+  </symbol>
+  <symbol id="sidebar" viewBox="0 0 18 18">
+    <path d="M2 3h14v12H2zM7 3v12"/>
+  </symbol>
+  <symbol id="command" viewBox="0 0 18 18">
+    <path d="M6 6V4a2 2 0 1 0-2 2h8a2 2 0 1 0-2-2v8a2 2 0 1 0 2-2H4a2 2 0 1 0 2 2V6"/>
+  </symbol>
+  <symbol id="chevron" viewBox="0 0 18 18">
+    <path d="m5 7 4 4 4-4"/>
+  </symbol>
+  <symbol id="up" viewBox="0 0 18 18">
+    <path d="M9 14V4m-5 5 5-5 5 5"/>
+  </symbol>
+  <symbol id="down" viewBox="0 0 18 18">
+    <path d="M9 4v10m-5-5 5 5 5-5"/>
+  </symbol>
+  <symbol id="stop" viewBox="0 0 18 18">
+    <path d="M4 4h10v10H4z"/>
+  </symbol>
+  <symbol id="chat" viewBox="0 0 18 18">
+    <path d="M3 3h12v9H7l-4 3V3Z"/>
+  </symbol>
+  <symbol id="copy" viewBox="0 0 18 18">
+    <path d="M6 6h9v9H6zM12 6V3H3v9h3"/>
+  </symbol>
+  <symbol id="tool" viewBox="0 0 18 18">
+    <path d="m6 5-4 4 4 4m6-8 4 4-4 4M10 3 8 15"/>
+  </symbol>
+  <symbol id="attach" viewBox="0 0 18 18">
+    <path d="m7 11 5-5a1.5 1.5 0 0 1 2 2l-6 6a3 3 0 1 1-4-4l7-7a1 1 0 0 1 2 0"/>
+  </symbol>
+  <symbol id="mic" viewBox="0 0 18 18">
+    <path d="M7 4a2 2 0 0 1 4 0v5a2 2 0 0 1-4 0zM4 8v1a5 5 0 0 0 10 0V8M9 14v3m-3 0h6"/>
+  </symbol>
+  <symbol id="voice" viewBox="0 0 18 18">
+    <path d="M2 8v2m3-5v8m4-11v14m4-11v8m3-5v2"/>
+  </symbol>
+  <symbol id="reset" viewBox="0 0 18 18">
+    <path d="M3 10a6 6 0 1 0 1-5L2 7m0-4v4h4"/>
+  </symbol>
+  <symbol id="muted" viewBox="0 0 18 18">
+    <path d="M7 4a2 2 0 0 1 4 0v3M7 7v2a2 2 0 0 0 2 2M4 8v1a5 5 0 0 0 8 4m2-4V8M9 14v3m-3 0h6M2 2l14 14"/>
+  </symbol>
+  <symbol id="speaker" viewBox="0 0 18 18">
+    <path d="M2 7h3l4-3v10l-4-3H2zM12 6a4 4 0 0 1 0 6m2-8a7 7 0 0 1 0 10"/>
+  </symbol>
+  <symbol id="hangup" viewBox="0 0 18 18">
+    <path d="M2 10a9 9 0 0 1 14 0v2a1 1 0 0 1-1 1h-2a1 1 0 0 1-1-1v-2a10 10 0 0 0-6 0v2a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1Z"/>
+  </symbol>
+  <symbol id="user" viewBox="0 0 18 18">
+    <path d="M12 5a3 3 0 1 1-6 0 3 3 0 0 1 6 0ZM3.5 16v-1a5.5 5.5 0 0 1 11 0v1"/>
+  </symbol>
+  <symbol id="assistant" viewBox="0 0 18 18">
+    <path d="M9 2q1 6 7 7-6 1-7 7-1-6-7-7 6-1 7-7Z"/>
+  </symbol>
+</svg>

@@ -3,7 +3,7 @@ struct CodexVoice
 end
 
 CodexVoice(env::AbstractDict; settings=DEFAULTS.live_voice) = CodexVoice(get(env, "JULIAFOREVER_REALTIME_INSTRUCTIONS", settings.codex_instructions))
-interaction(name, service::SessionLauncher{CodexVoice}) = (; id=string(name), kind="session", service.label, transport="webrtc")
+interaction(name, service::SessionLauncher{CodexVoice}) = ((; id=string(name), kind="session", service.label, transport="webrtc"),)
 
 const CODEX_CALL_URL = "$CODEX_MEDIA_ROOT/codex/realtime/calls?intent=quicksilver&architecture=avas"
 const MAX_VOICE_SDP_BYTES = 64 * 1024
@@ -14,14 +14,17 @@ voicesdp(value) = value isa AbstractString && ncodeunits(value) <= MAX_VOICE_SDP
 
 function codexvoiceaccount(token)
     parts = split(token, '.')
-    length(parts) == 3 || return nothing
+    length(parts) == 3 ? voiceaccountclaim(parts[2]) : ""
+end
+
+function voiceaccountclaim(encoded)
     try
-        claims = jsoninput(String(base64decode(replace(parts[2], '-' => '+', '_' => '/'))))
+        claims = jsoninput(String(base64decode(replace(encoded, '-' => '+', '_' => '/'))))
         account = get(get(claims, Symbol("https://api.openai.com/auth"), (;)), :chatgpt_account_id, nothing)
-        usablebearer(account) ? account : nothing
+        usablebearer(account) ? account : ""
     catch error
         error isa InterruptException && rethrow()
-        nothing
+        ""
     end
 end
 
@@ -30,11 +33,11 @@ function codexcall(voice::CodexVoice, sdp; credential=codexcredential, post=HTTP
     thread, session = string(uuid4()), string(uuid4())
     body = JSON.json((; sdp, session=(; voice.instructions, delegation=(type="client",))))
     function voiceheaders(token)
-        headers = ["Authorization" => "Bearer $token", "originator" => "julia_forever",
+        headers = [bearerheaders(token)..., "originator" => "julia_forever",
             "openai-alpha" => "quicksilver=v2", "x-session-id" => thread, "thread-id" => thread,
             "session-id" => thread, "voice-session-id" => session]
         account = codexvoiceaccount(token)
-        account === nothing || push!(headers, "ChatGPT-Account-Id" => account)
+        isempty(account) || push!(headers, "ChatGPT-Account-Id" => account)
         headers
     end
     (; response, token) = codexauthorized(; credential) do token
@@ -67,7 +70,7 @@ function codexvoiceevent(event, send, caption)
     elseif kind == "error"
         throw(CodexError("Codex rejected the live voice session."))
     end
-    nothing
+    event
 end
 
 function codexvoicestream(socket, caption, ready, active)
@@ -101,24 +104,25 @@ function codexvoicestream(socket, caption, ready, active)
     finally
         close(timer)
     end
-    nothing
+    socket
 end
 
 function (voice::CodexVoice)(sdp, answer, caption, ready, active; call=codexcall, connect=HTTP.WebSockets.open)
     try
         session = call(voice, sdp)
-        active() || return
-        connect("wss://api.openai.com/v1/live/$(session.id)"; session.headers, redirect=false, cookies=false,
-            connect_timeout=10, response_header_timeout=15, write_idle_timeout=5, suppress_close_error=true) do socket
-            active() || return
-            answer(session.answer)
-            codexvoicestream(socket, caption, ready, active)
+        if active()
+            connect("wss://api.openai.com/v1/live/$(session.id)"; session.headers, redirect=false, cookies=false,
+                connect_timeout=10, response_header_timeout=15, write_idle_timeout=5, suppress_close_error=true) do socket
+                if active()
+                    answer(session.answer)
+                    codexvoicestream(socket, caption, ready, active)
+                end
+                socket
+            end
         end
     catch error
         error isa InterruptException && rethrow()
-        active() || return
-        error isa CodexError && rethrow()
-        throw(CodexError("Could not connect to Codex live voice. Check the network and Codex sign-in."))
+        active() && throw(error isa CodexError ? error : CodexError("Could not connect to Codex live voice. Check the network and Codex sign-in."))
     end
-    nothing
+    voice
 end

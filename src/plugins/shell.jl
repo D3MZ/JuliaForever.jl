@@ -5,7 +5,7 @@ end
 workdir(::Any) = nothing
 workdir(shell::ShellTools) = abspath(shell.root)
 
-Base.@kwdef struct ShellSettings
+@kwdef struct ShellSettings
     max_lines::Int = DEFAULTS.shell.max_lines
     max_bytes::Int = DEFAULTS.shell.max_bytes
     timeout_seconds::Int = DEFAULTS.shell.timeout_seconds
@@ -15,7 +15,7 @@ shellsettings(settings::ShellSettings) = settings
 function shellsettings(values::NamedTuple)
     settings = ShellSettings(; values...)
     min(settings.max_lines, settings.max_bytes) > 0 || throw(ArgumentError("Shell output limits must be positive."))
-    settings.timeout_seconds >= 0 || throw(ArgumentError("Set shell.timeout_seconds to zero or a positive number of seconds."))
+    settings.timeout_seconds >= 0 || throw(ArgumentError("shell.timeout_seconds must be nonnegative."))
     settings
 end
 
@@ -43,9 +43,9 @@ function (shell::ShellTools)(request)
     command = Cmd(Cmd([get(ENV, "SHELL", "/bin/sh"), "-c", request.arguments.command]); dir=shell.root)
     settings = get(request, :shell_settings, ShellSettings())
     timeout = something(get(request.arguments, :timeout, nothing), settings.timeout_seconds)
-    timeout isa Real && 0 <= timeout <= typemax(Int) ÷ 1000 || return (; error="Shell timeout must be a nonnegative time in seconds.")
-    output = capture(command, settings, timeout)
-    preview(output, shell, get(request.arguments, :image, nothing), request)
+    timeout isa Real && 0 <= timeout <= typemax(Int) ÷ 1000 ?
+        preview(capture(command, settings, timeout), shell, get(request.arguments, :image, nothing), request) :
+        (; error="Shell timeout must be nonnegative seconds.")
 end
 
 function capture(command, settings::ShellSettings, timeout)
@@ -56,7 +56,7 @@ function capture(command, settings::ShellSettings, timeout)
         text, skipped = tail(log, settings)
         kept = skipped > 0
         output = kept ? "$text\n\n[Skipped $skipped bytes. Full output: $path]" : text
-        status = expired ? "Command timed out after $timeout seconds." : process.termsignal > 0 ? "Command terminated by signal $(process.termsignal)." : "Command exited with code $(process.exitcode)."
+        status = expired ? "Timed out after $timeout seconds." : process.termsignal > 0 ? "Terminated by signal $(process.termsignal)." : "Exited with code $(process.exitcode)."
         ShellOutput(success(process) && !expired ? output : isempty(output) ? status : "$output\n\n$status", kept ? path : nothing, expired ? 124 : process.exitcode, process.termsignal)
     finally
         close(log)
@@ -65,18 +65,17 @@ function capture(command, settings::ShellSettings, timeout)
 end
 
 preview(output::ShellOutput, shell, ::Nothing, request) = output
-function preview(output::ShellOutput, shell, path::AbstractString, request)
-    success(output) || return output
+preview(output::ShellOutput, shell, path::AbstractString, request) = success(output) ? previewimage(output, shell, path, request) : output
+
+function previewimage(output, shell, path, request)
     settings = get(request, :read_settings, ReadSettings())
     files = FileTools(shell.root)
     target = readpath(files, path)
-    isfile(target) || return previewerror(output, "Image not found: $path")
-    page = files(Val(:read); path=target, limit=0, settings, assets=get(request, :assets, nothing))
-    preview(output, page)
+    isfile(target) ? preview(output, files(Val(:read); path=target, limit=0, settings, assets=get(request, :assets, nothing))) : previewerror(output, "Image not found: $path")
 end
 
 preview(output::ShellOutput, image::ImagePage) = ShellImage(output, image)
-preview(output::ShellOutput, page::TextPage) = previewerror(output, "The requested output is not a supported image.")
+preview(output::ShellOutput, page::TextPage) = previewerror(output, "Output is not a supported image.")
 preview(output::ShellOutput, failed::NamedTuple) = previewerror(output, failed.error)
 previewerror(output::ShellOutput, message) = ShellOutput(join(filter(!isempty, (output.text, message)), "\n\n"), output.path, output.exitcode, output.signal)
 
@@ -99,15 +98,21 @@ function shellrun(command, log, timeout::Real; errors=log)
     process, expired[]
 end
 
-killshell(process, ::Val{false}) = kill(process, Base.SIGKILL)
+function killshell(process, ::Val{false})
+    kill(process, Base.SIGKILL)
+    process
+end
 function killshell(process, ::Val{true})
-    pid = try
-        getpid(process)
+    pids = try
+        (getpid(process),)
     catch error
         process_exited(process) || rethrow()
-        nothing
+        ()
     end
-    isnothing(pid) || ccall(:kill, Cint, (Cint, Cint), -pid, Base.SIGKILL)
+    for pid in pids
+        ccall(:kill, Cint, (Cint, Cint), -pid, Base.SIGKILL)
+    end
+    process
 end
 
 function tail(log::IO, settings::ShellSettings)
@@ -133,7 +138,8 @@ function tail(log::IO, settings::ShellSettings)
     utf8(String(bytes[start:stop])), offset + start - 1
 end
 
-builtin!(:shell, options -> ShellTools(options.root); name="Shell", description="Run commands in the workspace.", category="Tools",
-    tools=(
-        shell=ToolSpec(:shell, "Run a shell command from the workspace root. Returns combined stdout and stderr. Set image to view a generated screenshot or render in the same call. When output is truncated, use read on the full log path.", parameters((command=STRINGPROPERTY, timeout=(type="number", description="Time limit in seconds; zero means no timeout"), image=(type="string", description="Path of an output image to view after a successful command")); required=(:command,)), arguments -> Invocation{:shell}(:run, arguments)),
-    ))
+component(::Type{ShellTools}, options) = ShellTools(options.root)
+componentname(::Type{ShellTools}) = :shell
+componenttools(::Type{ShellTools}) = (
+        shell=ToolSpec(:shell, :shell, "Run a shell command at the workspace root; returns combined stdout/stderr. Set image to attach a generated image. Read the retained log path for truncated output.", (command=STRINGPROPERTY, timeout=(type="number", description="Seconds; zero disables timeout"), image=(type="string", description="Image path to view after command success")); required=(:command,), operation=:run),
+    )

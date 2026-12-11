@@ -1,20 +1,18 @@
-"""Subscribe to future host notices without consuming another interface's stream."""
-function subscribe(host::Host)
+function subscribe(host)
     events = Channel{Notice}(Inf)
     updatehost(host, state -> merge(state, (; observers=(get(state, :observers, ())..., events))))
     events
 end
 
-"""Detach a subscription and release its waiting reader; queued notices remain readable."""
-function unsubscribe!(host::Host, events::Channel)
+function unsubscribe!(host, events)
     lock(host.state) do value
         value[] = merge(value[], (; observers=filter(!isequal(events), get(value[], :observers, ()))))
         close(events)
     end
-    nothing
+    events
 end
 
-function publishhost(host::Host, notice::Notice)
+function publishhost(host, notice)
     lock(host.state) do value
         observers = filter(isopen, get(value[], :observers, ()))
         value[] = merge(value[], (; observers))

@@ -21,7 +21,7 @@ function Base.close(tunnel::QuickTunnel)
     process_running(tunnel.process) && kill(tunnel.process)
     wait(tunnel.process)
     wait(tunnel.reader)
-    nothing
+    tunnel
 end
 
 function tunneloutput(output, publish)
@@ -41,7 +41,7 @@ function tunneloutput(output, publish)
         close(output)
         publish(nothing, announced ? "Cloudflare disconnected" : "Cloudflare unavailable")
     end
-    nothing
+    (; origin, announced)
 end
 
 function (plugin::Cloudflare)(target, publish)
@@ -58,8 +58,11 @@ function (plugin::Cloudflare)(target, publish)
         close(output)
         error isa Union{Base.IOError,SystemError} || rethrow()
         publish(nothing, "Cloudflare unavailable")
-        nothing
+        WebPublication(nothing, "Cloudflare unavailable")
     end
 end
 
-builtin!(:cloudflare, options -> Cloudflare(options.executable); name="Cloudflare Tunnel", description="Publish a private HTTPS sign-in link for this web interface.", category="Interfaces", isdefault=false)
+component(::Type{Cloudflare}, options) = Cloudflare(options.executable)
+componentcategory(::Type{Cloudflare}) = "Interfaces"
+componenttitle(::Type{Cloudflare}) = "Cloudflare Tunnel"
+componentdefault(::Type{Cloudflare}) = false
