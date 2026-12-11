@@ -29,7 +29,7 @@ responseinstructions!(::ChatGPT, system, input) = (; input=pushfirst!(input, (ro
 responsesource(model) = (model.protocol, model.endpoint, model.model)
 
 cacheaffinity(::Val, request) = ()
-@nospecializeinfer cacheaffinity(::ChatGPT, @nospecialize(request)) = getfield(request, :model).cache_affinity ? option(request, :conversation_id, ()) : ()
+@nospecializeinfer cacheaffinity(::ChatGPT, @nospecialize(request)) = getfield(request, :model).cache_affinity ? getfield(request, :conversation_id) : ()
 cacheoptions(::Union{Nothing,Tuple{}}) = (;)
 cacheoptions(id::UUID) = (; prompt_cache_key=string(id))
 cacheheaders(::Union{Nothing,Tuple{}}) = ()
@@ -182,7 +182,7 @@ end
     affinity = cacheheaders(cacheaffinity(Val(model.protocol), request))
     headers = streamheaders(auth..., affinity...)
     body = JSON.json(merge(requestbody(request), (stream=true, store=false)))
-    settings = option(request, :responses, ResponseSettings())
+    settings = getfield(request, :responses)
     result = responsesattempt(url, body, headers, emit, settings; post)
     if result === :interrupted || result isa HTTP.TimeoutError
         result = responsesattempt(url, body, headers, emit, settings; post)

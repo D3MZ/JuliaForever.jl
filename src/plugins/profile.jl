@@ -45,7 +45,8 @@ function composeagent(plugins, values; env=ENV, root=pwd(), directory=joinpath(r
     elseif !isempty(get(env, credentialname(Val(:openai)), ""))
         plugins = merge(instantiateplugins((entries.live_voice,), (; env, voice=get(settings, :live_voice, DEFAULTS.live_voice))), plugins)
     end
-    agentprofile(AgentSpec(withoutroles(plugins, excluded), settings))
+    tools = (; (entry for entry in pairs(settings.tools) if last(entry).owner ∉ excluded)...)
+    agentprofile(Agent(withoutroles(plugins, excluded), merge(settings, (; tools))))
 end
 
 function environmentsettings(env)
@@ -69,11 +70,11 @@ function basesettings(env)
 end
 
 defaultsettings(env=ENV) = resolvesettings(mergesettings(basesettings(env), environmentsettings(env)))
-AgentSpec(; plugins=baseplugins(), settings=defaultsettings()) = AgentSpec(plugins, settings)
+Agent(; plugins=baseplugins(), settings=defaultsettings()) = Agent(plugins, settings)
 
 settingsrequirements() = (:settings,)
 
-function AgentSpec(path::AbstractString; root=pwd(), directory=joinpath(root, ".juliaforever"), plugins=baseplugins(; root, directory), overrides=(;))
+function Agent(path::AbstractString; root=pwd(), directory=joinpath(root, ".juliaforever"), plugins=baseplugins(; root, directory), overrides=(;))
     profile = loadsettings(path)
     requireplugins(plugins, settingsrequirements())
     values = plugins.settings((defaults=mergesettings(basesettings(ENV), environmentsettings(ENV)), profile, overrides))

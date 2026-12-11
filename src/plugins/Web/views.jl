@@ -96,7 +96,7 @@ webmessage(::Val{:FinalResponse}, event, model, index, session) = webmessage(eve
 webmessage(::Val{:ActionResult}, event, model, index, session) = webpanel(event.content, session.id)
 
 function webmessage(::Val, event, model, index, session)
-    label = get((ToolRequests="Tool activity", ToolsCompleted="Tool results", ContextChanged="Context updated"), Symbol(event.type), event.type)
+    label = get((ToolRequests="Tool activity", ToolsCompleted="Tool results", ContextSelection="Context updated"), Symbol(event.type), event.type)
     @htl("<details class='tool-message' data-event-index=$index><summary>$(icon(:tool))$label<span class='tool-count'>View details</span></summary><pre>$(string(event.content))</pre></details>")
 end
 

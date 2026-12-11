@@ -35,6 +35,7 @@ Base.show(io::IO, value::TextPage) = print(io, value.text)
 Base.show(io::IO, value::ImagePage) = print(io, value.note)
 
 resolve(files::FileTools, path) = joinpath(files.root, path)
+resolve(files::FileTools, ::Nothing) = files.root
 function fileuri(path)
     match = Base.match(r"\Afile://(?:localhost)?(/.*)\z"s, path)
     match === nothing ? path : HTTP.unescapeuri(only(match.captures))
@@ -57,14 +58,14 @@ function readvariant(files, raw, original)
 end
 
 (files::FileTools)(request) = files(Val(request.operation), request)
-(files::FileTools)(operation, request) = files(operation; request.arguments...)
-(files::FileTools)(operation::Val{:read}, request) = files(operation; request.arguments..., settings=get(request, :read_settings, ReadSettings()), assets=get(request, :assets, nothing))
+(files::FileTools)(operation, request) = files(operation; pairs(request.arguments)...)
+(files::FileTools)(operation::Val{:read}, request) = files(operation; pairs(request.arguments)..., settings=request.run.agent.settings.read, assets=assetsource(request.run.agent.plugins.assets))
 
 (files::FileTools)(::Val{:list}; path=".") = readdir(resolve(files, path))
 
-function (files::FileTools)(::Val{:read}; path, start_line=1, end_line=nothing, offset=start_line, limit=nothing, settings=ReadSettings(), assets=nothing)
-    firstline = max(1, something(offset, start_line, 1))
-    rows = something(limit, isnothing(end_line) ? settings.max_lines : max(0, end_line - firstline + 1))
+function (files::FileTools)(::Val{:read}; path, offset=1, limit=nothing, settings=ReadSettings(), assets=nothing)
+    firstline = something(offset, 1)
+    rows = something(limit, settings.max_lines)
     rows < 0 ? (; error="limit must be nonnegative.") : readfile(files, path, firstline, rows, settings, assets)
 end
 
@@ -273,10 +274,40 @@ end
 
 component(::Type{FileTools}, options) = FileTools(options.root)
 componentname(::Type{FileTools}) = :files
+@kwdef struct ReadFile <: Arguments
+    path::String
+    offset::Union{Nothing,Int} = nothing
+    limit::Union{Nothing,Int} = nothing
+end
+
+@kwdef struct WriteFile <: Arguments
+    path::String
+    content::String
+end
+
+@kwdef struct FileEdit <: Arguments
+    oldText::String
+    newText::String
+end
+
+@kwdef struct EditFile <: Arguments
+    path::String
+    edits::Vector{FileEdit}
+end
+
+@kwdef struct ListFiles <: Arguments
+    path::Union{Nothing,String} = nothing
+end
+
+@kwdef struct SearchFiles <: Arguments
+    path::String
+    text::String
+end
+
 componenttools(::Type{FileTools}) = (
-        read=ToolSpec(:files, :read, "Read text or images (JPEG, PNG, GIF, WebP, BMP). Images become attachments; bounded text continues at the returned offset.", (path=STRINGPROPERTY, offset=(type="integer", description="One-based starting line"), limit=(type="integer", minimum=0, description="Maximum lines to read"), start_line=INTEGERPROPERTY, end_line=INTEGERPROPERTY); required=(:path,)),
-        write=ToolSpec(:files, :write, "Write a UTF-8 file.", (path=STRINGPROPERTY, content=STRINGPROPERTY)),
-        edit=ToolSpec(:files, :edit, "Replace exact, unique, nonoverlapping text in a UTF-8 file. Match every edit against the original.", (path=STRINGPROPERTY, edits=(type="array", items=parameters((oldText=STRINGPROPERTY, newText=STRINGPROPERTY))))),
-        list=ToolSpec(:files, :list, "List directory files; default: workspace.", (path=STRINGPROPERTY,); required=()),
-        search=ToolSpec(:files, :search, "Find literal text in a UTF-8 file or directory tree.", (path=STRINGPROPERTY, text=STRINGPROPERTY)),
-    )
+    read=Capability(:files, :read, "Read text or images. Text is bounded; continue at the returned offset.", ReadFile; execution=ParallelTools()),
+    write=Capability(:files, :write, "Write a UTF-8 file.", WriteFile),
+    edit=Capability(:files, :edit, "Replace exact, unique, nonoverlapping text against the original UTF-8 file.", EditFile),
+    list=Capability(:files, :list, "List directory files; omitted path selects the workspace.", ListFiles; execution=ParallelTools()),
+    search=Capability(:files, :search, "Find literal text in a UTF-8 file or directory tree.", SearchFiles; execution=ParallelTools()),
+)

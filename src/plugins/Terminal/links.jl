@@ -1,3 +1,4 @@
+import Markdown
 import Markdown.StyledStrings: getface
 
 isweburl(url) = occursin(r"\Ahttps?://[^/?#]"i, url) && all(c -> isprint(c) && !isspace(c) && c != '\\', url)

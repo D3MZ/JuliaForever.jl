@@ -123,7 +123,7 @@ function webimages(agent, images, adapter, assets)
         adapter(() -> display(Screen(), asset), request.session)
         (; artifact=asset.id, mime=asset.mime)
     end
-    AgentSpec(merge(agent.plugins, (; image_generation=generate)), agent.settings)
+    Agent(merge(agent.plugins, (; image_generation=generate)), agent.settings; scheduler=agent.scheduler)
 end
 
 outputassets(scene) = (item.content for item in Iterators.flatten((scene.inline, (last(panel) for panel in scene.panels))) if item.content isa Asset)

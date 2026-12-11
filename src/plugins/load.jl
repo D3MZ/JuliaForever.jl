@@ -2,12 +2,13 @@ import Base: Lockable, RefValue, Fix1, invokelatest, ScopedValues, @nospecialize
 include("discovery.jl")
 export Component, component, componentname, componenttools, implementation
 
-export Event, Action, ActionResult, Failure, RunFailure, UserMessage, ToolCall, ToolRequests, ToolResult, ToolsCompleted, FinalResponse, Infer, ExecuteTools, StreamDelta, ContextChanged
-export Session, appendhistory, nextactions, fork, compact, Commit, restore, Notice, ToolSpec, Invocation, SpawnIntent, ResultIntent, StatusIntent
-export Plugin, AgentSpec, Run, RunHandle, spawnrun, swarm, stop!, PluginRegistry, pluginprofile, pluginvalues, updateplugins!, execute, perform
+export Event, Action, ActionResult, Failure, RunFailure, UserMessage, ToolCall, ToolRequests, ToolResult, ToolsCompleted, FinalResponse, Infer, ExecuteTools, StreamDelta
+export Session, appendhistory, nextactions, fork, compact, Commit, restore, Notice, Capability, Arguments, Invocation, SpawnIntent, ResultIntent, StatusIntent
+export Plugin, Agent, Run, RunHandle, submit, stop!, PluginRegistry, pluginprofile, pluginvalues, updateplugins!, execute, perform
+export Context, Object, ObjectStore, Scheduler, Local, Remote, Job, Dependency
 export Model, Authentication, authheaders, provider, requestbody, requesturl, responseevent, streamresponse, streamdeltas
 export openaiprofile, openrouterprofile, codexprofile
-export context, contexthistory, spawnplan, usage, limits, toolplan, toolcatalog, basetools, FileTools, ShellTools, CodeMode
+export context, contexthistory, spawnplan, usage, limits, toolcatalog, basetools, FileTools, ShellTools, CodeMode
 export Journal, MemoryJournal, Skill, discoverskills, loadskills, mergesettings, loadsettings, baseplugins, defaultsettings, terminalactivityprofile
 export Host, hoststate, activesession, install!, submit, command, commandcompletions, keybindings, keycommand, terminalview, plainview, jsonview, TerminalModel, launchterminal, launchcli, serveweb, terminalbuffer, renderterminal
 
@@ -17,7 +18,10 @@ export subscribe, unsubscribe!
 foreach(loadplugin, (
     "interaction.jl",
     "Dictation/dictation.jl",
+    "Object/object.jl",
     "protocol.jl",
+    "Capability/capability.jl",
+    "Scheduler/scheduler.jl",
     "plugin.jl",
     "settings.jl",
     "tools.jl",
@@ -27,6 +31,7 @@ foreach(loadplugin, (
     "files.jl",
     "shell.jl",
     "code.jl",
+    "Agent/agent.jl",
     "runner.jl",
     "context.jl",
     "spawn.jl",
@@ -59,6 +64,7 @@ foreach(loadplugin, (
     "Terminal/terminal.jl",
     "Web/host.jl",
     "application.jl",
+    "Object/runtime.jl",
 ))
 
 loadcomponents(@__DIR__)

@@ -27,6 +27,8 @@ jsoninput(value::AbstractString) = symbolkeys(JSON.parse(value))
 tooloutput(value::AbstractString) = value
 tooloutput(value::TextPage) = value.text
 tooloutput(value::ImagePage) = value.note
+tooloutput(value::Output) = tooloutput(value.preview)
+tooloutput(value::Object{T}) where T = JSON.json((; ref=string(value), type=string(nameof(T)), bytes=value.bytes))
 tooloutput(value) = JSON.json(value)
 astext(::Nothing) = ""
 astext(value::AbstractString) = value
@@ -85,6 +87,7 @@ imageparts(protocol, note, mime, bytes) = (wiretext(protocol, note), wireimage(p
 imageparts(protocol, note, mime, ::Nothing) = (wiretext(protocol, note * " Image data is no longer available."),)
 
 toolcontent(protocol, value) = tooloutput(value)
+toolcontent(protocol, value::Output) = toolcontent(protocol, value.preview)
 toolcontent(protocol, value::ImagePage) = imageparts(protocol, value.note, value.mime, pagebytes(value.data))
 function toolcontent(protocol, value::ShellImage)
     text = value.output.text
@@ -92,6 +95,7 @@ function toolcontent(protocol, value::ShellImage)
     isempty(text) ? image : (wiretext(protocol, text), image...)
 end
 outputimages(value) = ()
+outputimages(value::Output) = outputimages(value.preview)
 outputimages(value::ImagePage) = (value,)
 outputimages(value::ShellImage) = (value.image,)
 toolimages(protocol, event) = Tuple(Iterators.flatten(toolcontent(protocol, image) for result in event.results for image in outputimages(result.value)))
@@ -131,6 +135,8 @@ eventcalls(::Event) = ()
 eventcalls(event::ToolRequests) = event.calls
 callname(history, id) = last(Tuple(call.name for event in history for call in eventcalls(event) if call.id == id))
 geminiresult(value) = value
+geminiresult(value::Output) = geminiresult(value.preview)
+geminiresult(value::Object) = jsoninput(tooloutput(value))
 geminiresult(value::Union{TextPage,ImagePage,ShellOutput,ShellImage}) = tooloutput(value)
 
 function wiremessages(protocol::Gemini, event::ToolsCompleted, history)
@@ -143,7 +149,7 @@ end
 toolschema(tool) = (name=string(tool.name), description=tool.description, parameters=tool.parameters)
 @nospecializeinfer function requestbody(@nospecialize(request))
     model = getfield(request, :model)
-    merge(requestbody(Val(model.protocol), request), model.options, option(request, :options, (;)))
+    merge(requestbody(Val(model.protocol), request), model.options, getfield(request, :options))
 end
 requestbody(protocol::Chat, request) = (; model=request.model.model, messages=((role="system", content=request.system), historymessages(protocol, request.history)...), tools=map(tool -> (type="function", var"function"=toolschema(tool)), request.tools), stream=true, stream_options=(include_usage=true,), responseoptions(protocol, request.model.thinking)...)
 requestbody(protocol::Responses, request) = (; model=request.model.model, instructions=request.system, input=historymessages(protocol, request.history), tools=map(tool -> merge((type="function",), toolschema(tool)), request.tools), stream=true, store=false, include=("reasoning.encrypted_content",), responseoptions(protocol, request.model.thinking)...)

@@ -55,10 +55,8 @@ function codextranscribe(audio)
     strip(response.text)
 end
 
-codexmediatools() = (generate_image=ToolSpec(:generate_image,
-    "Generate a PNG from a text prompt using Codex. Return the generated file path to the user. Do not substitute a drawing or an SVG.",
-    parameters((prompt=STRINGPROPERTY,)), arguments -> Invocation{:image_generation}(:generate, arguments)),)
-
+codexmediatools() = (generate_image=Capability(:image_generation, :generate_image,
+    "Generate a PNG from a text prompt using Codex and return its file path.", Prompt; operation=:generate),)
 
 include("voice.jl")
 

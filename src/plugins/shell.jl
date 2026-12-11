@@ -41,10 +41,10 @@ Base.success(output::ShellOutput) = iszero(output.exitcode) && iszero(output.sig
 
 function (shell::ShellTools)(request)
     command = Cmd(Cmd([get(ENV, "SHELL", "/bin/sh"), "-c", request.arguments.command]); dir=shell.root)
-    settings = get(request, :shell_settings, ShellSettings())
-    timeout = something(get(request.arguments, :timeout, nothing), settings.timeout_seconds)
+    settings = request.run.agent.settings.shell
+    timeout = something(request.arguments.timeout, settings.timeout_seconds)
     timeout isa Real && 0 <= timeout <= typemax(Int) ÷ 1000 ?
-        preview(capture(command, settings, timeout), shell, get(request.arguments, :image, nothing), request) :
+        preview(capture(command, settings, timeout), shell, request.arguments.image, request) :
         (; error="Shell timeout must be nonnegative seconds.")
 end
 
@@ -68,10 +68,10 @@ preview(output::ShellOutput, shell, ::Nothing, request) = output
 preview(output::ShellOutput, shell, path::AbstractString, request) = success(output) ? previewimage(output, shell, path, request) : output
 
 function previewimage(output, shell, path, request)
-    settings = get(request, :read_settings, ReadSettings())
+    settings = request.run.agent.settings.read
     files = FileTools(shell.root)
     target = readpath(files, path)
-    isfile(target) ? preview(output, files(Val(:read); path=target, limit=0, settings, assets=get(request, :assets, nothing))) : previewerror(output, "Image not found: $path")
+    isfile(target) ? preview(output, files(Val(:read); path=target, limit=0, settings, assets=assetsource(request.run.agent.plugins.assets))) : previewerror(output, "Image not found: $path")
 end
 
 preview(output::ShellOutput, image::ImagePage) = ShellImage(output, image)
@@ -140,6 +140,12 @@ end
 
 component(::Type{ShellTools}, options) = ShellTools(options.root)
 componentname(::Type{ShellTools}) = :shell
+@kwdef struct RunShell <: Arguments
+    command::String
+    timeout::Union{Nothing,Int} = nothing
+    image::Union{Nothing,String} = nothing
+end
+
 componenttools(::Type{ShellTools}) = (
-        shell=ToolSpec(:shell, :shell, "Run a shell command at the workspace root; returns combined stdout/stderr. Set image to attach a generated image. Read the retained log path for truncated output.", (command=STRINGPROPERTY, timeout=(type="number", description="Seconds; zero disables timeout"), image=(type="string", description="Image path to view after command success")); required=(:command,), operation=:run),
-    )
+    shell=Capability(:shell, :shell, "Run a shell command at the workspace root. Return combined stdout/stderr; image attaches a generated image. Read the retained log for truncated output. Timeout is seconds; zero disables it.", RunShell; operation=:run),
+)

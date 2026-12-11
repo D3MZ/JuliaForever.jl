@@ -2,7 +2,7 @@ spawnplan(request) = spawnplan(Val(request.operation), request)
 
 function spawnplan(::Val{:spawn}, request)
     arguments = request.arguments
-    selection = history -> Tuple(Iterators.take(history, get(arguments, :through, 0)))
+    selection = history -> Tuple(Iterators.take(history, something(arguments.through, 0)))
     id = Symbol(arguments.name)
     SpawnIntent(fork(request.session, id; select=selection), UserMessage(arguments.prompt), id)
 end
@@ -13,9 +13,15 @@ spawnplan(::Val{:status}, request) = StatusIntent()
 struct Spawn <: Component end
 implementation(::Spawn) = spawnplan
 
+@kwdef struct SpawnAgent <: Arguments
+    name::String
+    prompt::String
+    through::Union{Nothing,Int} = nothing
+end
+
 componenttools(::Type{Spawn}) = (
-        spawn=ToolSpec(:spawn, :spawn, "Start an independent agent with a unique name identifying its session and run; inherit only the first through events when explicitly supplied, otherwise start with empty history. Return its handle ID immediately. Its reply arrives automatically in the conversation.", (name=STRINGPROPERTY, prompt=STRINGPROPERTY, through=INTEGERPROPERTY); required=(:name, :prompt)),
-        agentresult=ToolSpec(:spawn, :agentresult, "Read a spawned agent's result explicitly.", (name=STRINGPROPERTY,); operation=:result),
-        agents=ToolSpec(:spawn, :agents, "List this run's child task states.", (;); operation=:status),
-    )
+    spawn=Capability(:spawn, :spawn, "Start an independent named agent. Inherit the first through events when supplied; otherwise use empty history. Its reply arrives automatically.", SpawnAgent),
+    agentresult=Capability(:spawn, :agentresult, "Read a spawned agent result.", NamedTask; operation=:result),
+    agents=Capability(:spawn, :agents, "List child task states.", NoArguments; operation=:status),
+)
 componenttitle(::Type{Spawn}) = "Agents"

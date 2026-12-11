@@ -24,11 +24,18 @@ struct Host{F}
     savepreferences::F
 end
 
-function Host(agent::AgentSpec=AgentSpec(); session=Session(:main), registry=PluginRegistry(agent.plugins), savepreferences=(_, patch) -> patch)
-    sessions = SessionTable(Dict{Symbol,Session}(session.id => session))
+Session(journal::Journal, id::Symbol) = lock(tail -> tail.session, journalguard(journal, id))
+Session(journal::MemoryJournal, id::Symbol) = lock(records -> Session(id, get(records, id, nothing)), journal.records)
+Session(id::Symbol, ::Nothing) = Session(id)
+Session(id::Symbol, record::Union{Commit,CostCheckpoint}) = Session(id, restore(checkpoint(record)).history)
+
+function Host(agent::Agent=Agent(); session=Session(agent.journal, :main), registry=PluginRegistry(agent.plugins), savepreferences=(_, patch) -> patch)
+    entries = Dict{Symbol,Session}(id => restore(agent.journal(:load, id)) for id in messageids(session))
+    entries[session.id] = session
+    sessions = SessionTable(entries)
     runs = SessionTable(Dict{Symbol,RunHandle}())
     pending = SessionTable(Dict{Symbol,Tuple}())
-    owners = SessionTable(Dict{Symbol,Symbol}())
+    owners = SessionTable(Dict{Symbol,Symbol}(id => session.id for id in messageids(session)))
     state = (; agent, active=session.id, sessions, runs, pending, owners)
     Host(Lockable(Ref{NamedTuple}(state)), Channel{Notice}(Inf), registry, savepreferences)
 end
@@ -54,7 +61,7 @@ end
 function install!(host, agent)
     updatehost(host, state -> begin
         profile = reconcileplugins!(Returns(agent.plugins), host.registry)
-        merge(state, (; agent=AgentSpec(profile.plugins, agent.settings)))
+        merge(state, (; agent=Agent(profile.plugins, agent.settings; scheduler=agent.scheduler)))
     end)
     agent
 end
@@ -81,7 +88,7 @@ function observehost(host, notice)
 end
 
 target(state, selected) = something(selected, state.active)
-parsecommand(agent::AgentSpec, text) = invokelatest(agent.plugins.commands, text)
+parsecommand(agent::Agent, text) = invokelatest(agent.plugins.commands, text)
 
 submit(host::Host, input; options...) = submit(host, nothing, input; options...)
 
@@ -104,7 +111,7 @@ end
 
 function enqueue!(host, state, id, agent, event)
     source = get(state.runs, id, state.sessions[id])
-    spawnrun(agent, source, event; observe=Fix1(observehost, host))
+    submit(agent, source, event; observe=Fix1(observehost, host))
 end
 
 dispatchcommand(host, selected, ::Val{:submit}, text, adapt=identity) = submit(host, selected, UserMessage(text); adapt)
@@ -165,9 +172,9 @@ function dispatchcommand(host, selected, ::Val{:resume}, name)
         id = Symbol(name)
         source = get(state.runs, id, get(state.sessions, id, Session(id)))
         activate!(value, selected, id)
-        agent = AgentSpec(merge(state.agent.plugins, (; policy=Returns(()))), state.agent.settings)
-        journal = state.agent.plugins.journal
-        spawnrun(agent, Restoration(source, journal); observe=notice -> observechat(host, journal, notice, Val(notice.kind)))
+        agent = Agent(merge(state.agent.plugins, (; policy=Returns(()))), state.agent.settings; scheduler=state.agent.scheduler)
+        journal = state.agent.journal
+        submit(agent, Restoration(source, journal); observe=notice -> observechat(host, journal, notice, Val(notice.kind)))
     end
 end
 
@@ -185,7 +192,7 @@ function setpreferences!(change, host)
         else
             patch, message = result
             settings = patchedsettings(state.agent.settings, patch)
-            value[] = merge(state, (; agent=AgentSpec(state.agent.plugins, settings)))
+            value[] = merge(state, (; agent=Agent(state.agent.plugins, settings; scheduler=state.agent.scheduler)))
             persistpreferences(host, state.agent.settings.model.protocol, patch, message)
         end
     end
