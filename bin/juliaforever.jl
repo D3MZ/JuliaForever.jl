@@ -1,3 +1,3 @@
-using JuliaForever5
+using JuliaForever
 
-exit(JuliaForever5.julia_main())
+exit(JuliaForever.julia_main())

@@ -1,7 +1,7 @@
 module JuliaForeverDistributedExt
 
-using JuliaForever5: Job, Remote, resolve
-import JuliaForever5: submit
+using JuliaForever: Job, Remote, resolve
+import JuliaForever: submit
 import Distributed
 
 function submit(remote::Remote, job::Job)

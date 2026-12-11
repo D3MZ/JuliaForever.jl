@@ -1,4 +1,4 @@
-using JuliaForever5
+using JuliaForever
 
 agent = Agent()
 host = Host(agent)

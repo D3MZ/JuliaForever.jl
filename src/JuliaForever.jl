@@ -1,0 +1,14 @@
+module JuliaForever
+
+include("plugins/load.jl")
+
+function __init__()
+    # Julia serialization keys existing journal objects by both package UUID and name.
+    legacy = Base.PkgId(Base.PkgId(@__MODULE__).uuid, "JuliaForever5")
+    lock(Base.require_lock) do
+        get!(Base.loaded_modules, legacy, @__MODULE__)
+    end
+    nothing
+end
+
+end

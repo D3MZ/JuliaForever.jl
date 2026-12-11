@@ -1,15 +1,15 @@
-using JuliaForever5
+using JuliaForever
 
 mktempdir() do directory
 
     withenv("XDG_STATE_HOME" => directory) do
-        load = () -> JuliaForever5.apphost(; path=nothing, env=Dict{String,String}(), root=directory)
-        intro = JuliaForever5.appintro(load, JuliaForever5.IntroSettings())
+        load = () -> JuliaForever.apphost(; path=nothing, env=Dict{String,String}(), root=directory)
+        intro = JuliaForever.appintro(load, JuliaForever.IntroSettings())
         intro.performance.enabled = false
         output = IOBuffer()
         input = Base.BufferStream()
         sender = @async begin
-            while isopen(input) && !JuliaForever5.startable(intro, intro.phase)
+            while isopen(input) && !JuliaForever.startable(intro, intro.phase)
                 sleep(1 / 60)
             end
             if isopen(input)
@@ -18,25 +18,25 @@ mktempdir() do directory
             end
         end
         try
-            JuliaForever5.terminalapp(intro; io=output, input, tty_size=(rows=36, cols=120))
+            JuliaForever.terminalapp(intro; io=output, input, tty_size=(rows=36, cols=120))
         finally
             close(input)
             wait(sender)
         end
         @assert occursin("[main]", String(take!(output)))
-        host = JuliaForever5.booted(intro).submit.x
+        host = JuliaForever.booted(intro).submit.x
         state = hoststate(host)
-        message = only(JuliaForever5.messageids(state.sessions.main))
-        @assert last(fetch(state.runs[message]).history) isa JuliaForever5.ChatGPTFailure
+        message = only(JuliaForever.messageids(state.sessions.main))
+        @assert last(fetch(state.runs[message]).history) isa JuliaForever.ChatGPTFailure
         server = serveweb(host; port=0)
         try
-            url = "http://127.0.0.1:$(JuliaForever5.HTTP.port(server))"
-            JuliaForever5.HTTP.get(url * "/")
-            JuliaForever5.HTTP.get(url * "/view")
+            url = "http://127.0.0.1:$(JuliaForever.HTTP.port(server))"
+            JuliaForever.HTTP.get(url * "/")
+            JuliaForever.HTTP.get(url * "/view")
         finally
             close(server)
         end
         close(host.events)
-        JuliaForever5.appterminal(host; io=devnull, input=IOBuffer("/quit\r"), tty_size=(rows=36, cols=120), on_incident=nothing)
+        JuliaForever.appterminal(host; io=devnull, input=IOBuffer("/quit\r"), tty_size=(rows=36, cols=120), on_incident=nothing)
     end
 end

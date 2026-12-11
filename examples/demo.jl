@@ -1,4 +1,4 @@
-using JuliaForever5
+using JuliaForever
 
 respond(::UserMessage) = ToolRequests((ToolCall(:calculation, :julia, (code="20 + 22",)), ToolCall(:command, :shell, (command="printf shell-ready",))))
 respond(event::ToolsCompleted) = FinalResponse(join(("$(result.id) = $(result.value)" for result in event.results), "; "))
