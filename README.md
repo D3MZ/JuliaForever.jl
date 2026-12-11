@@ -17,9 +17,11 @@ One agent per prompt. Agents run concurrently in the same chat and can look up o
 | [Codex](https://www.npmjs.com/package/@openai/codex) | [`131c562`](https://github.com/openai/codex/commit/131c5624e2f3e6f26b062c41594b1a53d8eb1981) | 5.78 ms | 311.97 ms | 208.84 MiB |
 <!-- harness-benchmark:end -->
 
+### Task benchmark: Blender radio render
+
 | Harness | Tokens | API equivalent | Time | Passed |
 |---|---|---:|---:|---:|
-| JF | `↑115k ↓18k R611k CH84.1%` | $0.02685 | 9m10 | 3/4 |
-| Pi | `↑113k ↓20k R1.0M CH90.0%` | $0.03128 | 8m59 | 3/4 |
+| JF | `↑44.5k ↓19.9k R344.6k CH88.6%` | $0.01784 | 9m28 | 7/7 |
+| Pi | `↑120.2k ↓21.6k R720k CH85.7%` | $0.03001 | 9m32 | 7/7 |
 
 [![Tracked Julia lines colored by when they were last edited](https://raw.githubusercontent.com/D3MZ/JuliaForever.jl/refs/heads/generated/julia-history/charts/default.svg)](https://github.com/D3MZ/JuliaForever.jl/actions/workflows/julia-history.yml)
