@@ -19,6 +19,27 @@ function runterminal(model; fps, on_terminal, io, input, tty_out=nothing, tty_si
 end
 
 function frames!(model, terminal, period)
+    input = Tachikoma._input_io()
+    resized = Ref(false)
+    watcher = watchresize!(input, resized)
+    try
+        frames!(model, terminal, period, input, resized)
+    finally
+        watcher === nothing || close(watcher)
+    end
+end
+
+watchresize!(input, resized) = nothing
+function watchresize!(input::Base.TTY, resized)
+    Base.SignalCondition(Base.SIGWINCH) do _
+        lock(input.cond) do
+            resized[] = true
+            notify(input.cond)
+        end
+    end
+end
+
+function frames!(model, terminal, period, input, resized)
     deadline = time_ns()
     while !should_quit(model)
         duration = signed(deadline - time_ns()) / 10^9
@@ -27,7 +48,7 @@ function frames!(model, terminal, period)
         elseif Tachikoma._win_console_input()
             inputevent!(model, Tachikoma.poll_event(duration))
         else
-            pace(Tachikoma._input_io(), duration)
+            pace(input, duration, resized)
         end
         while Tachikoma.INPUT_ACTIVE[] && Tachikoma._input_available()
             inputevent!(model, Tachikoma._read_next_event())
@@ -50,17 +71,18 @@ inputevent!(model, ::Nothing) = nothing
 inputevent!(model, event) = invokelatest(update!, model, event)
 inputevent!(model, event::KeyEvent) = (event.action !== key_release || handle_all_key_actions(model)) && invokelatest(update!, model, event)
 
-pace(input, duration) = iszero(bytesavailable(input)) && sleep(duration)
+pace(input, duration, resized) = iszero(bytesavailable(input)) && sleep(duration)
 
-function pace(input::Base.LibuvStream, duration)
+function pace(input::Base.LibuvStream, duration, resized)
     if iszero(bytesavailable(input))
         Base.start_reading(input)
-        # LibuvStream and BufferStream both signal this condition when bytes arrive.
+        # Input, resize, and the frame timer wake the same render loop.
         condition = input.cond
         timer = Timer(_ -> lock(() -> notify(condition), condition), duration)
         try
             lock(condition) do
-                isopen(timer) && iszero(bytesavailable(input)) && wait(condition)
+                !resized[] && isopen(timer) && iszero(bytesavailable(input)) && wait(condition)
+                resized[] = false
             end
         finally
             close(timer)
