@@ -18,6 +18,7 @@ Base.@nospecializeinfer function visible(@nospecialize(history::Tuple))
 end
 
 contextstep!(history::Vector{Event}, ::MessageRef) = history
+iscontext(::MessageRef) = false
 isreceipt(::MessageRef) = true
 
 @nospecializeinfer function latest(predicate, @nospecialize(history::Tuple))
