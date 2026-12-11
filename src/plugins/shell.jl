@@ -6,6 +6,7 @@ workdir(::Any) = nothing
 workdir(shell::ShellTools) = abspath(shell.root)
 
 @kwdef struct ShellSettings
+    executable::String = DEFAULTS.shell.executable
     max_lines::Int = DEFAULTS.shell.max_lines
     max_bytes::Int = DEFAULTS.shell.max_bytes
     timeout_seconds::Int = DEFAULTS.shell.timeout_seconds
@@ -43,8 +44,8 @@ toolstatus(output::ShellOutput, call) = success(output) ? (:tool_finished, (;)) 
 Base.success(output::ShellOutput) = iszero(output.exitcode) && iszero(output.signal)
 
 function (shell::ShellTools)(request)
-    command = Cmd(Cmd([get(ENV, "SHELL", "/bin/sh"), "-c", request.arguments.command]); dir=shell.root)
     settings = request.run.agent.settings.shell
+    command = Cmd(Cmd([settings.executable, "-c", request.arguments.command]); dir=shell.root)
     timeout = something(request.arguments.timeout, settings.timeout_seconds)
     paths = isnothing(request.arguments.images) ? request.arguments.image : request.arguments.images
     timeout isa Real && 0 <= timeout <= typemax(Int) ÷ 1000 ?
@@ -160,5 +161,5 @@ componentname(::Type{ShellTools}) = :shell
 end
 
 componenttools(::Type{ShellTools}) = (
-    shell=Capability(:shell, :shell, "Run a shell command at the workspace root. Attach generated views in the same result with image or images. Read the retained log for truncated stdout/stderr. Timeout is seconds; zero disables it.", RunShell; operation=:run),
+    shell=Capability(:shell, :shell, "Run a command at the workspace root (Bash by default, configurable). Attach generated views in the same result with image or images. Read the retained log for truncated stdout/stderr. Timeout is seconds; zero disables it.", RunShell; operation=:run),
 )
