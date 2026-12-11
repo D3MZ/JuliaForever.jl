@@ -138,7 +138,7 @@ function terminalmedia(agent, model, generation, images)
         end
         result
     end
-    AgentSpec(merge(agent.plugins, (; image_generation=callback)), agent.settings)
+    Agent(merge(agent.plugins, (; image_generation=callback)), agent.settings; scheduler=agent.scheduler)
 end
 
 function terminalagent(agent, model, generation)

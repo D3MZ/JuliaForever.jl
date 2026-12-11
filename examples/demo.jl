@@ -7,9 +7,9 @@ fixture(request, emit) = (emit(StreamDelta(:text, "Working")); respond(last(requ
 mktempdir() do directory
     plugins = merge(baseplugins(; root=directory, directory=joinpath(directory, "journal")), (; provider=fixture, authentication=Returns(()), logging=Returns(nothing)))
     registry = PluginRegistry(plugins)
-    agent = AgentSpec(pluginprofile(registry).plugins, defaultsettings())
+    agent = Agent(pluginprofile(registry).plugins, defaultsettings())
 
-    handles = swarm(agent, (
+    handles = map(request -> submit(agent, request.session, request.input; id=request.id), (
         first=(session=Session(:first), input=UserMessage("Evaluate Julia and run the shell tool."), id=:first),
         second=(session=Session(:second), input=UserMessage("Run independently with the same interface."), id=:second),
     ))
@@ -17,9 +17,9 @@ mktempdir() do directory
     foreach(session -> println(plainview(session)), sessions)
 
     provider = (request, emit) -> FinalResponse("Replacement received $(length(request.history)) committed events.")
-    updated = AgentSpec(updateplugins!(registry, (; provider)).plugins, agent.settings)
+    updated = Agent(updateplugins!(registry, (; provider)).plugins, agent.settings)
     child = fork(sessions.first, :child; select=identity)
-    continued = fetch(spawnrun(updated, child, UserMessage("Continue from the selected prefix."); id=:child))
+    continued = fetch(submit(updated, child, UserMessage("Continue from the selected prefix."); id=:child))
     recovered = restore(plugins.journal(:load, :child))
     println(plainview(continued))
     println("Restored $(length(recovered.history)) events. Default worker threads: $(Threads.nthreads(:default)).")

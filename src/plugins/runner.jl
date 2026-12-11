@@ -1,8 +1,12 @@
-runrequirements() = (:policy, :context, :provider, :authentication, :tools, :journal, :limits)
+runrequirements() = (:policy, :context, :provider, :authentication, :journal, :limits)
 
-struct AgentSpec{P,S}
-    plugins::P
-    settings::S
+struct ToolRequest{A,F,R}
+    session::Session
+    operation::Symbol
+    arguments::A
+    call_id::Symbol
+    reply::F
+    run::R
 end
 
 struct ActionInbox
@@ -107,7 +111,7 @@ end
 function commitstep(run, session, events::Tuple{Event,Vararg{Event}})
     commit = Commit(run.id, session, events)
     next = restore(commit)
-    journal = run.agent.plugins.journal
+    journal = run.agent.journal
     charge!(journal, run.account, recordedcost(run.agent.settings.prices, events))
     savecheckpoint(journal, commit, run.account)
     publish(run, next, :commit, commit)
@@ -118,7 +122,7 @@ end
 tracepoint(run, session, kind, fields=(;)) = rundiagnostic(run.agent.plugins.logging, session.id, run.id, kind, fields)
 providerend(::Event) = :provider_finished
 providerend(::Failure) = :provider_failed
-modelfailure(error) = RunFailure("The model request failed ($(nameof(typeof(error))).")
+modelfailure(error) = RunFailure(sprint(showerror, error))
 
 function execute(run, session, ::Infer)
     settings, plugins = run.agent.settings, run.agent.plugins
@@ -130,7 +134,8 @@ function execute(run, session, ::Infer)
         headers = plugins.authentication(settings.authentication)
         conversation_id = last(run.account.path)
         directory = workdir(get(plugins, :shell, nothing))
-        request = plugins.context((; history=session.history, model, system=settings.system, tools=toolcatalog(settings.tools), skills=run.skills, headers, options=settings.options, result_bytes=resultbudget(settings), conversation_id, workdir=directory, responses=get(settings, :responses, ResponseSettings())))
+        input = InferenceRequest(collect(Event, session.history), model, settings.system, toolcatalog(run.agent.capabilities), run.skills, headers, settings.options, resultbudget(settings), conversation_id, directory, settings.responses)
+        request = run.agent.context(input)
         received = false
         requested_at = time()
         trace = (status, code) -> tracepoint(run, session, :provider_rejected, (; status, code))
@@ -156,21 +161,23 @@ end
 function execute(run, session, action::ExecuteTools)
     pending = Task[]
     tasks = map(action.calls) do call
-        execute!(pending, execution(get(run.agent.settings.tools, call.name, nothing)), run, session, call)
+        execute!(pending, get(run.agent.capabilities, call.name, UnknownCapability(call.name)), run, session, call)
     end
     ToolsCompleted(fetch.(tasks))
 end
 
+execute!(pending, capability::Capability, run, session, call) = execute!(pending, execution(capability), run, session, call)
+execute!(pending, capability::UnknownCapability, run, session, call) = submit(run.agent.scheduler, Job(executetool, run, session, call))
+
 function execute!(pending, ::ParallelTools, run, session, call)
-    task = Threads.@spawn executetool(run, session, call)
+    task = submit(run.agent.scheduler, Job(executetool, run, session, call))
     push!(pending, task)
     task
 end
 
 function execute!(pending, ::SequentialTools, run, session, call)
-    foreach(wait, pending)
+    task = submit(run.agent.scheduler, Job(executetool, run, session, call; after=pending))
     empty!(pending)
-    task = Threads.@spawn executetool(run, session, call)
     wait(task)
     task
 end
@@ -180,7 +187,7 @@ function executetool(run, session, call, operation=perform)
     started = time_ns()
     tracepoint(run, session, :tool_started, fields)
     try
-        invocation = run.agent.plugins.tools((; catalog=run.agent.settings.tools, call))
+        invocation = parse(run.agent.capabilities[call.name], call.arguments)
         logging, sessionid, runid = run.agent.plugins.logging, session.id, run.id
         trace = (kind, extra) -> rundiagnostic(logging, sessionid, runid, kind, (; fields..., extra...))
         value = ScopedValues.with(TOOL_TRACE => trace) do
@@ -188,38 +195,36 @@ function executetool(run, session, call, operation=perform)
         end
         status, outcome = toolstatus(value, call)
         tracepoint(run, session, status, (; fields..., duration_ms=elapsedms(started), outcome...))
-        ToolResult(call.id, value)
+        ToolResult(call.id, Output(run.agent.objects, value, resultbudget(run.agent.settings)))
     catch error
         tracepoint(run, session, :tool_failed, (; fields..., duration_ms=elapsedms(started), failurefields(error, catch_backtrace())...))
         error isa InterruptException && rethrow()
-        ToolResult(call.id, (; error=sprint(showerror, error)))
+        failure = ToolFailure(sprint(showerror, error; context=:limit => true), [string(frame.func, " at ", frame.file, ":", frame.line) for frame in stacktrace(catch_backtrace()) if !frame.from_c])
+        ToolResult(call.id, Output(run.agent.objects, failure, resultbudget(run.agent.settings)))
     end
 end
 
 toolstatus(value, call) = (:tool_finished, (;))
+toolstatus(value::Output, call) = toolstatus(value.preview, call)
+toolstatus(value::Output{Object{ToolFailure}}, call) = (:tool_failed, (; ref=string(value.object)))
+toolstatus(value::ToolFailure, call) = (:tool_failed, (; error=value.error))
 function toolstatus(value::NamedTuple, call)
     failed = haskey(value, :error)
     details = failed && call.name === :shell && get(value, :exitcode, nothing) isa Integer ? (; value.exitcode, signal=get(value, :signal, 0)) : (;)
     failed ? (:tool_failed, details) : (:tool_finished, details)
 end
 
-toolsettings(run, ::Val) = (;)
-toolsettings(run, ::Val{:shell}) = merge(toolsettings(run, Val(:files)), (; shell_settings=get(run.agent.settings, :shell, ShellSettings())))
-toolsettings(run, ::Val{:files}) = (; read_settings=get(run.agent.settings, :read, ReadSettings()), assets=assetsource(get(run.agent.plugins, :assets, nothing)))
-toolsettings(run, session, role, id) = toolsettings(run, role)
-
-function perform(run, session, invocation::Invocation{Role}, call_id=nothing) where Role
+function perform(run, session, invocation::Invocation, call_id::Symbol)
     reply = replyto(run.inbox, call_id)
-    request = (; session, invocation.operation, invocation.arguments, call_id, reply, result_bytes=resultbudget(run.agent.settings), toolsettings(run, session, Val(Role), call_id)...)
-    realize(run, getproperty(run.agent.plugins, Role)(request), reply)
+    request = ToolRequest(session, invocation.operation, invocation.arguments, call_id, reply, run)
+    realize(run, invocation.callback(request), reply)
 end
 
 realize(run, value, reply) = value
-replyto(inbox, ::Nothing) = replyto(inbox, gensym(:action))
 replyto(inbox, id::Symbol) = value -> put!(inbox, ActionResult(id, value))
 
 function realize(run, intent::SpawnIntent, reply)
-    child = spawnrun(run.agent, intent.session, intent.input; id=intent.id, control=run.control, observe=run.observe, account=Ref(branch(run.account)), onresult=reply)
+    child = submit(run.agent, intent.session, intent.input; id=intent.id, control=run.control, observe=run.observe, account=Ref(branch(run.account)), onresult=reply)
     lock(run.children) do children
         children[intent.id] = child
     end
@@ -299,7 +304,7 @@ accountref(handle::RunHandle) = handle.account
 actioninbox(::Session) = ActionInbox()
 actioninbox(handle::RunHandle) = handle.inbox
 
-function spawnrun(agent::AgentSpec, source, input::Union{Event,Nothing}=nothing; id::Symbol=gensym(:run), control=(), observe=identity, account=accountref(unwrap(source)), onresult=identity)
+function submit(agent::Agent, source, input::Union{Event,Nothing}=nothing; id::Symbol=gensym(:run), control=(), observe=identity, account=accountref(unwrap(source)), onresult=identity)
     origin = unwrap(source)
     events = Channel{Notice}(Inf)
     result = Channel{RunResult}(1)
@@ -321,7 +326,7 @@ function spawnrun(agent::AgentSpec, source, input::Union{Event,Nothing}=nothing;
         catch error
             exception = failurefields(error, catch_backtrace())
             rundiagnostic(agent.plugins.logging, initial.id, id, :run_failed, (; duration_ms=elapsedms(clock.scheduled), exception...))
-            failure = RunFailure("Run failed ($(exception.error_type)).")
+            failure = modelfailure(error)
             invokelatest(complete, runresult(id, initial.id, failure))
             invokelatest(emit, Notice(initial.id, id, :failed, failure.message))
             rethrow()
@@ -340,5 +345,3 @@ function spawnrun(agent::AgentSpec, source, input::Union{Event,Nothing}=nothing;
     notify(ready)
     handle
 end
-
-swarm(agent, requests) = map(request -> spawnrun(agent, request.session, request.input; id=request.id), requests)

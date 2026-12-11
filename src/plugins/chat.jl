@@ -53,13 +53,17 @@ end
 
 message(session, index) = (; id=messageid(index), prompt=eventtext(first(session.history)), reply=reply(session))
 
+@kwdef struct FindMessages <: Arguments
+    query::String
+end
+
 function chatagent(agent, host, state, chat)
     active = [messageid(index) for (index, id) in enumerate(messageids(chat)) if any(handle -> !istaskdone(handle.task), get(state.pending, id, ()))]
     instructions = "Handle this message independently. Use `messages` to look up other messages in this chat if needed. Chat: $(chat.id). Other messages running at submission ($(length(active))): [$(join(active, ", "))]."
-    tool = ToolSpec(:messages, :messages, "Look up submitted prompts and finished replies in this chat by message ID or text. This never waits for a reply.", (query=STRINGPROPERTY,); operation=:search)
+    tool = Capability(:messages, :messages, "Look up submitted prompts and finished replies in this chat by message ID or text. This never waits for a reply.", FindMessages; operation=:search)
     plugins = merge(agent.plugins, (; messages=request -> messages(host, chat.id, request)))
     settings = merge(agent.settings, (; system=agent.settings.system * "\n\n" * instructions, tools=merge(agent.settings.tools, (; messages=tool))))
-    AgentSpec(plugins, settings)
+    Agent(plugins, settings; scheduler=agent.scheduler)
 end
 
 function enqueue!(host, state, session, agent, input::UserMessage)
@@ -67,12 +71,12 @@ function enqueue!(host, state, session, agent, input::UserMessage)
     id = Symbol(uuid4())
     prompt = Commit(id, Session(id), (input,))
     link = Commit(id, chat, (MessageRef(id),))
-    journal = agent.plugins.journal
+    journal = agent.journal
     journal(:append, prompt)
     journal(:append, link)
     initial = restore(prompt)
     updatehost(host, state -> merge(state, (; sessions=withentry(withentry(state.sessions, chat.id, restore(link)), id, initial), owners=withentry(state.owners, id, chat.id))))
-    spawnrun(chatagent(agent, host, state, chat), initial; id, observe=notice -> observehost(host, routed(notice, chat.id, id)))
+    submit(chatagent(agent, host, state, chat), initial; id, observe=notice -> observehost(host, routed(notice, chat.id, id)))
 end
 
 observechat(host, journal, notice, ::Val) = observehost(host, notice)

@@ -8,8 +8,7 @@ end
 
 function Plugin(role::Symbol, create; tools=(;), name=titlecase(replace(string(role), '_' => ' ')),
                 description="Registered $role capability.", category="Extensions", isdefault=true)
-    owned = map(tool -> ToolSpec(tool.name, tool.description, tool.parameters, tool.plan, role), tools)
-    Plugin(role, create, owned, (; name, description, category), isdefault)
+    Plugin(role, create, tools, (; name, description, category), isdefault)
 end
 
 pluginmetadata(::Nothing) = (;)

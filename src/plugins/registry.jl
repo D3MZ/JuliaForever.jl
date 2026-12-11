@@ -59,8 +59,7 @@ function agentprofile(agent, plugins=agent.plugins, disabled=(;))
     configured = agent.settings.tools
     eligible((name, tool)) = name ∉ aliases && toolenabled(tool.owner, plugins, disabled)
     tools = all(eligible, pairs(configured)) ? configured : (; (pair for pair in pairs(configured) if eligible(pair))...)
-    plugins === agent.plugins && tools === configured ? agent : AgentSpec(plugins, merge(agent.settings, (; tools)))
+    plugins === agent.plugins && tools === configured ? agent : Agent(plugins, merge(agent.settings, (; tools)); scheduler=agent.scheduler)
 end
 
-toolenabled(::Nothing, plugins, disabled) = true
 toolenabled(owner::Symbol, plugins, disabled) = haskey(plugins, owner) && !haskey(disabled, owner)

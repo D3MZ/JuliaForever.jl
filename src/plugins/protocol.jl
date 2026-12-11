@@ -41,15 +41,19 @@ ToolRequests(calls::Tuple; content="", usage=EMPTYUSAGE, native=nothing) = ToolR
 modelreply(content, ::Tuple{}, usage, native) = FinalResponse(content; usage, native)
 modelreply(content, calls::Tuple, usage, native) = ToolRequests(calls; content, usage, native)
 
-struct ToolResult{T}
+struct Output{O<:Object,V}
+    object::O
+    preview::V
+end
+
+struct ToolResult{T<:Output}
     id::Symbol
     value::T
 end
 
-struct ToolReference{M}
-    ref::String
-    type::String
-    metadata::M
+struct ToolFailure
+    error::String
+    stack::Vector{String}
 end
 
 struct ToolsCompleted{T<:Tuple} <: Event
@@ -67,10 +71,6 @@ struct StreamDelta
     text::String
 end
 
-struct ContextChanged{T} <: Event
-    content::T
-end
-
 struct Session
     id::Symbol
     history::Tuple{Vararg{Event}}
@@ -81,7 +81,6 @@ Session(id::Symbol) = Session(id, ())
 @nospecializeinfer appendhistory(session::Session, @nospecialize(events::Tuple{Vararg{Event}})) = Session(session.id, (session.history..., events...))
 
 fork(session::Session, id::Symbol; select=identity) = Session(id, select(session.history))
-compact(session::Session, summary) = appendhistory(session, (ContextChanged(summary),))
 
 struct Commit{T<:Tuple}
     run::Symbol
@@ -103,22 +102,13 @@ end
 Notice(session, run, kind, value, at_ns) = Notice(session, run, kind, value, at_ns, session)
 Notice(session, run, kind, value) = Notice(session, run, kind, value, time_ns())
 
-struct ToolSpec{P,F}
-    name::Symbol
-    description::String
-    parameters::P
-    plan::F
-    owner::Union{Symbol,Nothing}
-end
-
-ToolSpec(name, description, parameters, plan) = ToolSpec(name, description, parameters, plan, nothing)
-
-struct Invocation{Role,T}
+struct Invocation{Role,T,F}
     operation::Symbol
     arguments::T
+    callback::F
 end
 
-Invocation{Role}(operation::Symbol, arguments) where Role = Invocation{Role,typeof(arguments)}(operation, arguments)
+Invocation{Role}(operation::Symbol, arguments, callback) where Role = Invocation{Role,typeof(arguments),typeof(callback)}(operation, arguments, callback)
 
 struct SpawnIntent
     session::Session

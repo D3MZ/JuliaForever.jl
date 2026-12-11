@@ -20,7 +20,7 @@ using Printf: @sprintf
             if model_id isa AbstractString && window isa Integer && window > 0
                 windows[model_id] = window
             end
-        elseif event isa Union{ContextChanged,ContextSummary}
+        elseif event isa ContextSelection
             context_tokens = nothing
         end
     end

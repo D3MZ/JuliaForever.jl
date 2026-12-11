@@ -6,7 +6,7 @@ step(history::Tuple) = step(history, findlast(!isreceipt, history))
 
 nextactions(session::Session) = nextactions(session.history)
 nextactions(history::Tuple) = nextactions(step(history))
-nextactions(::Union{Nothing,Failure,FinalResponse,ContextChanged}) = ()
+nextactions(::Union{Nothing,Failure,FinalResponse}) = ()
 nextactions(::Union{UserMessage,ToolsCompleted}) = (Infer(),)
 nextactions(event::ToolRequests) = (ExecuteTools(event.calls),)
 

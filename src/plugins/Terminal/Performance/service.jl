@@ -36,7 +36,7 @@ function suggest(agent, trace, payload, ::Union{Val{IntroFrames},Val{InlineFrame
     """
     model = Model(merge(settingsfields(agent.settings.model), (options=(;),)))
     settings = merge(agent.settings, (; model, system, tools=(;), options=(;)))
-    child = spawnrun(AgentSpec(plugins, settings), Session(gensym(:performance)), UserMessage(payload))
+    child = submit(Agent(plugins, settings), Session(gensym(:performance)), UserMessage(payload))
     result = fetch(child.result)
     action(result.response, trace)
 end

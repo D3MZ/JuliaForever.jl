@@ -55,7 +55,7 @@ function terminalhistory(session)
             empty!(pending)
             line(eventtext(event), :assistant)
             line("")
-        elseif event isa Union{ContextChanged,ContextSummary}
+        elseif event isa ContextSelection
             line("Earlier context compacted", :muted)
         else
             group = Int[]
