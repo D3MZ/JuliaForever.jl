@@ -70,8 +70,14 @@ readrows(path, settings) = isrecordfile(path) ? min(settings.max_lines, settings
 
 function (files::FileTools)(::Val{:read}; path, offset=1, limit=nothing, settings=ReadSettings(), assets=nothing)
     firstline = something(offset, 1)
-    rows = something(limit, readrows(path, settings))
-    rows < 0 ? (; error="limit must be nonnegative.") : readfile(files, path, firstline, rows, settings, assets)
+    rows = min(something(limit, settings.max_lines), readrows(path, settings))
+    if firstline < 0
+        (; error="offset must be nonnegative. The first line is 1.")
+    elseif rows < 0
+        (; error="limit must be nonnegative.")
+    else
+        readfile(files, path, max(1, firstline), rows, settings, assets)
+    end
 end
 
 function readfile(files, path, firstline, rows, settings, assets)
@@ -359,7 +365,7 @@ end
 end
 
 componenttools(::Type{FileTools}) = (
-    read=Capability(:files, :read, "Read text or images. Record files default to a sample; use limit and the returned offset for additional lines.", ReadFile; execution=ParallelTools()),
+    read=Capability(:files, :read, "Read UTF-8 text or images. Offset is a line number; 0 and 1 start at the top. Use the returned offset to page; process bulk CSV/TSV/JSONL data locally instead of paging through it.", ReadFile; execution=ParallelTools()),
     image_asset=Capability(:files, :image_asset, "Register a local raster image for embedding in a reply gallery. Returns an asset ID without attaching pixels to model context.", ImageAsset; execution=ParallelTools()),
     write=Capability(:files, :write, "Write a UTF-8 file.", WriteFile),
     edit=Capability(:files, :edit, "Replace exact, unique, nonoverlapping text against the original UTF-8 file.", EditFile),
