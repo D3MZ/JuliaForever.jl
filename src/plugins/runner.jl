@@ -9,18 +9,35 @@ struct ToolRequest{A,F,R}
     run::R
 end
 
-struct ActionInbox
-    pending::Lockable{Vector{ActionResult},ReentrantLock}
+struct PendingReply
+    id::Symbol
 end
 
-ActionInbox() = ActionInbox(Lockable(ActionResult[]))
-Base.isempty(inbox::ActionInbox) = lock(isempty, inbox.pending)
-Base.put!(inbox::ActionInbox, result::ActionResult) = (lock(events -> push!(events, result), inbox.pending); result)
-Base.take!(inbox::ActionInbox) = lock(inbox.pending) do events
-    results = Tuple(events)
-    empty!(events)
-    results
+struct RunWake end
+
+struct ActionInbox
+    events::Channel{Union{ActionResult,PendingReply,RunWake}}
+    pending::Set{Symbol}
 end
+
+ActionInbox() = ActionInbox(Channel{Union{ActionResult,PendingReply,RunWake}}(Inf), Set{Symbol}())
+Base.isempty(inbox::ActionInbox) = !isready(inbox.events)
+Base.put!(inbox::ActionInbox, event) = put!(inbox.events, event)
+receive!(inbox::ActionInbox, event::ActionResult) = (event,)
+receive!(inbox::ActionInbox, event::PendingReply) = (push!(inbox.pending, event.id); ())
+receive!(inbox::ActionInbox, ::RunWake) = ()
+
+function Base.take!(inbox::ActionInbox)
+    messages = (take!(inbox.events) for _ in Iterators.takewhile(_ -> isready(inbox.events), Iterators.repeated(inbox)))
+    Tuple(Iterators.flatmap(event -> receive!(inbox, event), messages))
+end
+
+struct Reply
+    inbox::ActionInbox
+    id::Symbol
+end
+
+(reply::Reply)(value) = put!(reply.inbox, ActionResult(reply.id, value))
 
 struct RunResult{T}
     run::Symbol
@@ -29,6 +46,11 @@ struct RunResult{T}
     response::T
     error::Union{Nothing,String}
 end
+
+isaction(::ActionResult{<:RunResult}) = true
+nextactions(::FinalResponse, ::ActionResult{<:RunResult}) = (Infer(),)
+settle!(inbox::ActionInbox, ::ActionResult) = inbox
+settle!(inbox::ActionInbox, event::ActionResult{<:RunResult}) = (delete!(inbox.pending, event.id); inbox)
 
 struct Run{A,I,E,O,C,K,J,U}
     agent::A
@@ -42,6 +64,7 @@ struct Run{A,I,E,O,C,K,J,U}
     children::J
     account::U
     inbox::ActionInbox
+    handoff::Threads.Atomic{Bool}
 end
 
 struct RunClock
@@ -67,6 +90,7 @@ struct RunHandle{C,J,U}
     account::U
     inbox::ActionInbox
     result::Channel{RunResult}
+    handoff::Threads.Atomic{Bool}
 end
 
 struct Restoration{S,J}
@@ -77,29 +101,59 @@ end
 Base.fetch(handle::RunHandle) = fetch(handle.task)
 Base.wait(handle::RunHandle) = wait(handle.task)
 Base.put!(target::Union{Run,RunHandle}, result::ActionResult) = put!(target.inbox, result)
-stop!(handle::RunHandle) = (last(handle.control)[] = false)
+function stop!(handle::RunHandle)
+    last(handle.control)[] = false
+    put!(handle.inbox, RunWake())
+    foreach(stop!, lock(children -> Tuple(values(children)), handle.children))
+    handle
+end
+
+handoff!(::Session) = ()
+function handoff!(handle::RunHandle)
+    handle.handoff[] = true
+    put!(handle.inbox, RunWake())
+    handle
+end
+
+isrunning(run, session) = all(signal[] for signal in run.control) && run.agent.plugins.limits((; history=session.history, run.agent.settings.limits...))
+iswaiting(run, session) = iswaiting(run.agent.plugins.policy, run, session, step(session.history))
+iswaiting(policy, run, session, event) = false
+iswaiting(::Policy, run, session, ::FinalResponse) = !isempty(run.inbox.pending) && isrunning(run, session) && !run.handoff[]
 
 Base.IteratorSize(::Type{<:Run}) = Base.SizeUnknown()
 Base.IteratorEltype(::Type{<:Run}) = Base.HasEltype()
 Base.eltype(::Type{<:Run}) = Session
 Base.isdone(::Run) = false
-Base.isdone(run::Run, session::Session) = isempty(run.inbox) && planned(run, session) === ()
+Base.isdone(run::Run, session::Session) = isempty(run.inbox) && !iswaiting(run, session) && planned(run, session) === ()
 Base.iterate(run::Run) = runiteration(beginrun(run, run.input))
 Base.iterate(run::Run, session::Session) = runiteration(receive(run, session, take!(run.inbox)))
 runiteration(::Tuple{}) = nothing
 runiteration(transition::Tuple{Session,Session}) = transition
 
 receive(run, session, ::Tuple{}) = advance(run, session, planned(run, session))
-receive(run, session, events::Tuple{ActionResult,Vararg{ActionResult}}) = commitstep(run, session, events)
+function receive(run, session, events::Tuple{ActionResult,Vararg{ActionResult}})
+    transition = commitstep(run, session, events)
+    foreach(event -> settle!(run.inbox, event), events)
+    transition
+end
 
 function planned(run, session)
-    allowed = all(signal[] for signal in run.control) && run.agent.plugins.limits((; history=session.history, run.agent.settings.limits...))
-    allowed ? run.agent.plugins.policy(session) : ()
+    isrunning(run, session) ? planned(run, session, step(session.history)) : ()
 end
+
+planned(run, session, event) = run.agent.plugins.policy(session)
+planned(run, session, ::FinalResponse) = run.handoff[] ? () : run.agent.plugins.policy(session)
 
 beginrun(run, input::Event) = commitstep(run, run.initial, (input,))
 beginrun(run, ::Nothing) = (run.initial, run.initial)
-advance(run, session, ::Tuple{}) = ()
+function advance(run, session, ::Tuple{})
+    if iswaiting(run, session)
+        wait(run.inbox.events)
+        receive(run, session, take!(run.inbox))
+    else
+        ()
+    end
+end
 advance(run, session, actions::Tuple{Action,Vararg{Action}}) = commitstep(run, session, map(action -> execute(run, session, action), actions))
 
 function publish(run, session, kind, value)
@@ -221,13 +275,19 @@ function perform(run, session, invocation::Invocation, call_id::Symbol)
 end
 
 realize(run, value, reply) = value
-replyto(inbox, id::Symbol) = value -> put!(inbox, ActionResult(id, value))
+replyto(inbox, id::Symbol) = Reply(inbox, id)
+
+function register!(children, reply::Reply, child::RunHandle)
+    put!(reply.inbox, PendingReply(reply.id))
+    lock(children) do entries
+        entries[child.id] = child
+    end
+    child
+end
 
 function realize(run, intent::SpawnIntent, reply)
-    child = submit(run.agent, intent.session, intent.input; id=intent.id, control=run.control, observe=run.observe, account=Ref(branch(run.account)), onresult=reply)
-    lock(run.children) do children
-        children[intent.id] = child
-    end
+    submit(run.agent, intent.session, intent.input; id=intent.id, control=run.control, observe=run.observe, account=Ref(branch(run.account)), onresult=reply,
+        register=child -> register!(run.children, reply, child))
     (; run=string(intent.id), session=string(intent.session.id))
 end
 
@@ -237,6 +297,9 @@ function realize(run, intent::ResultIntent, reply)
 end
 
 runresult(id, session) = runresult(id, session.id, step(session.history))
+runresult(id, session::Session, control::Tuple) = runresult(id, session.id, step(session.history), all(signal[] for signal in control))
+runresult(id, session, event, running::Bool) = runresult(id, session, event)
+runresult(id, session, event::FinalResponse, running::Bool) = RunResult(id, session, running ? :complete : :stopped, event.content, nothing)
 runresult(id, session, ::Union{Event,Nothing}) = RunResult(id, session, :stopped, nothing, nothing)
 runresult(id, session, event::FinalResponse) = RunResult(id, session, :complete, event.content, nothing)
 runresult(id, session, event::Failure) = RunResult(id, session, :failed, nothing, eventtext(event))
@@ -245,7 +308,7 @@ runend(::Failure) = :provider_error
 
 realize(run, ::StatusIntent, reply) = lock(children -> Tuple((; run=string(id), done=istaskdone(handle.task)) for (id, handle) in children), run.children)
 
-function drive(agent, source, input, id, emit, observe, control, children, checkpoint, account, inbox, clock)
+function drive(agent, source, input, id, emit, observe, control, children, checkpoint, account, inbox, clock, handoff)
     scheduled = clock.scheduled
     previous = previoushandle(unwrap(source))
     logging, sessionid = agent.plugins.logging, checkpoint[].id
@@ -258,7 +321,7 @@ function drive(agent, source, input, id, emit, observe, control, children, check
     clock.started[] = time_ns()
     rundiagnostic(logging, sessionid, id, :run_active, (; queued_ms=elapsedms(scheduled),
         predecessor=previous === nothing ? nothing : previous.id, predecessor_failed=previous !== nothing && istaskfailed(previous.task)))
-    run = Run(agent, session, input, id, emit, observe, control, agent.plugins.skills(agent.settings.skills), children, account[], inbox)
+    run = Run(agent, session, input, id, emit, observe, control, agent.plugins.skills(agent.settings.skills), children, account[], inbox, handoff)
     publish(run, session, :account, run.account)
     for next in run
         checkpoint[] = next
@@ -304,7 +367,7 @@ accountref(handle::RunHandle) = handle.account
 actioninbox(::Session) = ActionInbox()
 actioninbox(handle::RunHandle) = handle.inbox
 
-function submit(agent::Agent, source, input::Union{Event,Nothing}=nothing; id::Symbol=gensym(:run), control=(), observe=identity, account=accountref(unwrap(source)), onresult=identity)
+function submit(agent::Agent, source, input::Union{Event,Nothing}=nothing; id::Symbol=gensym(:run), control=(), observe=identity, account=accountref(unwrap(source)), onresult=identity, register=identity)
     origin = unwrap(source)
     events = Channel{Notice}(Inf)
     result = Channel{RunResult}(1)
@@ -314,6 +377,7 @@ function submit(agent::Agent, source, input::Union{Event,Nothing}=nothing; id::S
     emit = notice -> (observe(notice); put!(events, notice))
     complete = outcome -> (onresult(outcome); put!(result, outcome))
     ready = Base.Event()
+    handoff = Threads.Atomic{Bool}(false)
     initial = initialsnapshot(origin)
     checkpoint = Ref(initial)
     clock = RunClock()
@@ -322,7 +386,7 @@ function submit(agent::Agent, source, input::Union{Event,Nothing}=nothing; id::S
     task = Threads.@spawn begin
         wait(ready)
         session = try
-            invokelatest(drive, agent, source, input, id, emit, observe, signals, children, checkpoint, account, inbox, clock)
+            invokelatest(drive, agent, source, input, id, emit, observe, signals, children, checkpoint, account, inbox, clock, handoff)
         catch error
             exception = failurefields(error, catch_backtrace())
             rundiagnostic(agent.plugins.logging, initial.id, id, :run_failed, (; duration_ms=elapsedms(clock.scheduled), exception...))
@@ -333,12 +397,14 @@ function submit(agent::Agent, source, input::Union{Event,Nothing}=nothing; id::S
         finally
             clock.finished[] = time_ns()
         end
-        invokelatest(complete, runresult(id, session))
+        invokelatest(complete, runresult(id, session, signals))
         session
     end
     bind(events, task)
     bind(result, task)
-    handle = RunHandle(initial.id, id, initial, input, queued, clock, task, events, signals, children, checkpoint, account, inbox, result)
+    handle = RunHandle(initial.id, id, initial, input, queued, clock, task, events, signals, children, checkpoint, account, inbox, result, handoff)
+    register(handle)
+    handoff!(origin)
     notice = Notice(handle.session, id, :started, handle)
     invokelatest(agent.plugins.logging, notice)
     emit(notice)
