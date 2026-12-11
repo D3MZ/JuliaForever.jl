@@ -70,6 +70,7 @@ timeout_seconds = 5
 
 [read]
 max_lines = 2000
+record_lines = 16
 max_bytes = 51200
 image_width = 2000
 image_height = 2000

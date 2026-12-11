@@ -7,6 +7,7 @@ end
 
 @kwdef struct ReadSettings
     max_lines::Int = DEFAULTS.read.max_lines
+    record_lines::Int = DEFAULTS.read.record_lines
     max_bytes::Int = DEFAULTS.read.max_bytes
     image_width::Int = DEFAULTS.read.image_width
     image_height::Int = DEFAULTS.read.image_height
@@ -16,7 +17,7 @@ end
 readsettings(settings::ReadSettings) = settings
 function readsettings(values::NamedTuple)
     settings = ReadSettings(; values...)
-    all(>(0), (settings.max_lines, settings.max_bytes, settings.image_width, settings.image_height, settings.image_base64_bytes)) &&
+    all(>(0), (settings.max_lines, settings.record_lines, settings.max_bytes, settings.image_width, settings.image_height, settings.image_base64_bytes)) &&
         settings.max_bytes < typemax(Int) || throw(ArgumentError("Read limits must be positive and leave room for a lookahead byte."))
     settings
 end
@@ -64,9 +65,12 @@ end
 
 (files::FileTools)(::Val{:list}; path=".") = readdir(resolve(files, path))
 
+isrecordfile(path) = lowercase(last(splitext(path))) in (".csv", ".tsv", ".jsonl", ".ndjson")
+readrows(path, settings) = isrecordfile(path) ? min(settings.max_lines, settings.record_lines) : settings.max_lines
+
 function (files::FileTools)(::Val{:read}; path, offset=1, limit=nothing, settings=ReadSettings(), assets=nothing)
     firstline = something(offset, 1)
-    rows = something(limit, settings.max_lines)
+    rows = something(limit, readrows(path, settings))
     rows < 0 ? (; error="limit must be nonnegative.") : readfile(files, path, firstline, rows, settings, assets)
 end
 
@@ -270,8 +274,37 @@ end
 
 paths(path) = isfile(path) ? (path,) : (joinpath(directory, name) for (directory, _, names) in walkdir(path) for name in names)
 
+const FileMatch = @NamedTuple{path::String, line::Int, text::String}
+
+struct FilePage{T}
+    items::Vector{T}
+    total::Int
+    ref::String
+end
+
+Base.show(io::IO, page::FilePage) = print(io, tooloutput(page))
+tooloutput(page::FilePage) = length(page.items) == page.total ? JSON.json(page.items) : JSON.json((; page.items, page.total, page.ref))
+
+wirebound(text::String) = 2 + sum(byte -> 1 + 5 * (byte < 0x20) + (byte in (0x22, 0x5c)), codeunits(text); init=0)
+wirebound(hit::FileMatch) = sizeof(raw"""{"path":,"line":,"text":}""") + wirebound(hit.path) + ndigits(hit.line) + wirebound(hit.text)
+
+function fit(items::Vector{<:Union{String,FileMatch}}, bytes)
+    for (index, item) in enumerate(items)
+        remaining(item, bytes) < 0 && return index - 1
+        bytes -= wirebound(item) + (index > 1)
+        bytes < 0 && return index - 1
+    end
+    length(items)
+end
+
+function preview(items::Vector{T}, object, bytes::Int) where {T<:Union{String,FileMatch}}
+    total, ref = length(items), string(object)
+    count = fit(items, bytes - ncodeunits(JSON.json((; items=(), total, ref))))
+    FilePage(count == total ? items : items[1:count], total, ref)
+end
+
 function (files::FileTools)(::Val{:search}; path, text)
-    results = @NamedTuple{path::String, line::Int, text::String}[]
+    results = FileMatch[]
     foreach(file -> scan!(results, files.root, file, text), Iterators.filter(isfile, paths(readpath(files, path))))
     results
 end
@@ -326,7 +359,7 @@ end
 end
 
 componenttools(::Type{FileTools}) = (
-    read=Capability(:files, :read, "Read text or images. Text is bounded; continue at the returned offset.", ReadFile; execution=ParallelTools()),
+    read=Capability(:files, :read, "Read text or images. Record files default to a sample; use limit and the returned offset for additional lines.", ReadFile; execution=ParallelTools()),
     image_asset=Capability(:files, :image_asset, "Register a local raster image for embedding in a reply gallery. Returns an asset ID without attaching pixels to model context.", ImageAsset; execution=ParallelTools()),
     write=Capability(:files, :write, "Write a UTF-8 file.", WriteFile),
     edit=Capability(:files, :edit, "Replace exact, unique, nonoverlapping text against the original UTF-8 file.", EditFile),
