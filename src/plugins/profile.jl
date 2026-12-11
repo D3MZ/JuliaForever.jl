@@ -45,7 +45,7 @@ function composeagent(plugins, values; env=ENV, root=pwd(), directory=joinpath(r
     elseif !isempty(get(env, credentialname(Val(:openai)), ""))
         plugins = merge(instantiateplugins((entries.live_voice,), (; env, voice=get(settings, :live_voice, DEFAULTS.live_voice))), plugins)
     end
-    agentprofile(AgentSpec(withoutroles(plugins, excluded), settings))
+    meshagent(agentprofile(AgentSpec(withoutroles(plugins, excluded), settings)), root, directory)
 end
 
 function environmentsettings(env)
@@ -85,7 +85,7 @@ function resolvesettings(values)
     bytes === nothing || (bytes isa Int && bytes >= 0) || throw(ArgumentError("tool_results.inline_bytes must be a nonnegative integer or \"unlimited\"."))
     model = Model(values.model)
     authentication = Authentication(values.authentication, model.protocol)
-    merge(values, (; model, authentication,
+    merge(values, (; model, authentication, mesh=Fabric.Settings(values.mesh),
         read=readsettings(get(values, :read, (;))), shell=shellsettings(get(values, :shell, (;))),
         responses=responsesettings(get(values, :responses, (;))), intro=introsettings(get(values, :intro, (;))),
         model_catalogue=cataloguepolicy(values), pricing=pricing(get(values, :pricing, (;))), web=websettings(get(values, :web, (;)))))

@@ -120,7 +120,9 @@ providerend(::Event) = :provider_finished
 providerend(::Failure) = :provider_failed
 modelfailure(error) = RunFailure("The model request failed ($(nameof(typeof(error))).")
 
-function execute(run, session, ::Infer)
+execute(run, session, ::Infer) = inference(computer(run.agent), run, session)
+
+function inferlocal(run, session)
     settings, plugins = run.agent.settings, run.agent.plugins
     model = settings.model
     fields = (; model=model.model, protocol=model.protocol, thinking=model.thinking)
@@ -208,7 +210,9 @@ toolsettings(run, ::Val{:shell}) = merge(toolsettings(run, Val(:files)), (; shel
 toolsettings(run, ::Val{:files}) = (; read_settings=get(run.agent.settings, :read, ReadSettings()), assets=assetsource(get(run.agent.plugins, :assets, nothing)))
 toolsettings(run, session, role, id) = toolsettings(run, role)
 
-function perform(run, session, invocation::Invocation{Role}, call_id=nothing) where Role
+perform(run, session, invocation::Invocation, call_id=nothing) = compute(computer(run.agent), run, session, invocation, call_id)
+
+function performlocal(run, session, invocation::Invocation{Role}, call_id=nothing) where Role
     reply = replyto(run.inbox, call_id)
     request = (; session, invocation.operation, invocation.arguments, call_id, reply, result_bytes=resultbudget(run.agent.settings), toolsettings(run, session, Val(Role), call_id)...)
     realize(run, getproperty(run.agent.plugins, Role)(request), reply)
@@ -219,7 +223,7 @@ replyto(inbox, ::Nothing) = replyto(inbox, gensym(:action))
 replyto(inbox, id::Symbol) = value -> put!(inbox, ActionResult(id, value))
 
 function realize(run, intent::SpawnIntent, reply)
-    child = spawnrun(run.agent, intent.session, intent.input; id=intent.id, control=run.control, observe=run.observe, account=Ref(branch(run.account)), onresult=reply)
+    child = spawnrun(run.agent, intent.session, intent.input; id=intent.id, control=run.control, observe=run.observe, account=Ref(branch(run.account)), onresult=reply, driver=childdriver(computer(run.agent)))
     lock(run.children) do children
         children[intent.id] = child
     end
@@ -299,7 +303,7 @@ accountref(handle::RunHandle) = handle.account
 actioninbox(::Session) = ActionInbox()
 actioninbox(handle::RunHandle) = handle.inbox
 
-function spawnrun(agent::AgentSpec, source, input::Union{Event,Nothing}=nothing; id::Symbol=gensym(:run), control=(), observe=identity, account=accountref(unwrap(source)), onresult=identity)
+function spawnrun(agent::AgentSpec, source, input::Union{Event,Nothing}=nothing; id::Symbol=gensym(:run), control=(), observe=identity, account=accountref(unwrap(source)), onresult=identity, driver=drive)
     origin = unwrap(source)
     events = Channel{Notice}(Inf)
     result = Channel{RunResult}(1)
@@ -317,7 +321,7 @@ function spawnrun(agent::AgentSpec, source, input::Union{Event,Nothing}=nothing;
     task = Threads.@spawn begin
         wait(ready)
         session = try
-            invokelatest(drive, agent, source, input, id, emit, observe, signals, children, checkpoint, account, inbox, clock)
+            invokelatest(driver, agent, source, input, id, emit, observe, signals, children, checkpoint, account, inbox, clock)
         catch error
             exception = failurefields(error, catch_backtrace())
             rundiagnostic(agent.plugins.logging, initial.id, id, :run_failed, (; duration_ms=elapsedms(clock.scheduled), exception...))

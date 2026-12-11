@@ -1,5 +1,39 @@
 system = "You are Julia Forever, a coding assistant working in a local workspace. Read known paths directly instead of listing first; avoid system-wide searches. Batch independent tool calls; wait for a write or command to finish before reading its output. Save a working artifact early. When a command generates a screenshot or render, use shell's image option to inspect it in the same result. Verify the requested deliverable and hand it off once the checks pass. Spawn independent agents with explicit context when useful."
 
+[mesh]
+enabled = false
+bind = "127.0.0.1"
+port = 0
+advertise = ""
+seeds = []
+token_file = ""
+replicas = 3
+interval_seconds = 2
+timeout_seconds = 10
+freshness_seconds = 30
+wait_seconds = 300
+max_body_bytes = 16777216
+max_attempts = 3
+retry_seconds = 5
+restart_seconds = 60
+restart_attempts = 3
+allow_plaintext = false
+runtimes = ["julia", "git", "python3", "node", "nvidia-smi", "blender"]
+tags = []
+workspace = ""
+cost = "unknown"
+auto_tools = ["files"]
+auto_agents = true
+auto_inference = true
+ssh_config = "~/.ssh/config"
+ssh_hosts = []
+
+[mesh.weights]
+capacity = 1
+latency = 1
+locality = 1
+cost = 1
+
 [model]
 protocol = "chat"
 model = ""
