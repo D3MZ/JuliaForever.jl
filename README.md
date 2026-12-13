@@ -10,11 +10,11 @@ One agent per prompt. Agents run concurrently in the same chat and can look up o
 <!-- harness-benchmark:start -->
 | Agent | Commit | Cold start | First TUI paint | Session RSS |
 |---|---|---:|---:|---:|
-| **[Julia Forever](https://github.com/D3MZ/JuliaForever.jl/actions/runs/48914379399 "Benchmark run")** | [`e562445`](https://github.com/D3MZ/JuliaForever.jl/commit/e562445eaa93821ed1bb6218a785961e918c6440) | 205.14 ms | 535.86 ms | 532.73 MiB |
-| [Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) | [`23b38e6`](https://github.com/earendil-works/pi/commit/23b38e60d3506a7fefc2b31db65e680f4d7a8350) | 165.87 ms | 328.16 ms | 135.48 MiB |
-| [DSH](https://www.npmjs.com/package/@deepseek-ai/dsh) | [`9c2670d`](https://github.com/deepseek-ai/deepseek-harness/commit/9c2670d3bce5275e0d1610272958121af87787bb) / [`55b33ae`](https://github.com/ccch1mneyyy/dsh-TUI/commit/55b33aea793f34e3cab48a5579f3e7595031e72e) | 57.17 ms | 2,877.47 ms | 474.40 MiB |
-| [Claude Code](https://www.npmjs.com/package/@anthropic-ai/claude-code) | [`893f3dd`](https://github.com/anthropics/claude-code/commit/893f3ddb7d81e4f69d56404760e73ce9845cf182) | 5.45 ms | 80.09 ms | 148.03 MiB |
-| [Codex](https://www.npmjs.com/package/@openai/codex) | [`58a34cd`](https://github.com/openai/codex/commit/58a34cdec07973026e933ce8ee6d436df11d22b9) | 4.05 ms | 297.86 ms | 178.17 MiB |
+| **[Julia Forever](https://github.com/D3MZ/JuliaForever.jl/actions/runs/49044865310 "Benchmark run")** | [`7539183`](https://github.com/D3MZ/JuliaForever.jl/commit/7539183746553f41db801970f40d2987f92458a7) | 237.30 ms | 545.37 ms | 493.65 MiB |
+| [Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) | [`23b38e6`](https://github.com/earendil-works/pi/commit/23b38e60d3506a7fefc2b31db65e680f4d7a8350) | 140.96 ms | 285.15 ms | 136.51 MiB |
+| [DSH](https://www.npmjs.com/package/@deepseek-ai/dsh) | [`9c2670d`](https://github.com/deepseek-ai/deepseek-harness/commit/9c2670d3bce5275e0d1610272958121af87787bb) / [`b978f8b`](https://github.com/ccch1mneyyy/dsh-TUI/commit/b978f8ba76a21766f8c32f35beee43bcbbe88e5b) | 50.93 ms | 2,279.57 ms | 456.43 MiB |
+| [Claude Code](https://www.npmjs.com/package/@anthropic-ai/claude-code) | [`893f3dd`](https://github.com/anthropics/claude-code/commit/893f3ddb7d81e4f69d56404760e73ce9845cf182) | 6.56 ms | 74.35 ms | 147.97 MiB |
+| [Codex](https://www.npmjs.com/package/@openai/codex) | [`50c90d2`](https://github.com/openai/codex/commit/50c90d2e9294930c2a5ee77eb106498f1e2a096e) | 4.52 ms | 289.66 ms | 174.96 MiB |
 <!-- harness-benchmark:end -->
 
 ### Task benchmark: GPT-6 Luna Max
