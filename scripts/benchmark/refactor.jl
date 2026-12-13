@@ -22,9 +22,9 @@ function measure(name, operation; repetitions=100, samples=21)
     (; name, repetitions, samples, nanoseconds=median(trial.nanoseconds for trial in trials), bytes=median(trial.bytes for trial in trials), trials)
 end
 
-benchmarkreply(::UserMessage) = ToolRequests((ToolCall(:calculation, :julia, (; code="sum(1:100)")),))
-benchmarkreply(::ToolsCompleted) = FinalResponse("5050")
-benchmarkprovider(request, emit) = benchmarkreply(last(request.history))
+benchmarkreply(::Nothing) = ToolRequests((ToolCall(:calculation, :julia, (; code="sum(1:100)")),))
+benchmarkreply(::Int) = FinalResponse("5050")
+benchmarkprovider(request, emit) = benchmarkreply(findlast(event -> event isa ToolsCompleted, request.history))
 
 function replaceprofile(registry)
     callback = pluginprofile(registry).plugins.callback === identity ? string : identity
