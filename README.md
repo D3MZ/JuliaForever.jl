@@ -32,4 +32,13 @@ One agent per prompt. Agents run concurrently in the same chat and can look up o
 | [64 KiB sea arch](https://www.demetriusmichael.com/posts/64k-demoscene-benchmark/prompts/261208-nature-scene.txt) | JF | `↑217.4k ↓126.3k R12.99M CH98.4%` | ≥$0.21475 | 60m00 (cap) | 5/8 |
 | [64 KiB sea arch](https://www.demetriusmichael.com/posts/64k-demoscene-benchmark/prompts/261208-nature-scene.txt) | Pi | `↑196.6k ↓115.3k R8.04M CH97.6%` | $0.15772 | 42m41 | 6/8 |
 
+#### Blender inspection-arm holdout (`rig-j`)
+
+| Harness | Tokens | API equivalent | Time | Passed | Calls |
+|---|---|---:|---:|---:|---:|
+| JF `d244ea8` | `↑21.5k ↓12.8k R99.6k CH82.2%` | $0.00955 | 5m01 | 5/5 | 13 |
+| [Pi 1.9.0](https://www.npmjs.com/package/@earendil-works/pi-coding-agent/v/1.9.0) | `↑29.5k ↓11.8k R256.6k CH89.7%` | $0.01142 | 5m02 | 5/5 | 22 |
+
+Both harnesses repaired the same rig in fresh workspaces with the same prompt and 7m30 cap. Both passed all five checks, including reopening the scene, checking the motion and gasket, and rendering both views. JF cost 16.3% less at API-equivalent rates; wall time differed by 0.6s. This pair is separate from the suite above. The earlier attempt was excluded after Pi's provider stream ended early.
+
 [![Tracked Julia lines colored by when they were last edited](https://raw.githubusercontent.com/D3MZ/JuliaForever.jl/refs/heads/generated/julia-history/charts/default.svg)](https://github.com/D3MZ/JuliaForever.jl/actions/workflows/julia-history.yml)
