@@ -10,11 +10,11 @@ One agent per prompt. Agents run concurrently in the same chat and can look up o
 <!-- harness-benchmark:start -->
 | Agent | Commit | Cold start | First TUI paint | Session RSS |
 |---|---|---:|---:|---:|
-| **[Julia Forever](https://github.com/D3MZ/JuliaForever.jl/actions/runs/49044865310 "Benchmark run")** | [`7539183`](https://github.com/D3MZ/JuliaForever.jl/commit/7539183746553f41db801970f40d2987f92458a7) | 237.30 ms | 545.37 ms | 493.65 MiB |
-| [Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) | [`23b38e6`](https://github.com/earendil-works/pi/commit/23b38e60d3506a7fefc2b31db65e680f4d7a8350) | 140.96 ms | 285.15 ms | 136.51 MiB |
-| [DSH](https://www.npmjs.com/package/@deepseek-ai/dsh) | [`9c2670d`](https://github.com/deepseek-ai/deepseek-harness/commit/9c2670d3bce5275e0d1610272958121af87787bb) / [`b978f8b`](https://github.com/ccch1mneyyy/dsh-TUI/commit/b978f8ba76a21766f8c32f35beee43bcbbe88e5b) | 50.93 ms | 2,279.57 ms | 456.43 MiB |
-| [Claude Code](https://www.npmjs.com/package/@anthropic-ai/claude-code) | [`893f3dd`](https://github.com/anthropics/claude-code/commit/893f3ddb7d81e4f69d56404760e73ce9845cf182) | 6.56 ms | 74.35 ms | 147.97 MiB |
-| [Codex](https://www.npmjs.com/package/@openai/codex) | [`50c90d2`](https://github.com/openai/codex/commit/50c90d2e9294930c2a5ee77eb106498f1e2a096e) | 4.52 ms | 289.66 ms | 174.96 MiB |
+| **[Julia Forever](https://github.com/D3MZ/JuliaForever.jl/actions/runs/49181650634 "Benchmark run")** | [`df80174`](https://github.com/D3MZ/JuliaForever.jl/commit/df80174c580763b1f1cb0e72fde5db83c810d245) | 303.12 ms | 699.21 ms | 524.82 MiB |
+| [Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) | [`23b38e6`](https://github.com/earendil-works/pi/commit/23b38e60d3506a7fefc2b31db65e680f4d7a8350) | 191.92 ms | 359.47 ms | 133.80 MiB |
+| [DSH](https://www.npmjs.com/package/@deepseek-ai/dsh) | [`9c2670d`](https://github.com/deepseek-ai/deepseek-harness/commit/9c2670d3bce5275e0d1610272958121af87787bb) / [`3c94e1d`](https://github.com/ccch1mneyyy/dsh-TUI/commit/3c94e1d92ef5f10190d27b93fb4bd2dc6665e811) | 70.56 ms | 3,234.54 ms | 447.28 MiB |
+| [Claude Code](https://www.npmjs.com/package/@anthropic-ai/claude-code) | [`893f3dd`](https://github.com/anthropics/claude-code/commit/893f3ddb7d81e4f69d56404760e73ce9845cf182) | 9.36 ms | 97.22 ms | 148.21 MiB |
+| [Codex](https://www.npmjs.com/package/@openai/codex) | [`50c90d2`](https://github.com/openai/codex/commit/50c90d2e9294930c2a5ee77eb106498f1e2a096e) | 5.99 ms | 304.14 ms | 207.66 MiB |
 <!-- harness-benchmark:end -->
 
 ### Task benchmark: GPT-6 Luna Max
@@ -31,5 +31,14 @@ One agent per prompt. Agents run concurrently in the same chat and can look up o
 | Rigged jacket | Pi | `↑97.5k ↓50.2k R1.52M CH94.0%` | $0.05004 | 21m31 | 6/7 |
 | [64 KiB sea arch](https://www.demetriusmichael.com/posts/64k-demoscene-benchmark/prompts/261208-nature-scene.txt) | JF | `↑217.4k ↓126.3k R12.99M CH98.4%` | ≥$0.21475 | 60m00 (cap) | 5/8 |
 | [64 KiB sea arch](https://www.demetriusmichael.com/posts/64k-demoscene-benchmark/prompts/261208-nature-scene.txt) | Pi | `↑196.6k ↓115.3k R8.04M CH97.6%` | $0.15772 | 42m41 | 6/8 |
+
+#### Blender inspection-arm holdout (`rig-j`)
+
+| Harness | Tokens | API equivalent | Time | Passed | Calls |
+|---|---|---:|---:|---:|---:|
+| JF `d244ea8` | `↑21.5k ↓12.8k R99.6k CH82.2%` | $0.00955 | 5m01 | 5/5 | 13 |
+| [Pi 1.9.0](https://www.npmjs.com/package/@earendil-works/pi-coding-agent/v/1.9.0) | `↑29.5k ↓11.8k R256.6k CH89.7%` | $0.01142 | 5m02 | 5/5 | 22 |
+
+Both harnesses repaired the same rig in fresh workspaces with the same prompt and 7m30 cap. Both passed all five checks, including reopening the scene, checking the motion and gasket, and rendering both views. JF cost 16.3% less at API-equivalent rates; wall time differed by 0.6s. This pair is separate from the suite above. The earlier attempt was excluded after Pi's provider stream ended early.
 
 [![Tracked Julia lines colored by when they were last edited](https://raw.githubusercontent.com/D3MZ/JuliaForever.jl/refs/heads/generated/julia-history/charts/default.svg)](https://github.com/D3MZ/JuliaForever.jl/actions/workflows/julia-history.yml)
