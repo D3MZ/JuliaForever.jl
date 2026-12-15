@@ -21,24 +21,22 @@ One agent per prompt. Agents run concurrently in the same chat and can look up o
 
 | Task | Harness | Tokens | API equivalent | Time | Passed |
 |---|---|---|---:|---:|---:|
-| **Suite total** | [JF](https://github.com/D3MZ/JuliaForever.jl/commit/1eb5c531bb5bb3151e5ee179c5f8247168baf7c4) | `↑540.1k ↓227.4k R16.14M CH96.8%` | ≥$0.32914 | 100m01 | 18/29 (1/4 tasks) |
-| **Suite total** | [Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent/v/1.9.0) | `↑426.2k ↓218.7k R10.57M CH96.1%` | $0.25766 | 81m47 | 23/29 (1/4 tasks) |
-| Futures tape | JF | `↑126.3k ↓25.6k R1.26M CH90.9%` | $0.03801 | 9m06 | 3/7 |
-| Futures tape | Pi | `↑83.9k ↓20.7k R648.7k CH88.5%` | $0.02523 | 6m56 | 4/7 |
-| Catchment math | JF | `↑44.3k ↓24.6k R455.8k CH91.2%` | $0.02129 | 8m55 | 7/7 |
-| Catchment math | Pi | `↑48.2k ↓32.5k R359.3k CH88.2%` | $0.02467 | 10m39 | 7/7 |
-| Rigged jacket | JF | `↑152.2k ↓50.9k R1.44M CH90.4%` | ≥$0.05509 | 22m00 (cap) | 3/7 |
-| Rigged jacket | Pi | `↑97.5k ↓50.2k R1.52M CH94.0%` | $0.05004 | 21m31 | 6/7 |
-| [64 KiB sea arch](https://www.demetriusmichael.com/posts/64k-demoscene-benchmark/prompts/261208-nature-scene.txt) | JF | `↑217.4k ↓126.3k R12.99M CH98.4%` | ≥$0.21475 | 60m00 (cap) | 5/8 |
-| [64 KiB sea arch](https://www.demetriusmichael.com/posts/64k-demoscene-benchmark/prompts/261208-nature-scene.txt) | Pi | `↑196.6k ↓115.3k R8.04M CH97.6%` | $0.15772 | 42m41 | 6/8 |
+| **Suite total** | [JF `c22b39c`](https://github.com/D3MZ/JuliaForever.jl/commit/c22b39cdb1be425cc2a15da44f3c97c4aa73597a) | `↑490.5k ↓175.6k R5.3M CH91.5%` | $0.18989 | 74m15 | 26/29 (2/4 tasks) |
+| **Suite total** | [Pi 1.10.0](https://www.npmjs.com/package/@earendil-works/pi-coding-agent/v/1.10.0) | `↑377.6k ↓204.8k R8.76M CH95.9%` | $0.22781 | 78m19 | 25/29 (2/4 tasks) |
+| Futures tape | JF | `↑65.5k ↓27.2k R310.9k CH82.6%` | $0.02326 | 9m21 | 7/7 |
+| Futures tape | Pi | `↑98.8k ↓32k R1.53M CH93.9%` | $0.04118 | 12m45 | 7/7 |
+| Catchment math | JF | `↑77k ↓24.5k R275.3k CH78.1%` | $0.02270 | 10m49 | 7/7 |
+| Catchment math | Pi | `↑39.1k ↓28.7k R332.4k CH89.5%` | $0.02156 | 9m15 | 7/7 |
+| Rigged jacket | JF | `↑136.1k ↓43.6k R1.06M CH88.6%` | $0.04605 | 18m28 | 6/7 |
+| Rigged jacket | Pi | `↑102.5k ↓48.2k R2.13M CH95.4%` | $0.05558 | 20m36 | 5/7 |
+| [64 KiB sea arch](https://www.demetriusmichael.com/posts/64k-demoscene-benchmark/prompts/261208-nature-scene.txt) | JF | `↑212k ↓80.3k R3.65M CH94.5%` | $0.09789 | 35m36 | 6/8 |
+| [64 KiB sea arch](https://www.demetriusmichael.com/posts/64k-demoscene-benchmark/prompts/261208-nature-scene.txt) | Pi | `↑137.1k ↓96k R4.78M CH97.2%` | $0.10948 | 35m43 | 6/8 |
 
 #### Blender inspection-arm holdout (`rig-j`)
 
-| Harness | Tokens | API equivalent | Time | Passed | Calls |
+| Harness | Tokens | API equivalent | Time (7m30 cap) | Passed | Calls |
 |---|---|---:|---:|---:|---:|
-| JF `d244ea8` | `↑21.5k ↓12.8k R99.6k CH82.2%` | $0.00955 | 5m01 | 5/5 | 13 |
-| [Pi 1.9.0](https://www.npmjs.com/package/@earendil-works/pi-coding-agent/v/1.9.0) | `↑29.5k ↓11.8k R256.6k CH89.7%` | $0.01142 | 5m02 | 5/5 | 22 |
-
-Both harnesses repaired the same rig in fresh workspaces with the same prompt and 7m30 cap. Both passed all five checks, including reopening the scene, checking the motion and gasket, and rendering both views. JF cost 16.3% less at API-equivalent rates; wall time differed by 0.6s. This pair is separate from the suite above. The earlier attempt was excluded after Pi's provider stream ended early.
+| [JF `c22b39c`](https://github.com/D3MZ/JuliaForever.jl/commit/c22b39cdb1be425cc2a15da44f3c97c4aa73597a) | `↑32.6k ↓17.9k R253.3k CH88.6%` | $0.01476 | 6m55 | 5/5 | 18 |
+| [Pi 1.10.0](https://www.npmjs.com/package/@earendil-works/pi-coding-agent/v/1.10.0) | `↑18.2k ↓9.4k R138.4k CH88.4%` | $0.00792 | 3m58 | 5/5 | 15 |
 
 [![Tracked Julia lines colored by when they were last edited](https://raw.githubusercontent.com/D3MZ/JuliaForever.jl/refs/heads/generated/julia-history/charts/default.svg)](https://github.com/D3MZ/JuliaForever.jl/actions/workflows/julia-history.yml)
