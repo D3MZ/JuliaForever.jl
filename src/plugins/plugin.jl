@@ -36,8 +36,9 @@ function discoverplugins(loader, builtins, roots, base, options)
     entries = Dict{Symbol,Plugin}()
     sources = Dict{Symbol,PluginSource{typeof(options)}}()
     tools = Set(name for entry in builtins for name in keys(entry.tools))
-    for root in roots, path in readdir(abspath(base, root); join=true)
-        endswith(path, ".jl") && isfile(path) || continue
+    for root in roots, source in readdir(abspath(base, root); join=true)
+        endswith(source, ".jl") && isfile(source) || continue
+        path = realpath(source)
         discovered = declarations(loader, loader.cache, path)
         isempty(discovered) && throw(ArgumentError("$path must declare a Component or return a Plugin."))
         for entry in discovered

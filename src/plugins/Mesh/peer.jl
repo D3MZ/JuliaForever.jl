@@ -25,9 +25,9 @@ function assemble!(registry, agent, root, directory, ::Val{true})
     append!(settings.mesh.tags, ("tool:" * string(name) for name in keys(settings.tools)))
     append!(settings.mesh.tags, ("role:" * string(name) for name in keys(agent.plugins)))
     executor = MeshExecutor(agent, root, joinpath(directory, "mesh"))
-    plugins = merge(get(settings, :configuredplugins, agent.plugins), (; journal=executor, mesh=Mesh))
-    tools = merge(get(settings, :configuredtools, settings.tools), componenttools(Mesh))
-    configure!(registry, plugins, merge(settings, (; configuredplugins=plugins, configuredtools=tools, pluginregistry=registry)))
+    plugins = merge(unregistered(registry, agent), (; journal=executor, mesh=Mesh))
+    tools = merge(settings.tools, componenttools(Mesh))
+    configure!(registry, plugins, merge(settings, (; tools)))
 end
 
 pluginentry(name, journal::MeshJournal, entries; disabled=false) = pluginentry(name, journal.node.execute, entries; disabled)

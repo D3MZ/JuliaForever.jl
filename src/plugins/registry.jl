@@ -81,21 +81,30 @@ end
     end
 end
 
-function configure!(registry, plugins, settings; host=nothing, agent=settings, existing=false)
+unregistered(registry, agent) = isempty(registry.loader.entries) ? agent.plugins : (;)
+
+function configure!(registry, plugins, settings; host=nothing, agent=merge(settings, (; pluginregistry=registry)))
     lock(registry.snapshot) do state
+        isnothing(state[].host) || throw(ArgumentError("Plugin registry already belongs to a host."))
         selection = get(settings, :plugins, (;))
         disabled = map(Symbol, get(selection, :disabled, ()))
         definitions = componententries(settings)
-        roles = existing ? state[].roles : keys(plugins)
+        roles = Tuple(union(state[].roles, keys(plugins)))
         requireplugins(setdiff(roles, disabled), dependencies(Host))
-        tools = merge(get(settings, :configuredtools, (;)), settings.tools)
-        entries = NamedTuple[existing ? registry.loader.entries[name] : pluginentry(name, plugins[name], definitions; disabled=name in disabled) for name in roles]
+        entries = copy(registry.loader.entries)
+        for (name, callback) in pairs(plugins)
+            entries[name] = pluginentry(name, callback, definitions; disabled=name in disabled)
+        end
+        tools = merge(state[].tools, settings.tools)
         if host !== nothing
             tools = merge(tools, plugintools(map(name -> definitions[name], CHAT_ROLES)))
-            push!(entries, timerentry(host, settings.automations))
+            timer = timerentry(host, settings.automations)
+            entries[timer.id] = timer
         end
-        append!(entries, toolentry(name, tool, definitions, plugins) for (name, tool) in pairs(tools))
-        reconcileplugins!(registry, state, entries, (; host, roles, tools), agent)
+        for (name, tool) in pairs(tools)
+            haskey(entries, toolid(name)) || (entries[toolid(name)] = toolentry(name, tool, definitions, plugins))
+        end
+        reconcileplugins!(registry, state, values(entries), (; host, roles, tools), agent)
     end
 end
 
@@ -103,7 +112,7 @@ Cordis.reload!(registry::PluginRegistry, path::AbstractString) = Cordis.reload!(
 function Cordis.reload!(registry::PluginRegistry, paths)
     lock(registry.snapshot) do state
         try
-            Cordis.reload!(registry.loader, Set(abspath.(paths)))
+            Cordis.reload!(registry.loader, Set(realpath(path) for path in paths))
         finally
             publish!(registry, state, state[], nothing)
         end

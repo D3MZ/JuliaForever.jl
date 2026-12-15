@@ -69,12 +69,7 @@ defaultsettings(env=ENV) = resolvesettings(mergesettings(basesettings(env), envi
 Agent(; plugins=baseplugins(), settings=defaultsettings()) = configured(plugins, settings)
 
 function configured(plugins, settings, registry=PluginRegistry())
-    if haskey(settings, :plugins)
-        defaults = merge(settings, (; configuredplugins=plugins, configuredtools=settings.tools))
-        configure!(registry, plugins, defaults)
-    else
-        Agent(plugins, settings)
-    end
+    haskey(settings, :plugins) ? configure!(registry, plugins, settings) : Agent(plugins, settings)
 end
 
 function Agent(path::AbstractString; root=pwd(), directory=joinpath(root, ".juliaforever"), plugins=baseplugins(; root, directory), overrides=(;))
