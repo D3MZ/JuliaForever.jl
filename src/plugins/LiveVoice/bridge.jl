@@ -3,11 +3,12 @@ mutable struct VoiceBridge{F}
     adapt::F
     requests::Set{String}
     transcript::String
+    delegated::String
 end
 
 const VOICE_BRIDGE = ScopedValues.ScopedValue{Union{Nothing,VoiceBridge}}(nothing)
 function withvoice(operation, host::Host, session, client, adapt)
-    bridge = VoiceBridge(Conversation(host, session, client), adapt, Set{String}(), "")
+    bridge = VoiceBridge(Conversation(host, session, client), adapt, Set{String}(), "", "")
     ScopedValues.with(operation, VOICE_BRIDGE => bridge)
 end
 withvoice(operation, ::Nothing, session, client, adapt) = operation()
@@ -17,7 +18,9 @@ function transcript!(role, text, caption)
     bridge = VOICE_BRIDGE[]
     if bridge !== nothing
         if role == "You"
-            bridge.transcript = text
+            # Codex can delegate before turn.done. The agent journals that turn, not the spoken acknowledgement.
+            bridge.transcript = strip(text) == bridge.delegated ? "" : text
+            bridge.delegated = ""
         elseif !isempty(bridge.transcript)
             (; host, chat) = bridge.context
             message = ChatMessage(UserMessage(bridge.transcript))
@@ -43,6 +46,7 @@ function delegatevoice!(respond, id, prompt, active)
         respond("Could not identify the request or its conversation. Please repeat it.")
     elseif id ∉ bridge.requests
         push!(bridge.requests, id)
+        bridge.delegated = isempty(bridge.transcript) ? strip(prompt) : ""
         bridge.transcript = ""
         errormonitor(Threads.@spawn begin
             answer = try
