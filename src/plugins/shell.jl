@@ -5,12 +5,7 @@ end
 workdir(::Any) = nothing
 workdir(shell::ShellTools) = abspath(shell.root)
 
-@kwdef struct ShellSettings
-    executable::String = DEFAULTS.shell.executable
-    max_lines::Int = DEFAULTS.shell.max_lines
-    max_bytes::Int = DEFAULTS.shell.max_bytes
-    timeout_seconds::Int = DEFAULTS.shell.timeout_seconds
-end
+@settings ShellSettings shell(executable, max_lines, max_bytes, timeout_seconds)
 
 shellsettings(settings::ShellSettings) = settings
 function shellsettings(values::NamedTuple)

@@ -21,21 +21,27 @@ const JSONEvent = @NamedTuple{type::String,content::String,prose::String}
 replyprose(event) = ""
 replyprose(event::ToolRequests) = hasvisual(event.content) ? String(event.content) : ""
 jsonevent(event) = (; type=string(nameof(typeof(event))), content=eventtext(event), prose=replyprose(event))
-jsonview(session) = (; session=string(session.id), events=JSONEvent[jsonevent(session.history[i]) for i in 1:length(session.history)])
-function terminalview(session; draft="", status="", usage=nothing, account=nothing)
-    session = visible(session)
-    (; session=session.id, terminalhistory(session)..., streaming="", draft=String(draft),
-       status=String(status), usage, account, report=terminalreport(session.history), lastreply=lastreply(session),
-       labels=Dict{CardKey,String}(), expanded=Set{ActivityKey}(), clocks=Dict{GroupKey,ActivityClock}(),
-       compaction=nothing, outbox=Pair{Symbol,String}[], pending=Symbol[])
+struct SessionEvents <: AbstractVector{JSONEvent}
+    source::Session
 end
 
-@inline function finishprojection(snapshot, completed, idle, active="Running", fields=(streaming="",))
-    pending = filter(!isequal(completed), snapshot.pending)
-    merge(snapshot, (; pending, status=isempty(pending) ? idle : active), fields)
+Base.size(events::SessionEvents) = (length(events.source.history),)
+Base.getindex(events::SessionEvents, index::Int) = jsonevent(events.source.history[index])
+jsonview(session) = (; session=string(session.id), events=SessionEvents(session))
+
+function conversationview(session; draft="", status="", usage=nothing, account=nothing)
+    session = visible(session)
+    (; session=session.id, chat=session.id, run=nothing, source=session, transcript(session)..., streaming="", draft=String(draft),
+       status=String(status), usage, account, report=usagereport(session.history), lastreply=lastreply(session),
+       labels=Dict{CardKey,String}(), expanded=Set{ActivityKey}(), clocks=Dict{GroupKey,ActivityClock}(),
+       compaction=nothing, outbox=Pair{Symbol,String}[], pending=Symbol[], running=0)
 end
+
+const terminalview = conversationview
 
 noticevalue(::Val{:started}, handle) = (; session=string(handle.session), run=string(handle.id))
+noticevalue(::Val{:usage}, usage) = usage
+noticevalue(::Val{:tool_label}, (index, call, label)) = (; index, id=string(call.id), label)
 noticevalue(::Val{:account}, account) = (; cost=cost(account))
 noticevalue(::Val{:commit}, commit) = jsonview(visible(restore(commit)))
 noticevalue(::Union{Val{:finished},Val{:snapshot}}, session) = jsonview(visible(session))

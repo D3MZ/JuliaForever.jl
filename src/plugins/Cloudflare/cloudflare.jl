@@ -1,7 +1,4 @@
-@kwdef struct CloudflareSettings
-    enabled::Bool = DEFAULTS.cloudflare.enabled
-    executable::String = DEFAULTS.cloudflare.executable
-end
+@settings CloudflareSettings cloudflare(enabled, executable)
 
 struct Cloudflare
     executable::String

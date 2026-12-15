@@ -30,7 +30,7 @@ const COMMANDS = map(((argument, description),) -> (; argument, description), (
     voice=(nothing, ""),
     quit=(nothing, ""),
 ))
-const COMMANDS_WITH_ARGUMENTS = Tuple(name for (name, specification) in pairs(COMMANDS) if specification.argument !== nothing)
+commanddraft(name) = COMMANDS[name].argument === nothing ? "/$name" : "/$name "
 const SLASHCOMMANDS = Dict("/$name" => name for name in keys(COMMANDS))
 commandsyntax(name) = rstrip("/$name $(something(COMMANDS[name].argument, ""))")
 commandhelp() = join((commandsyntax(name) for name in keys(COMMANDS) if name ∉ (:help, :pair)), " · ")

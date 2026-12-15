@@ -1,11 +1,6 @@
 const NativeResponses = Union{OpenAI,OpenRouter,ChatGPT,Codex}
 
-@kwdef struct ResponseSettings
-    strict_tools::Bool = DEFAULTS.responses.strict_tools
-    connect_timeout_seconds::Int = DEFAULTS.responses.connect_timeout_seconds
-    read_idle_timeout_seconds::Int = DEFAULTS.responses.read_idle_timeout_seconds
-    request_timeout_seconds::Int = DEFAULTS.responses.request_timeout_seconds
-end
+@settings ResponseSettings responses(strict_tools, connect_timeout_seconds, read_idle_timeout_seconds, request_timeout_seconds)
 
 responsesettings(values::NamedTuple) = responsesettings(ResponseSettings(; values...))
 function responsesettings(settings::ResponseSettings)

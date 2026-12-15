@@ -26,6 +26,7 @@ Distributed = "8ba89e20-285c-5b6f-9357-94700520ee1b"
 
 [extensions]
 JuliaForeverMeshExt = "HTTP"
+JuliaForeverTachikomaExt = "Tachikoma"
 JuliaForeverDistributedExt = "Distributed"
 
 [compat]

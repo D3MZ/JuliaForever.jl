@@ -20,31 +20,16 @@ function loadwebviews!()
     end
 end
 
-webdraft() = (; streaming=IOBuffer(), visual=false, marker="")
-emptywebsession(id) = (; id, chat=id, title=id, events=JSONEvent[], webdraft()..., status="Ready", run=nothing, pending=(), usage=merge(EMPTYUSAGE, (; cost=nothing)))
+webisrunning(status) = status ∈ ("Running", "Streaming", "Scheduled", "Queued", "Stopping")
+emptywebsession(id) = (; id, chat=id, title=id, events=JSONEvent[], streaming="", status="Ready", run=nothing, pending=(), usage=merge(EMPTYUSAGE, (; cost=nothing)))
 function webtitle(events, fallback)
     prompt = findfirst(event -> event.type == "UserMessage", events)
     first(split(prompt === nothing || isempty(strip(events[prompt].content)) ? fallback : events[prompt].content, '\n'; limit=2))
 end
-webprojection(previous, ::Val, event) = previous
-webprojection(previous, ::Val{:started}, event) = merge(previous, (; status="Running", run=something(previous.run, event.run), pending=Tuple(union(previous.pending, (event.run,)))))
-webprojection(previous, ::Val{:snapshot}, event) = merge(previous, (; events=event.value.events))
-webprojection(previous, ::Val{:commit}, event) = merge(previous, webdraft(), (; events=event.value.events, status="Running", run=event.run))
-function webprojection(previous, kind::Union{Val{:finished},Val{:failed}}, event)
-    status = kind isa Val{:finished} ? "Complete" : "Failed"
-    fields = kind isa Val{:finished} ? (; events=event.value.events) : (;)
-    finishprojection(previous, event.run, status, "Queued", (; run=event.run, webdraft()..., fields...))
-end
-webprojection(previous, ::Val{:usage}, event) = merge(previous, (; usage=event.value))
-webprojection(previous, ::Val{:delta}, event) = webdelta(previous, Val(Symbol(event.value.kind)), event)
-webdelta(previous, ::Val, event) = previous
-function webdelta(previous, ::Val{:text}, event)
-    text = event.value.text
-    write(previous.streaming, text)
-    scanned = previous.visual ? "" : previous.marker * text
-    visual = previous.visual || hasvisual(scanned)
-    marker = visual ? "" : String(last(scanned, length(VISUAL_FENCE) - 1))
-    merge(previous, (; status="Streaming", run=event.run, visual, marker))
+
+function webslot(view)
+    id, events = jsonview(view.source)
+    (; id, chat=string(view.chat), title=webtitle(events, id), events, view.status, run=string(view.run), view.pending, view.usage)
 end
 
 struct Web{F,E,S,C,U,T,P,I}
@@ -56,9 +41,9 @@ struct Web{F,E,S,C,U,T,P,I}
     targeted::T
     service::P
     incidents::I
-    runs::Lockable{Dict{String,NamedTuple},ReentrantLock}
+    runs::Dict{String,NamedTuple}
     feed::Vector{NamedTuple}
-    projections::Dict{String,NamedTuple}
+    projections::Dict{Symbol,NamedTuple}
     condition::Threads.Condition
     instance::UUID
 end
@@ -71,48 +56,30 @@ webunconfigured(name, enabled) = throw(ArgumentError("Component mergesettings is
 function Web(submit; events=nothing, snapshot=websnapshot, catalogue=webcatalogue, configure=webunconfigured, targeted=nothing, service=Returns(nothing), on_incident=nothing)
     fallback = (; voice=(open, session, client) -> open(), submit=(session, text) -> submit(text), snapshot=session -> snapshot(), asset=(session, id) -> nothing, exists=Returns(true), chat=identity)
     scoped = merge(fallback, something(targeted, (;)))
-    Web(submit, events, snapshot, catalogue, configure, scoped, service, on_incident, Lockable(Dict{String,NamedTuple}()), NamedTuple[], Dict{String,NamedTuple}(), Threads.Condition(), uuid4())
+    Web(submit, events, snapshot, catalogue, configure, scoped, service, on_incident, Dict{String,NamedTuple}(), NamedTuple[], Dict{Symbol,NamedTuple}(), Threads.Condition(), uuid4())
 end
 
-function webappend(interface, event)
+function webappend(interface, event, source=nothing)
     lock(interface.condition) do
+        source === nothing || present!(interface.projections, source)
+        if haskey(event, :run)
+            run = get!(emptywebrun, interface.runs, event.run)
+            push!(run.events, event)
+            (source === nothing || source.kind in (:finished, :failed, :snapshot)) && (interface.runs[event.run] = (; run.events, done=true))
+        end
         push!(interface.feed, event)
-        webproject!(interface.projections, event, Val(haskey(event, :session)))
         notify(interface.condition; all=true)
     end
     event
 end
 
-webproject!(projections, event, ::Val{false}) = projections
-function webproject!(projections, event, ::Val{true})
-    previous = get(() -> emptywebsession(event.session), projections, event.session)
-    projections[event.session] = merge(webprojection(previous, Val(Symbol(event.kind)), event), (; chat=get(event, :chat, previous.chat)))
-end
-
 emptywebrun() = (; events=NamedTuple[], done=false)
-webnotice(notice, ::Val) = noticeview(notice)
-webnotice(notice, ::Val{:usage}) = (; session=string(notice.session), chat=string(notice.chat), run=string(notice.run), kind="usage", value=notice.value)
-
 webrecord(interface, notice::Notice) = webrecord(interface, notice, Val(notice.kind))
 webrecord(interface, notice, ::Val{:workspace}) = webappend(interface, (; kind="workspace", session=string(notice.session)))
 webrecord(interface, notice, ::Val{:controls}) = webappend(interface, (; kind="controls"))
 webrecord(interface, notice, ::Val{:navigate}) = webappend(interface, (; kind="navigate", client=notice.value, destination=string(notice.session)))
 webrecord(interface, notice, ::Val{:theme}) = webappend(interface, (; kind="theme"))
-
-function webrecord(interface, notice, ::Val)
-    id, event = string(notice.run), webnotice(notice, Val(notice.kind))
-    if notice.kind === :started
-        lock(interface.condition) do
-            get!(() -> merge(emptywebsession(event.session), (; events=jsonview(notice.value.initial).events)), interface.projections, event.session)
-        end
-    end
-    lock(interface.runs) do runs
-        previous = get!(emptywebrun, runs, id)
-        push!(previous.events, event)
-        runs[id] = (; previous.events, done=previous.done || notice.kind in (:finished, :failed))
-    end
-    webappend(interface, event)
-end
+webrecord(interface, notice, ::Val) = webappend(interface, noticeview(notice), notice)
 
 function webobserve(interface, events::Channel)
     Threads.@spawn for notice in events
@@ -128,22 +95,19 @@ end
 webobserve(interface, events::Nothing) = interface
 function webtrack(interface, handle::RunHandle)
     id = string(handle.id)
-    lock(runs -> get!(emptywebrun, runs, id), interface.runs)
+    lock(() -> get!(emptywebrun, interface.runs, id), interface.condition)
     interface.events === nothing && webobserve(interface, handle.events)
     id
 end
-webvalue(session::Session) = (; session=string(session.id), kind="snapshot", value=jsonview(session))
-webvalue(value) = (; kind="status", value=string(value))
 
 function webtrack(interface, value)
-    id = string(gensym(:command))
-    event = merge((; run=id), webvalue(value))
-    lock(interface.runs) do runs
-        runs[id] = (; events=[event], done=true)
-    end
-    webappend(interface, event)
-    id
+    run = gensym(:command)
+    webtrack(interface, value, run)
+    string(run)
 end
+
+webtrack(interface, session::Session, run) = webrecord(interface, Notice(session.id, run, :snapshot, session))
+webtrack(interface, value, run) = webappend(interface, (; run=string(run), kind="status", value=string(value)))
 
 websubmission(interface, handle::RunHandle) = (; run=webtrack(interface, handle), session=string(interface.targeted.chat(handle.session)))
 websubmission(interface, session::Session) = (; run=webtrack(interface, session), session=string(session.id))
@@ -186,42 +150,27 @@ websessionid(request) = HTTP.unescapeuri(HTTP.header(request, "X-JuliaForever-Se
 
 respond(interface, ::Val{:GET}, ::Val{:state}, request, path) = webjson(200, websnapshot(interface, websessionid(request)))
 
-function websnapshot(interface, selected="")
+function websnapshot(interface, selected=""; render=false)
     lock(interface.condition) do
         snapshot = isempty(selected) ? interface.snapshot() : interface.targeted.snapshot(Symbol(selected))
-        sources = Dict{String,NamedTuple}(id => projected for (id, projected) in interface.projections if id == projected.chat)
+        sources = Dict{String,NamedTuple}(string(id) => webslot(view) for (id, view) in interface.projections if id == view.chat)
         foreach(session -> sources[session.id] = session, snapshot.sessions)
-        sessions = map(session -> webmergeprojection(interface, session), sort!(collect(values(sources)); by=session -> session.id))
+        sessions = map(session -> webmergeprojection(interface, session, render), sort!(collect(values(sources)); by=session -> session.id))
         active = isempty(selected) ? snapshot.active : selected
         haskey(sources, active) || (active = isempty(sessions) ? snapshot.active : first(sessions).id)
         merge(snapshot, interface.catalogue(), (; active, sessions, cursor=length(interface.feed)))
     end
 end
 
-function webmergeprojection(interface, session)
-    projected = get(() -> emptywebsession(session.id), interface.projections, session.id)
-    turns = map(turn -> webmergeprojection(interface, turn), get(session, :turns, ()))
-    fallback = isempty(turns) ? get(session, :title, session.id) : first(turns).title
-    merge(session, (; turns, title=webtitle(session.events, fallback), streaming=webstreaming(projected, session), status=webstatus(projected, session)))
-end
-
-function webtext(projected)
-    seekstart(projected.streaming)
-    text = read(projected.streaming, String)
-    seekend(projected.streaming)
-    text
-end
-
-webstreaming(projected, session) = session.status ∈ ("Running", "Streaming", "Stopping") && projected.run == session.run ? webtext(projected) : ""
-function webstatus(projected, session)
-    if projected.run == session.run && projected.status ∈ ("Complete", "Queued")
-        pending = get(session, :pending, get(projected, :pending, ()))
-        finished = all(isequal(projected.run), pending)
-        cancelled = session.status ∈ ("Stopping", "Stopped")
-        finished ? (cancelled ? "Stopped" : "Complete") : (cancelled ? "Stopping" : "Queued")
-    else
-        session.status
-    end
+function webmergeprojection(interface, session, render)
+    view = get(interface.projections, Symbol(session.id), nothing)
+    turns = map(turn -> webmergeprojection(interface, turn, render), get(session, :turns, ()))
+    title = webtitle(session.events, isempty(turns) ? get(session, :title, session.id) : first(turns).title)
+    live = view !== nothing && string(view.run) == session.run && webisrunning(session.status)
+    streaming = live ? view.streaming : ""
+    status = live && view.status == "Complete" && all(id -> string(id) == session.run, session.pending) ? "Complete" : session.status
+    activity = render && view !== nothing && SessionEvents(view.source) === session.events ? (; activity=view) : (;)
+    merge(session, (; turns, title, streaming, status, activity...))
 end
 
 function respond(interface, ::Val{:POST}, ::Val{:runs}, request, path)
@@ -241,9 +190,9 @@ end
 
 function respond(interface, ::Val{:GET}, ::Val{:runs}, request, path)
     if length(path) == 2
-        lock(interface.runs) do runs
+        lock(interface.condition) do
             id = HTTP.unescapeuri(path[2])
-            haskey(runs, id) ? webjson(200, runs[id]) : webmissing()
+            haskey(interface.runs, id) ? webjson(200, interface.runs[id]) : webmissing()
         end
     else
         webmissing()
@@ -311,11 +260,11 @@ function webviewresponse(interface, batch, selected, query, offset, waiting)
         text = [event for event in batch.events if event.kind == "delta" && event.chat == selected && event.value.kind == "text"]
         drafts = lock(interface.condition) do
             batch.cursor == length(interface.feed) ?
-                Dict(id => webtext(interface.projections[id]) for id in unique(event.session for event in text) if interface.projections[id].visual) : nothing
+                Dict(id => draft for id in unique(event.session for event in text) for draft in (interface.projections[Symbol(id)].streaming,) if hasvisual(draft)) : nothing
         end
         drafts === nothing || return webdeltaview(interface, selected, batch.cursor, text, drafts)
     end
-    snapshot = websnapshot(interface, selected)
+    snapshot = websnapshot(interface, selected; render=true)
     view = invokelatest(webviews, snapshot; sessionquery=get(query, "sessions", ""), componentquery=get(query, "components", ""), componentfilter=get(query, "filter", "All"), commandquery=get(query, "commands", ""), asset=interface.targeted.asset)
     controls = webcontrols(interface, snapshot.active, offset, snapshot.cursor)
     webjson(200, merge(view, controls, (; instance=string(interface.instance), snapshot.cursor, theme=webtheme(interface).name, notices=webnotices(interface, offset, snapshot.cursor))))
@@ -420,15 +369,7 @@ end
 
 include("access.jl")
 
-@kwdef struct WebSettings
-    enabled::Bool = DEFAULTS.web.enabled
-    port::Int = DEFAULTS.web.port
-    standalone_port::Int = DEFAULTS.web.standalone_port
-    device_seconds::Int = DEFAULTS.web.device_seconds
-    invitation_seconds::Int = DEFAULTS.web.invitation_seconds
-    https_origin::String = DEFAULTS.web.https_origin
-    proxy_port::Int = DEFAULTS.web.proxy_port
-end
+@settings WebSettings web(enabled, port, standalone_port, device_seconds, invitation_seconds, https_origin, proxy_port)
 
 webgate(interface, ::Nothing, handler) = handler
 

@@ -5,14 +5,7 @@ struct FileTools
     root::String
 end
 
-@kwdef struct ReadSettings
-    max_lines::Int = DEFAULTS.read.max_lines
-    record_lines::Int = DEFAULTS.read.record_lines
-    max_bytes::Int = DEFAULTS.read.max_bytes
-    image_width::Int = DEFAULTS.read.image_width
-    image_height::Int = DEFAULTS.read.image_height
-    image_base64_bytes::Int = DEFAULTS.read.image_base64_bytes
-end
+@settings ReadSettings read(max_lines, record_lines, max_bytes, image_width, image_height, image_base64_bytes)
 
 readsettings(settings::ReadSettings) = settings
 function readsettings(values::NamedTuple)

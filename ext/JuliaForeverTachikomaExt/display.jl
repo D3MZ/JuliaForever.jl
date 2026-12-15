@@ -186,7 +186,7 @@ end
 struct TranscriptContent
     lines::Vector{String}
     styles::Vector{Symbol}
-    cards::Dict{Int,TerminalCard}
+    cards::Dict{Int,ToolCard}
     groups::Dict{Int,Vector{Int}}
     labels::Dict{CardKey,String}
     expanded::Set{ActivityKey}

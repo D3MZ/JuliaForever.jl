@@ -28,8 +28,10 @@ export function workspace(transcript) {
         if (name) node.dataset.panel = name;
       }
       if (node.html !== html) {
+        const expanded = new Set([...node.querySelectorAll('[data-tool][open]')].map(row => row.dataset.tool));
         node.html = html;
         node.innerHTML = html;
+        for (const row of node.querySelectorAll('[data-tool]')) row.open = expanded.has(row.dataset.tool);
       }
       if (node !== position) target.insertBefore(node, position);
       position = node.nextElementSibling;

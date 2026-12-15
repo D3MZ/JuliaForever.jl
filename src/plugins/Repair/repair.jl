@@ -2,6 +2,7 @@ using FileWatching.Pidfile: trymkpidlock
 
 abstract type Incident end
 abstract type RepairAction end
+function recipe end
 struct ReportOnly <: RepairAction end
 actionname(action::RepairAction) = string(nameof(typeof(action)))
 

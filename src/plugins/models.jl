@@ -15,12 +15,7 @@ end
 ModelCatalogue(entries::Vector{ModelEntry}, message="") = ModelCatalogue(entries, message, time())
 ModelCatalogue(message::String) = ModelCatalogue(ModelEntry[], message)
 
-@kwdef struct ModelCachePolicy
-    refresh_seconds::Int = DEFAULTS.model_catalogue.refresh_seconds
-    retry_seconds::Int = DEFAULTS.model_catalogue.retry_seconds
-    connect_timeout_seconds::Int = DEFAULTS.model_catalogue.connect_timeout_seconds
-    request_timeout_seconds::Int = DEFAULTS.model_catalogue.request_timeout_seconds
-end
+@settings ModelCachePolicy model_catalogue(refresh_seconds, retry_seconds, connect_timeout_seconds, request_timeout_seconds)
 
 catalogueconfig(options::NamedTuple) = catalogueconfig(ModelCachePolicy(; options...))
 function catalogueconfig(policy::ModelCachePolicy)

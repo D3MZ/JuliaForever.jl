@@ -9,6 +9,17 @@ const DEFAULTS_PATH = joinpath(dirname(@__DIR__), "defaults.toml")
 Base.include_dependency(DEFAULTS_PATH)
 const DEFAULTS = loadsettings(DEFAULTS_PATH)
 
+macro settings(name, section)
+    group, fields... = section.args
+    definitions = map(fields) do field
+        value = :(DEFAULTS.$group.$field)
+        :($field::typeof($value) = $value)
+    end
+    esc(:(@kwdef struct $name
+        $(definitions...)
+    end))
+end
+
 const PROVIDERS = (; (Symbol(protocol) => values for values in DEFAULTS.providers for protocol in values.protocols)...)
 providersettings(::Val{P}) where P = get(PROVIDERS, P, (;))
 defaultendpoint(protocol) = get(providersettings(protocol), :endpoint, "")

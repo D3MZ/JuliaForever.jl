@@ -104,11 +104,6 @@ function replaychat(sliced, size, fps, batch)
     end
 end
 
-function appbinary()
-    file = joinpath(Sys.BINDIR, Sys.iswindows() ? "juliaforever.exe" : "juliaforever")
-    isfile(file) ? file : nothing
-end
-
 replaycommand(file) = `$file`
 function replaycommand(::Nothing)
     root = packagepath()

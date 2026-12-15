@@ -42,30 +42,28 @@ function setcomponent!(controller::ComponentController, name::Symbol, enabled::B
     componentcatalog(controller)
 end
 
-sessionhandle(state, id) = get(filter(handle -> !istaskdone(handle.task), get(state.pending, id, ())), 1, get(state.runs, id, nothing))
-sessionstatus(state, session) = sessionstatus(sessionhandle(state, session.id))
 sessionstatus(::Nothing) = "Ready"
-sessionstatus(handle::RunHandle) = istaskfailed(handle.task) ? "Failed" : (all(signal[] for signal in handle.control) ? (istaskdone(handle.task) ? "Complete" : "Running") : (istaskdone(handle.task) ? "Stopped" : "Stopping"))
+sessionstatus(handle::RunHandle) = uppercasefirst(string(runstate(handle)))
 sessionrun(::Nothing) = nothing
 sessionrun(handle::RunHandle) = string(handle.id)
 
-websources(state) = sort!([session for session in values(state.sessions) if owner(state, session.id) === session.id]; by=session -> string(session.id))
-
 function webstate(controller::ComponentController; workspace=nothing)
     state = hoststate(controller.host)
-    sessions = map(session -> webconversation(state, session, workspace), websources(state))
+    sessions = map(session -> webconversation(state, session, workspace), conversations(state))
     plugins = state.agent.plugins
     model = state.agent.settings.model
-    (; active=string(state.active), sessions, model=(id=model.model, protocol=string(model.protocol), thinking=model.thinking, fast=fastsettings(state.agent.settings)), tools=toolcatalog(chattools(plugins, state.agent.settings.tools)), screen=get(plugins, :screen, nothing) isa Screen, assets=get(plugins, :assets, nothing) isa Assets)
+    (; active=string(state.active), sessions, grouped=activitygrouped(Symbol(state.agent.settings.terminal.activity_style)), model=(id=model.model, protocol=string(model.protocol), thinking=model.thinking, fast=fastsettings(state.agent.settings)), tools=toolcatalog(chattools(plugins, state.agent.settings.tools)), screen=get(plugins, :screen, nothing) isa Screen, assets=get(plugins, :assets, nothing) isa Assets)
 end
 
 function webslot(state, session, workspace)
     session = visible(session)
-    pending = Tuple(string(handle.id) for handle in get(state.pending, session.id, ()) if !istaskdone(handle.task))
+    active = filter(handle -> !istaskdone(handle.task), get(state.pending, session.id, ()))
+    handle = get(active, 1, get(state.runs, session.id, nothing))
+    pending = Tuple(string(run.id) for run in active)
     id, events = jsonview(session)
     files = Dict(index => attached for index in 1:length(session.history) for attached in (attachments(session.history[index]),) if !isempty(attached))
     display = workspace === nothing ? nothing : scene(workspace, session.id)
-    (; id, title=webtitle(events, id), events, files, display, status=sessionstatus(state, session), run=sessionrun(sessionhandle(state, session.id)), pending)
+    (; id, title=webtitle(events, id), events, files, display, status=sessionstatus(handle), run=sessionrun(handle), pending)
 end
 
 function webconversation(state, session, workspace)
@@ -123,6 +121,7 @@ webservice(harness, ::Val{:theme}) = palette(hoststate(harness).agent.settings)
 
 function serveweb(harness::Host; controller=ComponentController(harness), events=nothing, options...)
     requireplugins(hoststate(harness).agent.plugins, webrequirements())
+    activity!(harness)
     stream = events === nothing ? subscribe(harness) : events
     workspace = WebWorkspace()
     signal = session -> publishhost(harness, Notice(session, :display, :workspace, nothing))

@@ -68,6 +68,8 @@ foreach(loadplugin, (
     "themes.jl",
     "Web/web.jl",
     "Cloudflare/cloudflare.jl",
+    "activity.jl",
+    "transcript.jl",
     "Terminal/terminal.jl",
     "Web/host.jl",
     "application.jl",

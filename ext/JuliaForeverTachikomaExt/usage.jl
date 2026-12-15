@@ -1,32 +1,5 @@
 using Printf: @sprintf
 
-@nospecializeinfer function terminalreport(@nospecialize(history::Tuple))
-    input = output = cached = cache_write = 0
-    usd = latest = context_tokens = model_id = nothing
-    windows = Dict{String,Int}()
-    for event in history
-        if event isa Union{ToolRequests,FinalResponse}
-            details = responseusage(event)
-            latest = event.usage
-            prompt, reply, read = get(latest, :input, 0), get(latest, :output, 0), get(latest, :cached, 0)
-            input += prompt
-            output += reply
-            cached += read
-            cache_write += details.cache_write
-            usd = addcost(usd, details.usd)
-            model_id = details.model_id
-            context_tokens = prompt + reply > 0 ? prompt + reply : nothing
-            window = details.context_window
-            if model_id isa AbstractString && window isa Integer && window > 0
-                windows[model_id] = window
-            end
-        elseif event isa ContextSelection
-            context_tokens = nothing
-        end
-    end
-    (; totals=(; input, output, cached), cache_write, usd, latest, context_tokens, model_id, windows)
-end
-
 function formattokens(n)
     if n < 1_000
         string(n)
@@ -40,8 +13,6 @@ function formattokens(n)
         "$(round(Int, n / 1_000_000, RoundNearestTiesUp))M"
     end
 end
-
-present(snapshot, ::Val{:account}, account) = merge(snapshot, (; account))
 
 function terminalcost(::Nothing, snapshot, settings, totals)
     estimate = get(totals, :cost, nothing)

@@ -94,9 +94,19 @@ function remember(host, ::Val{:started}, handle::RunHandle)
     end)
 end
 
+function activity!(host)
+    updatehost(host, state -> haskey(state, :labels) ? state : merge(state, (; labels=Base.Semaphore(state.agent.settings.instructions.tool_label_concurrency))))
+end
+
 function observehost(host, notice)
     remember(host, notice)
     publishhost(host, notice)
+    if notice.kind === :commit
+        state = host.state.value[]
+        if haskey(state, :labels) && fastenabled(state.agent.settings)
+            queuelabels!(Fix1(publishhost, host), Fix1(describecall, state.agent), state.labels, notice)
+        end
+    end
     trigger!(host, notice)
     notice
 end

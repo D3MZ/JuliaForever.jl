@@ -15,7 +15,7 @@ function ChoicePicker(kind, source, query=""; message="")
 end
 
 choicewidth(source) = maximum(textwidth, source; init=0) + 5
-commandpicker(draft) = ChoicePicker(Val(:commands), sort!(collect(keys(SLASHCOMMANDS))), draft)
+commandpicker(draft) = ChoicePicker(Val(:commands), commandcompletions("/"), draft)
 
 caption(::Val{:commands}) = "Commands"
 initialchoice(kind) = nothing
@@ -40,8 +40,7 @@ end
 preview(picker::ChoicePicker, theme) = theme
 
 function choose!(model, ::Val{:commands}, choice)
-    argument = SLASHCOMMANDS[choice] in COMMANDS_WITH_ARGUMENTS
-    set_text!(model.input, argument ? choice * " " : choice)
+    set_text!(model.input, commanddraft(SLASHCOMMANDS[choice]))
     picker!(model, nothing)
 end
 

@@ -35,7 +35,7 @@ end
 restoreturns!(model, ::Nothing) = model
 function restoreturns!(model, host::Host)
     state = hoststate(host)
-    for session in websources(state)
+    for session in conversations(state)
         chat = session.id
         get!(() -> terminalview(session), model.views, chat)
         register!(model, chat, chat)
@@ -84,7 +84,7 @@ end
 function rememberchat!(model, chat, previous, snapshot)
     if chat !== snapshot.session
         root = model.views[chat]
-        running = get(root, :running, 0) + !isempty(snapshot.pending) - !isempty(previous.pending)
+        running = root.running + !isempty(snapshot.pending) - !isempty(previous.pending)
         lastreply = isempty(snapshot.lastreply) ? root.lastreply : snapshot.lastreply
         model.views[chat] = merge(root, (; snapshot.status, lastreply, running))
     end
@@ -92,8 +92,9 @@ function rememberchat!(model, chat, previous, snapshot)
 end
 
 function terminalstatus(snapshot)
-    active = get(snapshot, :running, 0)
-    active > 1 ? "$active running" : (active == 1 ? "Running" : queuestatus(snapshot))
+    waiting = length(snapshot.pending) - 1
+    queued = waiting > 0 ? "$(snapshot.status) · $waiting queued" : snapshot.status
+    runlabel(queued, snapshot.running)
 end
 
 function latestview(model, snapshot)
