@@ -48,7 +48,7 @@ function Host(agent::Agent=Agent(); session=Session(agent.journal, :main), regis
     state = (; agent, active=session.id, sessions, runs, pending, owners, desk, access)
     host = Host(Lockable(HostState(state), registry.snapshot.lock), Channel{Notice}(Inf), registry, savepreferences, repair)
     restorechats!(host)
-    install!(host, agent; existing=!isempty(registry.loader.entries))
+    install!(host, agent; existing=!isempty(registry.loader.entries) && !haskey(agent.settings, :configuredplugins))
     host
 end
 
@@ -65,13 +65,16 @@ function updatehost(host, change)
 end
 
 function install!(host, agent; existing=false)
-    plugins = merge(get(agent.settings, :configuredplugins, (;)), agent.plugins)
+    configured = get(agent.settings, :configuredplugins, (;))
+    sources = Tuple(intersect(keys(configured), keys(get(agent.settings, :pluginentries, (;)))))
+    plugins = merge(configured, agent.plugins, configured[sources])
     configure!(host.registry, plugins, agent.settings; host, agent, existing)
 end
 
 snapshot!(host::Host, ::Nothing, plugins, tools) = snapshot!(host, hoststate(host).agent, plugins, tools)
 function snapshot!(host::Host, agent::Agent, plugins, tools)
-    snapshot = Agent(plugins, merge(agent.settings, (; tools)); scheduler=agent.scheduler)
+    settings = Base.structdiff(agent.settings, NamedTuple{(:configuredplugins, :configuredtools)})
+    snapshot = Agent(plugins, merge(settings, (; tools)); scheduler=agent.scheduler)
     updatehost(host, state -> merge(state, (; agent=snapshot)))
     snapshot
 end

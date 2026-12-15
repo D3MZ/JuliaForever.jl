@@ -22,13 +22,13 @@ function codexenabled(settings, mode)
     Val(settings.model.protocol) isa Codex || Sys.which("codex") !== nothing
 end
 
-function composeagent(plugins, values; env=ENV, root=pwd(), directory=joinpath(root, ".juliaforever"), pluginbase=root)
+function composeagent(plugins, values; env=ENV, root=pwd(), directory=joinpath(root, ".juliaforever"), pluginbase=root, registry=PluginRegistry())
     selection = get(values, :plugins, (;))
-    extensions = discoverplugins(BUILTINENTRIES, get(selection, :roots, ()), pluginbase)
+    extensions, sources = discoverplugins(registry.loader, BUILTINENTRIES, get(selection, :roots, ()), pluginbase, (; root, directory, env))
     entries = merge(BUILTINENTRIES, extensions)
     settings = resolvesettings(values)
     settings = merge(settings, (; pluginentries=extensions, tools=merge(plugintools(extensions), settings.tools)))
-    plugins = merge(instantiateplugins(extensions, (; root, directory, env)), plugins)
+    plugins = merge(sources, plugins)
     route = Val(settings.model.protocol)
     if route isa NativeResponses && (plugins.provider isa Provider || plugins.provider === provider)
         plugins = merge(plugins, (; provider=Fix1(provider, route)))
@@ -41,7 +41,7 @@ function composeagent(plugins, values; env=ENV, root=pwd(), directory=joinpath(r
     elseif !isempty(get(env, credentialname(Val(:openai)), ""))
         plugins = merge(instantiateplugins((entries.live_voice,), (; env, voice=get(settings, :live_voice, DEFAULTS.live_voice))), plugins)
     end
-    agent = configured(plugins, settings)
+    agent = configured(plugins, settings, registry)
     meshagent(agent, root, directory)
 end
 
@@ -68,10 +68,10 @@ end
 defaultsettings(env=ENV) = resolvesettings(mergesettings(basesettings(env), environmentsettings(env)))
 Agent(; plugins=baseplugins(), settings=defaultsettings()) = configured(plugins, settings)
 
-function configured(plugins, settings)
+function configured(plugins, settings, registry=PluginRegistry())
     if haskey(settings, :plugins)
         defaults = merge(settings, (; configuredplugins=plugins, configuredtools=settings.tools))
-        configure!(PluginRegistry(), plugins, defaults)
+        configure!(registry, plugins, defaults)
     else
         Agent(plugins, settings)
     end

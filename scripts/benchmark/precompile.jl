@@ -39,7 +39,12 @@ end
 
 mktempdir() do directory
     withenv("XDG_STATE_HOME" => directory) do
-        close(warmterminal(mktempdir(directory); web=false).events)
+        cd(mktempdir(directory)) do
+            host = JuliaForever.apphost(; path=joinpath(pwd(), "preferences.toml"), saved=(; intro=(; enabled=false)))
+            JuliaForever.appterminal(host; launch=JuliaForever.Terminal)
+            close(host)
+        end
+        close(warmterminal(mktempdir(directory); web=false))
         host = warmterminal(mktempdir(directory); web=true)
         server = serveweb(host; port=0)
         try
@@ -49,7 +54,7 @@ mktempdir() do directory
         finally
             close(server)
         end
-        close(host.events)
         JuliaForever.appterminal(host; io=devnull, input=IOBuffer("/quit\r"), tty_size=(rows=36, cols=120), on_incident=nothing)
+        close(host)
     end
 end

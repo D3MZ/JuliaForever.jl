@@ -42,7 +42,7 @@ computer(agent) = computer(get(agent.plugins, :mesh, LocalCompute()))
 computer(compute::LocalCompute) = compute
 computer(mesh::Mesh) = mesh
 
-meshagent(agent, root, directory) = assemble(agent, root, directory, Val(agent.settings.mesh.enabled))
+meshagent(agent, root, directory) = invokelatest(assemble, agent, root, directory, Val(agent.settings.mesh.enabled))
 assemble(agent, root, directory, ::Val{false}) = agent
 
 compute(::LocalCompute, run, session, invocation, id) = performlocal(run, session, invocation, id)

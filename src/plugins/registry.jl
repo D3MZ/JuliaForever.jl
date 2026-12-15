@@ -24,6 +24,7 @@ end
 
 dependencies(entry::Plugin) = entry.dependencies
 pluginentry(name, callback, entries; disabled=false) = provision(name, callback, dependencies(get(entries, name, nothing)); disabled)
+pluginentry(name, source::PluginSource, entries; disabled=false) = Cordis.Entry(name, source.path, source; disabled)
 componententries(::Nothing) = BUILTINENTRIES
 componententries(settings) = merge(BUILTINENTRIES, get(settings, :pluginentries, (;)))
 toolid(name) = Symbol("#tool:", name)
@@ -34,6 +35,11 @@ toolnames(info) = get(info, :tools, ())
 function toolentry(name, tool, metadata=(;))
     aliases = (role for (role, info) in pairs(metadata) if name in toolnames(info))
     provision(toolid(name), tool, Tuple(union(dependencies(tool), aliases)))
+end
+
+function toolentry(name, tool, metadata, plugins)
+    owner = get(plugins, tool.owner, nothing)
+    owner isa PluginSource && name in owner.tools ? Cordis.Entry(toolid(name), owner.path, name => owner) : toolentry(name, tool, metadata)
 end
 
 function bindings(context, names, key=identity)
@@ -82,14 +88,25 @@ function configure!(registry, plugins, settings; host=nothing, agent=settings, e
         definitions = componententries(settings)
         roles = existing ? state[].roles : keys(plugins)
         requireplugins(setdiff(roles, disabled), dependencies(Host))
-        tools = get(settings, :configuredtools, settings.tools)
+        tools = merge(get(settings, :configuredtools, (;)), settings.tools)
         entries = NamedTuple[existing ? registry.loader.entries[name] : pluginentry(name, plugins[name], definitions; disabled=name in disabled) for name in roles]
         if host !== nothing
             tools = merge(tools, plugintools(map(name -> definitions[name], CHAT_ROLES)))
             push!(entries, timerentry(host, settings.automations))
         end
-        append!(entries, toolentry(name, tool, definitions) for (name, tool) in pairs(tools))
+        append!(entries, toolentry(name, tool, definitions, plugins) for (name, tool) in pairs(tools))
         reconcileplugins!(registry, state, entries, (; host, roles, tools), agent)
+    end
+end
+
+Cordis.reload!(registry::PluginRegistry, path::AbstractString) = Cordis.reload!(registry, (path,))
+function Cordis.reload!(registry::PluginRegistry, paths)
+    lock(registry.snapshot) do state
+        try
+            Cordis.reload!(registry.loader, Set(abspath.(paths)))
+        finally
+            publish!(registry, state, state[], nothing)
+        end
     end
 end
 

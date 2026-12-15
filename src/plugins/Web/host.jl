@@ -11,8 +11,8 @@ function ComponentController(host::Host; metadata=(;))
         lock(registry.snapshot) do state
             entries = copy(registry.loader.entries)
             aliases = merge(componententries(host), metadata)
-            for (name, tool) in pairs(state[].tools)
-                entries[toolid(name)] = toolentry(name, tool, aliases)
+            for name in Iterators.flatten(toolnames(info) for info in metadata)
+                haskey(state[].tools, name) && (entries[toolid(name)] = toolentry(name, state[].tools[name], aliases))
             end
             reconcileplugins!(registry, state, values(entries), state[])
         end
@@ -38,7 +38,8 @@ function componentcatalog(controller::ComponentController)
             required = name ∈ requiredroles
             entry = registry.loader.entries[name]
             waiting = !entry.disabled && !haskey(plugins, name)
-            reason = required ? "Required by the active harness." : waiting ? "Waiting for: $(join(setdiff(keys(entry.config.dependencies), keys(plugins)), ", "))." : "Changes apply to subsequent runs and interface launches."
+            missing = waiting ? setdiff(keys(registry.runtime.fibers[registry.loader.instances[name]].dependencies), keys(plugins)) : ()
+            reason = required ? "Required by the active harness." : waiting ? "Waiting for: $(join(missing, ", "))." : "Changes apply to subsequent runs and interface launches."
             (; id=string(name), metadata.name, metadata.description, metadata.category, enabled=!entry.disabled, required, reason)
         end
         (; components=sort(collect(entries); by=entry -> (entry.category, entry.name)), interactions=interactions(plugins), generation)

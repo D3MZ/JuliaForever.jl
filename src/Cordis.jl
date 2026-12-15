@@ -574,6 +574,8 @@ end
 
 Loader(I; runtime=Runtime(), cache=Dict{String,Module}(), configuremodule! = latencymodule!) = Loader(runtime, I, cache, Dict{Symbol,NamedTuple}(), Dict{Symbol,Symbol}(), configuremodule!, 0)
 
+const sourceresult = gensym(:result)
+
 "Paper §5.2.2, Algorithm 10, Julia realization of a versioned module cache: https://arxiv.org/pdf/2608.25512v1#page=69"
 loadmodule!(L::Loader, cache, url) = get(cache, url) do
     m = Module(gensym(:CordisSource))
@@ -586,7 +588,7 @@ loadmodule!(L::Loader, cache, url) = get(cache, url) do
         name = Symbol(first(splitext(basename(u))))
         Core.declare_const(m, name, dependency)
     end
-    Base.include(m, url)
+    Core.declare_const(m, sourceresult, Base.include(m, url))
     m
 end
 
@@ -619,11 +621,20 @@ function replaceentries!(L, removed, added, cache)
     retireentries!(L, removed)
     try
         mount!(L, enabled, components)
-        for f in fibers(L.runtime)
+        for id in values(L.instances)
+            f = L.runtime.fibers[id]
             f.phase === Failed && throw(f.failure)
         end
     catch
         retireentries!(L, enabled)
+        for id in values(L.instances)
+            f = L.runtime.fibers[id]
+            if f.phase === Failed
+                f.failure = nothing
+                f.phase = Inactive
+                refresh!(L.runtime, f)
+            end
+        end
         previous = filter(e -> !e.disabled, removed)
         mount!(L, previous, map(e -> entrycomponent(L, L.cache, e), previous))
         rethrow()
@@ -637,7 +648,7 @@ end
 "Paper §5.2.1 and §4.4, configuration revision as retire/remove/reinsert: https://arxiv.org/pdf/2608.25512v1#page=65"
 function reconcile!(L::Loader, C)
     (; removed, added) = reconcile(values(L.entries), C)
-    isempty(removed) && isempty(added) || replaceentries!(L, removed, added, copy(L.cache))
+    isempty(removed) && isempty(added) || replaceentries!(L, collect(NamedTuple, removed), collect(NamedTuple, added), copy(L.cache))
     L
 end
 

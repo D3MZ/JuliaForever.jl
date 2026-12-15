@@ -32,7 +32,7 @@ function loadapppreferences(path)
     end
 end
 
-function appagent(; path=apppreferences(), saved=loadapppreferences(path), env=ENV, root=pwd(), directory=joinpath(root, ".juliaforever"),
+function appagent(; registry=PluginRegistry(), path=apppreferences(), saved=loadapppreferences(path), env=ENV, root=pwd(), directory=joinpath(root, ".juliaforever"),
                   plugins=merge(baseplugins(; root, directory), (; logging=RunLog(joinpath(directory, "events.jsonl")))))
     overrides = environmentsettings(env)
     globalmodel = get(saved, :model, (;))
@@ -49,14 +49,15 @@ function appagent(; path=apppreferences(), saved=loadapppreferences(path), env=E
     values = plugins.settings((; defaults, profile, overrides))
     cloudflare = CloudflareSettings(; values.cloudflare...)
     pluginbase = path === nothing ? root : dirname(abspath(path))
-    composeagent(merge(cloudflareplugins(cloudflare, env), plugins), merge(values, (; cloudflare)); env, root, directory, pluginbase)
+    composeagent(merge(cloudflareplugins(cloudflare, env), plugins), merge(values, (; cloudflare)); env, root, directory, pluginbase, registry)
 end
 
 function apphost(; path=apppreferences(), env=ENV, repair=haskey(env, "JF_REPAIR") ? nothing : true, options...)
     save = path === nothing ? lastargument : Fix1(saveapppreferences, abspath(path))
-    agent = appagent(; path, env, options...)
+    registry = PluginRegistry()
+    agent = appagent(; path, env, registry, options...)
     service = repair === true ? RepairService(agent.settings.performance; env) : repair
-    Host(agent; savepreferences=save, repair=service)
+    Host(agent; registry, savepreferences=save, repair=service)
 end
 
 lastargument(arguments...) = last(arguments)
