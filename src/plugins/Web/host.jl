@@ -1,44 +1,53 @@
 include("controls.jl")
 
-webrequirements() = (:web,)
-
 struct ComponentController{M}
     host::Host
     metadata::M
 end
 
-ComponentController(host::Host; metadata=(;)) = ComponentController(host, metadata)
+function ComponentController(host::Host; metadata=(;))
+    if !isempty(metadata)
+        registry = host.registry
+        lock(registry.snapshot) do state
+            entries = copy(registry.loader.entries)
+            aliases = merge(componententries(host), metadata)
+            for (name, tool) in pairs(state[].tools)
+                entries[toolid(name)] = toolentry(name, tool, aliases)
+            end
+            reconcileplugins!(registry, state, values(entries), state[])
+        end
+    end
+    ComponentController(host, metadata)
+end
 
 function componentinfo(controller, entries, name)
     defaults = (name=titlecase(replace(string(name), '_' => ' ')), description="Registered $name capability.", category="Extensions", tools=())
     merge(defaults, pluginmetadata(get(entries, name, nothing)), get(controller.metadata, name, (;)))
 end
 
-componententries(settings) = merge(BUILTINENTRIES, get(settings, :pluginentries, (;)))
-controllerrequirements() = (runrequirements()..., hostrequirements()..., settingsrequirements()..., webrequirements()...)
+dependencies(::Type{ComponentController}) = (dependencies(Host)..., :web)
 
 function componentcatalog(controller::ComponentController)
-    lock(controller.host.state) do hostvalue
-        (; plugins, disabled, generation) = registrystate(controller.host.registry)
-        definitions = componententries(hostvalue[].agent.settings)
-        requiredroles = controllerrequirements()
-        entries = map(keys(plugins)) do name
+    registry = controller.host.registry
+    lock(registry.snapshot) do state
+        (; plugins, generation) = state[].profile
+        definitions = componententries(controller.host)
+        requiredroles = dependencies(ComponentController)
+        entries = map(state[].roles) do name
             metadata = componentinfo(controller, definitions, name)
             required = name ∈ requiredroles
-            (; id=string(name), metadata.name, metadata.description, metadata.category, enabled=!haskey(disabled, name), required, reason=required ? "Required by the active harness." : "Changes apply to subsequent runs and interface launches.")
+            entry = registry.loader.entries[name]
+            waiting = !entry.disabled && !haskey(plugins, name)
+            reason = required ? "Required by the active harness." : waiting ? "Waiting for: $(join(setdiff(keys(entry.config.dependencies), keys(plugins)), ", "))." : "Changes apply to subsequent runs and interface launches."
+            (; id=string(name), metadata.name, metadata.description, metadata.category, enabled=!entry.disabled, required, reason)
         end
         (; components=sort(collect(entries); by=entry -> (entry.category, entry.name)), interactions=interactions(plugins), generation)
     end
 end
 
 function setcomponent!(controller::ComponentController, name::Symbol, enabled::Bool)
-    enabled || name ∉ controllerrequirements() || throw(ArgumentError("Required by the active harness."))
-    lock(controller.host.state) do value
-        entries = componententries(value[].agent.settings)
-        metadata = componentinfo(controller, entries, name)
-        entry = get(entries, name, nothing)
-        setplugin!(controller.host.registry, name, enabled, (metadata.tools..., ownedtools(entry)...))
-    end
+    enabled || name ∉ dependencies(ComponentController) || throw(ArgumentError("Required by the active harness."))
+    setplugin!(controller.host.registry, name, enabled)
     componentcatalog(controller)
 end
 
@@ -52,7 +61,7 @@ function webstate(controller::ComponentController; workspace=nothing)
     sessions = map(session -> webconversation(state, session, workspace), conversations(state))
     plugins = state.agent.plugins
     model = state.agent.settings.model
-    (; active=string(state.active), sessions, grouped=activitygrouped(Symbol(state.agent.settings.terminal.activity_style)), model=(id=model.model, protocol=string(model.protocol), thinking=model.thinking, fast=fastsettings(state.agent.settings)), tools=toolcatalog(chattools(plugins, state.agent.settings.tools)), screen=get(plugins, :screen, nothing) isa Screen, assets=get(plugins, :assets, nothing) isa Assets)
+    (; active=string(state.active), sessions, grouped=activitygrouped(Symbol(state.agent.settings.terminal.activity_style)), model=(id=model.model, protocol=string(model.protocol), thinking=model.thinking, fast=fastsettings(state.agent.settings)), tools=toolcatalog(state.agent.capabilities), screen=get(plugins, :screen, nothing) isa Screen, assets=get(plugins, :assets, nothing) isa Assets)
 end
 
 function webslot(state, session, workspace)
@@ -73,8 +82,7 @@ function webconversation(state, session, workspace)
     pending = Tuple(Iterators.flatten((view.pending, (id for turn in turns for id in turn.pending))))
     status = isempty(turns) ? view.status : (isempty(pending) ? "Complete" : (any(turn -> turn.status == "Running", turns) ? "Running" : "Stopping"))
     history = collect(Event, Iterators.flatmap(events, Iterators.flatten(((session,), messages))))
-    usage = state.agent.plugins.usage((; history, prices=state.agent.settings.prices))
-    merge(view, (; turns, pending, status, usage))
+    merge(view, (; turns, pending, status, usage=usage(state.agent, history)))
 end
 
 function webstate(controller::ComponentController, selected::Symbol; workspace=nothing)
@@ -120,7 +128,7 @@ webservice(harness, ::Val{:access}) = harness.state.value[].access
 webservice(harness, ::Val{:theme}) = palette(hoststate(harness).agent.settings)
 
 function serveweb(harness::Host; controller=ComponentController(harness), events=nothing, options...)
-    requireplugins(hoststate(harness).agent.plugins, webrequirements())
+    requireplugins(hoststate(harness).agent.plugins, dependencies(ComponentController))
     activity!(harness)
     stream = events === nothing ? subscribe(harness) : events
     workspace = WebWorkspace()

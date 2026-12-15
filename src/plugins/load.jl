@@ -1,6 +1,6 @@
 import Base: Lockable, RefValue, Fix1, invokelatest, ScopedValues, @nospecializeinfer, @noinline, @kwdef
 include("discovery.jl")
-export Component, component, componentname, componenttools, implementation
+export Component, component, componentname, componenttools, dependencies, implementation
 
 export Event, Action, ActionResult, Failure, RunFailure, UserMessage, ToolCall, ToolRequests, ToolResult, ToolsCompleted, FinalResponse, Infer, ExecuteTools, StreamDelta
 export Session, appendhistory, nextactions, fork, compact, Commit, restore, Notice, Capability, Arguments, Invocation, SpawnIntent, ResultIntent, StatusIntent

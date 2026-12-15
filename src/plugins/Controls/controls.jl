@@ -12,7 +12,7 @@ end
 const PREFERENCES = (:model, :thinking, :fastmodel, :fastthinking, :themes, :skills)
 const NAVIGATION = (:new, :switch, :project)
 componenttools(::Type{Controls}) = (
-    application=Capability(:controls, :application, "Discover application operations with action=help. Read screen, list conversations, change settings, switch or create chats and projects. Supply value for commands. Use schedule for automations.", Operation),
+    application=Capability(:controls, :application, "Discover application operations with action=help. Read screen, list conversations, change settings, switch or create chats and projects. Supply value for commands.", Operation),
 )
 
 function (control::Controls)(request)
@@ -24,7 +24,8 @@ end
 function operate(control, context, request, ::Val{:help}, value)
     tools = request.run.agent.capabilities
     commands = Tuple(commandsyntax(name) for name in (NAVIGATION..., PREFERENCES...))
-    (; actions=("help", "screen", "conversations", "settings", "schedules", commands...), usage="Use the command name without / as action and its argument as value.", tools=keys(tools))
+    schedules = haskey(tools, :schedule) ? ("schedules",) : ()
+    (; actions=("help", "screen", "conversations", "settings", schedules..., commands...), usage="Use the command name without / as action and its argument as value.", tools=keys(tools))
 end
 
 function operate(control, context, request, ::Val{:settings}, value)
@@ -70,7 +71,7 @@ end
 function dispatchcommand(host, selected, ::Val{:project}, argument)
     name = String(strip(argument))
     lock(host.state) do value
-        state = currenthost(host, value[])
+        state = value[]
         control = get(state.agent.plugins, :controls, nothing)
         if !(control isa Controls)
             InvalidCommand("Application controls are disabled.")
@@ -84,7 +85,9 @@ function dispatchcommand(host, selected, ::Val{:project}, argument)
     end
 end
 
-function projectagent(state, chat)
+project(plugin::Union{FileTools,ShellTools}, metadata::NamedTuple{(:root,)}) = typeof(plugin)(metadata.root)
+
+function projectagent(host, state, chat)
     (; agent, desk) = state
     name = chatsettings(desk, chat).project
     if isempty(name)
@@ -94,7 +97,9 @@ function projectagent(state, chat)
         control isa Controls || throw(ArgumentError("Enable application controls to open project $name."))
         root = joinpath(control.root, name)
         isdir(root) || throw(ArgumentError("Missing project: $name"))
-        plugins = merge(agent.plugins, (; (key => type(root) for (key, type) in (:shell => ShellTools, :files => FileTools) if get(agent.plugins, key, nothing) isa type)...))
+        context = Cordis.Context(host.registry.runtime)
+        scoped = foldl((scope, role) -> Cordis.intercept(scope, role, (; root)), (:files, :shell); init=context)
+        plugins = merge(agent.plugins, bindings(scoped, (:files, :shell)))
         Agent(plugins, agent.settings; scheduler=agent.scheduler)
     end
 end

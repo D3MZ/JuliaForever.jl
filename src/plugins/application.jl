@@ -92,15 +92,12 @@ function settingsdescription(settings)
     "Regular: $(modeldescription(settings.model))\nFast: $fastlabel\nTool results: $results\nTheme: $(themelabel(palette(settings)))\nSkills: $(join(settings.skills.selected, ", "))\n\n$(apppreferences())\n$preferences"
 end
 
-webpublisher(plugin) = plugin
-webpublisher(::DisabledCapability) = nothing
-
 function startweb(harness, port, announce)
     plugins = hoststate(harness).agent.plugins
-    requireplugins(plugins, webrequirements())
+    requireplugins(plugins, dependencies(ComponentController))
     if plugins.web === serveweb
         web = settings(harness).web
-        publisher = isempty(web.https_origin) ? webpublisher(get(plugins, :cloudflare, nothing)) : WebProxy(web.https_origin, web.proxy_port)
+        publisher = isempty(web.https_origin) ? get(plugins, :cloudflare, nothing) : WebProxy(web.https_origin, web.proxy_port)
         serveweb(harness; port, publisher, announce)
     else
         server = serveweb(harness; host="127.0.0.1", port)

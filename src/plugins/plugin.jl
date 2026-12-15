@@ -1,20 +1,19 @@
-struct Plugin{F,T,M}
+struct Plugin{F,D,T,M}
     role::Symbol
     create::F
+    dependencies::D
     tools::T
     metadata::M
     isdefault::Bool
 end
 
-function Plugin(role::Symbol, create; tools=(;), name=titlecase(replace(string(role), '_' => ' ')),
+function Plugin(role::Symbol, create; dependencies=(), tools=(;), name=titlecase(replace(string(role), '_' => ' ')),
                 description="Registered $role capability.", category="Extensions", isdefault=true)
-    Plugin(role, create, tools, (; name, description, category), isdefault)
+    Plugin(role, create, dependencies, tools, (; name, description, category), isdefault)
 end
 
 pluginmetadata(::Nothing) = (;)
 pluginmetadata(entry::Plugin) = entry.metadata
-ownedtools(::Nothing) = ()
-ownedtools(entry::Plugin) = keys(entry.tools)
 plugintools(entries) = merge((;), (entry.tools for entry in entries)...)
 instantiateplugins(entries, options) = (; (entry.role => invokelatest(entry.create, options) for entry in entries)...)
 
@@ -38,18 +37,9 @@ function discoverplugins(builtins, roots, base)
     (; (name => entries[name] for name in sort!(collect(keys(entries))))...)
 end
 
-struct DisabledCapability
-    name::Symbol
-end
-
-(capability::DisabledCapability)(arguments...; options...) = (; unavailable=true, component=string(capability.name), message="$(capability.name) disabled for this run.")
-disabledcallback(::Val{Name}) where Name = DisabledCapability(Name)
-
+requireplugins(plugins::NamedTuple, required) = requireplugins(keys(plugins), required)
 function requireplugins(plugins, required)
-    missing = filter(name -> !haskey(plugins, name), required)
+    missing = setdiff(required, plugins)
     isempty(missing) || throw(ArgumentError("Missing plugin roles: $(join(missing, ", "))."))
     plugins
 end
-
-withoutroles(values, ::Tuple{}) = values
-withoutroles(values, names) = (; (name => value for (name, value) in pairs(values) if name ∉ names)...)

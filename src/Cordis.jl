@@ -299,6 +299,7 @@ readbinding(s, k, v, μ, ψ::P, combine::C, ε) where {P,C} = ψ(v, metadata(s, 
 
 "Paper Algorithm 2, reflective coeffect access: https://arxiv.org/pdf/2608.25512v1#page=60"
 lookup(γ::Context, k) = readbinding(γ, k, γ.runtime.published[(k, realm(γ.scope, k))])
+Base.haskey(γ::Context, k) = haskey(γ.runtime.published, (k, realm(γ.scope, k)))
 
 "Paper Algorithm 6, committed-view ancestor resolution: https://arxiv.org/pdf/2608.25512v1#page=64"
 function resolvebinding(γ::Context, k)
@@ -524,7 +525,7 @@ function detectstaleentries(entries, B, X, I)
 end
 
 "Paper §5.2.1, Definition 81, declarative entry: https://arxiv.org/pdf/2608.25512v1#page=65"
-Entry(id, url, config=(;); ρ=Dict{Symbol,Symbol}(), ι=Dict{Symbol,Any}(), disabled=false) = (; id, url=String(url), config, ρ, ι, disabled)
+Entry(id, url, config=(;); ρ=Dict{Symbol,Symbol}(), ι=Dict{Symbol,Any}(), disabled=false) = (; id, url=isnothing(url) ? nothing : String(url), config, ρ, ι, disabled)
 
 "Paper §5.2.1, keyed configuration reconciliation: https://arxiv.org/pdf/2608.25512v1#page=65"
 function reconcile(A, C; key=e -> e.id, same=(==))
@@ -568,9 +569,10 @@ mutable struct Loader{I,F}
     entries::Dict{Symbol,NamedTuple}
     instances::Dict{Symbol,Symbol}
     configuremodule!::F
+    generation::Int
 end
 
-Loader(I; runtime=Runtime(), cache=Dict{String,Module}(), configuremodule! = latencymodule!) = Loader(runtime, I, cache, Dict{Symbol,NamedTuple}(), Dict{Symbol,Symbol}(), configuremodule!)
+Loader(I; runtime=Runtime(), cache=Dict{String,Module}(), configuremodule! = latencymodule!) = Loader(runtime, I, cache, Dict{Symbol,NamedTuple}(), Dict{Symbol,Symbol}(), configuremodule!, 0)
 
 "Paper §5.2.2, Algorithm 10, Julia realization of a versioned module cache: https://arxiv.org/pdf/2608.25512v1#page=69"
 loadmodule!(L::Loader, cache, url) = get(cache, url) do
@@ -588,11 +590,14 @@ loadmodule!(L::Loader, cache, url) = get(cache, url) do
     m
 end
 
-entrycomponent(L::Loader, cache, entry) = Base.invokelatest((m, config) -> getfield(m, :component)(config), loadmodule!(L, cache, entry.url), entry.config)
+entrycomponent(L::Loader, cache, entry) = entrycomponent(L, cache, entry.url, entry.config)
+entrycomponent(L, cache, ::Nothing, component) = component
+entrycomponent(L, cache, url, config) = Base.invokelatest((m, config) -> getfield(m, :component)(config), loadmodule!(L, cache, url), config)
 
 function instantiateentry!(L, entry, c)
     scope = Scope(L.runtime.scope; ρ=entry.ρ, ι=entry.ι)
-    L.instances[entry.id] = insert!(Context(L.runtime), c; scope)
+    id = isnothing(entry.url) ? entry.id : gensym(:fiber)
+    L.instances[entry.id] = insert!(Context(L.runtime), c; scope, id)
 end
 
 function retireentries!(L, entries)
@@ -603,46 +608,47 @@ function retireentries!(L, entries)
     foreach(e -> delete!(L.instances, e.id), entries)
 end
 
+function mount!(L, entries, components)
+    foreach((e, c) -> instantiateentry!(L, e, c), entries, components)
+    settle!(L.runtime)
+end
+
+function replaceentries!(L, removed, added, cache)
+    enabled = filter(e -> !e.disabled, added)
+    components = map(e -> entrycomponent(L, cache, e), enabled)
+    retireentries!(L, removed)
+    try
+        mount!(L, enabled, components)
+        for f in fibers(L.runtime)
+            f.phase === Failed && throw(f.failure)
+        end
+    catch
+        retireentries!(L, enabled)
+        previous = filter(e -> !e.disabled, removed)
+        mount!(L, previous, map(e -> entrycomponent(L, L.cache, e), previous))
+        rethrow()
+    end
+    foreach(e -> delete!(L.entries, e.id), removed)
+    foreach(e -> (L.entries[e.id] = e), added)
+    L.cache = cache
+    L.generation += 1
+end
+
 "Paper §5.2.1 and §4.4, configuration revision as retire/remove/reinsert: https://arxiv.org/pdf/2608.25512v1#page=65"
 function reconcile!(L::Loader, C)
     (; removed, added) = reconcile(values(L.entries), C)
-    enabled = filter(e -> !e.disabled, added)
-    cache = copy(L.cache)
-    components = map(e -> entrycomponent(L, cache, e), enabled)
-    retireentries!(L, removed)
-    foreach(e -> delete!(L.entries, e.id), removed)
-    foreach(e -> (L.entries[e.id] = e), added)
-    foreach((e, c) -> instantiateentry!(L, e, c), enabled, components)
-    L.cache = cache
-    settle!(L.runtime)
+    isempty(removed) && isempty(added) || replaceentries!(L, removed, added, copy(L.cache))
     L
 end
 
 "Paper Algorithm 10, transactional module reload: https://arxiv.org/pdf/2608.25512v1#page=69"
 function reload!(L::Loader, stashed; externals=Set{String}())
     B, X = classifymodules(stashed, externals, L.imports)
-    B, stale = detectstaleentries(values(L.entries), B, X, L.imports)
-    E = filter(e -> !e.disabled, stale)
-    backup = L.cache
-    cache = copy(backup)
+    sources = Iterators.filter(e -> !isnothing(e.url), values(L.entries))
+    B, stale = detectstaleentries(sources, B, X, L.imports)
+    cache = copy(L.cache)
     foreach(u -> delete!(cache, u), B)
-    C = map(e -> entrycomponent(L, cache, e), E)
-    try
-        retireentries!(L, E)
-        foreach((e, c) -> instantiateentry!(L, e, c), E, C)
-        settle!(L.runtime)
-        for f in (L.runtime.fibers[L.instances[e.id]] for e in E)
-            f.phase === Failed && throw(f.failure.ex)
-        end
-        L.cache = cache
-    catch
-        C₀ = map(e -> entrycomponent(L, backup, e), E)
-        retireentries!(L, E)
-        foreach((e, c) -> instantiateentry!(L, e, c), E, C₀)
-        settle!(L.runtime)
-        L.cache = backup
-        rethrow()
-    end
+    isempty(stale) || replaceentries!(L, stale, stale, cache)
     stale
 end
 

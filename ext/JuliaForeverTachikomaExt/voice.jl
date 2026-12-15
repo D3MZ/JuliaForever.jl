@@ -115,7 +115,7 @@ include("codexvoice.jl")
 function startvoice!(model, mode)
     action = Val(mode)
     plugin = get(terminalplugins(model.submit), voiceplugin(action), nothing)
-    if plugin === nothing || plugin isa DisabledCapability
+    if plugin === nothing
         attach!(model, voiceunavailable(action))
     else
         startvoice!(model, mode, plugin)

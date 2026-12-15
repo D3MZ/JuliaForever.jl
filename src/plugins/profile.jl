@@ -25,14 +25,10 @@ end
 function composeagent(plugins, values; env=ENV, root=pwd(), directory=joinpath(root, ".juliaforever"), pluginbase=root)
     selection = get(values, :plugins, (;))
     extensions = discoverplugins(BUILTINENTRIES, get(selection, :roots, ()), pluginbase)
-    excluded = map(Symbol, get(selection, :disabled, ()))
-    required = (runrequirements()..., hostrequirements()..., settingsrequirements()...)
-    blocked = intersect(required, excluded)
-    isempty(blocked) || throw(ArgumentError("Cannot disable required plugin roles: $(join(blocked, ", "))."))
     entries = merge(BUILTINENTRIES, extensions)
     settings = resolvesettings(values)
     settings = merge(settings, (; pluginentries=extensions, tools=merge(plugintools(extensions), settings.tools)))
-    plugins = merge(instantiateplugins(withoutroles(extensions, excluded), (; root, directory, env)), plugins)
+    plugins = merge(instantiateplugins(extensions, (; root, directory, env)), plugins)
     route = Val(settings.model.protocol)
     if route isa NativeResponses && (plugins.provider isa Provider || plugins.provider === provider)
         plugins = merge(plugins, (; provider=Fix1(provider, route)))
@@ -45,8 +41,7 @@ function composeagent(plugins, values; env=ENV, root=pwd(), directory=joinpath(r
     elseif !isempty(get(env, credentialname(Val(:openai)), ""))
         plugins = merge(instantiateplugins((entries.live_voice,), (; env, voice=get(settings, :live_voice, DEFAULTS.live_voice))), plugins)
     end
-    tools = (; (entry for entry in pairs(settings.tools) if last(entry).owner ∉ excluded)...)
-    agent = agentprofile(Agent(withoutroles(plugins, excluded), merge(settings, (; tools))))
+    agent = configured(plugins, settings)
     meshagent(agent, root, directory)
 end
 
@@ -71,13 +66,20 @@ function basesettings(env)
 end
 
 defaultsettings(env=ENV) = resolvesettings(mergesettings(basesettings(env), environmentsettings(env)))
-Agent(; plugins=baseplugins(), settings=defaultsettings()) = Agent(plugins, settings)
+Agent(; plugins=baseplugins(), settings=defaultsettings()) = configured(plugins, settings)
 
-settingsrequirements() = (:settings,)
+function configured(plugins, settings)
+    if haskey(settings, :plugins)
+        defaults = merge(settings, (; configuredplugins=plugins, configuredtools=settings.tools))
+        configure!(PluginRegistry(), plugins, defaults)
+    else
+        Agent(plugins, settings)
+    end
+end
 
 function Agent(path::AbstractString; root=pwd(), directory=joinpath(root, ".juliaforever"), plugins=baseplugins(; root, directory), overrides=(;))
     profile = loadsettings(path)
-    requireplugins(plugins, settingsrequirements())
+    requireplugins(plugins, (:settings,))
     values = plugins.settings((defaults=mergesettings(basesettings(ENV), environmentsettings(ENV)), profile, overrides))
     composeagent(plugins, values; root, directory, pluginbase=dirname(abspath(path)))
 end

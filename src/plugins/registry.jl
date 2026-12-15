@@ -1,74 +1,104 @@
-struct PluginRegistry
+struct PluginRegistry{L}
     runtime::Cordis.Runtime
+    loader::L
     snapshot::Lockable{RefValue{NamedTuple},ReentrantLock}
 end
 
 function PluginRegistry(plugins::NamedTuple=(;))
-    registry = PluginRegistry(Cordis.Runtime(), Lockable(Ref{NamedTuple}((; plugins=(;), disabled=(;), generation=0))))
-    updateplugins!(registry, plugins)
+    loader = Cordis.Loader(Dict{String,Tuple}())
+    profile = (; plugins=(;), generation=loader.generation)
+    state = (; profile, roles=(), tools=(;), host=nothing)
+    registry = PluginRegistry(loader.runtime, loader, Lockable(Ref{NamedTuple}(state)))
+    isempty(plugins) || updateplugins!(registry, plugins)
     registry
 end
 
-registrystate(registry) = lock(getindex, registry.snapshot)
-pluginprofile(registry) = registrystate(registry)[(:plugins, :generation)]
+pluginprofile(registry) = lock(state -> state[].profile, registry.snapshot)
+pluginvalues(registry::PluginRegistry, names::Tuple) = pluginprofile(registry).plugins[names]
 
-function pluginvalues(registry::PluginRegistry, names::Tuple)
-    plugins = pluginprofile(registry).plugins
-    plugins[names]
+project(plugin, metadata) = plugin
+function provision(name, callback, dependencies=(); disabled=false)
+    effect = Cordis.provide(name, callback; ψ=project)
+    Cordis.Entry(name, nothing, Cordis.Component(; dependencies, provisions=(name,), effects=(effect,)); disabled)
 end
 
-@nospecializeinfer function reconcileplugins!(@nospecialize(configure), registry)
-    lock(registry.snapshot) do state
-        desired = configure(state[].plugins)
-        disabled = (; (name => entry for (name, entry) in pairs(state[].disabled) if haskey(desired, name) && desired[name] === entry.fallback)...)
-        publishplugins!(registry.runtime, state, desired, disabled)
-    end
+dependencies(entry::Plugin) = entry.dependencies
+pluginentry(name, callback, entries; disabled=false) = provision(name, callback, dependencies(get(entries, name, nothing)); disabled)
+componententries(::Nothing) = BUILTINENTRIES
+componententries(settings) = merge(BUILTINENTRIES, get(settings, :pluginentries, (;)))
+toolid(name) = Symbol("#tool:", name)
+dependencies(tool::Capability) = (tool.owner,)
+
+toolnames(entry::Plugin) = keys(entry.tools)
+toolnames(info) = get(info, :tools, ())
+function toolentry(name, tool, metadata=(;))
+    aliases = (role for (role, info) in pairs(metadata) if name in toolnames(info))
+    provision(toolid(name), tool, Tuple(union(dependencies(tool), aliases)))
 end
 
-@nospecializeinfer function publishplugins!(runtime, state, @nospecialize(desired), @nospecialize(disabled))
-    profile = state[]
-    context = Cordis.Context(runtime)
-    (; removed, added) = Cordis.reconcile!(context, profile.plugins, desired; same=(===)) do name, callback
-        Cordis.Component(; provisions=(name,), effects=(Cordis.provide(name, callback),))
-    end
-    if isempty(removed) && isempty(added) && disabled === profile.disabled
-        profile
-    else
-        names = Tuple(name for name in union(keys(profile.plugins), keys(desired)) if haskey(desired, name))
-        plugins = NamedTuple{names}(map(name -> Cordis.lookup(context, name), names))
-        state[] = (; plugins, disabled, generation=profile.generation + 1)
+function bindings(context, names, key=identity)
+    (; (name => Cordis.lookup(context, key(name)) for name in names if haskey(context, key(name)))...)
+end
+
+@nospecializeinfer function publish!(registry, state, @nospecialize(plan), @nospecialize(agent))
+    context = Cordis.Context(registry.runtime)
+    plugins = bindings(context, plan.roles)
+    profile = (; plugins, generation=registry.loader.generation)
+    tools = bindings(context, keys(plan.tools), toolid)
+    snapshot = snapshot!(plan.host, agent, plugins, tools)
+    state[] = merge(plan, (; profile))
+    snapshot
+end
+
+snapshot!(::Nothing, ::Nothing, plugins, tools) = nothing
+snapshot!(::Nothing, settings, plugins, tools) = Agent(plugins, merge(settings, (; tools)))
+
+@nospecializeinfer function reconcileplugins!(registry, state, @nospecialize(entries), @nospecialize(plan), @nospecialize(agent)=nothing)
+    Cordis.reconcile!(registry.loader, entries)
+    if agent !== nothing || registry.loader.generation != state[].profile.generation
+        publish!(registry, state, plan, agent)
     end
 end
 
 @nospecializeinfer function updateplugins!(registry::PluginRegistry, @nospecialize(additions::NamedTuple=(;)); remove=())
-    profile = reconcileplugins!(registry) do old
-        merge(withoutroles(old, remove), additions)
-    end
-    (; profile.plugins, profile.generation)
-end
-
-function setplugin!(registry::PluginRegistry, name::Symbol, enabled::Bool, aliases)
     lock(registry.snapshot) do state
-        (; plugins, disabled) = state[]
-        callback = plugins[name]
-        if enabled == !haskey(disabled, name)
-            state[]
-        elseif enabled
-            publishplugins!(registry.runtime, state, merge(plugins, (; name => disabled[name].saved)), withoutroles(disabled, (name,)))
-        else
-            fallback = disabledcallback(Val(name))
-            entry = (; saved=callback, fallback, aliases)
-            publishplugins!(registry.runtime, state, merge(plugins, (; name => fallback)), merge(disabled, (; name => entry)))
+        plan = state[]
+        roles = Tuple(union(setdiff(plan.roles, remove), keys(additions)))
+        requireplugins(roles, dependencies(typeof(plan.host)))
+        entries = copy(registry.loader.entries)
+        foreach(name -> delete!(entries, name), remove)
+        for (name, callback) in pairs(additions)
+            entries[name] = pluginentry(name, callback, componententries(plan.host))
         end
+        reconcileplugins!(registry, state, values(entries), merge(plan, (; roles)))
+        state[].profile
     end
 end
 
-function agentprofile(agent, plugins=agent.plugins, disabled=(;))
-    aliases = Iterators.flatten(entry.aliases for entry in values(disabled))
-    configured = agent.settings.tools
-    eligible((name, tool)) = name ∉ aliases && toolenabled(tool.owner, plugins, disabled)
-    tools = all(eligible, pairs(configured)) ? configured : (; (pair for pair in pairs(configured) if eligible(pair))...)
-    plugins === agent.plugins && tools === configured ? agent : Agent(plugins, merge(agent.settings, (; tools)); scheduler=agent.scheduler)
+function configure!(registry, plugins, settings; host=nothing, agent=settings, existing=false)
+    lock(registry.snapshot) do state
+        selection = get(settings, :plugins, (;))
+        disabled = map(Symbol, get(selection, :disabled, ()))
+        definitions = componententries(settings)
+        roles = existing ? state[].roles : keys(plugins)
+        requireplugins(setdiff(roles, disabled), dependencies(Host))
+        tools = get(settings, :configuredtools, settings.tools)
+        entries = NamedTuple[existing ? registry.loader.entries[name] : pluginentry(name, plugins[name], definitions; disabled=name in disabled) for name in roles]
+        if host !== nothing
+            tools = merge(tools, plugintools(map(name -> definitions[name], CHAT_ROLES)))
+            push!(entries, timerentry(host, settings.automations))
+        end
+        append!(entries, toolentry(name, tool, definitions) for (name, tool) in pairs(tools))
+        reconcileplugins!(registry, state, entries, (; host, roles, tools), agent)
+    end
 end
 
-toolenabled(owner::Symbol, plugins, disabled) = haskey(plugins, owner) && !haskey(disabled, owner)
+function setplugin!(registry, name, enabled)
+    lock(registry.snapshot) do state
+        entries = registry.loader.entries
+        name in state[].roles || throw(KeyError(name))
+        replacement = merge(entries[name], (; disabled=!enabled))
+        desired = (entry.id === name ? replacement : entry for entry in values(entries))
+        reconcileplugins!(registry, state, desired, state[])
+    end
+end

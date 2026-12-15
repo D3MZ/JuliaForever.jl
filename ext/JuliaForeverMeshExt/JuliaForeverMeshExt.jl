@@ -65,14 +65,14 @@ function meshrun(agent, node, session; emit=identity, ancestry=Dict())
     configured = meshagent(agent, node)
     account = meshaccount(configured.journal, ancestry)
     Run(configured, session, nothing, Symbol(uuid4()), emit, emit, (Threads.Atomic{Bool}(true),),
-        configured.plugins.skills(configured.settings.skills), childruns(session), account, ActionInbox(), Threads.Atomic{Bool}(false))
+        JuliaForever.skills(configured), childruns(session), account, ActionInbox(), Threads.Atomic{Bool}(false))
 end
 
 meshnotice(node, id, notice::Notice) = notice
 meshnotice(node, id, notice::Notice{StreamDelta}) = Fabric.publish!(node, id, string(notice.value.kind), notice.value.text)
 
 function meshprofile(agent)
-    skills = agent.plugins.skills(agent.settings.skills)
+    skills = JuliaForever.skills(agent)
     Dict("model" => settingsfields(agent.settings.model), "system" => agent.settings.system,
         "options" => meshvalue(agent.settings.options), "limits" => meshvalue(agent.settings.limits),
         "tool_results" => meshvalue(agent.settings.tool_results), "read" => settingsfields(agent.settings.read),
@@ -427,7 +427,7 @@ function (driver::MeshDriver)(agent, source, input, id, emit, observe, control, 
     meshcomplete!(agent.journal, response, account[])
     checkpoint[] = completed
     emit(Notice(session.id, id, :commit, commit))
-    emit(Notice(session.id, id, :usage, agent.plugins.usage((; history=completed.history, prices=agent.settings.prices))))
+    emit(Notice(session.id, id, :usage, usage(agent, completed.history)))
     emit(Notice(session.id, id, :finished, completed))
     completed
 end

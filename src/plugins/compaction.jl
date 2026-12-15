@@ -25,3 +25,4 @@ eventtext(event::ContextSelection) = event.summary
 
 struct Compaction <: Component end
 implementation(::Compaction) = compact
+dependencies(::Type{Compaction}) = (:context,)

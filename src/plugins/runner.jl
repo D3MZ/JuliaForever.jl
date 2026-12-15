@@ -1,4 +1,4 @@
-runrequirements() = (:policy, :context, :provider, :authentication, :journal, :limits)
+dependencies(::Type{Agent}) = (:policy, :context, :provider, :authentication, :journal, :limits)
 
 struct ToolRequest{A,F,R}
     session::Session
@@ -165,7 +165,7 @@ end
 
 @nospecializeinfer function publish(run, session, kind, @nospecialize(value))
     notice = Notice(session.id, run.id, kind, value)
-    run.agent.plugins.logging(notice)
+    lognotice(logging(run.agent), notice)
     run.emit(notice)
 end
 
@@ -176,11 +176,11 @@ end
     charge!(journal, run.account, recordedcost(run.agent.settings.prices, events))
     savecheckpoint(journal, commit, run.account)
     publish(run, next, :commit, commit)
-    publish(run, next, :usage, run.agent.plugins.usage((; history=next.history, prices=run.agent.settings.prices)))
+    publish(run, next, :usage, usage(run.agent, next.history))
     (next, next)
 end
 
-tracepoint(run, session, kind, fields=(;)) = rundiagnostic(run.agent.plugins.logging, session.id, run.id, kind, fields)
+tracepoint(run, session, kind, fields=(;)) = rundiagnostic(logging(run.agent), session.id, run.id, kind, fields)
 providerend(::Event) = :provider_finished
 providerend(::Failure) = :provider_failed
 modelfailure(error) = RunFailure(sprint(showerror, error))
@@ -256,8 +256,8 @@ function executetool(run, session, call, operation=perform)
     tracepoint(run, session, :tool_started, fields)
     try
         invocation = parse(run.agent.capabilities[call.name], call.arguments)
-        logging, sessionid, runid = run.agent.plugins.logging, session.id, run.id
-        trace = (kind, extra) -> rundiagnostic(logging, sessionid, runid, kind, (; fields..., extra...))
+        logger, sessionid, runid = logging(run.agent), session.id, run.id
+        trace = (kind, extra) -> rundiagnostic(logger, sessionid, runid, kind, (; fields..., extra...))
         value = ScopedValues.with(TOOL_TRACE => trace) do
             decision = authorize(CONVERSATION[], run, call)
             decision === nothing ? operation(run, session, invocation, call.id) : decision
@@ -328,17 +328,17 @@ realize(run, ::StatusIntent, reply) = lock(children -> Tuple((; run=string(id), 
 function drive(agent, source, input, id, emit, observe, control, children, checkpoint, account, inbox, clock, handoff)
     scheduled = clock.scheduled
     previous = previoushandle(unwrap(source))
-    logging, sessionid = agent.plugins.logging, checkpoint[].id
+    logger, sessionid = logging(agent), checkpoint[].id
     if previous !== nothing && !istaskdone(previous.task)
-        rundiagnostic(logging, sessionid, id, :run_waiting, (; predecessor=previous.id))
+        rundiagnostic(logger, sessionid, id, :run_waiting, (; predecessor=previous.id))
     end
     session = initialsession(source, account, agent.settings.prices)
     isassigned(account) || (account[] = costaccount(agent.plugins.journal))
     checkpoint[] = session
     clock.started[] = time_ns()
-    rundiagnostic(logging, sessionid, id, :run_active, (; queued_ms=elapsedms(scheduled),
+    rundiagnostic(logger, sessionid, id, :run_active, (; queued_ms=elapsedms(scheduled),
         predecessor=previous === nothing ? nothing : previous.id, predecessor_failed=previous !== nothing && istaskfailed(previous.task)))
-    run = Run(agent, session, input, id, emit, observe, control, agent.plugins.skills(agent.settings.skills), children, account[], inbox, handoff)
+    run = Run(agent, session, input, id, emit, observe, control, skills(agent), children, account[], inbox, handoff)
     publish(run, session, :account, run.account)
     for next in run
         checkpoint[] = next
@@ -407,7 +407,7 @@ function submit(agent::Agent, source, input::Union{Event,Nothing}=nothing; id::S
         catch error
             backtrace = catch_backtrace()
             exception = failurefields(error, backtrace)
-            rundiagnostic(agent.plugins.logging, initial.id, id, :run_failed, (; duration_ms=elapsedms(clock.scheduled), exception...))
+            rundiagnostic(logging(agent), initial.id, id, :run_failed, (; duration_ms=elapsedms(clock.scheduled), exception...))
             report!(RUN_INCIDENTS[], :runner, :run, error, backtrace)
             failure = modelfailure(error)
             invokelatest(complete, runresult(id, initial.id, failure))
@@ -425,7 +425,7 @@ function submit(agent::Agent, source, input::Union{Event,Nothing}=nothing; id::S
     register(handle)
     handoff!(origin)
     notice = Notice(handle.session, id, :started, handle)
-    invokelatest(agent.plugins.logging, notice)
+    invokelatest(lognotice, logging(agent), notice)
     emit(notice)
     notify(ready)
     handle

@@ -53,7 +53,7 @@ end
 
 (files::FileTools)(request) = files(Val(request.operation), request)
 (files::FileTools)(operation, request) = files(operation; pairs(request.arguments)...)
-(files::FileTools)(operation::Val{:read}, request) = files(operation; pairs(request.arguments)..., settings=request.run.agent.settings.read, assets=assetsource(request.run.agent.plugins.assets))
+(files::FileTools)(operation::Val{:read}, request) = files(operation; pairs(request.arguments)..., settings=request.run.agent.settings.read, assets=assetsource(get(request.run.agent.plugins, :assets, nothing)))
 (files::FileTools)(::Val{:image_asset}, request) = imageasset(files, request.arguments.path, request.run.agent.settings.read, assetsource(get(request.run.agent.plugins, :assets, nothing)))
 (files::FileTools)(::Val{:crop}, request) = crop(files, request.arguments, request.run.agent.settings.read, assetsource(get(request.run.agent.plugins, :assets, nothing)))
 
@@ -393,6 +393,7 @@ end
     text::String
 end
 
+dependencies(tool::Capability{ImageAsset}) = (tool.owner, :assets)
 componenttools(::Type{FileTools}) = (
     read=Capability(:files, :read, "Read UTF-8 text or images. Offset is a line number; 0 and 1 start at the top. Use the returned offset to page; process bulk CSV/TSV/JSONL data locally instead of paging through it.", ReadFile; execution=ParallelTools()),
     image_asset=Capability(:files, :image_asset, "Register a local raster image for embedding in a reply gallery. Returns an asset ID without attaching pixels to model context.", ImageAsset; execution=ParallelTools()),

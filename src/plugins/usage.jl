@@ -79,6 +79,8 @@ cost(account::CostAccount) = addcost(account.prior, lock(totals -> get(totals, l
 struct Usage <: Component end
 implementation(::Usage) = usage
 
-disabledcallback(::Val{:usage}) = Returns(merge(EMPTYUSAGE, (; cost=nothing)))
+usage(agent::Agent, history) = usage(get(agent.plugins, :usage, nothing), history, agent.settings.prices)
+usage(::Nothing, history, prices) = (; EMPTYUSAGE..., cost=nothing)
+usage(meter, history, prices) = meter((; history, prices))
 
 componentcategory(::Type{Usage}) = "Observability"

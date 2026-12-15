@@ -23,10 +23,10 @@ end
 Base.getindex(state::HostState) = @atomic state.value
 Base.setindex!(state::HostState, value) = @atomic state.value = value
 
-struct Host{F,R}
+struct Host{F,R,P}
     state::Lockable{HostState,ReentrantLock}
     events::Channel{Notice}
-    registry::PluginRegistry
+    registry::P
     savepreferences::F
     repair::R
 end
@@ -36,7 +36,7 @@ Session(journal::MemoryJournal, id::Symbol) = lock(records -> Session(id, get(re
 Session(id::Symbol, ::Nothing) = Session(id)
 Session(id::Symbol, record::Union{Commit,CostCheckpoint}) = Session(id, restore(checkpoint(record)).history)
 
-function Host(agent::Agent=Agent(); session=Session(agent.journal, :main), registry=PluginRegistry(agent.plugins), savepreferences=(_, patch) -> patch, repair=nothing)
+function Host(agent::Agent=Agent(); session=Session(agent.journal, :main), registry=PluginRegistry(), savepreferences=(_, patch) -> patch, repair=nothing)
     entries = Dict{Symbol,Session}(id => restore(agent.journal(:load, id)) for id in messageids(session))
     entries[session.id] = session
     sessions = SessionTable(entries)
@@ -46,21 +46,15 @@ function Host(agent::Agent=Agent(); session=Session(agent.journal, :main), regis
     desk = Desk(agent.journal, agent.settings)
     access = WebAccess(storage(agent.journal, "devices.json"), agent.settings.web)
     state = (; agent, active=session.id, sessions, runs, pending, owners, desk, access)
-    host = Host(Lockable(HostState(state)), Channel{Notice}(Inf), registry, savepreferences, repair)
+    host = Host(Lockable(HostState(state), registry.snapshot.lock), Channel{Notice}(Inf), registry, savepreferences, repair)
     restorechats!(host)
-    startautomations!(host)
+    install!(host, agent; existing=!isempty(registry.loader.entries))
     host
 end
 
-hostrequirements() = (:commands, :keybindings)
-
-function currenthost(host, state)
-    (; plugins, disabled) = registrystate(host.registry)
-    agent = agentprofile(state.agent, plugins, disabled)
-    agent === state.agent ? state : merge(state, (; agent))
-end
-
-hoststate(host) = lock(value -> currenthost(host, value[]), host.state)
+dependencies(::Type{<:Host}) = (dependencies(Agent)..., :commands, :keybindings, :settings)
+componententries(host::Host) = componententries(settings(host))
+hoststate(host) = host.state.value[]
 settings(host::Host) = host.state.value[].agent.settings
 activesession(host) = lock(value -> visible(value[].sessions[value[].active]), host.state)
 
@@ -70,12 +64,24 @@ function updatehost(host, change)
     end
 end
 
-function install!(host, agent)
-    updatehost(host, state -> begin
-        profile = reconcileplugins!(Returns(agent.plugins), host.registry)
-        merge(state, (; agent=Agent(profile.plugins, agent.settings; scheduler=agent.scheduler)))
-    end)
-    agent
+function install!(host, agent; existing=false)
+    plugins = merge(get(agent.settings, :configuredplugins, (;)), agent.plugins)
+    configure!(host.registry, plugins, agent.settings; host, agent, existing)
+end
+
+snapshot!(host::Host, ::Nothing, plugins, tools) = snapshot!(host, hoststate(host).agent, plugins, tools)
+function snapshot!(host::Host, agent::Agent, plugins, tools)
+    snapshot = Agent(plugins, merge(agent.settings, (; tools)); scheduler=agent.scheduler)
+    updatehost(host, state -> merge(state, (; agent=snapshot)))
+    snapshot
+end
+
+function Base.close(host::Host)
+    lock(host.state) do _
+        registry = host.registry
+        reconcileplugins!(registry, registry.snapshot.value, (), (; host=nothing, roles=(), tools=(;)))
+        close(host.events)
+    end
 end
 
 remember(host, notice::Notice) = remember(host, Val(notice.kind), notice.value)
@@ -131,10 +137,10 @@ submit(host::Host, selected, event::Event; adapt=identity) = enqueue!(host, sele
 function enqueue!(host::Host, selected, event, adapt; client="")
     ScopedValues.with(RUN_INCIDENTS => repairsink(host)) do
         lock(host.state) do value
-            state = currenthost(host, value[])
+            state = value[]
             chat = target(state, selected)
             ScopedValues.with(CONVERSATION => Conversation(host, chat, client)) do
-                enqueue!(host, state, chat, adapt(projectagent(state, chat)), event)
+                enqueue!(host, state, chat, adapt(projectagent(host, state, chat)), event)
             end
         end
     end
@@ -146,7 +152,7 @@ function enqueue!(host, state, id, agent, event)
 end
 
 dispatchcommand(host, selected, ::Val{:submit}, text, adapt=identity) = submit(host, selected, UserMessage(text); adapt)
-dispatchcommand(host, selected, ::Val{:compact}, summary) = submit(host, selected, Compact(summary))
+dispatchcommand(host, selected, ::Val{:compact}, summary) = haskey(hoststate(host).agent.plugins, :compaction) ? submit(host, selected, Compact(summary)) : InvalidCommand("Compaction is disabled.")
 
 activate!(value, ::Nothing, id) = (value[] = merge(value[], (; active=id)))
 activate!(value, ::Symbol, id) = value[]
@@ -200,7 +206,7 @@ end
 
 function dispatchcommand(host, selected, ::Val{:resume}, name)
     lock(host.state) do value
-        state = currenthost(host, value[])
+        state = value[]
         id = Symbol(name)
         source = get(state.runs, id, get(state.sessions, id, Session(id)))
         activate!(value, selected, id)
@@ -348,15 +354,15 @@ function dispatchcommand(host, selected, ::Val{:cancel}, _)
     session = target(state, selected)
     ids = Iterators.flatten(((session,), messageids(state.sessions[session])))
     running = [handle for id in ids for handle in get(state.pending, id, ()) if !istaskdone(handle.task)]
-    logging = state.agent.plugins.logging
+    logger = logging(state.agent)
     if isempty(running)
         previous = get(state.runs, session, nothing)
-        rundiagnostic(logging, session, previous === nothing ? :none : previous.id, :cancel_ignored,
+        rundiagnostic(logger, session, previous === nothing ? :none : previous.id, :cancel_ignored,
             (; last_run_failed=previous !== nothing && istaskfailed(previous.task)))
         "No active run."
     else
         for handle in running
-            rundiagnostic(logging, handle.session, handle.id, :cancel_requested)
+            rundiagnostic(logger, handle.session, handle.id, :cancel_requested)
             stop!(handle)
         end
         "Stopping at next action boundary."

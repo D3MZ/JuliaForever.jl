@@ -3,6 +3,7 @@ const TerminalModel = Terminal
 
 struct TerminalPlugin <: Component end
 componentname(::Type{TerminalPlugin}) = :terminal
+dependencies(::Type{TerminalPlugin}) = (:keybindings,)
 component(::Type{TerminalPlugin}, options) = launchterminal
 componentcategory(::Type{TerminalPlugin}) = "Interfaces"
 

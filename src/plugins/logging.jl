@@ -70,7 +70,10 @@ function (logging::RunLog)(notice::Notice)
     notice
 end
 
-disabledcallback(::Val{:logging}) = identity
+logging(agent::Agent) = get(agent.plugins, :logging, nothing)
+lognotice(::Nothing, notice) = nothing
+lognotice(logger, notice) = logger(notice)
+rundiagnostic(::Nothing, session, run, kind, fields=(;)) = nothing
 
 component(::Type{RunLog}, options) = lognotice
 componentname(::Type{RunLog}) = :logging

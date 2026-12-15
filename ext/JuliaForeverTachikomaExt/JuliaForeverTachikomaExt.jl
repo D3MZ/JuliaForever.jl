@@ -7,14 +7,14 @@ using JuliaForever
 import JuliaForever: Terminal, appterminal, appintro, startable, booted, terminalapp, launchterminal, terminalbuffer, renderterminal, replayintro, replaychat
 import JuliaForever: submit, parsecommand, keycommand, modelentry, palette, weburl
 import JuliaForever: signature, incidenttitle, sessiononly, mitigation, tracedata, repairsink, budget, workload
-using JuliaForever: DEFAULTS, IntroSettings, apphost, apppreferences, loadapppreferences, introsettings, registrystate, requireplugins, settings, setpreferences!
+using JuliaForever: DEFAULTS, IntroSettings, apphost, apppreferences, loadapppreferences, introsettings, requireplugins, settings, setpreferences!
 using JuliaForever: SessionTable, ChatMessage, owner, conversations, messageids, visible, present!, refreshview, eventtext, restore, sanitize
 using JuliaForever: CardKey, GroupKey, ActivityKey, ActivityClock, ToolCard, transcript, activity!, queuelabels!, activitygrouped, activitytime, cardtext, iscode, payload, resulttext, groupkey, grouplabel, callcount, describecall
 using JuliaForever: DEFAULTKEYBINDINGS, commanddraft, SLASHCOMMANDS, KeyHints, bindinghelp, bindingmap, fit, keyhints, dispatchcommand, InvalidCommand
 using JuliaForever: CostAccount, cost, modeldescription, subscription, ModelCatalogue, ModelEntry, cataloguepolicy, modelcatalogue, iscurrent, ismodelid, modellabel, modelmessage, modelslot, selectmodel!, supportsreasoning, thinkingcaption, thinkinglevels
 using JuliaForever: fastsettings, skillpaths, skillname, codexmode, resultbudget, themes, themegroup, themelabel, themestatus, settheme!, findtheme, islight
 import JuliaForever: deliver!
-using JuliaForever: Decision, questions, shortid, agents, runlabel, runstate, runseconds, runcaption, DisabledCapability, TOOL_TRACE, SCREEN_TARGET, screenagent, setpanel!
+using JuliaForever: Decision, questions, shortid, agents, runlabel, runstate, runseconds, runcaption, TOOL_TRACE, SCREEN_TARGET, screenagent, setpanel!
 using JuliaForever: Bars, Gallery, VisualProblem, VisualSource, assetsource, barvalue, hasvisual, replyparts, visualassets, magickread, rasterinput, pathofasset
 using JuliaForever: ChatGPT, Codex, CodexVoice, CodexError, DICTATION_RATE, LIVE_AUDIO_RATE, killprocess, voicemessage, wave, withvoice
 using JuliaForever: HTTP, JSON, WebLink, WebPublication, startweb, stopweb, websettings, weblink, issue!, jsoninput

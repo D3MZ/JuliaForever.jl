@@ -77,7 +77,7 @@ function imagefile(shell, path, request)
     settings = request.run.agent.settings.read
     files = FileTools(shell.root)
     target = readpath(files, path)
-    isfile(target) ? files(Val(:read); path=target, limit=0, settings, assets=assetsource(request.run.agent.plugins.assets)) : (; error="Image not found: $path")
+    isfile(target) ? files(Val(:read); path=target, limit=0, settings, assets=assetsource(get(request.run.agent.plugins, :assets, nothing))) : (; error="Image not found: $path")
 end
 
 function previews(output, shell, paths, request)

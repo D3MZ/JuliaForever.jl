@@ -1,5 +1,5 @@
 terminalsettings(callback::HostSubmission) = settings(callback.x)
-terminalplugins(callback::HostSubmission) = registrystate(callback.x.registry).plugins
+terminalplugins(callback::HostSubmission) = pluginprofile(callback.x.registry).plugins
 
 function appterminal(host; launch=nothing, options...)
     agent = hoststate(host).agent

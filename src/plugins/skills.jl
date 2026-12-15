@@ -12,6 +12,8 @@ loadskills(request) = Tuple(skill for skill in discoverskills(request.roots) if 
 struct Skills <: Component end
 implementation(::Skills) = loadskills
 
-disabledcallback(::Val{:skills}) = Returns(())
+skills(agent::Agent) = skills(get(agent.plugins, :skills, nothing), agent.settings.skills)
+skills(::Nothing, options) = ()
+skills(loader, options) = loader(options)
 
 componentcategory(::Type{Skills}) = "Tools"

@@ -62,17 +62,12 @@ message(session, index) = (; id=messageid(index), prompt=eventtext(first(session
     query::String
 end
 
-function chattools(plugins, tools)
-    entries = filter(entry -> entry.role in CHAT_ROLES && haskey(plugins, entry.role) && !(plugins[entry.role] isa DisabledCapability), DEFAULTENTRIES)
-    merge(tools, plugintools(entries))
-end
-
 function chatagent(agent, host, state, chat)
     active = [messageid(index) for (index, id) in enumerate(messageids(chat)) if any(handle -> !istaskdone(handle.task), get(state.pending, id, ()))]
     instructions = "Handle this message independently. Use `messages` to look up other messages in this chat if needed. Chat: $(chat.id). Other messages running at submission ($(length(active))): [$(join(active, ", "))]."
     tool = Capability(:messages, :messages, "Look up prior spoken or typed prompts and finished replies in this chat by message ID or text. Use an empty query for all messages. This never waits for a reply.", FindMessages; operation=:search)
     plugins = merge(agent.plugins, (; messages=request -> messages(host, chat.id, request)))
-    tools = merge(chattools(plugins, agent.settings.tools), (; messages=tool))
+    tools = merge(agent.settings.tools, (; messages=tool))
     settings = merge(agent.settings, (; system=agent.settings.system * "\n\n" * instructions, tools))
     Agent(plugins, settings; scheduler=agent.scheduler)
 end

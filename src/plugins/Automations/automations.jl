@@ -32,6 +32,7 @@ mutable struct Automations
 end
 component(::Type{Automations}, options) = Automations(ReentrantLock(), nothing, Calendar(), nothing)
 componentcategory(::Type{Automations}) = "Tools"
+dependencies(::Type{Automations}) = (:journal,)
 
 @kwdef struct ScheduleAction <: Arguments
     action::String
@@ -51,13 +52,18 @@ const MISSED = ("skip", "latest", "all")
 epoch() = floor(Int, time())
 instant(seconds) = string(Dates.unix2datetime(seconds), 'Z')
 
-function startautomations!(host)
-    service = get(host.state.value[].agent.plugins, :automations, nothing)
-    if service isa Automations
-        config = settings(host).automations
-        config.interval_seconds > 0 && config.grace_seconds >= config.interval_seconds && config.missed in MISSED || throw(ArgumentError("Set a positive automation interval, grace >= interval and missed = skip, latest or all."))
-        service.path = storage(host.state.value[].agent.journal, "automations.json")
-        service.calendar = stored(service.path, Calendar)
+function timerentry(host, config)
+    start = context -> activate!(context, host, Cordis.resolve(context, :automations), config)
+    Cordis.Entry(Symbol("#timer"), nothing, Cordis.Component(; dependencies=(:automations, :journal), effects=(start,)))
+end
+
+activate!(context, host, service, config) = (context, identity)
+function activate!(context, host, service::Automations, config)
+    config.interval_seconds > 0 && config.grace_seconds >= config.interval_seconds && config.missed in MISSED || throw(ArgumentError("Set a positive automation interval, grace >= interval and missed = skip, latest or all."))
+    path = storage(Cordis.resolve(context, :journal), "automations.json")
+    if service.timer === nothing || service.path != path
+        service.path = path
+        service.calendar = stored(path, Calendar)
         if any(run -> run.status == "running", service.calendar.history)
             transaction!(service) do calendar
                 map!(calendar.history, calendar.history) do run
@@ -65,14 +71,16 @@ function startautomations!(host)
                 end
             end
         end
-        service.timer = Timer(0; interval=config.interval_seconds) do timer
-            if !isopen(host.events)
-                close(timer)
-            elseif lock(() -> !isempty(service.calendar.schedules), service.lock) && get(pluginprofile(host.registry).plugins, :automations, nothing) === service
-                tick!(host, service)
-            end
+    end
+    timer = Timer(0; interval=config.interval_seconds) do timer
+        if !isopen(host.events)
+            close(timer)
+        elseif isopen(timer) && lock(() -> !isempty(service.calendar.schedules), service.lock)
+            tick!(host, service)
         end
     end
+    service.timer = timer
+    (context, current -> (close(timer); current))
 end
 
 function transaction!(operation, service)

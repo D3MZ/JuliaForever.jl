@@ -459,4 +459,5 @@ function serveweb(submit; host="127.0.0.1", port=DEFAULTS.web.standalone_port, e
 end
 
 component(::Type{Web}, options) = serveweb
+dependencies(::Type{Web}) = (:commands,)
 componentcategory(::Type{Web}) = "Interfaces"

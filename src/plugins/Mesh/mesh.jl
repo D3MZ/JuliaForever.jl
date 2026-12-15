@@ -45,7 +45,6 @@ componenttools(::Type{Mesh}) = (
 computer(agent) = computer(get(agent.plugins, :mesh, LocalCompute()))
 computer(compute::LocalCompute) = compute
 computer(mesh::Mesh) = mesh
-computer(::DisabledCapability) = LocalCompute()
 
 meshagent(agent, root, directory) = assemble(agent, root, directory, Val(agent.settings.mesh.enabled))
 assemble(agent, root, directory, ::Val{false}) = agent

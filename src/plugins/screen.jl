@@ -32,4 +32,5 @@ function screenagent(agent, screen::Screen, code::CodeMode, tool::Capability, ad
 end
 
 component(::Type{Screen}, options) = Screen()
+dependencies(::Type{Screen}) = (:code,)
 componentcategory(::Type{Screen}) = "Interfaces"
