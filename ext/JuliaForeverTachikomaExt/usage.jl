@@ -40,9 +40,8 @@ function terminalstats(snapshot, settings, usage)
         n > 0 && push!(parts, prefix * formattokens(n))
     end
     latest = report.latest
-    if latest !== nothing && totals.cached + report.cache_write > 0
-        prompt = get(latest, :input, 0)
-        prompt > 0 && push!(parts, @sprintf("CH%.1f%%", 100 * get(latest, :cached, 0) / prompt))
+    if latest.input > 0 && totals.cached + report.cache_write > 0
+        push!(parts, @sprintf("CH%.1f%%", 100 * latest.cached / latest.input))
     end
     estimate = terminalcost(get(snapshot, :account, nothing), snapshot, settings, totals)
     estimate === nothing || push!(parts, (model !== nothing && subscription(model) ? "≈" : "") * formatcost(estimate))

@@ -5,21 +5,20 @@ noticeinitial(::Val, notice) = Session(notice.session)
 
 function present!(views, notice)
     snapshot = get!(() -> conversationview(noticeinitial(notice)), views, notice.session)
-    view = present(snapshot, notice, Val(notice.kind))
-    updated = views[notice.session] = notice.kind === :tool_label ? view : merge(view, (; notice.chat, run=notice.run))
+    same = notice.chat === snapshot.chat && notice.run === snapshot.run
+    current = same || notice.kind === :tool_label ? snapshot : merge(snapshot, (; notice.chat, run=notice.run))
+    updated = views[notice.session] = present(current, notice, Val(notice.kind))
     snapshot, updated
 end
 
 function refreshview(snapshot, session, status; usage=snapshot.usage)
-    source = visible(session)
-    if source === snapshot.source
-        merge(snapshot, (; status, usage, streaming="", clocks=copy(snapshot.clocks)))
+    source, previous = visible(session), snapshot.source
+    state = merge(snapshot, (; status, usage, streaming="", clocks=copy(snapshot.clocks)))
+    if source === previous
+        state
     else
-        updated = conversationview(source; snapshot.draft, status, usage, snapshot.account)
-        previous = snapshot.source.history
-        append = length(source.history) >= length(previous) && all(i -> source.history[i] === previous[i], eachindex(previous))
-        activity = append ? (; snapshot.labels, snapshot.expanded, clocks=copy(snapshot.clocks)) : (;)
-        merge(updated, (; snapshot.outbox, snapshot.pending, snapshot.compaction, snapshot.running), activity)
+        shared = length(source.history) >= length(previous.history) && all(i -> source.history[i] === previous.history[i], 1:length(previous.history))
+        merge(state, content(source), shared ? (;) : activity())
     end
 end
 
@@ -55,17 +54,17 @@ present(snapshot, ::Val{:account}, account) = merge(snapshot, (; account))
 present(snapshot, ::Val{:usage}, usage) = merge(snapshot, (; usage))
 present(snapshot, ::Val, value) = snapshot
 
-@nospecializeinfer function usagereport(@nospecialize(history::Tuple))
-    totals = EMPTYUSAGE
+function usagereport(history)
+    totals = latest = EMPTYUSAGE
     cache_write = 0
-    usd = latest = context_tokens = model_id = nothing
+    usd = context_tokens = model_id = nothing
     windows = Dict{String,Int}()
     for event in history
         if event isa Union{ToolRequests,FinalResponse}
             details = responseusage(event)
-            latest = event.usage
-            totals = addusage(totals, event)
-            tokens = get(latest, :input, 0) + get(latest, :output, 0)
+            latest = addusage(EMPTYUSAGE, event)
+            totals = map(+, totals, latest)
+            tokens = latest.input + latest.output
             cache_write += details.cache_write
             usd = addcost(usd, details.usd)
             model_id = details.model_id

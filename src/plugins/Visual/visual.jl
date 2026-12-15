@@ -119,7 +119,7 @@ function gallery(value)
     problem === nothing ? Gallery(title, GalleryImage[images...]) : images[problem]
 end
 
-visualassets(session::Session) = Iterators.flatten(visualassets(event) for event in session.history)
+visualassets(session::Session) = Iterators.flatmap(visualassets, events(session))
 visualassets(event) = Iterators.filter(isimage, attachments(event))
 visualassets(event::ToolsCompleted) = Iterators.flatten(visualassets(result.value.preview) for result in event.results)
 visualassets(asset::Asset) = isimage(asset) ? (asset,) : ()

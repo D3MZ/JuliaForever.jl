@@ -77,6 +77,7 @@ struct Session
 end
 
 Session(id::Symbol) = Session(id, ())
+events(session::Session) = (session.history[i] for i in 1:length(session.history))
 
 @nospecializeinfer appendhistory(session::Session, @nospecialize(events::Tuple{Vararg{Event}})) = Session(session.id, (session.history..., events...))
 

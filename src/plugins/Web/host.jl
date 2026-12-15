@@ -60,10 +60,10 @@ function webslot(state, session, workspace)
     active = filter(handle -> !istaskdone(handle.task), get(state.pending, session.id, ()))
     handle = get(active, 1, get(state.runs, session.id, nothing))
     pending = Tuple(string(run.id) for run in active)
-    id, events = jsonview(session)
-    files = Dict(index => attached for index in 1:length(session.history) for attached in (attachments(session.history[index]),) if !isempty(attached))
+    id, entries = jsonview(session)
+    files = Dict(index => attached for (index, event) in enumerate(events(session)) for attached in (attachments(event),) if !isempty(attached))
     display = workspace === nothing ? nothing : scene(workspace, session.id)
-    (; id, title=webtitle(events, id), events, files, display, status=sessionstatus(handle), run=sessionrun(handle), pending)
+    (; id, title=webtitle(entries, id), events=entries, files, display, status=sessionstatus(handle), run=sessionrun(handle), pending)
 end
 
 function webconversation(state, session, workspace)
@@ -72,7 +72,7 @@ function webconversation(state, session, workspace)
     turns = [webslot(state, message, workspace) for message in messages]
     pending = Tuple(Iterators.flatten((view.pending, (id for turn in turns for id in turn.pending))))
     status = isempty(turns) ? view.status : (isempty(pending) ? "Complete" : (any(turn -> turn.status == "Running", turns) ? "Running" : "Stopping"))
-    history = Event[source.history[index] for source in Iterators.flatten(((session,), messages)) for index in 1:length(source.history)]
+    history = collect(Event, Iterators.flatmap(events, Iterators.flatten(((session,), messages))))
     usage = state.agent.plugins.usage((; history, prices=state.agent.settings.prices))
     merge(view, (; turns, pending, status, usage))
 end

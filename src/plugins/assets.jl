@@ -66,7 +66,7 @@ store(assets, name, bytes) = store(assets, name, assetmime(bytes), bytes)
 
 attachments(event) = ()
 attachments(event::UserMessage{AttachedMessage}) = event.content.files
-attachments(session::Session) = Iterators.flatten(attachments(event) for event in session.history)
+attachments(session::Session) = Iterators.flatmap(attachments, events(session))
 
 component(::Type{Assets}, options) = Assets(joinpath(options.directory, "assets"))
 componentcategory(::Type{Assets}) = "Interfaces"

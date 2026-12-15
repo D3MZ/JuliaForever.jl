@@ -5,7 +5,7 @@ end
 conversations(state) = sort!([session for session in values(state.sessions) if owner(state, session.id) === session.id]; by=session -> string(session.id))
 
 runlabel(status, active) = active > 1 ? "$active running" : (active == 1 ? "Running" : status)
-messageids(session) = (event.id for event in session.history if event isa MessageRef)
+messageids(session) = (event.id for event in events(session) if event isa MessageRef)
 visible(session::Session) = visible(session, latest(event -> event isa MessageRef, session.history))
 visible(session::Session, ::Nothing) = session
 visible(session::Session, ::MessageRef) = Session(session.id, visible(session.history))

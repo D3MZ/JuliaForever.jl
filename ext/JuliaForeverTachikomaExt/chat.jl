@@ -82,12 +82,10 @@ function selecttab!(model)
 end
 
 function rememberchat!(model, chat, previous, snapshot)
-    if chat !== snapshot.session
-        root = model.views[chat]
-        running = root.running + !isempty(snapshot.pending) - !isempty(previous.pending)
-        lastreply = isempty(snapshot.lastreply) ? root.lastreply : snapshot.lastreply
-        model.views[chat] = merge(root, (; snapshot.status, lastreply, running))
-    end
+    root = model.views[chat]
+    running = root.running + !isempty(snapshot.pending) - !isempty(previous.pending)
+    lastreply = isempty(snapshot.lastreply) ? root.lastreply : snapshot.lastreply
+    model.views[chat] = merge(root, (; snapshot.status, lastreply, running))
     model
 end
 

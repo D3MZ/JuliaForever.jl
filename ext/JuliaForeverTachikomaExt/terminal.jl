@@ -170,7 +170,7 @@ function receive!(model, notice, kind)
     chat = terminalowner(model.chat, notice)
     register!(model, chat, notice.session)
     snapshot, updated = present!(model.views, notice)
-    rememberchat!(model, chat, snapshot, updated)
+    chat === notice.session || rememberchat!(model, chat, snapshot, updated)
     if chat === model.selected
         (updated.lines !== snapshot.lines || kind isa Val{:tool_label}) && invalidate!(model.transcript, notice.session)
         (updated.streaming !== snapshot.streaming || updated.outbox !== snapshot.outbox) && empty!(model.transcript.layouts)

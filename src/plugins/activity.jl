@@ -14,7 +14,6 @@ end
 userline(event) = sanitize("❯ " * replace(eventtext(event), '\n' => "\n  "))
 
 function transcript(session)
-    history = session.history
     lines, styles = String[], Symbol[]
     cards = Dict{Int,ToolCard}()
     groups = Dict{Int,Vector{Int}}()
@@ -25,8 +24,7 @@ function transcript(session)
         push!(lines, sanitize(text))
         push!(styles, style)
     end
-    for index in 1:length(history)
-        event = history[index]
+    for (index, event) in enumerate(events(session))
         if event isa ToolRequests
             isempty(event.content) || line(event.content, :assistant)
             rows[index] = (length(lines) + 1):(length(lines) + length(event.calls))
