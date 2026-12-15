@@ -100,9 +100,9 @@ struct Provision
     output::String
 end
 
-function execute(plan::SSH, operation, script; input="")
+function execute(plan::SSH, operation, script; input=devnull)
     output = IOBuffer()
-    process = run(pipeline(ignorestatus(command(plan, script)); stdin=IOBuffer(input), stdout=output, stderr=output); wait=false)
+    process = run(pipeline(ignorestatus(command(plan, script)); stdin=input, stdout=output, stderr=output); wait=false)
     expired = Ref(false)
     timer = Timer(plan.timeout) do _
         expired[] = process_running(process)
@@ -161,5 +161,5 @@ function setup(plan::SSH{Windows}, script)
     join(vcat(commands, installation, service(plan, script)), "\n")
 end
 
-bootstrap(plan::SSH, configuration::AbstractString; script) = execute(plan, "bootstrap", setup(plan, script); input=configuration)
+bootstrap(plan::SSH, configuration::AbstractString; script) = execute(plan, "bootstrap", setup(plan, script); input=IOBuffer(configuration))
 wire(result::Provision) = Dict("host" => result.host, "operation" => result.operation, "success" => result.success, "exitcode" => result.exitcode, "timedout" => result.timedout, "output" => result.output)
