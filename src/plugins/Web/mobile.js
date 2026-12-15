@@ -40,7 +40,7 @@ export async function forget() {
 export async function remember(view, expires) {
   if (!('caches' in window)) return;
   const { active, title } = view;
-  const messages = [...document.querySelectorAll('#messages [data-message-type]')].map(article => ({
+  const messages = [...document.querySelectorAll('#messages > div > [data-message-type]')].map(article => ({
     user: article.dataset.messageType === 'UserMessage', text: article.querySelector('.content-body')?.textContent,
   })).filter(message => message.text);
   const cache = await caches.open(store);
@@ -82,6 +82,7 @@ export function preview(entry, chats, select) {
   reader.id = 'cached';
   for (const { text, user } of entry.messages) reader.append(plainMessage(text, user));
   find('#cached')?.remove();
+  find('#message').disabled = true;
   find('#conversation-content').hidden = true;
   find('#screen-panels').hidden = true;
   find('#transcript').prepend(reader);

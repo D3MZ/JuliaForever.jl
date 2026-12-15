@@ -1,4 +1,6 @@
 import { composer, submission } from './composer.js';
+import { notebook } from './notebook.js';
+import { suggestions } from './suggestions.js';
 import { workspace } from './workspace.js';
 import { audio } from './audio.js';
 import { remote, claim, showAuthorized, showLocked } from './access.js';
@@ -20,7 +22,9 @@ const drafts = composer(find('#composer'), message, controls, notify, open);
 const screen = workspace(transcript);
 const client = crypto.randomUUID();
 let expires, instance, expiryTimer;
-const sound = audio(request, drafts, notify, controls, client);
+const book = notebook(message, client, request, notify, controls);
+const sound = audio(request, book, notify, controls, client);
+const palette = suggestions(message, command, () => current);
 const panel = controlsPanel(request, send, open, select, notify, refresh);
 const appearance = themes(open, async theme => { await send(`/themes ${theme}`); await refresh(); }, notify);
 drafts.select(selected);
@@ -60,9 +64,10 @@ function controls() {
   const draft = drafts.value(selected);
   const pending = outbox.get(selected);
   const running = current.active === selected && current.running;
-  find('#send-button').disabled = !(draft.text.trim() || draft.files.length) || !connected || switching || Boolean(pending) || (draft.files.length > 0 && !current.assets);
+  find('#send-button').disabled = !(book.text.trim() || draft.files.length) || !connected || switching || Boolean(pending) || (draft.files.length > 0 && !current.assets);
   find('#stop-button').hidden = !running;
   find('#attach-file').hidden = !current.assets;
+  find('#microphone').hidden = Boolean(sound.status) || !find('#live-call').hidden || (find('#dictate-button').hidden && find('#voice-button').hidden);
   const context = find('#composer-context');
   const status = sound.status || (pending ? (pending.files.length ? 'Uploading attachments…' : 'Sending…') : '');
   if (context.textContent !== status) context.textContent = status;
@@ -70,6 +75,7 @@ function controls() {
 
 function connect(value) {
   connected = value;
+  book.connect(value);
   find('#connection-label').textContent = value ? 'Connected' : 'Reconnecting';
   find('#connection-dot').dataset.status = value ? 'connected' : 'reconnecting';
   find('#notice-bar').hidden = value;
@@ -87,6 +93,7 @@ function applyDelta(view) {
     const pending = pendingDelta.get(id);
     pendingDelta.set(id, pending?.html !== undefined ? { html: pending.html, text: pending.text + text } : (pending ?? '') + text);
   };
+  book.apply(view);
   if (view.delta) append('', view.delta);
   for (const { id, text } of view.deltas ?? []) append(id, text);
   for (const { id, html, text } of view.visuals ?? []) pendingDelta.set(id, { html, text });
@@ -129,6 +136,8 @@ function apply(view) {
   transcript.removeAttribute('aria-busy');
   transcript.removeAttribute('data-switching');
   if (switched) {
+    palette.hide();
+    if (!initial) sound.stop();
     const url = new URL(location.href);
     url.searchParams.set('session', selected);
     history.replaceState(history.state, '', url);
@@ -138,7 +147,8 @@ function apply(view) {
   drafts.enable(view.assets);
   drafts.select(selected, initial);
   const changed = screen.show(view);
-  screen.pending(outbox.get(selected));
+  message.disabled = false;
+  book.apply(view);
   for (const notice of view.notices ?? []) notify(notice);
   panel.apply(view);
   if (switched || changed) scrolldown();
@@ -149,6 +159,7 @@ function apply(view) {
 
 function viewpath(waiting = false, bootstrap = false) {
   const query = new URLSearchParams({ sessions: find('#session-search').value, components: find('#component-search').value, filter, commands: find('#command-search').value });
+  query.set('revision', book.revision(selected));
   if (waiting) query.set('wait', 'true');
   return `/view${bootstrap ? '' : `/${cursor}`}?${query}`;
 }
@@ -178,7 +189,7 @@ async function select(session) {
   switching = following = true;
   transcript.setAttribute('aria-busy', 'true');
   transcript.dataset.switching = '';
-  drafts.select(session);
+  message.disabled = true;
   controls();
   try { await refresh(); }
   catch (error) { notify(error.message, true); await bootstrap(); }
@@ -193,39 +204,39 @@ async function send(command) {
 async function submit(event) {
   event?.preventDefault();
   if (find('#send-button').disabled) return;
-  if (['/schedules', '/devices', '/connections', '/policy'].includes(drafts.value().text.trim()) && !drafts.value().files.length) {
-    drafts.replace('');
-    panel.show();
+  palette.hide();
+  const target = selected, text = book.text;
+  const local = localAction(text.trim());
+  if (local && !drafts.value().files.length) {
+    book.replace('');
+    await local();
     return;
   }
-  if (drafts.value().text.trim() === '/themes' && !drafts.value().files.length) {
-    drafts.replace('');
-    appearance.show();
-    return;
-  }
-  const target = selected;
-  const staged = drafts.stage(target);
+  const action = !drafts.value().files.length && current.commands.some(item => item.name === text.trim().split(/\s/)[0]);
+  const staged = drafts.stage(target, text);
+  const attach = book.stage(action);
   outbox.set(target, staged);
   following = true;
   controls();
-  screen.pending(staged);
   scrolldown();
   try {
-    const { session } = await request('/runs', { method: 'POST', ...submission(staged) }, target);
+    const { session, run } = await request('/runs', { method: 'POST', ...submission(staged) }, target);
+    attach(run);
     drafts.release(staged);
     if (selected === target && session && session !== target) await select(session).catch(error => notify(error.message, true));
   } catch (error) {
     drafts.restore(target, staged);
+    if (action && selected === target && !message.value) book.replace(text);
     notify(error.message, true);
   } finally {
     outbox.delete(target);
-    if (selected === target) screen.pending(null);
     controls();
   }
 }
 
 function sidebar(open) {
   find('#sidebar').dataset.open = String(open);
+  find('#sidebar').inert = !open;
   find('#sidebar-scrim').hidden = !open;
   find('#open-sidebar').setAttribute('aria-expanded', String(open));
   if (open) find('#new-session').focus();
@@ -237,8 +248,28 @@ function open(dialog) {
 }
 function catalogue() { open(find('#components-dialog')); find('#close-components').focus(); }
 function commands() { open(find('#commands-dialog')); find('#command-search').focus(); }
-function newSession() { sidebar(false); notify('Creating session…'); return send('/new'); }
+function newSession() { sidebar(false); return send('/new'); }
 function model() { find('#model-input').value = current.model.id || ''; open(find('#model-dialog')); }
+
+function localAction(text) {
+  if (['/schedules', '/devices', '/connections', '/policy', '/controls'].includes(text)) return panel.show;
+  if (text === '/themes') return appearance.show;
+  if (text === '/attach' && current.assets) return () => drafts.pick();
+  if (text === '/dictate' && !find('#dictate-button').hidden) return () => sound.record(selected);
+  if (text === '/voice' && !find('#voice-button').hidden) return () => sound.start(selected);
+  if (text === '/components') return catalogue;
+}
+
+function command(value) {
+  find('#commands-dialog').close();
+  const action = localAction(value.trim());
+  if (action) { if (message.value.startsWith('/')) book.replace(''); return action(); }
+  if (!value.endsWith(' ')) {
+    if (message.value.startsWith('/')) book.replace('');
+    return send(value).catch(error => notify(error.message, true));
+  }
+  book.command(value);
+}
 
 const actions = {
   session(button) { sidebar(false); return select(button.dataset.session); },
@@ -263,13 +294,7 @@ const actions = {
     for (const choice of button.parentElement.children) choice.ariaPressed = String(choice === button);
     return refresh();
   },
-  command(button) {
-    if (button.dataset.command === '/themes') { appearance.show(); return; }
-    find('#commands-dialog').close();
-    drafts.replace(button.dataset.command);
-    message.focus();
-    message.setSelectionRange(message.value.length, message.value.length);
-  },
+  command(button) { return command(button.dataset.command); },
   async copy(button) { button.setAttribute('aria-busy', 'true'); try { await navigator.clipboard.writeText(button.dataset.copy); notify('Copied.'); } finally { button.removeAttribute('aria-busy'); } },
 };
 const buttons = {
@@ -278,7 +303,7 @@ const buttons = {
   'reset-workspace': () => { screen.reset(); return send('/reset-ui'); },
   'open-sidebar': () => sidebar(true), 'close-sidebar': () => sidebar(false), 'sidebar-scrim': () => sidebar(false),
   'components-button': catalogue, 'mobile-components': catalogue, 'close-components': () => find('#components-dialog').close(),
-  'commands-button': commands, 'composer-commands': commands, 'close-commands': () => find('#commands-dialog').close(),
+  'commands-button': commands, microphone: palette.microphone, 'close-commands': () => find('#commands-dialog').close(),
   'model-button': model, 'close-model': () => find('#model-dialog').close(),
   'attach-file': () => drafts.pick(), 'close-attachment': () => find('#attachment-dialog').close(),
   'dictate-button': () => sound.record(selected), 'voice-button': () => sound.start(selected),
@@ -291,7 +316,14 @@ document.addEventListener('click', async event => {
   catch (error) { notify(error.message, true); refresh().catch(() => connect(false)); }
 });
 find('#composer').onsubmit = submit;
-message.onkeydown = event => { if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); submit(); } };
+message.onbeforeinput = event => {
+  if (!event.isComposing && event.inputType === 'insertParagraph' && book.key({ key: 'Enter' })) event.preventDefault();
+};
+message.onkeydown = event => {
+  if (event.isComposing) return;
+  if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); submit(); }
+  else if (palette.key(event) || book.key(event)) event.preventDefault();
+};
 for (const id of ['session-search', 'component-search', 'command-search']) find(`#${id}`).oninput = () => refresh().catch(error => notify(error.message, true));
 find('#command-search').onkeydown = event => { if (['ArrowDown', 'Enter'].includes(event.key)) { event.preventDefault(); find('.command-option')?.focus(); } };
 find('#model-form').onsubmit = async event => {
@@ -304,6 +336,8 @@ find('#model-form').onsubmit = async event => {
 transcript.onscroll = () => { following = transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 80; find('#jump-bottom').hidden = following; };
 document.addEventListener('keydown', event => {
   if (event.key === 'Escape') {
+    palette.hide();
+    if (document.activeElement === find('#microphone')) message.focus({ preventScroll: true });
     const dialog = dialogs.find(value => value.open);
     if (dialog) { event.preventDefault(); dialog.close(); return; }
     sidebar(false);
@@ -379,6 +413,7 @@ async function start() {
     follow();
   } catch (error) {
     if (!closing) {
+      if (navigator.onLine) notify(error.message, true);
       connect(false);
       if (!find('#cached') && !error.status) cached(selected).catch(console.error);
       setTimeout(start, 1500);

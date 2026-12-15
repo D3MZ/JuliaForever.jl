@@ -76,14 +76,49 @@ function webslot(state, session, workspace)
     (; id, title=webtitle(entries, id), events=entries, files, display, status=sessionstatus(handle), run=sessionrun(handle), pending)
 end
 
+function webchildren(state, id)
+    run = get(state.runs, id, nothing)
+    children = run === nothing ? () : lock(entries -> Tuple(values(entries)), run.children)
+    sort!([child for child in children if haskey(state.runs, child.session) && state.runs[child.session].children === child.children]; by=child -> child.clock.scheduled)
+end
+
+webhistory(state, id) = haskey(state.sessions, id) ? state.sessions[id] : Session(state.agent.journal, id)
+
+function webthreads(state, session, workspace, ancestors=())
+    children = webchildren(state, session.id)
+    inherited = Dict(child.session => length(child.initial.history) for child in children)
+    completed = Dict(event.value.session => uppercasefirst(string(event.value.status)) for event in events(session) if event isa ActionResult{<:RunResult})
+    path = (ancestors..., session.id)
+    ids = setdiff(union([child.session for child in children], keys(completed)), path)
+    map(ids) do id
+        child = webhistory(state, id)
+        slot = webslot(state, child, workspace)
+        status = slot.run === nothing ? completed[id] : slot.status
+        merge(slot, (; status, inherited=get(inherited, id, 0), threads=webthreads(state, child, workspace, path)))
+    end
+end
+
+function descendants(turn)
+    Iterators.flatmap(child -> Iterators.flatten(((child,), descendants(child))), get(turn, :threads, ()))
+end
+
+function webtargets(turns, peers)
+    messages = ((; name="@$(messageid(i))", description=turn.title, value="@$(messageid(i))", id=turn.id, peer=false) for (i, turn) in enumerate(turns))
+    threads = ((; name="@$(child.id)", description=child.status, value="@$(child.id)", id=child.id, peer=false) for turn in turns for child in descendants(turn))
+    computers = ((; name="@$id", description=endpoint, value="@$id", id, peer=true) for (id, endpoint) in peers)
+    collect(Iterators.flatten((threads, computers, messages)))
+end
+
 function webconversation(state, session, workspace)
     view = webslot(state, session, workspace)
     messages = [state.sessions[id] for id in messageids(session)]
-    turns = [webslot(state, message, workspace) for message in messages]
-    pending = Tuple(Iterators.flatten((view.pending, (id for turn in turns for id in turn.pending))))
-    status = isempty(turns) ? view.status : (isempty(pending) ? "Complete" : (any(turn -> turn.status == "Running", turns) ? "Running" : "Stopping"))
+    turns = [merge(webslot(state, message, workspace), (; threads=webthreads(state, message, workspace))) for message in messages]
+    targets = webtargets(turns, meshpeers(computer(state.agent)))
+    slots = Iterators.flatten((turns, Iterators.flatmap(descendants, turns)))
+    pending = Tuple(Iterators.flatten((view.pending, (id for slot in slots for id in slot.pending))))
+    status = isempty(turns) ? view.status : (isempty(pending) ? "Complete" : (any(slot -> slot.status == "Running", slots) ? "Running" : "Stopping"))
     history = collect(Event, Iterators.flatmap(events, Iterators.flatten(((session,), messages))))
-    merge(view, (; turns, pending, status, usage=usage(state.agent, history)))
+    merge(view, (; turns, targets, pending, status, usage=usage(state.agent, history)))
 end
 
 function webstate(controller::ComponentController, selected::Symbol; workspace=nothing)
@@ -101,9 +136,48 @@ dispatchweb(host, selected, action, argument, workspace, signal) = dispatchcomma
 dispatchweb(host, selected, ::Val{:submit}, text, workspace, signal) = webprompt(host, selected, text, workspace, signal)
 websubmit(host, selected, message::AttachedMessage, workspace, signal) = webprompt(host, selected, message, workspace, signal)
 
+webturn(id, number) = "$id:$number"
+
+struct WebReply{T}
+    id::Symbol
+    input::T
+end
+
+function enqueue!(host, state, chat, agent, reply::WebReply)
+    history = webhistory(state, reply.id)
+    source = get(state.runs, reply.id, history)
+    number = count(event -> event isa UserMessage, events(history)) + 1
+    pending = get(state.pending, reply.id, ())
+    while any(run -> string(run.id) == webturn(reply.id, number), pending)
+        number += 1
+    end
+    id = Symbol(webturn(reply.id, number))
+    handle = submit(chatagent(agent, host, state, state.sessions[chat]), source, reply.input; id,
+        observe=notice -> observehost(host, routed(notice, chat, reply.id)))
+    WebReply(chat, handle)
+end
+
+websubmission(interface, reply::WebReply) = (; session=string(reply.id), run=webtrack(interface, reply.input))
+
 function webprompt(host, selected, message, workspace, signal)
-    session = target(hoststate(host), selected)
-    submit(host, session, UserMessage(message); client=WEB_CLIENT[], adapt=agent -> webagent(agent, workspace, session, signal))
+    state = hoststate(host)
+    session = target(state, selected)
+    input = UserMessage(message)
+    address = match(r"^@(\S+)(?:\s|$)", eventtext(input))
+    adapt = agent -> webagent(agent, workspace, session, signal)
+    if isnothing(address)
+        submit(host, session, input; client=WEB_CLIENT[], adapt)
+    else
+        targets = webconversation(state, state.sessions[session], nothing).targets
+        matches = filter(item -> lowercase(item.name) == lowercase("@$(address[1])"), targets)
+        if length(matches) != 1
+            InvalidCommand("Choose a unique thread or connected computer with @.")
+        elseif only(matches).peer
+            enqueue!(host, session, PeerMessage(only(matches).id, ChatMessage(input)), identity; client=WEB_CLIENT[])
+        else
+            enqueue!(host, session, WebReply(Symbol(only(matches).id), input), adapt; client=WEB_CLIENT[])
+        end
+    end
 end
 
 function dispatchweb(host, selected, ::Val{Symbol("reset-ui")}, argument, workspace, signal)

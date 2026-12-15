@@ -22,7 +22,5 @@
   body .sidebar{padding-top:max(18px,env(safe-area-inset-top));height:var(--app-height,100dvh)}
   .app-shell .session-list{min-height:48px}
   #transcript,#sidebar{overscroll-behavior:contain}
-  body .composer-area:focus-within{padding-bottom:5px}
-  .app-shell .composer textarea{max-height:calc(var(--app-height,100dvh) * .25)}
   #questions{max-height:calc(var(--app-height,100dvh) * .42)}
 }

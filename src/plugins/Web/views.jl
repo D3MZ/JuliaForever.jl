@@ -6,6 +6,18 @@ const WEBCOMMANDS = Tuple((; name="/$name", description=specification.descriptio
     value=commanddraft(name))
     for (name, specification) in pairs(COMMANDS) if !isempty(specification.description))
 
+function webcommands(snapshot)
+    commands = collect(WEBCOMMANDS)
+    push!(commands, (; name="/components", description="Manage plugins", value="/components"),
+                    (; name="/controls", description="Manage permissions and devices", value="/controls"))
+    get(snapshot, :assets, false) && push!(commands, (; name="/attach", description="Attach files", value="/attach"))
+    for action in get(snapshot, :interactions, ())
+        name = get((dictation="/dictate", live_voice="/voice"), Symbol(action.id), nothing)
+        name === nothing || push!(commands, (; name, description=action.label, value=name))
+    end
+    commands
+end
+
 html(value) = sprint(show, MIME"text/html"(), @htl("$value"))
 icon(name::Symbol) = @htl("<svg viewBox='0 0 18 18' aria-hidden='true'><use href='/icons.svg#$name'></use></svg>")
 
@@ -21,7 +33,7 @@ block(value::Markdown.BlockQuote) = @htl("<blockquote>$(block(value.content))</b
 block(::Markdown.HorizontalRule) = @htl("<hr>")
 
 function block(value::Markdown.Header{level}) where level
-    tag = Symbol("h", min(level + 1, 6))
+    tag = Symbol("h", min(level, 6))
     @htl("<$tag>$(inline(value.text))</$tag>")
 end
 
@@ -130,6 +142,13 @@ end
 
 webmessage(event::Union{UserMessage,FinalResponse}, index, session, asset) = webmessage(jsonevent(event); files=attachments(event), session=session.id, asset)
 webmessage(event::ActionResult, index, session, asset) = webpanel(eventtext(event), session.id)
+function webmessage(event::ActionResult{<:RunResult}, index, session, asset)
+    id = string(event.value.session)
+    if !any(child -> child.id == id && !isempty(child.events), session.threads)
+        branch = webdetails("thread-$id", "@$id", webpanel(eventtext(event), session.id), event.value.status)
+        @htl("<div class='tool-message thread'>$branch</div>")
+    end
+end
 webmessage(event::JSONEvent, index, session, asset) = webmessage(event; session=session.id, asset)
 
 function webdetails(id, label, body, suffix="")
@@ -193,35 +212,54 @@ weboutput(text::String, session) = webmarkdown(text)
 webpanel(content, session) = @htl("<section class='inline-output content-body' aria-label='Output'>$(weboutput(content, session))</section>")
 
 function webtimeline(session, display, chat, asset, grouped)
-    items = Pair{String,String}[]
+    items = @NamedTuple{id::String, html::String, turn::String}[]
+    turn = session.id
+    prompts = 0
+    inherited = get(session, :inherited, 0)
     activity = get(() -> session.events isa SessionEvents ? conversationview(session.events.source) : nothing, session, :activity)
-    source = (; id=chat, activity, grouped)
+    source = (; id=chat, activity, grouped, threads=get(session, :threads, ()))
     history = activity === nothing ? session.events : activity.source.history
     outputs = sort(display.inline; by=output -> output.anchor)
     position = 1
     for index in 0:length(session.events)
-        if index > 0
+        if index > 0 && session.events[index].type == "UserMessage"
+            prompts += 1
+            index > inherited + 1 && (turn = webturn(session.id, prompts))
+        end
+        if index > inherited
             content = html(webmessage(history[index], index, source, asset))
-            isempty(content) || push!(items, "message-$(session.id)-$index" => content)
+            isempty(content) || push!(items, (; id="message-$(session.id)-$index", html=content, turn))
         end
         while position <= length(outputs) && (outputs[position].anchor <= index || index == length(session.events))
             output = outputs[position]
             content = webpanel(output.content, chat)
-            push!(items, string(output.id) => html(content))
+            push!(items, (; id=string(output.id), html=html(content), turn))
             position += 1
         end
     end
-    [(; id, html=content) for (id, content) in items]
+    if session.id != chat && webisrunning(session.status)
+        push!(items, webstream(session, chat, asset, turn))
+    end
+    for thread in source.threads
+        isempty(thread.events) && !webisrunning(thread.status) && continue
+        entries = webtimeline(thread, webdisplay(thread), chat, asset, grouped)
+        body = [Base.HTML(entry.html) for entry in entries if entry.turn == thread.id]
+        branch = webdetails("thread-$(thread.id)", "@$(thread.id)", body, thread.status)
+        content = html(@htl("<div class='tool-message thread'>$branch</div>"))
+        push!(items, (; id="message-thread-$(thread.id)", html=content, turn=session.id))
+        append!(items, (entry for entry in entries if entry.turn != thread.id))
+    end
+    items
 end
 
 function webstream(id, prefix, tail, hidden)
     @htl("<article id=$id class='message assistant content-body' aria-label='Assistant response' hidden=$hidden><div data-stream-prefix>$prefix</div><span data-stream-tail>$tail</span><span class='streaming-cursor' aria-label='Streaming'></span></article>")
 end
 
-function webstream(turn, chat, asset)
-    id = "message-stream-$(turn.id)"
-    prefix, tail = webreply(turn.streaming, chat, asset; live=true)
-    (; id, html=html(webstream(id, prefix, tail, isempty(turn.streaming))))
+function webstream(session, chat, asset, turn::String)
+    id = "message-stream-$(session.id)"
+    prefix, tail = webreply(session.streaming, chat, asset; live=true)
+    (; id, html=html(webstream(id, prefix, tail, isempty(session.streaming))), turn)
 end
 
 function webpanels(display, session)
@@ -259,8 +297,8 @@ end
 
 webfilters(choice) = [@htl("<button aria-pressed=$(string(name == choice)) data-action='filter' data-filter=$name>$name</button>") for name in ("All", "Enabled", "Disabled")]
 
-function webcommands(query)
-    commands = filter(command -> webmatches(query, command.name, command.description), WEBCOMMANDS)
+function webcommands(entries, query)
+    commands = filter(command -> webmatches(query, command.name, command.description), entries)
     buttons = [@htl("<button class='command-option' data-action='command' data-command=$(command.value)><code>$(command.name)</code><span>$(command.description)</span></button>") for command in commands]
     isempty(buttons) ? @htl("<p class='catalogue-empty'>No commands found.</p>") : buttons
 end
@@ -290,19 +328,19 @@ function webviews(snapshot; sessionquery="", componentquery="", componentfilter=
     timeline = webtimeline(selected, display, selected.id, asset, grouped)
     for turn in get(selected, :turns, ())
         append!(timeline, webtimeline(turn, webdisplay(turn), selected.id, asset, grouped))
-        webisrunning(turn.status) && push!(timeline, webstream(turn, selected.id, asset))
     end
     panels = webpanels(display, selected.id)
     streaming = webstreamcontent(selected.streaming, selected.id, asset)
+    commands = webcommands(snapshot)
     patches = (
         "sessions" => websessions(snapshot.sessions, selected.id, sessionquery),
-        "component-list" => webcomponents(snapshot.components, componentquery, componentfilter), "component-filters" => webfilters(componentfilter), "command-list" => webcommands(commandquery),
+        "component-list" => webcomponents(snapshot.components, componentquery, componentfilter), "component-filters" => webfilters(componentfilter), "command-list" => webcommands(commands, commandquery),
         "session-title" => title, "session-id" => subtitle, "model-name" => modelname, "run-line" => webrunline(selected),
         "model-protocol" => (isempty(snapshot.model.protocol) ? "" : "Protocol: $(snapshot.model.protocol)"),
         "component-count" => length(snapshot.components), "session-count" => length(snapshot.sessions), "catalogue-total" => length(snapshot.components),
         "enabled-count" => "$(count(component -> component.enabled, snapshot.components)) enabled",
     )
-    (; active=selected.id, running=webisrunning(selected.status), title, model=snapshot.model, timeline, panels, streaming, now_ms=time_ns() ÷ 10^6,
+    (; active=selected.id, running=webisrunning(selected.status), title, model=snapshot.model, timeline, panels, streaming, commands, targets=get(selected, :targets, ()), now_ms=time_ns() ÷ 10^6,
         screen=get(snapshot, :screen, false), assets=get(snapshot, :assets, false), interactions=get(snapshot, :interactions, ()), patches=Dict(id => html(content) for (id, content) in patches))
 end
 

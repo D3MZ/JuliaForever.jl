@@ -105,8 +105,10 @@ export function controlsPanel(request, send, open, select, notify, refresh) {
   find('#pair-device').onclick = async () => {
     try {
       const { url } = await request('/invitation', { method: 'POST' });
-      await navigator.clipboard.writeText(url);
-      notify('Single-use link copied.');
+      const link = new URL(url);
+      link.searchParams.set('session', current.active);
+      await navigator.clipboard.writeText(link.href);
+      notify('Device link copied. Opens this notebook.');
     } catch (error) { fail(error); }
   };
   const show = () => { open(panel); load().catch(fail); };

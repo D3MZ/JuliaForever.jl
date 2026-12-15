@@ -60,7 +60,7 @@ export function audio(request, drafts, notify, changed, client) {
       if (!body.size) throw new Error('No audio was recorded.');
       const { text } = await request('/dictation', { method: 'POST', body, signal: state.abort.signal }, state.session);
       if (recording === state) {
-        if (text?.trim()) { drafts.insert(state.session, text.trim()); notify('Dictation added to draft.'); }
+        if (text?.trim()) { drafts.insert(state.session, state.row, state.position, text.trim()); }
         else notify('No speech recognized.');
       }
     } catch (error) {
@@ -84,7 +84,7 @@ export function audio(request, drafts, notify, changed, client) {
       notify('Dictation needs microphone access in a secure browser.', true);
       return;
     }
-    const state = recording = { session, stage: 'Opening microphone…', abort: new AbortController(), chunks: [] };
+    const state = recording = { session, row: drafts.active, position: drafts.position, stage: 'Opening microphone…', abort: new AbortController(), chunks: [] };
     render();
     try {
       const stream = await microphone();
@@ -256,6 +256,7 @@ export function audio(request, drafts, notify, changed, client) {
     }
     const state = call = { stage: 'Opening microphone…', playedUntil: 0 };
     captions.replaceChildren();
+    state.session = session;
     render();
     try {
       const stream = await microphone();
@@ -284,7 +285,7 @@ export function audio(request, drafts, notify, changed, client) {
   window.addEventListener('pagehide', () => { stopRecording(); end(); });
 
   return {
-    record, start, stop: stopRecording,
+    record, start, stop() { stopRecording(); end(); },
     configure(contributions, online) { actions = contributions; connected = online; render(); },
     get status() { return recording?.stage ?? ''; },
   };

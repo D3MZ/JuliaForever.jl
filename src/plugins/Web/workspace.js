@@ -13,7 +13,6 @@ export function workspace(transcript) {
   const prefix = row => row.querySelector('[data-stream-prefix]');
   const tail = row => row.querySelector('[data-stream-tail]');
   const conversation = transcript.querySelector('#conversation-content');
-  const outbox = transcript.querySelector('#outbox');
   const resetView = document.querySelector('#reset-workspace');
   let session, clockFrame, timeline = [], panelViews = [];
 
@@ -27,7 +26,7 @@ export function workspace(transcript) {
   function reconcile(target, items) {
     const old = new Map([...target.children].map(child => [child.dataset.id, child]));
     let position = target.firstElementChild;
-    for (const { id, html, name } of items) {
+    for (const { id, html, name, turn } of items) {
       let node = old.get(id);
       if (node) old.delete(id);
       else {
@@ -35,6 +34,7 @@ export function workspace(transcript) {
         node.dataset.id = id;
         if (name) node.dataset.panel = name;
       }
+      if (turn) node.dataset.turn = turn;
       if (node.html !== html) {
         const expanded = new Set([...node.querySelectorAll('[data-tool][open]')].map(row => row.dataset.tool));
         node.html = html;
@@ -79,7 +79,7 @@ export function workspace(transcript) {
   function visibility() {
     const takeover = panelViews.some(view => view.name === 'workspace');
     const streaming = Boolean(prefix(stream).childElementCount || tail(stream).textContent);
-    const populated = Boolean(timeline.length || streaming || outbox.childElementCount);
+    const populated = Boolean(timeline.length || streaming);
     panels.hidden = !panelViews.length;
     panels.dataset.takeover = String(takeover);
     conversation.hidden = takeover || !populated;
@@ -112,11 +112,6 @@ export function workspace(transcript) {
         row.hidden = false;
         conversation.hidden = panels.dataset.takeover === 'true';
       }
-    },
-    pending(staged) {
-      outbox.replaceChildren();
-      if (staged) outbox.append(plainMessage(staged.text || staged.files.map(entry => entry.file.name).join(', '), true));
-      visibility();
     },
     reset() {
       timeline = timeline.filter(item => item.id.startsWith('message-'));

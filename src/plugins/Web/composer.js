@@ -5,20 +5,11 @@ export function composer(form, message, changed, announce, open) {
   const list = form.querySelector('#draft-files');
   const preview = document.querySelector('#attachment-dialog');
   const drafts = new Map();
-  let active = '', attachments = false, resizeFrame = 0;
+  let active = '', attachments = false;
 
   function draft(id = active) {
-    if (!drafts.has(id)) drafts.set(id, { text: '', files: [] });
+    if (!drafts.has(id)) drafts.set(id, { files: [] });
     return drafts.get(id);
-  }
-
-  function measure() {
-    changed();
-    if (!resizeFrame) resizeFrame = requestAnimationFrame(() => {
-      resizeFrame = 0;
-      message.style.height = 'auto';
-      message.style.height = `${message.scrollHeight}px`;
-    });
   }
 
   function render() {
@@ -68,7 +59,7 @@ export function composer(form, message, changed, announce, open) {
     }
     list.replaceChildren(fragment);
     list.hidden = !files.length;
-    measure();
+    changed();
   }
 
   function release(files) {
@@ -82,7 +73,6 @@ export function composer(form, message, changed, announce, open) {
     announce(files.length === 1 ? 'File attached to draft.' : `${files.length} files attached to draft.`);
   }
 
-  message.addEventListener('input', () => { draft().text = message.value; measure(); });
   picker.onchange = () => { add(picker.files); picker.value = ''; };
   form.ondragover = event => {
     if (attachments && event.dataTransfer.types.includes('Files')) {
@@ -102,43 +92,23 @@ export function composer(form, message, changed, announce, open) {
       if (active !== id) {
         if (adopt && !drafts.has(id)) { drafts.set(id, draft()); drafts.delete(active); }
         active = id;
-        message.value = draft().text;
         render();
       }
     },
     enable(enabled) { attachments = enabled; },
     pick() { picker.click(); },
     value: draft,
-    insert(id, text) {
-      if (active === id && document.activeElement === message) {
-        const position = message.selectionStart;
-        const prefix = position && !/\s/.test(message.value[position - 1]) ? ' ' : '';
-        const suffix = message.selectionEnd < message.value.length && !/\s/.test(message.value[message.selectionEnd]) ? ' ' : '';
-        message.setRangeText(prefix + text + suffix, position, message.selectionEnd, 'end');
-        draft().text = message.value;
-      } else {
-        const saved = draft(id);
-        saved.text += (saved.text && !/\s$/.test(saved.text) ? ' ' : '') + text;
-        if (active === id) message.value = saved.text;
-      }
-      if (active === id) measure();
-    },
-    replace(text) { message.value = draft().text = text; measure(); },
-    stage(id) {
-      const staged = draft(id);
-      const next = { text: '', files: [] };
-      drafts.set(id, next);
-      if (active === id) { message.value = next.text; render(); }
-      return staged;
+    stage(id, text) {
+      const { files } = draft(id);
+      drafts.set(id, { files: [] });
+      render();
+      return { text, files };
     },
     restore(id, staged) {
-      const next = draft(id);
-      next.text = [staged.text, next.text].filter(Boolean).join('\n');
-      next.files.unshift(...staged.files);
-      if (active === id) { message.value = next.text; render(); }
+      draft(id).files.unshift(...staged.files);
+      if (active === id) render();
     },
     release(staged) { release(staged.files); },
-    measure,
   };
 }
 

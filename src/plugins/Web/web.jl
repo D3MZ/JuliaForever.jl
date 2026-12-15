@@ -1,4 +1,5 @@
 include("workspace.jl")
+include("notebook.jl")
 include("assets.jl")
 include("voice.jl")
 include("themes.jl")
@@ -44,6 +45,7 @@ struct Web{F,E,S,C,U,T,P,I}
     runs::Dict{String,NamedTuple}
     feed::Vector{NamedTuple}
     projections::Dict{Symbol,NamedTuple}
+    books::Dict{String,Notebook}
     condition::Threads.Condition
     instance::UUID
 end
@@ -56,7 +58,7 @@ webunconfigured(name, enabled) = throw(ArgumentError("Component mergesettings is
 function Web(submit; events=nothing, snapshot=websnapshot, catalogue=webcatalogue, configure=webunconfigured, targeted=nothing, service=Returns(nothing), on_incident=nothing)
     fallback = (; voice=(open, session, client) -> open(), submit=(session, text) -> submit(text), snapshot=session -> snapshot(), asset=(session, id) -> nothing, exists=Returns(true), chat=identity)
     scoped = merge(fallback, something(targeted, (;)))
-    Web(submit, events, snapshot, catalogue, configure, scoped, service, on_incident, Dict{String,NamedTuple}(), NamedTuple[], Dict{Symbol,NamedTuple}(), Threads.Condition(), uuid4())
+    Web(submit, events, snapshot, catalogue, configure, scoped, service, on_incident, Dict{String,NamedTuple}(), NamedTuple[], Dict{Symbol,NamedTuple}(), Dict{String,Notebook}(), Threads.Condition(), uuid4())
 end
 
 function webappend(interface, event, source=nothing)
@@ -165,12 +167,17 @@ end
 function webmergeprojection(interface, session, render)
     view = get(interface.projections, Symbol(session.id), nothing)
     turns = map(turn -> webmergeprojection(interface, turn, render), get(session, :turns, ()))
+    threads = map(child -> webmergeprojection(interface, child, render), get(session, :threads, ()))
     title = webtitle(session.events, isempty(turns) ? get(session, :title, session.id) : first(turns).title)
     live = view !== nothing && string(view.run) == session.run && webisrunning(session.status)
     streaming = live ? view.streaming : ""
     status = live && view.status == "Complete" && all(id -> string(id) == session.run, session.pending) ? "Complete" : session.status
     activity = render && view !== nothing && SessionEvents(view.source) === session.events ? (; activity=view) : (;)
-    merge(session, (; turns, title, streaming, status, activity...))
+    merge(session, (; turns, threads, title, streaming, status, activity...))
+end
+
+function respond(interface, ::Val{:POST}, ::Val{:markdown}, request, path)
+    webjson(200, (; html=invokelatest(html, invokelatest(webmarkdown, String(request.body)))))
 end
 
 function respond(interface, ::Val{:POST}, ::Val{:runs}, request, path)
@@ -228,9 +235,10 @@ function webwait(interface, offset, waiting)
 end
 
 webbatch(interface, ::Nothing, waiting) = failure(400, "Invalid event cursor.")
-function webbatch(interface, offset::Int, waiting)
+function webbatch(interface, offset::Int, waiting, session="", revision=0)
     lock(interface.condition) do
-        webwait(interface, offset, waiting) ? (; cursor=length(interface.feed), events=interface.feed[offset + 1:end]) : webbatch(interface, nothing, waiting)
+        changed = haskey(interface.books, session) && length(interface.books[session].edits) != revision
+        webwait(interface, offset, waiting && !changed) ? (; cursor=length(interface.feed), events=interface.feed[offset + 1:end]) : webbatch(interface, nothing, waiting)
     end
 end
 
@@ -247,36 +255,38 @@ function respond(interface, ::Val{:GET}, ::Val{:view}, request, path)
     waiting = get(query, "wait", "false") == "true"
     instance = HTTP.header(request, "X-JF-Instance", "")
     isempty(instance) || instance == string(interface.instance) || return failure(409, "Server restarted.")
-    batch = webbatch(interface, offset, waiting)
+    revision = tryparse(Int, get(query, "revision", "0"))
+    (offset === nothing || revision === nothing) && return failure(400, "Invalid view cursor.")
+    batch = webbatch(interface, offset, waiting, selected, revision)
     started = time_ns()
-    response = webviewresponse(interface, batch, selected, query, offset, waiting)
+    response = webviewresponse(interface, batch, selected, query, offset, waiting, revision)
     waiting && observeweb!(interface.incidents, :view, response, time_ns() - started)
     response
 end
 
-webviewresponse(interface, batch::HTTP.Response, selected, query, offset, waiting) = batch
-function webviewresponse(interface, batch, selected, query, offset, waiting)
+webviewresponse(interface, batch::HTTP.Response, selected, query, offset, waiting, revision) = batch
+function webviewresponse(interface, batch, selected, query, offset, waiting, revision)
     if waiting && !isempty(selected) && all(event -> event.kind in ("delta", "account"), batch.events)
         text = [event for event in batch.events if event.kind == "delta" && event.chat == selected && event.value.kind == "text"]
         drafts = lock(interface.condition) do
             batch.cursor == length(interface.feed) ?
                 Dict(id => draft for id in unique(event.session for event in text) for draft in (interface.projections[Symbol(id)].streaming,) if hasvisual(draft)) : nothing
         end
-        drafts === nothing || return webdeltaview(interface, selected, batch.cursor, text, drafts)
+        drafts === nothing || return webdeltaview(interface, selected, batch.cursor, text, drafts, revision)
     end
     snapshot = websnapshot(interface, selected; render=true)
     view = invokelatest(webviews, snapshot; sessionquery=get(query, "sessions", ""), componentquery=get(query, "components", ""), componentfilter=get(query, "filter", "All"), commandquery=get(query, "commands", ""), asset=interface.targeted.asset)
     controls = webcontrols(interface, snapshot.active, offset, snapshot.cursor)
-    webjson(200, merge(view, controls, (; instance=string(interface.instance), snapshot.cursor, theme=webtheme(interface).name, notices=webnotices(interface, offset, snapshot.cursor))))
+    webjson(200, merge(view, controls, pagechanges(interface, snapshot.active, revision), (; instance=string(interface.instance), snapshot.cursor, theme=webtheme(interface).name, notices=webnotices(interface, offset, snapshot.cursor))))
 end
 
-function webdeltaview(interface, selected, cursor, events, drafts)
+function webdeltaview(interface, selected, cursor, events, drafts, revision)
     rich = Dict(id => invokelatest(webstreamcontent, text, selected, interface.targeted.asset) for (id, text) in drafts)
     plain = filter(event -> !haskey(rich, event.session), events)
     delta = join(event.value.text for event in plain if event.session == selected)
     deltas = [(; id=event.session, event.value.text) for event in plain if event.session != selected]
     visuals = [(; id=id == selected ? "" : id, draft...) for (id, draft) in rich]
-    webjson(200, (; active=selected, cursor, delta, deltas, visuals))
+    webjson(200, (; active=selected, cursor, delta, deltas, visuals, pagechanges(interface, selected, revision)...))
 end
 
 function webnotices(interface, offset, cursor)
