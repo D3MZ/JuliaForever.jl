@@ -15,18 +15,6 @@ function ReplayScore(gaps::Vector{UInt64}, budget)
     ReplayScore(count(gap -> slower(gap, budget), sorted), sorted[cld(95length(sorted), 100)], last(sorted), lagged)
 end
 
-improves(before::ReplayScore, after::ReplayScore) = after.p95_ns < before.p95_ns && after.worst_ns < before.worst_ns
-reproduces(::StageStartup, score) = score.lagged
-reproduces(::SliceEvents, score) = !iszero(score.slow_frames)
-recovers(::StageStartup, before, after) = !after.lagged
-recovers(::SliceEvents, before, after) = !after.lagged && after.slow_frames < before.slow_frames
-
-struct ReplayEvidence
-    metric::Symbol
-    before::ReplayScore
-    after::ReplayScore
-end
-
 function replayterminal(capture, model, size, fps; capacity=0, options...)
     monitor = performance(model)
     monitor.enabled = false
@@ -102,41 +90,4 @@ function replaychat(sliced, size, fps, batch)
         frames = filter(frame -> frame.frame >= first, trace(monitor, ChatFrames, :none, 0).frames)
         sum(frame -> frame.notices, frames; init=0) == count ? ReplayScore([frame.prepare for frame in frames if frame.notices > 0], monitor.budget) : nothing
     end
-end
-
-replaycommand(file) = `$file`
-function replaycommand(::Nothing)
-    root = packagepath()
-    threads = "$(Threads.nthreads(:default)),$(Threads.nthreads(:interactive))"
-    `$(Base.julia_cmd()) --startup-file=no --threads=$threads --project=$root $(joinpath(root, "bin", "juliaforever.jl"))`
-end
-
-function replayscore(arguments)
-    result = commandoutput(`$(replaycommand(appbinary())) $arguments`)
-    score = result === nothing ? nothing : jsoninput(result)
-    score === nothing ? nothing : ReplayScore(score.slow_frames, score.p95_ns, score.worst_ns, score.lagged)
-end
-
-function replay(action, trace, command, metric, parameters...)
-    width, height = trace.size
-    fps = 10^9 / trace.budget
-    before = replayscore((command, false, width, height, fps, parameters...))
-    before !== nothing && reproduces(action, before) || return nothing
-    after = replayscore((command, true, width, height, fps, parameters...))
-    after !== nothing && recovers(action, before, after) && improves(before, after) ? ReplayEvidence(metric, before, after) : nothing
-end
-
-function verify(trace::FrameTrace, action::StageStartup)
-    any(frame -> frame.loading && slower(frame.interval, trace.budget), trace.frames) || return nothing
-    evidence = replay(action, trace, "--replay-intro", :frame_interval)
-    evidence === nothing ? nothing : VerifiedRepair("Stage startup work after the animated intro", "src/defaults.toml",
-        "\nboot_after_animation = false\n" => "\nboot_after_animation = true\n", evidence)
-end
-
-function verify(trace::FrameTrace, action::SliceEvents)
-    count = maximum((frame.notices for frame in trace.frames if frame.phase === ChatFrames && slower(frame.prepare, trace.budget)); init=0)
-    count > 1 || return nothing
-    evidence = replay(action, trace, "--replay-chat", :notice_processing, count)
-    evidence === nothing ? nothing : VerifiedRepair("Time-slice terminal notice processing", "src/defaults.toml",
-        "\nslice_events = false\n" => "\nslice_events = true\n", evidence)
 end

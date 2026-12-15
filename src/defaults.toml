@@ -152,6 +152,11 @@ slice_events = false
 [performance]
 repository = "D3MZ/JuliaForever.jl"
 request_seconds = 120
+repair_attempts = 3
+repair_turns = 24
+repair_seconds = 600
+benchmark_samples = 3
+julia = "julia"
 web_response_ms = 500
 sustained_frames = 3
 trace_frames = 60

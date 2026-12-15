@@ -52,7 +52,7 @@ function appagent(; path=apppreferences(), saved=loadapppreferences(path), env=E
     composeagent(merge(cloudflareplugins(cloudflare, env), plugins), merge(values, (; cloudflare)); env, root, directory, pluginbase)
 end
 
-function apphost(; path=apppreferences(), env=ENV, repair=true, options...)
+function apphost(; path=apppreferences(), env=ENV, repair=haskey(env, "JF_REPAIR") ? nothing : true, options...)
     save = path === nothing ? lastargument : Fix1(saveapppreferences, abspath(path))
     agent = appagent(; path, env, options...)
     service = repair === true ? RepairService(agent.settings.performance; env) : repair

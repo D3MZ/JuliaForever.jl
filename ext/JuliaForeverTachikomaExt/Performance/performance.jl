@@ -1,14 +1,8 @@
 @enum RenderPhase IntroFrames ChatFrames InlineFrames
 
-struct StageStartup <: RepairAction end
 struct SliceEvents <: RepairAction end
 struct BufferInline <: RepairAction end
 struct HoldInline <: RepairAction end
-recipe(::StageStartup) = "Defer host construction and terminal capability probes until the splash animation settles."
-recipe(::SliceEvents) = "Time-slice notice processing to leave part of each frame for input and painting. Choose this for expensive notice processing, not slow drawing or I/O."
-recipe(::BufferInline) = "Draw cell animations into independent buffers off the UI thread."
-recipe(::HoldInline) = "Hold the last good frame when the animation cannot safely run in parallel."
-
 struct FrameTiming
     frame::Int
     phase::RenderPhase
@@ -202,10 +196,18 @@ phase(value::RenderPhase) = phase(Val(value))
 signature(trace::FrameTrace) = (phase(trace.phase), trace.figure === :none ? :frames : trace.figure, trace.stage)
 incidenttitle(trace::FrameTrace) = "JF $(phase(trace.phase)) frame $(trace.trigger) during $(trace.stage)"
 sessiononly(trace::FrameTrace) = trace.phase === InlineFrames
-repairmenu(trace::FrameTrace) = repairmenu(trace, Val(trace.phase))
-repairmenu(trace, ::Val{IntroFrames}) = any(frame -> frame.loading, trace.frames) ? (StageStartup(),) : ()
-repairmenu(trace, ::Val{ChatFrames}) = trace.stage === :prepare && any(frame -> frame.phase === ChatFrames && frame.notices > 1 && frame.prepare > trace.budget, trace.frames) ? (SliceEvents(),) : ()
-repairmenu(trace, ::Val{InlineFrames}) = trace.figure === :cells ? (BufferInline(), HoldInline()) : (HoldInline(),)
+budget(trace::FrameTrace, settings) = trace.budget
+workload(::FrameTrace) = "Define reproduce() returning (frames, result): actual FrameTiming samples covering the affected phase of a headless terminal run and a deterministic correctness result. The harness measures the worst affected stage from those frames."
+
+function mitigation(trace::FrameTrace)
+    if trace.phase === InlineFrames
+        trace.figure === :cells ? BufferInline() : HoldInline()
+    elseif trace.phase === ChatFrames && trace.stage === :prepare && any(frame -> frame.phase === ChatFrames && frame.notices > 1 && frame.prepare > trace.budget, trace.frames)
+        SliceEvents()
+    else
+        ReportOnly()
+    end
+end
 
 function tracedata(trace::FrameTrace)
     frames = map(trace.frames) do frame

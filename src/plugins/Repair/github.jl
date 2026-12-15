@@ -45,10 +45,15 @@ function request(repo::RepairRepository, method, path, body)
     result === nothing || isempty(result) ? nothing : jsoninput(result)
 end
 
-function repairbody(payload, patch)
-    proof = patch === nothing ? "No source change passed replay for this incident." : "Isolated before/after replay:\n\n```json\n$(JSON.json(patch.evidence))\n```"
+proof(result::VerifiedRepair) = "Verified on attempt $(result.attempts). Independent before/after replay:"
+proof(result::Exhausted) = "Exhausted $(result.attempts) source repair attempts. Verification outcomes:"
+function repairbody(payload, result)
     """
-    $proof
+    $(proof(result))
+
+    ```json
+    $(JSON.json(result.evidence))
+    ```
 
     Diagnostic trace supplied to the repair agent:
 
@@ -81,25 +86,23 @@ function samebuild(repo, revision, head)
     source !== nothing && source == runtimefiles(repo, head)
 end
 
-function openrepair(repo, metadata, revision, patch::VerifiedRepair, body)
+function openrepair(repo, metadata, sha, patch::VerifiedRepair, body)
     target = contributor(repo, metadata)
     target === nothing && return nothing
-    base = metadata.default_branch
-    ref = api(repo, "GET", "/git/ref/heads/$(HTTP.escapeuri(base))")
-    ref !== nothing && samebuild(repo, revision, ref.object.sha) || return nothing
-    sha, path = ref.object.sha, patch.path
-    current = api(repo, "GET", "/contents/$path?ref=$sha")
-    current === nothing && return nothing
-    source = String(base64decode(current.content))
-    count(first(patch.edit), source) == 1 || return nothing
-    fixed = replace(source, patch.edit)
-    branch = "jf/repair-$(uuid4())"
-    api(target, "POST", "/git/refs"; body=(ref="refs/heads/$branch", sha)) === nothing && return nothing
+    parent = api(repo, "GET", "/git/commits/$sha")
+    parent === nothing && return nothing
+    entries = [(; change.path, mode="100644", type="blob", change.content) for change in patch.changes]
+    tree = api(target, "POST", "/git/trees"; body=(; base_tree=parent.tree.sha, tree=entries))
+    tree === nothing && return nothing
     title = patch.title
-    commit = api(target, "PUT", "/contents/$path"; body=(message=title, content=base64encode(fixed), sha=current.sha, branch))
+    commit = api(target, "POST", "/git/commits"; body=(; message=title, tree=tree.sha, parents=[sha]))
+    commit === nothing && return nothing
+    branch = "jf/repair-$(uuid4())"
+    api(target, "POST", "/git/refs"; body=(ref="refs/heads/$branch", sha=commit.sha)) === nothing && return nothing
+    base = metadata.default_branch
     head = target.slug == repo.slug ? branch : "$(first(split(target.slug, '/'))):$branch"
-    pull = commit === nothing ? nothing : api(repo, "POST", "/pulls"; body=(; title, body, base, head))
-    if pull === nothing && commit !== nothing
+    pull = api(repo, "POST", "/pulls"; body=(; title, body, base, head))
+    if pull === nothing
         owner = first(split(target.slug, '/'))
         existing = api(repo, "GET", "/pulls?state=open&head=$(HTTP.escapeuri("$owner:$branch"))")
         existing === nothing && return nothing
@@ -109,10 +112,9 @@ function openrepair(repo, metadata, revision, patch::VerifiedRepair, body)
         api(target, "DELETE", "/git/refs/heads/$branch")
         nothing
     else
-        Publication(:pull_request, pull.html_url), pull.number, commit.commit.sha, sha
+        Publication(:pull_request, pull.html_url), pull.number, commit.sha, sha
     end
 end
-openrepair(repo, metadata, revision, ::Nothing, body) = nothing
 
 function mergepull(repo, metadata, (opened, number, sha, base))
     canpush(metadata) || return opened
@@ -129,14 +131,22 @@ function mergepull(repo, metadata, (opened, number, sha, base))
     Publication(merged ? :merged : automatic ? :auto_merge : :pull_request, opened.url)
 end
 
-function publishrepair(repo::RepairRepository, trace, payload, revision, patch)
+function publishrepair(repo::RepairRepository, trace, payload, revision, result)
     metadata = api(repo, "GET", "")
     metadata === nothing && return Publication(:local, nothing)
-    # A source/dev build may not belong to this upstream at all.
-    api(repo, "GET", "/git/commits/$revision") === nothing && return Publication(:local, nothing)
-    body = repairbody(payload, patch)
-    pull = openrepair(repo, metadata, revision, patch, body)
-    pull === nothing || return mergepull(repo, metadata, pull)
+    ref = api(repo, "GET", "/git/ref/heads/$(HTTP.escapeuri(metadata.default_branch))")
+    ref === nothing && return Publication(:local, nothing)
+    sha = ref.object.sha
+    samebuild(repo, revision, sha) || return Publication(:stale, nothing)
+    publishrepair(repo, metadata, sha, trace, result, repairbody(payload, result))
+end
+
+function publishrepair(repo, metadata, sha, trace, patch::VerifiedRepair, body)
+    pull = openrepair(repo, metadata, sha, patch, body)
+    pull === nothing ? Publication(:local, nothing) : mergepull(repo, metadata, pull)
+end
+
+function publishrepair(repo, metadata, sha, trace, ::Exhausted, body)
     issue = get(metadata, :has_issues, false) ? api(repo, "POST", "/issues"; body=(; title=incidenttitle(trace), body)) : nothing
     issue === nothing ? Publication(:local, nothing) : Publication(:issue, issue.html_url)
 end

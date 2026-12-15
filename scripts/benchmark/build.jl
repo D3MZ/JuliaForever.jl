@@ -26,4 +26,5 @@ mktempdir() do staging
         """
     precompile = joinpath(@__DIR__, "precompile.jl")
     run(`$(Base.julia_cmd()) --startup-file=no --project=$compiler -e $compile $app $destination $precompile`)
+    cp(app, joinpath(destination, "share", "source"))
 end
