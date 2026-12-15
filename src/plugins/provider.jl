@@ -91,16 +91,18 @@ imageparts(protocol, note, mime, ::Nothing) = (wiretext(protocol, note * " Image
 
 toolcontent(protocol, value) = tooloutput(value)
 toolcontent(protocol, value::Output) = toolcontent(protocol, value.preview)
-toolcontent(protocol, value::ImagePage) = imageparts(protocol, value.note, value.mime, pagebytes(value.data))
+assetlabel(data) = ""
+assetlabel(asset::Asset) = " Asset ID: $(asset.id)."
+toolcontent(protocol, value::ImagePage) = imageparts(protocol, value.note * assetlabel(value.data), value.mime, pagebytes(value.data))
 function toolcontent(protocol, value::ShellImage)
     text = value.output.text
-    image = toolcontent(protocol, value.image)
-    isempty(text) ? image : (wiretext(protocol, text), image...)
+    images = Tuple(Iterators.flatten(toolcontent(protocol, page) for page in imagepages(value)))
+    isempty(text) ? images : (wiretext(protocol, text), images...)
 end
 outputimages(value) = ()
 outputimages(value::Output) = outputimages(value.preview)
 outputimages(value::ImagePage) = (value,)
-outputimages(value::ShellImage) = (value.image,)
+outputimages(value::ShellImage) = imagepages(value)
 toolimages(protocol, event) = Tuple(Iterators.flatten(toolcontent(protocol, image) for result in event.results for image in outputimages(result.value)))
 
 function wireasset(protocol, asset)

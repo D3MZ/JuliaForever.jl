@@ -7,6 +7,7 @@ end
 
 @kwdef struct ReadSettings
     max_lines::Int = DEFAULTS.read.max_lines
+    record_lines::Int = DEFAULTS.read.record_lines
     max_bytes::Int = DEFAULTS.read.max_bytes
     image_width::Int = DEFAULTS.read.image_width
     image_height::Int = DEFAULTS.read.image_height
@@ -16,7 +17,7 @@ end
 readsettings(settings::ReadSettings) = settings
 function readsettings(values::NamedTuple)
     settings = ReadSettings(; values...)
-    all(>(0), (settings.max_lines, settings.max_bytes, settings.image_width, settings.image_height, settings.image_base64_bytes)) &&
+    all(>(0), (settings.max_lines, settings.record_lines, settings.max_bytes, settings.image_width, settings.image_height, settings.image_base64_bytes)) &&
         settings.max_bytes < typemax(Int) || throw(ArgumentError("Read limits must be positive and leave room for a lookahead byte."))
     settings
 end
@@ -61,13 +62,23 @@ end
 (files::FileTools)(operation, request) = files(operation; pairs(request.arguments)...)
 (files::FileTools)(operation::Val{:read}, request) = files(operation; pairs(request.arguments)..., settings=request.run.agent.settings.read, assets=assetsource(request.run.agent.plugins.assets))
 (files::FileTools)(::Val{:image_asset}, request) = imageasset(files, request.arguments.path, request.run.agent.settings.read, assetsource(get(request.run.agent.plugins, :assets, nothing)))
+(files::FileTools)(::Val{:crop}, request) = crop(files, request.arguments, request.run.agent.settings.read, assetsource(get(request.run.agent.plugins, :assets, nothing)))
 
 (files::FileTools)(::Val{:list}; path=".") = readdir(resolve(files, path))
 
+isrecordfile(path) = lowercase(last(splitext(path))) in (".csv", ".tsv", ".jsonl", ".ndjson")
+readrows(path, settings) = isrecordfile(path) ? min(settings.max_lines, settings.record_lines) : settings.max_lines
+
 function (files::FileTools)(::Val{:read}; path, offset=1, limit=nothing, settings=ReadSettings(), assets=nothing)
     firstline = something(offset, 1)
-    rows = something(limit, settings.max_lines)
-    rows < 0 ? (; error="limit must be nonnegative.") : readfile(files, path, firstline, rows, settings, assets)
+    rows = min(something(limit, settings.max_lines), readrows(path, settings))
+    if firstline < 0
+        (; error="offset must be nonnegative. The first line is 1.")
+    elseif rows < 0
+        (; error="limit must be nonnegative.")
+    else
+        readfile(files, path, max(1, firstline), rows, settings, assets)
+    end
 end
 
 function readfile(files, path, firstline, rows, settings, assets)
@@ -139,9 +150,9 @@ function imageextent(width::Int, height::Int, orientation)
     min(width, height) > 0 ? extent : ()
 end
 
-function thumbnail(input, mime, extent, cap)
+function thumbnail(input, mime, extent, cap, region=())
     width, height = extent
-    bytes = magickread(input, rasterinput(mime), "-auto-orient", "-thumbnail", "$(width)x$(height)>", "-colorspace", "sRGB", "-strip", "png:-")
+    bytes = magickread(input, rasterinput(mime), "-auto-orient", region..., "-thumbnail", "$(width)x$(height)>", "-colorspace", "sRGB", "-strip", "png:-")
     if length(bytes) <= cap
         bytes
     elseif max(width, height) > 1
@@ -171,9 +182,36 @@ function readimage(input, size::Tuple, mime, header, name, settings, assets)
     original ? imagepage(assets, name, mime, read(input), (width, height), (width, height)) : thumbnailpage(input, mime, extent, cap, assets, name, (width, height))
 end
 
-function thumbnailpage(input, mime, extent, cap, assets, name, original)
-    bytes = thumbnail(input, mime, extent, cap)
-    isempty(bytes) ? (; error="$name exceeds inline image limits.") : imagepage(assets, name, "image/png", bytes, pngdimensions(bytes), original)
+function thumbnailpage(input, mime, extent, cap, assets, name, original, region=())
+    bytes = thumbnail(input, mime, extent, cap, region)
+    isempty(bytes) ? (; error="$name could not be rendered within the inline image limits.") : imagepage(assets, name, "image/png", bytes, pngdimensions(bytes), original)
+end
+
+function crop(files::FileTools, region, settings, assets)
+    target = readpath(files, region.path)
+    open(target; lock=false) do input
+        mime = imagemime(read(input, 32))
+        seekstart(input)
+        crop(input, mime, basename(target), region, settings, assets)
+    end
+end
+
+crop(input, ::Nothing, name, region, settings, assets) = (; error="$name is not a supported image.")
+crop(input, mime::String, name, region, settings, assets) = crop(input, dimensions(input, mime), mime, name, region, settings, assets)
+crop(input, ::Tuple{}, mime, name, region, settings, assets) = (; error="Cannot decode $name as $mime.")
+
+function crop(input, size::Tuple, mime, name, region, settings, assets)
+    width, height, _ = size
+    (; x, y) = region
+    w, h = region.width, region.height
+    if w > 0 && h > 0 && 0 <= x <= width - w && 0 <= y <= height - h
+        seekstart(input)
+        extent = min(w, settings.image_width), min(h, settings.image_height)
+        label = "$name region ($x,$y)"
+        thumbnailpage(input, mime, extent, settings.image_base64_bytes ÷ 4 * 3, assets, label, (w, h), ("-crop", "$(w)x$(h)+$x+$y", "+repage"))
+    else
+        (; error="Crop must be inside $name ($(width)×$(height)) with positive width and height.")
+    end
 end
 
 imagepayload(::Nothing, name, mime, bytes) = bytes
@@ -270,8 +308,37 @@ end
 
 paths(path) = isfile(path) ? (path,) : (joinpath(directory, name) for (directory, _, names) in walkdir(path) for name in names)
 
+const FileMatch = @NamedTuple{path::String, line::Int, text::String}
+
+struct FilePage{T}
+    items::Vector{T}
+    total::Int
+    ref::String
+end
+
+Base.show(io::IO, page::FilePage) = print(io, tooloutput(page))
+tooloutput(page::FilePage) = length(page.items) == page.total ? JSON.json(page.items) : JSON.json((; page.items, page.total, page.ref))
+
+wirebound(text::String) = 2 + sum(byte -> 1 + 5 * (byte < 0x20) + (byte in (0x22, 0x5c)), codeunits(text); init=0)
+wirebound(hit::FileMatch) = sizeof(raw"""{"path":,"line":,"text":}""") + wirebound(hit.path) + ndigits(hit.line) + wirebound(hit.text)
+
+function fit(items::Vector{<:Union{String,FileMatch}}, bytes)
+    for (index, item) in enumerate(items)
+        remaining(item, bytes) < 0 && return index - 1
+        bytes -= wirebound(item) + (index > 1)
+        bytes < 0 && return index - 1
+    end
+    length(items)
+end
+
+function preview(items::Vector{T}, object, bytes::Int) where {T<:Union{String,FileMatch}}
+    total, ref = length(items), string(object)
+    count = fit(items, bytes - ncodeunits(JSON.json((; items=(), total, ref))))
+    FilePage(count == total ? items : items[1:count], total, ref)
+end
+
 function (files::FileTools)(::Val{:search}; path, text)
-    results = @NamedTuple{path::String, line::Int, text::String}[]
+    results = FileMatch[]
     foreach(file -> scan!(results, files.root, file, text), Iterators.filter(isfile, paths(readpath(files, path))))
     results
 end
@@ -301,6 +368,14 @@ end
     path::String
 end
 
+@kwdef struct CropImage <: Arguments
+    path::String
+    x::Int
+    y::Int
+    width::Int
+    height::Int
+end
+
 @kwdef struct WriteFile <: Arguments
     path::String
     content::String
@@ -326,8 +401,9 @@ end
 end
 
 componenttools(::Type{FileTools}) = (
-    read=Capability(:files, :read, "Read text or images. Text is bounded; continue at the returned offset.", ReadFile; execution=ParallelTools()),
+    read=Capability(:files, :read, "Read UTF-8 text or images. Offset is a line number; 0 and 1 start at the top. Use the returned offset to page; process bulk CSV/TSV/JSONL data locally instead of paging through it.", ReadFile; execution=ParallelTools()),
     image_asset=Capability(:files, :image_asset, "Register a local raster image for embedding in a reply gallery. Returns an asset ID without attaching pixels to model context.", ImageAsset; execution=ParallelTools()),
+    crop=Capability(:files, :crop, "Inspect a region of a local raster image without modifying it or needing an external crop command. Pixel x and y start at zero at the oriented top left; width and height are in pixels.", CropImage; execution=ParallelTools()),
     write=Capability(:files, :write, "Write a UTF-8 file.", WriteFile),
     edit=Capability(:files, :edit, "Replace exact, unique, nonoverlapping text against the original UTF-8 file.", EditFile),
     list=Capability(:files, :list, "List directory files; omitted path selects the workspace.", ListFiles; execution=ParallelTools()),

@@ -39,8 +39,11 @@ RunLog(path) = RunLog(abspath(path), Lockable(Ref(false)))
 
 logfields(::Notice) = (;)
 logfields(notice::Notice{<:RunDiagnostic}) = notice.value.fields
-logfields(notice::Notice{<:Commit}) = (; history_length=length(notice.value.previous.history) + length(notice.value.events),
-    events=map(event -> string(nameof(typeof(event))), notice.value.events))
+@nospecializeinfer function logfields(@nospecialize(notice::Notice{<:Commit}))
+    commit = notice.value
+    (; history_length=length(commit.previous.history) + length(commit.events),
+       events=[string(nameof(typeof(event))) for event in commit.events])
+end
 
 function (logging::RunLog)(notice::Notice)
     if notice.kind ∉ (:delta, :usage, :failed)

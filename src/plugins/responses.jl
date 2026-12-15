@@ -1,6 +1,7 @@
 const NativeResponses = Union{OpenAI,OpenRouter,ChatGPT,Codex}
 
 @kwdef struct ResponseSettings
+    strict_tools::Bool = DEFAULTS.responses.strict_tools
     connect_timeout_seconds::Int = DEFAULTS.responses.connect_timeout_seconds
     read_idle_timeout_seconds::Int = DEFAULTS.responses.read_idle_timeout_seconds
     request_timeout_seconds::Int = DEFAULTS.responses.request_timeout_seconds
@@ -65,12 +66,28 @@ responsecallid(id) = first(eachsplit(string(id), '|'; limit=2))
     items
 end
 
+stricttools(::Val, settings) = Val(false)
+stricttools(::Union{ChatGPT,OpenAI}, settings) = Val(settings.strict_tools)
+
+constrain(schema) = schema
+constrain(schema::NamedTuple{(:anyOf,)}) = (; anyOf=map(constrain, schema.anyOf))
+constrain(schema::NamedTuple{(:type,:items)}) = merge(schema, (; items=constrain(schema.items)))
+constrain(schema::NamedTuple{(:type,:properties,:required,:additionalProperties)}) =
+    merge(schema, (; properties=map(constrain, schema.properties), required=map(string, keys(schema.properties))))
+
+responsetool(tool, ::Val{false}) = merge((type="function", strict=false), toolschema(tool))
+function responsetool(tool, ::Val{true})
+    schema = toolschema(tool)
+    merge((type="function", strict=true), schema, (; parameters=constrain(schema.parameters)))
+end
+
 @nospecializeinfer function requestbody(protocol::NativeResponses, @nospecialize(request))
     settings = getfield(request, :model)
     model = settings.model
     fields = responseinstructions!(protocol, getfield(request, :system), responsesinput(request))
     catalog = getfield(request, :tools)
-    tools = isempty(catalog) ? (;) : (tools=map(tool -> merge((type="function", strict=false), toolschema(tool)), catalog),)
+    strict = stricttools(protocol, getfield(request, :responses))
+    tools = isempty(catalog) ? (;) : (tools=map(Base.Fix2(responsetool, strict), catalog),)
     (; model, fields..., tools..., cacheoptions(cacheaffinity(protocol, request))..., stream=true, store=false, include=("reasoning.encrypted_content",), responseoptions(protocol, settings.thinking)...)
 end
 
