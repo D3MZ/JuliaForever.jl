@@ -1,5 +1,7 @@
 see logs across harnesses on code style, preferences, or whenever you're missing context.
 
+Don't hardcode information if you can pull it from the API. Assume intelligent models, forward errors to them so they can respond do it within the harness, including fixing the harness itself and making a PR.
+
 All TUI work:
 1. Verify the real TUI with a Tachikoma recording or, if a still is enough, a screenshot. Inspect the result for visual quality before sharing it or calling the work complete: https://kahliburke.github.io/Tachikoma.jl/dev/recording
 2. Maintain the machine's max refresh rate. For the M1 Max MBP, that's 60 fps: https://kahliburke.github.io/Tachikoma.jl/dev/performance
