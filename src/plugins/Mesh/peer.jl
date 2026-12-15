@@ -1,21 +1,3 @@
-module JuliaForeverMeshExt
-
-import JSON, TOML
-using Base64: base64encode, base64decode
-using UUIDs: UUID, uuid4
-using SHA: sha256
-using JuliaForever
-using JuliaForever: ActionInbox, ToolExecution, ToolFailure, RunResult, Output, FilePage, TextPage, ImagePage, ShellOutput, ShellImage
-using JuliaForever: ChatGPTFailure, ContextSelection, Compact, MessageRef, CostBook, CostAccount, CostCheckpoint, USD
-using JuliaForever: childruns, checkpoint, initialsession, costaccount, performlocal, inferlocal, drive, publish, resultbudget, preview
-using JuliaForever: readsettings, shellsettings, responsesettings, pricing, schema, symbolkeys, capture, atomicwrite, assetsource, pathofasset
-import JuliaForever: Mesh, Session, meshpeer, meshdaemon, meshsettings, assemble, compute, inference, childdriver
-import JuliaForever: charge!, costbook, storage, journalcheckpoint, settingsfields
-
-include("Fabric/fabric.jl")
-include("codec.jl")
-include("journal.jl")
-
 struct MeshExecutor{A}
     agent::A
 end
@@ -65,21 +47,20 @@ function meshrun(agent, node, session; emit=identity, ancestry=Dict())
     configured = meshagent(agent, node)
     account = meshaccount(configured.journal, ancestry)
     Run(configured, session, nothing, Symbol(uuid4()), emit, emit, (Threads.Atomic{Bool}(true),),
-        JuliaForever.skills(configured), childruns(session), account, ActionInbox(), Threads.Atomic{Bool}(false))
+        skills(configured), childruns(session), account, ActionInbox(), Threads.Atomic{Bool}(false))
 end
 
 meshnotice(node, id, notice::Notice) = notice
 meshnotice(node, id, notice::Notice{StreamDelta}) = Fabric.publish!(node, id, string(notice.value.kind), notice.value.text)
 
 function meshprofile(agent)
-    skills = JuliaForever.skills(agent)
     Dict("model" => settingsfields(agent.settings.model), "system" => agent.settings.system,
         "options" => meshvalue(agent.settings.options), "limits" => meshvalue(agent.settings.limits),
         "tool_results" => meshvalue(agent.settings.tool_results), "read" => settingsfields(agent.settings.read),
         "shell" => settingsfields(agent.settings.shell), "prices" => meshvalue(agent.settings.prices),
         "responses" => settingsfields(agent.settings.responses), "pricing" => meshpricing(agent.settings.pricing),
         "tools" => toolcatalog(agent.capabilities),
-        "skills" => [Dict("name" => skill.name, "path" => skill.path, "content" => skill.content) for skill in skills])
+        "skills" => [Dict("name" => skill.name, "path" => skill.path, "content" => skill.content) for skill in skills(agent)])
 end
 
 function meshprofile(agent, profile)
@@ -457,6 +438,4 @@ function meshdaemon(path)
     flush(stdout)
     wait(mesh.node.server[])
     0
-end
-
 end

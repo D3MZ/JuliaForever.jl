@@ -41,8 +41,7 @@ end
 
 function measure(trace, ::Union{Val{:stall},Val{:sustained}}, reproduce, validate)
     frames, value = reproduce()
-    extension = Base.get_extension(@__MODULE__, :JuliaForeverTachikomaExt)
-    times = [frametime(frame, Val(Symbol(trace.stage))) for frame in frames if string(extension.phase(frame.phase)) == trace.phase]
+    times = [frametime(frame, Val(Symbol(trace.stage))) for frame in frames if string(phase(frame.phase)) == trace.phase]
     (; duration_ns=maximum(times), value, error="", stack=())
 end
 

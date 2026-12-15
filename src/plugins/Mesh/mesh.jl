@@ -4,10 +4,6 @@ struct Mesh{N}
     node::N
 end
 
-function meshpeer end
-function meshdaemon end
-function meshsettings end
-
 component(::Type{Mesh}, options) = meshpeer(options)
 componentdefault(::Type{Mesh}) = false
 componenttitle(::Type{Mesh}) = "Compute and memory"
@@ -54,3 +50,8 @@ inference(::LocalCompute, run, session) = inferlocal(run, session)
 childdriver(::LocalCompute, agent) = drive
 
 appcommand(::Val{:mesh}, arguments::Tuple{AbstractString}) = meshdaemon(only(arguments))
+
+include("Fabric/fabric.jl")
+include("codec.jl")
+include("journal.jl")
+include("peer.jl")

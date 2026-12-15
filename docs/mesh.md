@@ -18,15 +18,15 @@ No peer has founding authority. Stable identity and memory live in its state dir
 | Source | Responsibility |
 |---|---|
 | [`mesh.jl`](../src/plugins/Mesh/mesh.jl) | Component registration, agent/tool interface, application integration. |
-| [`journal.jl`](../ext/JuliaForeverMeshExt/journal.jl) | Portable session ancestry, explicit history reconciliation, replicated cost ancestry. |
-| [`lease.jl`](../ext/JuliaForeverMeshExt/Fabric/lease.jl) | OS-held process lifetime lock, released automatically after a crash. |
-| [`progress.jl`](../ext/JuliaForeverMeshExt/Fabric/progress.jl) | Bounded transient deltas, restart-aware cursors and authenticated streaming relay. |
-| [`runtime.jl`](../ext/JuliaForeverMeshExt/Fabric/runtime.jl) | Peer lifecycle, HTTP exchange, durable work records, reservations, execution and maintenance. |
-| [`memory.jl`](../ext/JuliaForeverMeshExt/Fabric/memory.jl) | Content addressing, durable writes, causal heads, tombstones and dependency validation. |
-| [`routing.jl`](../ext/JuliaForeverMeshExt/Fabric/routing.jl) | Capabilities, requirements, inventory snapshots and explained routing scores. |
-| [`discovery.jl`](../ext/JuliaForeverMeshExt/Fabric/discovery.jl) | Literal SSH discovery, native probes and bootstrap plans. |
-| [`service.jl`](../ext/JuliaForeverMeshExt/Fabric/service.jl) | Per-user systemd, LaunchAgent and Scheduled Task supervisors, plus explicit detached POSIX startup. |
-| [`codec.jl`](../ext/JuliaForeverMeshExt/codec.jl) | Allowlisted portable session/event/value codecs and attachment transfer. |
+| [`journal.jl`](../src/plugins/Mesh/journal.jl) | Portable session ancestry, explicit history reconciliation, replicated cost ancestry. |
+| [`lease.jl`](../src/plugins/Mesh/Fabric/lease.jl) | OS-held process lifetime lock, released automatically after a crash. |
+| [`progress.jl`](../src/plugins/Mesh/Fabric/progress.jl) | Bounded transient deltas, restart-aware cursors and authenticated streaming relay. |
+| [`runtime.jl`](../src/plugins/Mesh/Fabric/runtime.jl) | Peer lifecycle, HTTP exchange, durable work records, reservations, execution and maintenance. |
+| [`memory.jl`](../src/plugins/Mesh/Fabric/memory.jl) | Content addressing, durable writes, causal heads, tombstones and dependency validation. |
+| [`routing.jl`](../src/plugins/Mesh/Fabric/routing.jl) | Capabilities, requirements, inventory snapshots and explained routing scores. |
+| [`discovery.jl`](../src/plugins/Mesh/Fabric/discovery.jl) | Literal SSH discovery, native probes and bootstrap plans. |
+| [`service.jl`](../src/plugins/Mesh/Fabric/service.jl) | Per-user systemd, LaunchAgent and Scheduled Task supervisors, plus explicit detached POSIX startup. |
+| [`codec.jl`](../src/plugins/Mesh/codec.jl) | Allowlisted portable session/event/value codecs and attachment transfer. |
 | [`defaults.toml`](../src/defaults.toml) | Routing, redundancy, timing, size and discovery policies. |
 
 Each node owns mutable peer and reservation state through a `Channel`. Disk and network I/O form the boundaries around typed memory, routing and work values. An OS-held lock allows one process per state directory, including an embedded terminal/web peer or a standalone daemon. POSIX uses a close-on-exec flock descriptor; Windows uses an unshared file handle. The file remains on disk, and process death releases ownership without a stale-time heuristic. Distinct peers require distinct state directories and identities; copying a live state directory as another peer is invalid.
