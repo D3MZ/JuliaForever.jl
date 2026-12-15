@@ -18,7 +18,7 @@ function Lease(path, ::Val{false})
     end
 end
 
-function Lease(path, ::Val{true})
+@static Sys.iswindows() && function Lease(path, ::Val{true})
     wide = transcode(UInt16, path * '\0')
     handle = ccall((:CreateFileW, "kernel32"), stdcall, Ptr{Cvoid},
         (Ptr{UInt16}, UInt32, UInt32, Ptr{Cvoid}, UInt32, UInt32, Ptr{Cvoid}), wide, UInt32(0xc0000000), UInt32(0), C_NULL, UInt32(4), UInt32(0x80), C_NULL)
@@ -29,7 +29,7 @@ function Lease(path, ::Val{true})
 end
 
 release(handle::IOStream) = close(handle)
-function release(handle::Ptr{Cvoid})
+@static Sys.iswindows() && function release(handle::Ptr{Cvoid})
     result = ccall((:CloseHandle, "kernel32"), stdcall, Cint, (Ptr{Cvoid},), handle)
     Base.windowserror("CloseHandle", result == 0)
     handle

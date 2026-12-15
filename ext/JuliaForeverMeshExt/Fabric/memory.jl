@@ -89,7 +89,7 @@ function durablemove(source, destination, ::Val{false})
     destination
 end
 
-function durablemove(source, destination, ::Val{true})
+@static Sys.iswindows() && function durablemove(source, destination, ::Val{true})
     sourcewide = transcode(UInt16, source * '\0')
     destinationwide = transcode(UInt16, destination * '\0')
     result = ccall((:MoveFileExW, "kernel32"), stdcall, Cint, (Ptr{UInt16}, Ptr{UInt16}, UInt32), sourcewide, destinationwide, UInt32(0x9))
