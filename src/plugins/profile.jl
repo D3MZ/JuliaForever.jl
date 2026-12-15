@@ -42,7 +42,7 @@ function composeagent(plugins, values; env=ENV, root=pwd(), directory=joinpath(r
         plugins = merge(instantiateplugins((entries.live_voice,), (; env, voice=get(settings, :live_voice, DEFAULTS.live_voice))), plugins)
     end
     agent = configured(plugins, settings, registry)
-    meshagent(agent, root, directory)
+    meshagent!(registry, agent, root, directory)
 end
 
 function environmentsettings(env)

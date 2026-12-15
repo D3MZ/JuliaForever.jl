@@ -1,12 +1,12 @@
 struct MeshExecutor{A}
     agent::A
+    root::String
+    directory::String
 end
 
 struct MeshDriver{M}
     mesh::M
 end
-
-meshpeer(options) = Mesh(Fabric.Node(options.root, joinpath(options.directory, "mesh"), options.agent.settings.mesh, MeshExecutor(options.agent)))
 
 meshsettings(values) = Fabric.Settings(values)
 function settingsfields(settings::Fabric.Settings)
@@ -19,26 +19,53 @@ Fabric.Settings(settings::Fabric.Settings) = settings
 meshassets(agent::Agent) = meshassets(assetsource(get(agent.plugins, :assets, nothing)))
 modeltag(model) = "model:$(model.protocol):$(model.model):$(bytes2hex(sha256(model.endpoint)))"
 
-function assemble(agent, root, directory, ::Val{true})
-    settings = agent.settings.mesh
-    push!(settings.tags, modeltag(agent.settings.model))
-    append!(settings.tags, ("tool:" * string(name) for name in keys(agent.settings.tools)))
-    append!(settings.tags, ("role:" * string(name) for name in keys(agent.plugins)))
-    node = Fabric.Node(root, joinpath(directory, "mesh"), settings, MeshExecutor(agent))
-    active = meshagent(agent, node)
-    journal = active.journal
-    for id in agent.plugins.journal(:list, nothing)
-        key = "session/" * string(id)
-        isempty(Fabric.heads(node.store, key)) && journal(:append, journalcheckpoint(agent.plugins.journal, id))
+function assemble!(registry, agent, root, directory, ::Val{true})
+    settings = agent.settings
+    push!(settings.mesh.tags, modeltag(settings.model))
+    append!(settings.mesh.tags, ("tool:" * string(name) for name in keys(settings.tools)))
+    append!(settings.mesh.tags, ("role:" * string(name) for name in keys(agent.plugins)))
+    executor = MeshExecutor(agent, root, joinpath(directory, "mesh"))
+    plugins = merge(get(settings, :configuredplugins, agent.plugins), (; journal=executor, mesh=Mesh))
+    tools = merge(get(settings, :configuredtools, settings.tools), componenttools(Mesh))
+    configure!(registry, plugins, merge(settings, (; configuredplugins=plugins, configuredtools=tools, pluginregistry=registry)))
+end
+
+pluginentry(name, journal::MeshJournal, entries; disabled=false) = pluginentry(name, journal.node.execute, entries; disabled)
+
+function pluginentry(name, executor::MeshExecutor, entries; disabled=false)
+    function acquire(context)
+        node = Fabric.Node(executor.root, executor.directory, executor.agent.settings.mesh, executor)
+        release = current -> (close(node); current)
+        (context, release, current -> (Cordis.provide(name, seed!(node))(current)..., nothing))
     end
-    Fabric.start!(node)
-    atexit(() -> close(node))
-    active
+    storage = Cordis.Component(; provisions=(name,), effects=acquire)
+    Cordis.Entry(name, nothing, storage; disabled)
+end
+
+MeshJournal(agent::Agent, node) = MeshJournal(agent.journal, node, assetsource(get(agent.plugins, :assets, nothing)))
+
+function seed!(node::Fabric.Node)
+    agent = node.execute.agent
+    journal = MeshJournal(agent, node)
+    for id in agent.journal(:list, nothing)
+        isempty(Fabric.heads(node.store, meshkey(id))) && journal(:append, journalcheckpoint(agent.journal, id))
+    end
+    journal
+end
+
+function pluginentry(name, ::Union{Type{Mesh},Mesh}, entries; disabled=false)
+    function connect(context)
+        mesh = component(Mesh, context)
+        Fabric.start!(mesh.node)
+        disconnect = current -> (Fabric.stop!(mesh.node); current)
+        (context, disconnect, current -> (Cordis.provide(name, mesh)(current)..., nothing))
+    end
+    service = Cordis.Component(; dependencies=dependencies(Mesh), provisions=(name,), effects=connect)
+    Cordis.Entry(name, nothing, service; disabled)
 end
 
 function meshagent(agent, node)
-    journal = MeshJournal(agent.journal, node, assetsource(get(agent.plugins, :assets, nothing)))
-    plugins = merge(agent.plugins, (; mesh=Mesh(node), journal))
+    plugins = merge(agent.plugins, (; mesh=Mesh(node), journal=MeshJournal(agent, node)))
     tools = merge(agent.settings.tools, componenttools(Mesh))
     Agent(plugins, merge(agent.settings, (; tools)); scheduler=agent.scheduler)
 end
@@ -434,6 +461,7 @@ function meshdaemon(path)
     get(get(configuration, "mesh", Dict()), "enabled", false) === true || throw(ArgumentError("Set mesh.enabled = true in the peer configuration."))
     agent = Agent(path)
     mesh = agent.plugins.mesh
+    atexit(() -> Cordis.reconcile!(agent.settings.pluginregistry.loader, ()))
     println(Fabric.canonical(Fabric.status(mesh.node)))
     flush(stdout)
     wait(mesh.node.server[])

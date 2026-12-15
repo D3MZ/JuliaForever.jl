@@ -36,7 +36,7 @@ Session(journal::MemoryJournal, id::Symbol) = lock(records -> Session(id, get(re
 Session(id::Symbol, ::Nothing) = Session(id)
 Session(id::Symbol, record::Union{Commit,CostCheckpoint}) = Session(id, restore(checkpoint(record)).history)
 
-function Host(agent::Agent=Agent(); session=Session(agent.journal, :main), registry=PluginRegistry(), savepreferences=(_, patch) -> patch, repair=nothing)
+function Host(agent::Agent=Agent(); session=Session(agent.journal, :main), registry=get(PluginRegistry, agent.settings, :pluginregistry), savepreferences=(_, patch) -> patch, repair=nothing)
     entries = Dict{Symbol,Session}(id => restore(agent.journal(:load, id)) for id in messageids(session))
     entries[session.id] = session
     sessions = SessionTable(entries)
@@ -73,7 +73,7 @@ end
 
 snapshot!(host::Host, ::Nothing, plugins, tools) = snapshot!(host, hoststate(host).agent, plugins, tools)
 function snapshot!(host::Host, agent::Agent, plugins, tools)
-    settings = Base.structdiff(agent.settings, NamedTuple{(:configuredplugins, :configuredtools)})
+    settings = Base.structdiff(agent.settings, NamedTuple{(:configuredplugins, :configuredtools, :pluginregistry)})
     snapshot = Agent(plugins, merge(settings, (; tools)); scheduler=agent.scheduler)
     updatehost(host, state -> merge(state, (; agent=snapshot)))
     snapshot

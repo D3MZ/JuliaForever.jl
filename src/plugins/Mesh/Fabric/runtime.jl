@@ -623,7 +623,7 @@ function start!(node::Node)
         access(state -> state.endpoint = endpoint(address, node.settings), node)
         node.maintenance[] = Threads.@spawn maintain!(node)
     catch
-        close(node)
+        stop!(node)
         rethrow()
     end
     node
@@ -638,13 +638,18 @@ function settle!(node, task, key)
     task
 end
 
-function Base.close(node::Node)
+function stop!(node::Node)
     node.running[] = false
     notify(node.store.changed)
     isassigned(node.server) && HTTP.forceclose(node.server[])
     isassigned(node.maintenance) && settle!(node, node.maintenance[], "maintenance")
     tasks = access(state -> collect(state.tasks), node)
     foreach(pair -> settle!(node, last(pair), "task/" * first(pair)), tasks)
+    node
+end
+
+function Base.close(node::Node)
+    node.running[] && stop!(node)
     close(node.lease)
     node
 end

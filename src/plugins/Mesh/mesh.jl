@@ -4,7 +4,8 @@ struct Mesh{N}
     node::N
 end
 
-component(::Type{Mesh}, options) = meshpeer(options)
+component(::Type{Mesh}, context) = Mesh(Cordis.resolve(context, :journal).node)
+dependencies(::Type{Mesh}) = (:journal,)
 componentdefault(::Type{Mesh}) = false
 componenttitle(::Type{Mesh}) = "Compute and memory"
 componentcategory(::Type{Mesh}) = "Core"
@@ -42,8 +43,8 @@ computer(agent) = computer(get(agent.plugins, :mesh, LocalCompute()))
 computer(compute::LocalCompute) = compute
 computer(mesh::Mesh) = mesh
 
-meshagent(agent, root, directory) = invokelatest(assemble, agent, root, directory, Val(agent.settings.mesh.enabled))
-assemble(agent, root, directory, ::Val{false}) = agent
+meshagent!(registry, agent, root, directory) = invokelatest(assemble!, registry, agent, root, directory, Val(agent.settings.mesh.enabled))
+assemble!(registry, agent, root, directory, ::Val{false}) = agent
 
 compute(::LocalCompute, run, session, invocation, id) = performlocal(run, session, invocation, id)
 inference(::LocalCompute, run, session) = inferlocal(run, session)
