@@ -6,7 +6,7 @@ fastreply(agent, instructions, input) = fastenabled(agent.settings) ? requestfas
 function requestfastreply(agent, instructions, input)
     settings, plugins = agent.settings, agent.plugins
     fast = fastsettings(settings)
-    model = Model(; settingsfields(settings.model)..., fast.model, fast.thinking, options=(;))
+    model = Model(; settingsfields(settings.model)..., fast.model, fast.thinking, options=(;), cache_affinity=false)
     try
         headers = plugins.authentication(settings.authentication)
         request = (; model, history=(UserMessage(input),), system=instructions, tools=(), headers, options=(;), responses=get(settings, :responses, ResponseSettings()))

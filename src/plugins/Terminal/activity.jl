@@ -89,6 +89,7 @@ struct TerminalActivity{F}
     describe::F
     grouped::Bool
     jobs::TaskQueue
+    labels::Base.Semaphore
     replies::ReplyCache
 end
 
@@ -97,7 +98,7 @@ function activitygrouped(style)
     style === :grouped
 end
 
-TerminalActivity(describe, style) = TerminalActivity(describe, activitygrouped(style), TaskQueue(capacity=typemax(Int)), ReplyCache())
+TerminalActivity(describe, style) = TerminalActivity(describe, activitygrouped(style), TaskQueue(capacity=typemax(Int)), Base.Semaphore(4), ReplyCache())
 
 spanrows(text, style) = [[Span(row, style)] for row in split(text, '\n')]
 
@@ -138,24 +139,23 @@ end
 
 queuelabels!(activity::TerminalActivity{Nothing}, notice, snapshot) = activity
 function queuelabels!(activity::TerminalActivity, notice, snapshot)
-    available = max(0, 4 - activity.jobs.active[])
-    next = length(notice.value.previous.history)
-    rows = sort!([row for (row, card) in snapshot.cards if card.key[2] > next])
-    for row in Iterators.take(rows, available)
-        card = snapshot.cards[row]
+    previous = length(notice.value.previous.history)
+    for (row, card) in snapshot.cards
+        card.key[2] > previous || continue
         spawn_task!(activity.jobs, :tool_label) do
-            label = invokelatest(activity.describe, card.call)
-            Notice(notice.session, notice.run, :tool_label, (card, label))
+            label = Base.acquire(activity.labels) do
+                invokelatest(activity.describe, card.call)
+            end
+            Notice(notice.session, notice.run, :tool_label, (row, card, label))
         end
     end
     activity
 end
 
-function labelcard!(snapshot, (described, label))
-    for card in values(snapshot.cards)
-        label isa AbstractString && !isempty(label) && card.key == described.key && card.call === described.call || continue
+function labelcard!(snapshot, (row, described, label))
+    card = get(snapshot.cards, row, nothing)
+    if card !== nothing && card.key == described.key && card.call === described.call && label isa AbstractString && !isempty(label)
         snapshot.labels[card.key] = String(label)
-        break
     end
     snapshot
 end
