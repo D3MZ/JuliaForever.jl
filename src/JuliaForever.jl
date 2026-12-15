@@ -1,5 +1,6 @@
 module JuliaForever
 
+include("Cordis.jl")
 include("plugins/load.jl")
 
 function __init__()
