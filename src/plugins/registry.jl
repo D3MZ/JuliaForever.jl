@@ -81,29 +81,37 @@ end
     end
 end
 
+unregistered(::Nothing, agent) = agent.plugins
 unregistered(registry, agent) = isempty(registry.loader.entries) ? agent.plugins : (;)
 
-function configure!(registry, plugins, settings; host=nothing, agent=merge(settings, (; pluginregistry=registry)))
+configuration(::Nothing, host) = ((), (;), Dict{Symbol,NamedTuple}())
+function configuration(registry::PluginRegistry, host)
     lock(registry.snapshot) do state
-        isnothing(state[].host) || throw(ArgumentError("Plugin registry already belongs to a host."))
-        selection = get(settings, :plugins, (;))
-        disabled = map(Symbol, get(selection, :disabled, ()))
-        definitions = componententries(settings)
-        roles = Tuple(union(state[].roles, keys(plugins)))
-        requireplugins(setdiff(roles, disabled), dependencies(Host))
-        entries = copy(registry.loader.entries)
-        for (name, callback) in pairs(plugins)
-            entries[name] = pluginentry(name, callback, definitions; disabled=name in disabled)
-        end
-        tools = merge(state[].tools, settings.tools)
-        if host !== nothing
-            tools = merge(tools, plugintools(map(name -> definitions[name], CHAT_ROLES)))
-            timer = timerentry(host, settings.automations)
-            entries[timer.id] = timer
-        end
-        for (name, tool) in pairs(tools)
-            haskey(entries, toolid(name)) || (entries[toolid(name)] = toolentry(name, tool, definitions, plugins))
-        end
+        isnothing(state[].host) || state[].host === host || throw(ArgumentError("Plugin registry already belongs to a host."))
+        state[].roles, state[].tools, copy(registry.loader.entries)
+    end
+end
+
+function configure!(registry, plugins, settings; host=nothing, agent=merge(settings, (; pluginregistry=registry)), source=registry)
+    roles, tools, entries = configuration(source, host)
+    selection = get(settings, :plugins, (;))
+    disabled = map(Symbol, get(selection, :disabled, ()))
+    definitions = componententries(settings)
+    roles = Tuple(union(roles, keys(plugins)))
+    requireplugins(setdiff(roles, disabled), dependencies(Host))
+    for (name, callback) in pairs(plugins)
+        entries[name] = pluginentry(name, callback, definitions; disabled=name in disabled)
+    end
+    tools = merge(tools, settings.tools)
+    if host !== nothing
+        tools = merge(tools, plugintools(map(name -> definitions[name], CHAT_ROLES)))
+        timer = timerentry(host, settings.automations)
+        entries[timer.id] = timer
+    end
+    for (name, tool) in pairs(tools)
+        haskey(entries, toolid(name)) || (entries[toolid(name)] = toolentry(name, tool, definitions, plugins))
+    end
+    lock(registry.snapshot) do state
         reconcileplugins!(registry, state, values(entries), (; host, roles, tools), agent)
     end
 end

@@ -48,7 +48,7 @@ function Host(agent::Agent=Agent(); session=Session(agent.journal, :main), regis
     state = (; agent, active=session.id, sessions, runs, pending, owners, desk, access)
     host = Host(Lockable(HostState(state), registry.snapshot.lock), Channel{Notice}(Inf), registry, savepreferences, repair)
     restorechats!(host)
-    configure!(registry, unregistered(registry, agent), agent.settings; host, agent)
+    install!(host, agent; source=registry)
     host
 end
 
@@ -62,6 +62,11 @@ function updatehost(host, change)
     lock(host.state) do value
         value[] = change(value[])
     end
+end
+
+function install!(host, agent; source=get(agent.settings, :pluginregistry, nothing))
+    configure!(host.registry, unregistered(source, agent), agent.settings; host, agent, source)
+    agent
 end
 
 snapshot!(host::Host, ::Nothing, plugins, tools) = snapshot!(host, hoststate(host).agent, plugins, tools)
