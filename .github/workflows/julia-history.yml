@@ -1,4 +1,4 @@
-name: Julia line history
+name: Julia line and token history
 
 on:
   push:
@@ -13,23 +13,15 @@ jobs:
   render:
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    env:
-      GOMAXPROCS: '4'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
           persist-credentials: false
       - name: Install chart dependencies
-        run: |
-          python -m pip install 'matplotlib==3.11.2' 'numpy==2.5.4' 'PyYAML==6.0.3'
-          archive="$RUNNER_TEMP/hercules.gz"
-          curl -fsSL --retry 3 https://github.com/src-d/hercules/releases/download/v10.7.2/hercules.linux_amd64.gz -o "$archive"
-          printf '%s  %s\n' 'ead7afbe72deb87cfd9a5481ef43c74e17f18259c417de6fd1272ef997ad0c44' "$archive" | sha256sum --check
-          gzip -dc "$archive" > "$RUNNER_TEMP/hercules"
-          chmod +x "$RUNNER_TEMP/hercules"
-      - name: Render Julia line history
-        run: python scripts/render_julia_history.py --hercules "$RUNNER_TEMP/hercules" --output "$RUNNER_TEMP/julia-history.svg"
+        run: python -m pip install 'matplotlib==3.11.2' 'numpy==2.5.4' 'tiktoken==0.12.0'
+      - name: Render Julia line and token history
+        run: python scripts/render_julia_history.py --output "$RUNNER_TEMP/julia-history.svg"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: julia-line-history
@@ -75,9 +67,9 @@ jobs:
           if ! git diff --cached --quiet; then
             git -c user.name='github-actions[bot]' \
               -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
-              commit -m 'Update Julia line history'
+              commit -m 'Update Julia line and token history'
             git push origin "HEAD:$ref"
           fi
           published=$(git rev-parse HEAD)
-          printf '![Julia line history](https://raw.githubusercontent.com/%s/%s/%s)\n' \
+          printf '![Julia line and token history](https://raw.githubusercontent.com/%s/%s/%s)\n' \
             "$GITHUB_REPOSITORY" "$published" "$chart" >> "$GITHUB_STEP_SUMMARY"

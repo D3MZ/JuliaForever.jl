@@ -1,22 +1,44 @@
 import argparse
+from io import BytesIO
 import json
 import os
 from pathlib import Path
 import subprocess
+from typing import NamedTuple
 
 import tiktoken
 
 ENCODING = "o200k_base"
 BUDGET = 100_000
 
-def count(root):
-    listed = subprocess.check_output(
-        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ":(glob)src/**/*.jl"],
-        cwd=root,
-    )
-    paths = {root / os.fsdecode(name) for name in listed.split(b"\0") if name}
+class Source(NamedTuple):
+    lines: tuple[bytes, ...]
+    tokens: int
+
+def measure(data):
     encode = tiktoken.get_encoding(ENCODING).encode_ordinary
-    return sum(len(encode(path.read_bytes().decode("utf-8"))) for path in paths if path.is_file())
+    return Source(tuple(data.splitlines(keepends=True)), len(encode(data.decode("utf-8"))))
+
+def sources(root, revision, blobs):
+    if revision is None:
+        listed = subprocess.check_output(["git", "ls-files", "-z", "--", "*.jl"], cwd=root)
+        paths = (root / os.fsdecode(name) for name in listed.split(b"\0") if name)
+        return {p: measure(p.read_bytes()) for p in paths if p.is_file() and not p.is_symlink()}
+    tree = subprocess.check_output(["git", "ls-tree", "-rz", revision], cwd=root)
+    files = (entry.split(b"\t", 1) for entry in tree.split(b"\0") if entry.startswith(b"100") and entry.endswith(b".jl"))
+    objects = {path: spec.split()[-1] for spec, path in files}
+    missing = set(objects.values()) - blobs.keys()
+    if missing:
+        batch = subprocess.check_output(["git", "cat-file", "--batch"], input=b"\n".join(missing) + b"\n", cwd=root)
+        stream = BytesIO(batch)
+        for _ in missing:
+            oid, _, size = stream.readline().split()
+            blobs[oid] = measure(stream.read(int(size)))
+            stream.read(1)  # Git separates objects with a newline.
+    return {path: blobs[oid] for path, oid in objects.items()}
+
+def totals(files):
+    return sum(len(source.lines) for source in files.values()), sum(source.tokens for source in files.values())
 
 def badge(total):
     return {
@@ -46,14 +68,16 @@ def svg(result):
 """
 
 def main():
-    parser = argparse.ArgumentParser(description="Count Julia source tokens against the repository budget.")
+    parser = argparse.ArgumentParser(description="Count all tracked .jl files against the repository token budget.")
+    parser.add_argument("--revision", help="Read a Git revision instead of the tracked working tree.")
     parser.add_argument("--badge", type=Path, help="Write Shields endpoint JSON to this path.")
     parser.add_argument("--svg", type=Path, help="Write SVG badge to this path.")
     parser.add_argument("--check", action="store_true", help="Fail when the Julia source reaches its token budget.")
     args = parser.parse_args()
-    total = count(Path(__file__).resolve().parents[1])
+    files = sources(Path(__file__).resolve().parents[1], args.revision, {})
+    lines, total = totals(files)
     result = badge(total)
-    print(f"{result['label']}: {result['message']} ({ENCODING})")
+    print(f"{len(files):,} tracked .jl files · {lines:,} lines · {result['label']}: {result['message']} ({ENCODING})")
     if args.badge is not None:
         args.badge.write_text(json.dumps(result) + "\n", encoding="utf-8")
     if args.svg is not None:
