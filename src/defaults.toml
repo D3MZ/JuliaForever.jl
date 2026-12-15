@@ -7,6 +7,43 @@ When a visual explains a comparison better than prose, put it where it belongs i
 Use exact data, not a generated picture of a chart. Use attachment IDs or reuse asset IDs returned by read, crop, shell, or generate_image. Use image_asset to register a local image without attaching pixels to model context. Use one or two images. Keep titles, labels, captions, and alt text plain and brief. Put source links in a source object with label and url, not inside captions. Don't invent asset IDs or present generated illustrations as source photos.
 '''
 
+[mesh]
+enabled = false
+bind = "127.0.0.1"
+port = 0
+advertise = ""
+seeds = []
+token_file = ""
+replicas = 3
+fanout = 3
+sync_batch = 512
+scrub_seconds = 300
+interval_seconds = 2
+timeout_seconds = 10
+freshness_seconds = 30
+wait_seconds = 300
+max_body_bytes = 16777216
+max_attempts = 3
+retry_seconds = 5
+restart_seconds = 60
+restart_attempts = 3
+allow_plaintext = false
+runtimes = ["julia", "git", "python3", "node", "nvidia-smi", "blender"]
+tags = []
+workspace = ""
+cost = "unknown"
+auto_tools = ["files"]
+auto_agents = true
+auto_inference = true
+ssh_config = "~/.ssh/config"
+ssh_hosts = []
+
+[mesh.weights]
+capacity = 1
+latency = 1
+locality = 1
+cost = 1
+
 [model]
 protocol = "chat"
 model = ""

@@ -78,7 +78,7 @@ function settingsdescription(settings)
     fastlabel = fastenabled(settings) ? "$(fast.model) • $(thinkingcaption(fast.thinking))" : "Off"
     bytes = resultbudget(settings)
     results = bytes === nothing ? "unlimited inline" : "up to $bytes bytes inline"
-    sections = (:web, :cloudflare, :read, :shell, :limits, :intro, :responses, :pricing, :model_catalogue, :terminal, :performance, :codex, :live_voice, :questions, :automations, :keychain)
+    sections = (:web, :cloudflare, :read, :shell, :limits, :intro, :responses, :pricing, :model_catalogue, :terminal, :performance, :codex, :live_voice, :questions, :automations, :keychain, :mesh)
     fields = (; (name => settingsfields(get(settings, name, get(DEFAULTS, name, (;)))) for name in sections)...)
     model = settings.model
     fields = merge(fields, (model=(; protocol=string(model.protocol), model.endpoint, model.cache_affinity),
@@ -150,7 +150,7 @@ function appweb(harness=apphost(; directory=joinpath(pwd(), ".juliaforever", "we
     startweb(harness, port, Fix1(announceweb, output))
 end
 
-const APP_USAGE = "Usage: jf [web [PORT] | keychain add NAME METHOD HTTPS_URL | keychain remove NAME | login | logout | --help | --version | --settings]\n`jf login`: sign in. `jf web`: browser. No arguments: terminal."
+const APP_USAGE = "Usage: jf [web [PORT] | mesh CONFIG | keychain add NAME METHOD HTTPS_URL | keychain remove NAME | login | logout | --help | --version | --settings]\n`jf login`: sign in. `jf web`: browser. `jf mesh CONFIG`: peer daemon. No arguments: terminal."
 
 function appauth(operation, success; output=stdout, errors=stderr)::Cint
     try

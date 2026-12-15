@@ -46,7 +46,8 @@ function composeagent(plugins, values; env=ENV, root=pwd(), directory=joinpath(r
         plugins = merge(instantiateplugins((entries.live_voice,), (; env, voice=get(settings, :live_voice, DEFAULTS.live_voice))), plugins)
     end
     tools = (; (entry for entry in pairs(settings.tools) if last(entry).owner ∉ excluded)...)
-    agentprofile(Agent(withoutroles(plugins, excluded), merge(settings, (; tools))))
+    agent = agentprofile(Agent(withoutroles(plugins, excluded), merge(settings, (; tools))))
+    meshagent(agent, root, directory)
 end
 
 function environmentsettings(env)
@@ -86,7 +87,7 @@ function resolvesettings(values)
     bytes === nothing || (bytes isa Int && bytes >= 0) || throw(ArgumentError("tool_results.inline_bytes must be a nonnegative integer or \"unlimited\"."))
     model = Model(values.model)
     authentication = Authentication(values.authentication, model.protocol)
-    merge(values, (; model, authentication,
+    merge(values, (; model, authentication, mesh=meshsettings(values.mesh),
         read=readsettings(get(values, :read, (;))), shell=shellsettings(get(values, :shell, (;))),
         responses=responsesettings(get(values, :responses, (;))), intro=introsettings(get(values, :intro, (;))),
         model_catalogue=cataloguepolicy(values), pricing=pricing(get(values, :pricing, (;))), web=websettings(get(values, :web, (;)))))

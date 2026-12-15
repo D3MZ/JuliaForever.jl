@@ -185,7 +185,9 @@ providerend(::Event) = :provider_finished
 providerend(::Failure) = :provider_failed
 modelfailure(error) = RunFailure(sprint(showerror, error))
 
-function execute(run, session, ::Infer)
+execute(run, session, ::Infer) = inference(computer(run.agent), run, session)
+
+function inferlocal(run, session, tools=toolcatalog(run.agent.capabilities))
     settings, plugins = run.agent.settings, run.agent.plugins
     model = settings.model
     fields = (; model=model.model, protocol=model.protocol, thinking=model.thinking)
@@ -195,7 +197,7 @@ function execute(run, session, ::Infer)
         headers = plugins.authentication(settings.authentication)
         conversation_id = last(run.account.path)
         directory = workdir(get(plugins, :shell, nothing))
-        input = InferenceRequest(collect(Event, session.history), model, settings.system, toolcatalog(run.agent.capabilities), run.skills, headers, settings.options, resultbudget(settings), conversation_id, directory, settings.responses)
+        input = InferenceRequest(collect(Event, session.history), model, settings.system, tools, run.skills, headers, settings.options, resultbudget(settings), conversation_id, directory, settings.responses)
         request = run.agent.context(input)
         received = false
         requested_at = time()
@@ -281,7 +283,9 @@ function toolstatus(value::NamedTuple, call)
     failed ? (:tool_failed, details) : (:tool_finished, details)
 end
 
-function perform(run, session, invocation::Invocation, call_id::Symbol)
+perform(run, session, invocation::Invocation, call_id::Symbol) = compute(computer(run.agent), run, session, invocation, call_id)
+
+function performlocal(run, session, invocation, call_id)
     reply = replyto(run.inbox, call_id)
     request = ToolRequest(session, invocation.operation, invocation.arguments, call_id, reply, run)
     realize(run, invocation.callback(request), reply)
@@ -300,7 +304,7 @@ end
 
 function realize(run, intent::SpawnIntent, reply)
     submit(run.agent, intent.session, intent.input; id=intent.id, control=run.control, observe=run.observe, account=Ref(branch(run.account)), onresult=reply,
-        register=child -> register!(run.children, reply, child))
+        register=child -> register!(run.children, reply, child), driver=childdriver(computer(run.agent), run.agent))
     (; run=string(intent.id), session=string(intent.session.id))
 end
 
@@ -380,7 +384,7 @@ accountref(handle::RunHandle) = handle.account
 actioninbox(::Session) = ActionInbox()
 actioninbox(handle::RunHandle) = handle.inbox
 
-function submit(agent::Agent, source, input::Union{Event,Nothing}=nothing; id::Symbol=gensym(:run), control=(), observe=identity, account=accountref(unwrap(source)), onresult=identity, register=identity)
+function submit(agent::Agent, source, input::Union{Event,Nothing}=nothing; id::Symbol=gensym(:run), control=(), observe=identity, account=accountref(unwrap(source)), onresult=identity, register=identity, driver=drive)
     origin = unwrap(source)
     events = Channel{Notice}(Inf)
     result = Channel{RunResult}(1)
@@ -399,7 +403,7 @@ function submit(agent::Agent, source, input::Union{Event,Nothing}=nothing; id::S
     task = Threads.@spawn begin
         wait(ready)
         session = try
-            invokelatest(drive, agent, source, input, id, emit, observe, signals, children, checkpoint, account, inbox, clock, handoff)
+            invokelatest(driver, agent, source, input, id, emit, observe, signals, children, checkpoint, account, inbox, clock, handoff)
         catch error
             backtrace = catch_backtrace()
             exception = failurefields(error, backtrace)
