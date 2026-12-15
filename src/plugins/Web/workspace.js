@@ -7,7 +7,7 @@ export function workspace(transcript) {
   const conversation = transcript.querySelector('#conversation-content');
   const outbox = transcript.querySelector('#outbox');
   const resetView = document.querySelector('#reset-workspace');
-  let session, timeline = [], panelViews = [];
+  let session, clockFrame, timeline = [], panelViews = [];
 
   window.addEventListener('message', event => {
     const height = event.data?.jfViewHeight;
@@ -37,6 +37,24 @@ export function workspace(transcript) {
       position = node.nextElementSibling;
     }
     for (const node of old.values()) node.remove();
+  }
+
+  function clocks(now) {
+    cancelAnimationFrame(clockFrame);
+    const active = messages.querySelectorAll('[data-start-ms]');
+    if (!active.length) return;
+    const offset = now - performance.now();
+    function draw() {
+      const time = performance.now() + offset;
+      for (const node of active) {
+        const tenths = Math.floor((time - node.dataset.startMs) / 100);
+        if (node.tenths === tenths) continue;
+        node.tenths = tenths;
+        node.textContent = (tenths / 10).toFixed(1);
+      }
+      clockFrame = requestAnimationFrame(draw);
+    }
+    draw();
   }
 
   function streamContent(row, { html, text }) {
@@ -73,6 +91,7 @@ export function workspace(transcript) {
       timeline = view.timeline;
       panelViews = view.panels;
       reconcile(messages, timeline);
+      clocks(view.now_ms);
       reconcile(panels, panelViews);
       visibility();
       return moved;

@@ -101,10 +101,12 @@ end
 
 callcount(rows) = "$(length(rows)) $(length(rows) == 1 ? "call" : "calls")"
 
+activityparts(value...) = (" · ", value..., "s")
+
 function activitytime(clock, now)
     elapsed = max(clock.started, something(clock.stopped, now)) - clock.started
     seconds, tenths = divrem(elapsed ÷ 100_000_000, 10)
-    " · $seconds.$(tenths)s"
+    string(activityparts(seconds, '.', tenths)...)
 end
 
 function labelcard(view, (index, call, label))

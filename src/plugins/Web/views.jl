@@ -144,11 +144,15 @@ function webcard(view, row)
     webdetails(card.call.id, cardtext(view, card), body)
 end
 
+webtime(::Nothing) = nothing
+function webtime(clock)
+    isnothing(clock.stopped) ? activityparts(@htl("<span data-start-ms=$(clock.started ÷ 10^6)></span>")) : activitytime(clock, clock.stopped)
+end
+
 function webgroup(view, row)
     rows = view.groups[row]
     clock = get(view.clocks, groupkey(view, row), nothing)
-    elapsed = clock === nothing ? "" : activitytime(clock, time_ns())
-    webdetails("group-$row", grouplabel(view, rows), [webcard(view, i) for i in rows], callcount(rows) * elapsed)
+    webdetails("group-$row", grouplabel(view, rows), [webcard(view, i) for i in rows], (callcount(rows), webtime(clock)))
 end
 
 function webmessage(event::ToolRequests, model, index, session, asset)
@@ -296,7 +300,7 @@ function webviews(snapshot; sessionquery="", componentquery="", componentfilter=
         "component-count" => length(snapshot.components), "session-count" => length(snapshot.sessions), "catalogue-total" => length(snapshot.components),
         "enabled-count" => "$(count(component -> component.enabled, snapshot.components)) enabled",
     )
-    (; active=selected.id, running=webisrunning(selected.status), title, model=snapshot.model, timeline, panels, streaming,
+    (; active=selected.id, running=webisrunning(selected.status), title, model=snapshot.model, timeline, panels, streaming, now_ms=time_ns() ÷ 10^6,
         screen=get(snapshot, :screen, false), assets=get(snapshot, :assets, false), interactions=get(snapshot, :interactions, ()), patches=Dict(id => html(content) for (id, content) in patches))
 end
 
