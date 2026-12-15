@@ -1,3 +1,11 @@
+export function plainMessage(text, user) {
+  const row = document.createElement('article');
+  row.className = user ? 'message plain user' : 'message plain assistant';
+  row.setAttribute('aria-label', user ? 'Your message' : 'Assistant response');
+  row.textContent = text;
+  return row;
+}
+
 export function workspace(transcript) {
   const messages = transcript.querySelector('#messages');
   const panels = transcript.querySelector('#screen-panels');
@@ -107,16 +115,7 @@ export function workspace(transcript) {
     },
     pending(staged) {
       outbox.replaceChildren();
-      if (staged) {
-        const row = document.createElement('article');
-        row.className = 'pending-message';
-        const label = document.createElement('strong');
-        label.textContent = staged.files.length ? 'Uploading…' : 'Sending…';
-        const content = document.createElement('span');
-        content.textContent = staged.text || staged.files.map(entry => entry.file.name).join(', ');
-        row.append(label, content);
-        outbox.append(row);
-      }
+      if (staged) outbox.append(plainMessage(staged.text || staged.files.map(entry => entry.file.name).join(', '), true));
       visibility();
     },
     reset() {

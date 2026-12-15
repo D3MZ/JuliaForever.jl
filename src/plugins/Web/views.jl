@@ -119,19 +119,18 @@ function webstreamcontent(text, session, asset)
     (; html=html(prefix), text=tail)
 end
 
-function webmessage(event, model; files=(), session="", asset=Returns(nothing))
+function webmessage(event; files=(), session="", asset=Returns(nothing))
     isuser = event.type == "UserMessage"
     role = isuser ? :user : :assistant
     speaker = isuser ? "Your message" : "Assistant response"
     copy = webcopy(event.content, "message-copy", isuser ? "Copy your message" : "Copy response")
-    metadata = isuser ? "You" : @htl("<span class='message-meta'>$(model.id)</span>")
     body = isuser ? webmarkdown(event.content) : webreply(event.content, session, asset)
-    @htl("<article class=$("message $role") aria-label=$speaker data-message-type=$(event.type)><div class='message-avatar'>$(icon(role))</div><div class='message-main'><div class='message-heading'>$metadata$copy</div><div class='content-body'>$body$(webfiles(files, session))</div></div></article>")
+    @htl("<article class=$("message $role") aria-label=$speaker data-message-type=$(event.type)><div class='content-body'>$body$(webfiles(files, session))</div>$copy</article>")
 end
 
-webmessage(event::Union{UserMessage,FinalResponse}, model, index, session, asset) = webmessage(jsonevent(event), model; files=attachments(event), session=session.id, asset)
-webmessage(event::ActionResult, model, index, session, asset) = webpanel(eventtext(event), session.id)
-webmessage(event::JSONEvent, model, index, session, asset) = webmessage(event, model; session=session.id, asset)
+webmessage(event::Union{UserMessage,FinalResponse}, index, session, asset) = webmessage(jsonevent(event); files=attachments(event), session=session.id, asset)
+webmessage(event::ActionResult, index, session, asset) = webpanel(eventtext(event), session.id)
+webmessage(event::JSONEvent, index, session, asset) = webmessage(event; session=session.id, asset)
 
 function webdetails(id, label, body, suffix="")
     @htl("<details data-tool=$id><summary>$(icon(:chevron))<span>$label</span><span class='tool-count'>$suffix</span></summary>$body</details>")
@@ -155,17 +154,17 @@ function webgroup(view, row)
     webdetails("group-$row", grouplabel(view, rows), [webcard(view, i) for i in rows], (callcount(rows), webtime(clock)))
 end
 
-function webmessage(event::ToolRequests, model, index, session, asset)
+function webmessage(event::ToolRequests, index, session, asset)
     view = session.activity
-    message = isempty(event.content) ? nothing : webmessage((; type="ToolRequests", event.content), model; session=session.id, asset)
+    message = isempty(event.content) ? nothing : webmessage((; type="ToolRequests", event.content); session=session.id, asset)
     rows = view.rows[index]
     cards = session.grouped ? [webgroup(view, row) for row in rows if haskey(view.groups, row)] : [webcard(view, row) for row in rows]
     activity = isempty(cards) ? nothing : @htl("<div class='tool-message'>$cards</div>")
     (message, activity)
 end
 
-webmessage(event::ToolsCompleted, model, index, session, asset) = nothing
-function webmessage(event::Event, model, index, session, asset)
+webmessage(event::ToolsCompleted, index, session, asset) = nothing
+function webmessage(event::Event, index, session, asset)
     label = event isa ContextSelection ? "Context updated" : eventlabel(event)
     body = @htl("<pre>$(eventtext(event))</pre>")
     @htl("<div class='tool-message'>$(webdetails(index, label, body))</div>")
@@ -193,7 +192,7 @@ end
 weboutput(text::String, session) = webmarkdown(text)
 webpanel(content, session) = @htl("<section class='inline-output content-body' aria-label='Output'>$(weboutput(content, session))</section>")
 
-function webtimeline(session, model, display, chat, asset, grouped)
+function webtimeline(session, display, chat, asset, grouped)
     items = Pair{String,String}[]
     activity = get(() -> session.events isa SessionEvents ? conversationview(session.events.source) : nothing, session, :activity)
     source = (; id=chat, activity, grouped)
@@ -202,7 +201,7 @@ function webtimeline(session, model, display, chat, asset, grouped)
     position = 1
     for index in 0:length(session.events)
         if index > 0
-            content = html(webmessage(history[index], model, index, source, asset))
+            content = html(webmessage(history[index], index, source, asset))
             isempty(content) || push!(items, "message-$(session.id)-$index" => content)
         end
         while position <= length(outputs) && (outputs[position].anchor <= index || index == length(session.events))
@@ -215,11 +214,14 @@ function webtimeline(session, model, display, chat, asset, grouped)
     [(; id, html=content) for (id, content) in items]
 end
 
+function webstream(id, prefix, tail, hidden)
+    @htl("<article id=$id class='message assistant content-body' aria-label='Assistant response' hidden=$hidden><div data-stream-prefix>$prefix</div><span data-stream-tail>$tail</span><span class='streaming-cursor' aria-label='Streaming'></span></article>")
+end
+
 function webstream(turn, chat, asset)
     id = "message-stream-$(turn.id)"
     prefix, tail = webreply(turn.streaming, chat, asset; live=true)
-    content = @htl("<article id=$id class='message assistant' aria-label='Assistant response' hidden=$(isempty(turn.streaming))><div class='message-avatar'>$(icon(:assistant))</div><div class='stream-text content-body'><div data-stream-prefix>$prefix</div><span data-stream-tail>$tail</span><span class='streaming-cursor' aria-label='Streaming'></span></div></article>")
-    (; id, html=html(content))
+    (; id, html=html(webstream(id, prefix, tail, isempty(turn.streaming))))
 end
 
 function webpanels(display, session)
@@ -285,9 +287,9 @@ function webviews(snapshot; sessionquery="", componentquery="", componentfilter=
     modelname = isempty(snapshot.model.id) ? "Choose model" : snapshot.model.id
     display = webdisplay(selected)
     grouped = get(snapshot, :grouped, activitygrouped(Symbol(DEFAULTS.terminal.activity_style)))
-    timeline = webtimeline(selected, snapshot.model, display, selected.id, asset, grouped)
+    timeline = webtimeline(selected, display, selected.id, asset, grouped)
     for turn in get(selected, :turns, ())
-        append!(timeline, webtimeline(turn, snapshot.model, webdisplay(turn), selected.id, asset, grouped))
+        append!(timeline, webtimeline(turn, webdisplay(turn), selected.id, asset, grouped))
         webisrunning(turn.status) && push!(timeline, webstream(turn, selected.id, asset))
     end
     panels = webpanels(display, selected.id)
@@ -315,5 +317,6 @@ function webpage(remote=false; theme=first(ALL_THEMES))
         "{{color}}" => html(@htl("<meta name='theme-color' content=$(webcolor(theme.bg))>")),
         "{{icon}}" => html(@htl("<link rel='icon' href=$(webfavicon(theme))>")),
         "{{body}}" => html(@htl("<body data-remote=$(remote ? "true" : nothing)>")),
+        "{{stream}}" => html(webstream("streaming", nothing, "", true)),
         "{{themes}}" => html((webthemegroup(false, theme), webthemegroup(true, theme))))
 end

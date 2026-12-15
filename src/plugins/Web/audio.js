@@ -1,3 +1,5 @@
+import { plainMessage } from './workspace.js';
+
 const formats = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus'];
 const Audio = window.AudioContext ?? window.webkitAudioContext;
 const microphone = () => navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
@@ -159,11 +161,7 @@ export function audio(request, drafts, notify, changed, client) {
       state.stage = 'Listening';
       render();
     } else if (packet.kind === 'caption') {
-      const caption = document.createElement('p');
-      const role = document.createElement('strong');
-      role.textContent = packet.role;
-      caption.append(role, document.createTextNode(` ${packet.text}`));
-      captions.append(caption);
+      captions.append(plainMessage(packet.text, packet.role === 'You'));
       captions.scrollTop = captions.scrollHeight;
     } else if (packet.kind === 'error') end(packet.text, true);
   }

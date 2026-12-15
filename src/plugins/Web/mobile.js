@@ -1,3 +1,5 @@
+import { plainMessage } from './workspace.js';
+
 const find = selector => document.querySelector(selector);
 
 export function mobile(sidebar, scrolldown) {
@@ -78,12 +80,7 @@ export function preview(entry, chats, select) {
   const reader = document.createElement('div');
   reader.className = 'messages';
   reader.id = 'cached';
-  for (const message of entry.messages) {
-    const paragraph = document.createElement('p');
-    paragraph.className = 'content-body';
-    paragraph.textContent = `${message.user ? 'You' : 'Julia'} · ${message.text}`;
-    reader.append(paragraph);
-  }
+  for (const { text, user } of entry.messages) reader.append(plainMessage(text, user));
   find('#cached')?.remove();
   find('#conversation-content').hidden = true;
   find('#screen-panels').hidden = true;
