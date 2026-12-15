@@ -4,8 +4,38 @@ struct MeshExecutor{A}
     directory::String
 end
 
-struct MeshDriver{M}
+struct MeshDriver{M,T}
     mesh::M
+    target::T
+end
+
+MeshDriver(mesh) = MeshDriver(mesh, nothing)
+
+struct PeerMessage{M}
+    target::String
+    message::M
+end
+
+function enqueue!(host, state, chat, agent, work::PeerMessage)
+    message = work.message
+    initial = recordmessage!(host, state.sessions[chat], agent, message, (message.input,))
+    driver = MeshDriver(computer(agent), work.target)
+    submit(agent, initial; message.id, driver, observe=notice -> observehost(host, routed(notice, chat, message.id)))
+end
+
+meshpeers(::LocalCompute) = Pair{String,String}[]
+function meshpeers(mesh::Mesh)
+    Fabric.access(mesh.node) do state
+        sort!([peer.id => peer.endpoint for peer in values(state.peers) if peer.reachable && Fabric.clock() - peer.observed <= mesh.node.settings.freshness_seconds])
+    end
+end
+
+dispatchcommand(host, selected, ::Val{:mesh}, _) = connectpeers(computer(hoststate(host).agent))
+connectpeers(::LocalCompute) = InvalidCommand("Enable Mesh and configure trusted seeds in [mesh] before connecting computers.")
+function connectpeers(mesh::Mesh)
+    Fabric.repair!(mesh.node)
+    peers = meshpeers(mesh)
+    isempty(peers) ? "No connected computers. Check the configured Mesh seeds." : join(("@$id · $endpoint" for (id, endpoint) in peers), '\n')
 end
 
 meshsettings(values) = Fabric.Settings(values)
@@ -153,7 +183,7 @@ end
 function meshexecute(agent, node, ::Val{:agent}, payload)
     agent = meshprofile(meshagent(agent, node), get(payload, "profile", nothing))
     session = meshsession(payload["session"]; assets=agent)
-    input = meshevent(payload["input"]; assets=agent)
+    input = isnothing(payload["input"]) ? nothing : meshevent(payload["input"]; assets=agent)
     account = meshaccount(agent.journal, payload)
     handle = submit(agent, session, input; id=Symbol(payload["run"]), account=Ref(account), observe=notice -> meshnotice(node, payload["_work"], notice))
     timer = Timer(node.settings.interval_seconds; interval=node.settings.interval_seconds) do _
@@ -417,17 +447,24 @@ portabletool(tool, agent, original) = portabletool(tool.owner, agent, original)
 portabletool(::Nothing, agent, original) = false
 portabletool(owner::Symbol, agent, original) = haskey(original.plugins, owner) && agent.plugins[owner] === original.plugins[owner]
 
+# Addressed notebooks use the peer's own agent. Only automatic delegation
+# transfers a portable local profile and requires a matching workspace.
+delegateagent(mesh, agent, payload, target::String) = Fabric.submit!(mesh.node, :agent, payload; requirements=Fabric.Requirements(; threads=0), target, replayable=false)
+function delegateagent(mesh, agent, payload, ::Nothing)
+    capabilities = [modeltag(agent.settings.model); ["tool:" * string(name) for name in keys(agent.settings.tools) if name !== :mesh]]
+    required = Fabric.Requirements(; capabilities, workspace=mesh.node.settings.workspace, threads=0)
+    target = isempty(mesh.node.settings.workspace) ? mesh.node.id : "auto"
+    Fabric.submit!(mesh.node, :agent, merge(payload, Dict("profile" => meshprofile(agent))); requirements=required, target, replayable=false)
+end
+
 function (driver::MeshDriver)(agent, source, input, id, emit, observe, control, children, checkpoint, account, inbox, clock, handoff)
     mesh = driver.mesh
     session = initialsession(source, account, agent.settings.prices)
     isassigned(account) || (account[] = costaccount(agent.plugins.journal))
     clock.started[] = time_ns()
-    payload = Dict("session" => meshsession(session; assets=agent), "input" => meshevent(input; assets=agent), "run" => string(id),
-        "account" => string.(collect(account[].path)), "prior" => meshvalue(account[].prior), "profile" => meshprofile(agent))
-    capabilities = [modeltag(agent.settings.model); ["tool:" * string(name) for name in keys(agent.settings.tools) if name !== :mesh]]
-    required = Fabric.Requirements(; capabilities, workspace=mesh.node.settings.workspace, threads=0)
-    target = isempty(mesh.node.settings.workspace) ? mesh.node.id : "auto"
-    submitted = Fabric.submit!(mesh.node, :agent, payload; requirements=required, target, replayable=false)
+    payload = Dict("session" => meshsession(session; assets=agent), "input" => (isnothing(input) ? nothing : meshevent(input; assets=agent)), "run" => string(id),
+        "account" => string.(collect(account[].path)), "prior" => meshvalue(account[].prior))
+    submitted = delegateagent(mesh, agent, payload, driver.target)
     response = meshresult(mesh, submitted, value -> meshsession(value; assets=agent); control, emit=delta -> emit(Notice(session.id, id, :delta, delta)))
     completed = meshcompletion(response, session)
     events = Tuple(Iterators.drop(completed.history, length(session.history)))
