@@ -4,7 +4,7 @@ const microphone = () => navigator.mediaDevices.getUserMedia({ audio: { echoCanc
 const release = stream => stream?.getTracks().forEach(track => track.stop());
 const browserError = error => error.name === 'NotAllowedError' ? 'Microphone permission was denied.' : error.name === 'NotFoundError' ? 'No microphone is available.' : error.message;
 
-export function audio(request, drafts, notify, changed) {
+export function audio(request, drafts, notify, changed, client) {
   const dictate = document.querySelector('#dictate-button');
   const voice = document.querySelector('#voice-button');
   const cancel = document.querySelector('#cancel-dictation');
@@ -172,6 +172,7 @@ export function audio(request, drafts, notify, changed) {
     const url = new URL('/live-voice', location.href);
     url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
     url.searchParams.set('session', session);
+    url.searchParams.set('client', client);
     const socket = state.socket = new WebSocket(url);
     socket.binaryType = 'arraybuffer';
     if (sdp) socket.onopen = () => socket.send(JSON.stringify({ sdp }));

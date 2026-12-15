@@ -35,12 +35,16 @@ end
 restoreturns!(model, ::Nothing) = model
 function restoreturns!(model, host::Host)
     state = hoststate(host)
-    chat = model.selected
-    for id in messageids(state.sessions[chat])
-        get!(() -> terminalview(state.sessions[id]; status="Complete"), model.views, id)
-        register!(model, chat, id)
+    for session in websources(state)
+        chat = session.id
+        get!(() -> terminalview(session), model.views, chat)
+        register!(model, chat, chat)
+        for id in messageids(session)
+            get!(() -> terminalview(state.sessions[id]; status="Complete"), model.views, id)
+            register!(model, chat, id)
+        end
     end
-    model
+    refreshrequests!(model, host)
 end
 
 resettabs!(chat) = empty!(chat.tabs._tab_rects)

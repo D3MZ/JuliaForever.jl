@@ -9,6 +9,7 @@ if (remote) window.addEventListener('hashchange', () => {
 export async function claim() {
   if (ticket === null) return;
   const response = await fetch('/access', { method: 'POST', body: ticket });
+  if (response.ok && 'caches' in window) await caches.delete('jf-conversations');
   if (!response.ok && response.status !== 401) throw new Error(`Sign-in failed (${response.status}).`);
   ticket = null;
 }

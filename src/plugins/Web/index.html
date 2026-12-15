@@ -2,10 +2,13 @@
 {{theme}}
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
   {{color}}
   <title>Julia Forever</title>
   {{icon}}
+  <link rel="manifest" href="/app.webmanifest">
+  <link rel="apple-touch-icon" href="/icon-192.png">
+  <link rel="stylesheet" href="/mobile.css">
   <link rel="stylesheet" href="/themes.css">
   <link rel="stylesheet" href="/style.css">
   <link rel="modulepreload" href="/themes.js">
@@ -25,6 +28,7 @@
       <div class="section-label"><span>Sessions</span><span id="session-count">0</span></div>
       <nav class="session-list" id="sessions" aria-label="Conversations"></nav>
       <div class="sidebar-bottom">
+        <button class="navigation-button" id="controls-button"><span><svg viewBox="0 0 18 18" aria-hidden="true"><use href="/icons.svg#command"></use></svg></span>Controls</button>
         <button class="navigation-button" id="components-button" aria-label="Components"><span><svg viewBox='0 0 18 18' aria-hidden='true'><use href="/icons.svg#components"></use></svg></span><span>Components</span><span class="count-badge" id="component-count">—</span></button>
         <button class="navigation-button" id="commands-button"><span><svg viewBox='0 0 18 18' aria-hidden='true'><use href="/icons.svg#command"></use></svg></span><span>Commands</span><kbd>⌘ K</kbd></button>
         <div class="connection"><span class="status-dot" id="connection-dot" data-status="connecting"></span><span id="connection-label">Connecting</span></div>
@@ -56,6 +60,7 @@
         <div class="screen-panels" id="screen-panels" hidden></div>
       </section>
       <button id='jump-bottom' class='jump-bottom' aria-label='Jump to latest message' title='Jump to latest message' hidden=''><svg viewBox='0 0 18 18' aria-hidden='true'><use href="/icons.svg#down"></use></svg></button>
+      <section id="questions" aria-live="polite" aria-label="Pending decisions" hidden></section>
       <footer class="composer-area">
         <div class="run-line" id="run-line"></div>
         <form class="composer" id="composer">
@@ -75,6 +80,15 @@
       </footer>
     </main>
   </div>
+  <dialog id="controls-dialog" aria-labelledby="controls-title">
+    <header class="dialog-header"><h2 id="controls-title">Controls</h2><button id="close-controls" type="button" class="icon-button" aria-label="Close controls"><svg viewBox="0 0 18 18" aria-hidden="true"><use href="/icons.svg#close"></use></svg></button></header>
+    <div class="control-list">
+      <label>Conversation tool policy <select id="approval-policy"></select></label>
+      <h3>Automations</h3><div id="schedules"></div><div id="schedule-history"></div>
+      <h3>Keychain</h3><div id="connections"></div>
+      <h3>Paired devices</h3><div id="devices"></div><button id="pair-device" hidden>Copy pairing link</button>
+    </div>
+  </dialog>
   <dialog class="component-dialog" id="components-dialog" aria-labelledby="components-title">
     <header class="dialog-header"><h2 id="components-title">Components <span id="catalogue-total"></span></h2><button id='close-components' class='icon-button' aria-label='Close components'><svg viewBox='0 0 18 18' aria-hidden='true'><use href="/icons.svg#close"></use></svg></button></header>
     <div class="catalogue-controls"><label class="catalogue-search"><span><svg viewBox='0 0 18 18' aria-hidden='true'><use href="/icons.svg#search"></use></svg></span><input id="component-search" type="search" aria-label="Search components" autocomplete="off"></label><div class="catalogue-filters" id="component-filters" aria-label="Filter components"></div></div>

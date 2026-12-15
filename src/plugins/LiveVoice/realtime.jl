@@ -14,7 +14,8 @@ function livevoice(voice::LiveVoice, readaudio, play, caption, ready, stopped; c
 end
 
 function realtimevoice(socket, voice::LiveVoice, readaudio, play, caption, ready, stopped)
-    send(packet) = HTTP.WebSockets.send(socket, JSON.json(packet))
+    send = voicesender(socket)
+    tool = (type="function", name="agent", description="Delegate a spoken task, including its context, to a tool-enabled agent in this chat.", parameters=schema(Prompt))
     format = (type="audio/pcm", rate=LIVE_AUDIO_RATE)
     audio = (input=(; format, transcription=(model=voice.transcription,), turn_detection=(type="server_vad",)),
         output=(; format, voice=voice.speaker))
@@ -22,7 +23,7 @@ function realtimevoice(socket, voice::LiveVoice, readaudio, play, caption, ready
     sender = nothing
     failure = Ref{Union{Nothing,VoiceError}}(nothing)
     try
-        send((type="session.update", session=(type="realtime", instructions=voice.instructions, output_modalities=("audio",), audio)))
+        send((type="session.update", session=(type="realtime", instructions=voice.instructions, tools=(tool,), output_modalities=("audio",), audio)))
         for message in socket
             stopped[] && break
             event = jsoninput(message)
@@ -43,9 +44,19 @@ function realtimevoice(socket, voice::LiveVoice, readaudio, play, caption, ready
             elseif kind == "response.output_audio.delta"
                 play((data=event.delta, sampleRate=LIVE_AUDIO_RATE, numChannels=1))
             elseif kind == "conversation.item.input_audio_transcription.completed"
-                caption("You", event.transcript)
+                transcript!("You", event.transcript, caption)
             elseif kind == "response.output_audio_transcript.done"
-                caption("Julia", event.transcript)
+                transcript!("Julia", event.transcript, caption)
+            elseif kind == "response.done"
+                calls = filter(item -> item.type == "function_call" && item.name == "agent", event.response.output)
+                remaining = Threads.Atomic{Int}(length(calls))
+                for call in calls
+                    prompt = get(jsoninput(call.arguments), :prompt, "")
+                    delegatevoice!(call.call_id, prompt, () -> !stopped[] && !HTTP.WebSockets.isclosed(socket)) do text
+                        send((type="conversation.item.create", item=(type="function_call_output", call_id=call.call_id, output=text)))
+                        Threads.atomic_sub!(remaining, 1) == 1 && send((type="response.create",))
+                    end
+                end
             elseif kind == "error"
                 throw(VoiceError("OpenAI rejected a live voice request. Check that your Realtime model supports audio."))
             end

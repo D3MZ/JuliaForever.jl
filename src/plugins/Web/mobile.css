@@ -1,0 +1,28 @@
+#controls-dialog{width:min(540px,94vw);max-height:calc(var(--app-height,100dvh) - 32px);border-radius:14px;overscroll-behavior:contain}
+#controls-dialog .dialog-header{position:sticky;top:0;background:var(--bg)}
+.control-list{padding:0 22px 24px;font-size:13px;line-height:1.6}
+.control-list label{display:flex;align-items:center;justify-content:space-between;margin-top:16px}
+.control-list h3{font-size:14px;color:var(--accent);margin:24px 0 8px}
+.control-list article{padding:12px 0;border-top:1px solid var(--border);overflow-wrap:anywhere}
+.control-list p,.control-list div:empty{color:color-mix(in srgb,var(--text) 75%,var(--bg));white-space:pre-wrap;margin:4px 0}
+#schedules:empty:before{content:"Ask the agent to schedule a task."}
+#connections:empty:before{content:"Save a bearer token on your Mac: jf keychain add NAME METHOD HTTPS_URL"}
+#devices:empty:before{content:"No paired devices."}
+#questions{width:min(766px,calc(100% - 28px));margin:0 auto;max-height:36dvh;overflow:auto;overscroll-behavior:contain;flex:none}
+#questions form{padding:12px 15px;background:var(--raised);border:1px solid var(--border);border-radius:12px;font-size:14px;line-height:1.5;overflow-wrap:anywhere}
+#questions strong{color:var(--accent);font-size:12px;text-transform:capitalize}
+#questions p{white-space:pre-wrap;margin:6px 0}
+#questions button,#questions input,.control-list button,.control-list select{border-radius:9px;background:var(--bg);color:var(--text);border:1px solid var(--border);min-height:44px;padding:7px 12px;max-width:100%;margin:4px 7px 0 0}
+#questions input{font-size:16px;width:65%}
+#questions button:hover,.control-list button:hover{border-color:var(--accent)}
+#questions button:first-of-type{background:var(--accent);color:var(--bg)}
+@media(max-width:760px){
+  html,body{overflow:hidden;overscroll-behavior:none}
+  body .app-shell{position:fixed;inset:var(--app-top,0) 0 auto;height:var(--app-height,100dvh);padding-top:env(safe-area-inset-top)}
+  body .sidebar{padding-top:max(18px,env(safe-area-inset-top));height:var(--app-height,100dvh)}
+  .app-shell .session-list{min-height:48px}
+  #transcript,#sidebar{overscroll-behavior:contain}
+  body .composer-area:focus-within{padding-bottom:5px}
+  .app-shell .composer textarea{max-height:calc(var(--app-height,100dvh) * .25)}
+  #questions{max-height:calc(var(--app-height,100dvh) * .42)}
+}

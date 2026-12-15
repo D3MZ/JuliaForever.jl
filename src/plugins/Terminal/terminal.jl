@@ -16,6 +16,7 @@ include("choice.jl")
 include("model.jl")
 include("settings.jl")
 include("agents.jl")
+include("decisions.jl")
 
 noticeinitial(notice::Notice) = noticeinitial(Val(notice.kind), notice)
 noticeinitial(::Val{:started}, notice) = notice.value.initial
@@ -61,6 +62,7 @@ function present(snapshot, notice::Notice, kind::Union{Val{:failed},Val{:finishe
     activityfinish!(merge(next, (; compaction=nothing)), notice.run, notice.at_ns)
 end
 present(snapshot, notice::Notice, kind::Val) = present(snapshot, kind, notice.value)
+present(snapshot, ::Val{:snapshot}, session) = refreshterminal(snapshot, session, "Complete")
 present(snapshot, ::Val{:delta}, delta) = delta.kind === :text ? merge(snapshot, (; streaming=snapshot.streaming * sanitize(delta.text), status="Streaming")) : snapshot
 present(snapshot, ::Val{:compaction}, status) = merge(snapshot, (; status, compaction=status))
 present(snapshot, ::Val{:tool_label}, value) = labelcard!(snapshot, value)
@@ -101,6 +103,7 @@ mutable struct Terminal{F,B,E,A,P} <: Tachikoma.Model
     catalogues::ModelCatalogues
     voice::Union{Nothing,TerminalVoice}
     web::P
+    requests::Requests
     quit::Bool
 end
 
@@ -112,7 +115,7 @@ function Terminal(submit, snapshot::NamedTuple; bindings=DEFAULTKEYBINDINGS, eve
     Terminal(submit, Dict{Symbol,NamedTuple}(snapshot.session => snapshot), TerminalChat(snapshot.session), snapshot.session,
         Dict{Symbol,ScrollPane}(), TextArea(text=snapshot.draft), String[], 1, "", UInt64(0),
         nothing, nothing, nothing, mouse, false, nothing, keys, keyhints(keys), Channel{Notice}(Inf), nothing, events,
-        Lockable(Ref{Function}(Returns(false))), TerminalDisplay(), Performance(slice_events), TerminalActivity(describe, activity_style), TerminalPointer(), TerminalTranscript(), terminaltheme(submit), nothing, ModelCatalogues(), nothing, web, false)
+        Lockable(Ref{Function}(Returns(false))), TerminalDisplay(), Performance(slice_events), TerminalActivity(describe, activity_style), TerminalPointer(), TerminalTranscript(), terminaltheme(submit), nothing, ModelCatalogues(), nothing, web, Requests(), false)
 end
 
 Terminal(submit, session::Session; options...) = Terminal(submit, terminalview(session); options...)
@@ -254,6 +257,7 @@ function Tachikoma.view(model::Terminal, frame::Frame)
 end
 
 function drawterminal!(model, frame)
+    model.requests.composer = Rect()
     resettabs!(model.chat)
     resetweb!(model.web)
     decoration = get(model.display.sessions, model.selected, nothing)
@@ -263,6 +267,7 @@ function drawterminal!(model, frame)
         painted = drawsurface(model, frame, decoration, picker)
         painted isa Union{TerminalViewport,ScrollPane} || reset!(model.pointer)
         backdrop!(frame, theme)
+        isempty(model.requests.screens) || capture!(model.requests, frame, model.requests.composer)
     end
 end
 
@@ -291,9 +296,11 @@ end
 function drawterminalchat(model, frame, area)
     snapshot = model.views[model.selected]
     header, footer, separator = area.height > 3, area.height > 2, area.height > 1
-    height = model.voice === nothing ? clamp(length(model.input.lines), 1, min(5, max(1, area.height - 4))) : 1
-    parts = [Fixed(Int(header)), Fill(), Fixed(Int(separator)), Fixed(height), Fixed(Int(footer))]
-    title, transcript, divider, inputarea, foot = split_layout(Layout(Vertical, parts), area)
+    banner = model.requests.banner
+    voice = model.voice !== nothing && isempty(banner)
+    height = !voice ? clamp(length(model.input.lines), 1, min(5, max(1, area.height - 4))) : 1
+    parts = [Fixed(Int(header)), Fill(), Fixed(Int(separator)), Fixed(min(length(banner), max(0, area.height - height - 3))), Fixed(height), Fixed(Int(footer))]
+    title, transcript, divider, decision, inputarea, foot = split_layout(Layout(Vertical, parts), area)
     decoration = get(model.display.sessions, model.selected, nothing)
     accent, muted = tstyle(:primary), tstyle(:text_dim)
     if header
@@ -304,7 +311,6 @@ function drawterminalchat(model, frame, area)
     painted = if model.picker isa ThemePicker
         drawthemes!(model.picker, transcript, frame.buffer)
     elseif model.hotkeys !== nothing
-        model.hotkeys.block = Block(title="Hotkeys")
         render(model.hotkeys, transcript, frame.buffer)
         pane = transcript.width > 2 && transcript.height > 2 ? model.hotkeys : nothing
         paint!(model.pointer, pane, nothing)
@@ -316,13 +322,15 @@ function drawterminalchat(model, frame, area)
     end
     status = decoration === nothing || isempty(decoration.notice) ? terminalstatus(snapshot) : decoration.notice
     separator && divider.width >= 4 && drawdivider!(frame.buffer, divider, status, muted)
-    if model.voice === nothing
+    isempty(banner) || drawscreenlines!(frame.buffer, decision, banner, tstyle(:accent))
+    if !voice
         if inputarea.width >= 2
             set_string!(frame.buffer, inputarea.x, inputarea.y, "❯ ", accent, inputarea)
             inputarea = margin(inputarea; left=min(2, inputarea.width - 1))
         end
         model.input.style = tstyle(:text)
         model.input.cursor_style = Style(; fg=theme().bg, bg=accent.fg)
+        model.requests.composer = inputarea
         render(model.input, inputarea, frame.buffer)
     else
         drawvoice!(model.voice, frame.buffer, inputarea)

@@ -65,7 +65,9 @@ end
 
 websettings(options) = websettings(WebSettings(; options...))
 function websettings(settings::WebSettings)
-    all(port -> 0 <= port <= 65535, (settings.port, settings.standalone_port)) || throw(ArgumentError("Set web ports to 0–65535."))
+    all(port -> 0 <= port <= 65535, (settings.port, settings.standalone_port, settings.proxy_port)) || throw(ArgumentError("Set web ports to 0–65535."))
+    settings.device_seconds > 0 && settings.invitation_seconds > 0 || throw(ArgumentError("Device and invitation lifetimes must be positive."))
+    isempty(settings.https_origin) || occursin(r"^https://[a-z0-9.-]+(:[0-9]+)?$", settings.https_origin) || throw(ArgumentError("Set web.https_origin to an HTTPS origin without a trailing slash."))
     settings
 end
 
@@ -76,7 +78,7 @@ function settingsdescription(settings)
     fastlabel = fastenabled(settings) ? "$(fast.model) • $(thinkingcaption(fast.thinking))" : "Off"
     bytes = resultbudget(settings)
     results = bytes === nothing ? "unlimited inline" : "up to $bytes bytes inline"
-    sections = (:web, :cloudflare, :read, :shell, :limits, :intro, :responses, :pricing, :model_catalogue, :terminal, :performance, :codex, :live_voice)
+    sections = (:web, :cloudflare, :read, :shell, :limits, :intro, :responses, :pricing, :model_catalogue, :terminal, :performance, :codex, :live_voice, :questions, :automations, :keychain)
     fields = (; (name => settingsfields(get(settings, name, get(DEFAULTS, name, (;)))) for name in sections)...)
     model = settings.model
     fields = merge(fields, (model=(; protocol=string(model.protocol), model.endpoint, model.cache_affinity),
@@ -119,7 +121,8 @@ function startweb(harness, port, announce)
     plugins = hoststate(harness).agent.plugins
     requireplugins(plugins, webrequirements())
     if plugins.web === serveweb
-        publisher = webpublisher(get(plugins, :cloudflare, nothing))
+        web = settings(harness).web
+        publisher = isempty(web.https_origin) ? webpublisher(get(plugins, :cloudflare, nothing)) : WebProxy(web.https_origin, web.proxy_port)
         serveweb(harness; port, publisher, announce)
     else
         server = serveweb(harness; host="127.0.0.1", port)
@@ -147,7 +150,7 @@ function appweb(harness=apphost(; directory=joinpath(pwd(), ".juliaforever", "we
     startweb(harness, port, Fix1(announceweb, output))
 end
 
-const APP_USAGE = "Usage: jf [web [PORT] | login | logout | --help | --version | --settings]\n`jf login`: sign in. `jf web`: browser. No arguments: terminal."
+const APP_USAGE = "Usage: jf [web [PORT] | keychain add NAME METHOD HTTPS_URL | keychain remove NAME | login | logout | --help | --version | --settings]\n`jf login`: sign in. `jf web`: browser. No arguments: terminal."
 
 function appauth(operation, success; output=stdout, errors=stderr)::Cint
     try

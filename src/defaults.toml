@@ -118,10 +118,26 @@ trace_frames = 60
 stack_frames = 12
 diagnosis_bytes = 2048
 
+[questions]
+policy = "allow"
+screen_timeout_seconds = 15
+
+[automations]
+interval_seconds = 1
+grace_seconds = 60
+missed = "latest"
+
+[keychain]
+timeout_seconds = 30
+
 [web]
 enabled = true
 port = 0
 standalone_port = 8080
+device_seconds = 2592000
+invitation_seconds = 600
+https_origin = ""
+proxy_port = 8081
 
 [cloudflare]
 enabled = true
@@ -134,8 +150,8 @@ enabled = "auto"
 model = "gpt-realtime-2.1"
 voice = "marin"
 transcription = "gpt-4o-mini-transcribe"
-instructions = "You are Julia Forever. Keep spoken replies concise."
-codex_instructions = "You are Julia Forever. Keep spoken replies concise. Use the text chat for work that needs tools."
+instructions = "You are Julia Forever. Keep spoken replies concise. Delegate requests requiring tools or workspace context to the agent. Speak the result."
+codex_instructions = "You are Julia Forever. Keep spoken replies concise. Delegate requests that require tools, local context or action to the client agent. Speak the result when it arrives. Never claim success before receiving the result."
 
 [instructions]
 web_display = '''

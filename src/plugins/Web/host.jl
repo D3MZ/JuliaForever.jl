@@ -1,3 +1,5 @@
+include("controls.jl")
+
 webrequirements() = (:web,)
 
 struct ComponentController{M}
@@ -54,7 +56,7 @@ function webstate(controller::ComponentController; workspace=nothing)
     sessions = map(session -> webconversation(state, session, workspace), websources(state))
     plugins = state.agent.plugins
     model = state.agent.settings.model
-    (; active=string(state.active), sessions, model=(id=model.model, protocol=string(model.protocol), thinking=model.thinking, fast=fastsettings(state.agent.settings)), tools=toolcatalog(state.agent.settings.tools), screen=get(plugins, :screen, nothing) isa Screen, assets=get(plugins, :assets, nothing) isa Assets)
+    (; active=string(state.active), sessions, model=(id=model.model, protocol=string(model.protocol), thinking=model.thinking, fast=fastsettings(state.agent.settings)), tools=toolcatalog(chattools(plugins, state.agent.settings.tools)), screen=get(plugins, :screen, nothing) isa Screen, assets=get(plugins, :assets, nothing) isa Assets)
 end
 
 function webslot(state, session, workspace)
@@ -94,7 +96,7 @@ websubmit(host, selected, message::AttachedMessage, workspace, signal) = webprom
 
 function webprompt(host, selected, message, workspace, signal)
     session = target(hoststate(host), selected)
-    submit(host, session, UserMessage(message); adapt=agent -> webagent(agent, workspace, session, signal))
+    submit(host, session, UserMessage(message); client=WEB_CLIENT[], adapt=agent -> webagent(agent, workspace, session, signal))
 end
 
 function dispatchweb(host, selected, ::Val{Symbol("reset-ui")}, argument, workspace, signal)
@@ -116,6 +118,7 @@ function webfindasset(harness, workspace, id, uuid)
 end
 
 webservice(harness, ::Val{Name}) where Name = get(pluginprofile(harness.registry).plugins, Name, nothing)
+webservice(harness, ::Val{:access}) = harness.state.value[].access
 webservice(harness, ::Val{:theme}) = palette(hoststate(harness).agent.settings)
 
 function serveweb(harness::Host; controller=ComponentController(harness), events=nothing, options...)
@@ -124,7 +127,8 @@ function serveweb(harness::Host; controller=ComponentController(harness), events
     workspace = WebWorkspace()
     signal = session -> publishhost(harness, Notice(session, :display, :workspace, nothing))
     submit = payload -> websubmit(harness, nothing, payload, workspace, signal)
-    targeted = (; submit=(session, payload) -> websubmit(harness, session, payload, workspace, signal), snapshot=session -> webstate(controller, session; workspace),
+    voice = (open, session, client) -> withvoice(open, harness, session, client, agent -> webagent(agent, workspace, session, signal))
+    targeted = (; host=harness, voice, submit=(session, payload) -> websubmit(harness, session, payload, workspace, signal), snapshot=session -> webstate(controller, session; workspace),
         asset=(session, id) -> webfindasset(harness, workspace, session, id), exists=session -> haskey(hoststate(harness).sessions, session), chat=session -> owner(harness, session))
     adapter = hoststate(harness).agent.plugins.web
     service = name -> webservice(harness, Val(name))

@@ -54,18 +54,20 @@ function codexcall(voice::CodexVoice, sdp; credential=codexcredential, post=HTTP
     (; id, answer, headers=voiceheaders(token))
 end
 
-function codexvoiceevent(event, send, caption)
+function codexvoiceevent(event, send, caption, active=Returns(true))
     kind = get(event, :type, "")
     if kind == "turn.done"
         turn = get(event, :turn, (;))
         role, text = get(turn, :role, ""), get(turn, :transcript, "")
-        role in ("user", "assistant") && text isa String && !isempty(text) && caption(role == "user" ? "You" : "Julia", text)
+        role in ("user", "assistant") && text isa String && !isempty(text) && transcript!(role == "user" ? "You" : "Julia", text, caption)
     elseif kind == "delegation.created"
         item = get(event, :item, (;))
         id = get(item, :id, nothing)
         if get(item, :target, "") == "client" && id isa String
-            send((type="delegation.context.append", delegation_item_id=id, channel="speakable",
-                content=((type="input_text", text="This voice call has no tools. Ask the user to continue this task in the text chat."),)))
+            prompt = join(part.text for part in get(item, :content, ()) if get(part, :type, "") == "input_text" && get(part, :text, nothing) isa String)
+            delegatevoice!(id, prompt, active) do text
+                send((type="delegation.context.append", delegation_item_id=id, channel="speakable", content=((; type="input_text", text),)))
+            end
         end
     elseif kind == "error"
         throw(CodexError("Codex rejected the live voice session."))
@@ -74,7 +76,7 @@ function codexvoiceevent(event, send, caption)
 end
 
 function codexvoicestream(socket, caption, ready, active)
-    send(packet) = HTTP.WebSockets.send(socket, JSON.json(packet))
+    send = voicesender(socket)
     started = Ref(false)
     deadline = time() + 20
     timer = Timer(0.05; interval=0.05) do _
@@ -98,7 +100,7 @@ function codexvoicestream(socket, caption, ready, active)
                 started[] = true
                 ready()
             end
-            codexvoiceevent(event, send, caption)
+            codexvoiceevent(event, send, caption, () -> active() && !HTTP.WebSockets.isclosed(socket))
         end
         started[] || !active() || throw(CodexError("Codex voice did not start. Try reconnecting."))
     finally

@@ -1,2 +1,3 @@
 toolcatalog(tools) = map(schema, values(tools))
-basetools() = plugintools(DEFAULTENTRIES)
+const CHAT_ROLES = (:questions, :controls, :automations, :keychain)
+basetools() = plugintools(filter(entry -> entry.role ∉ CHAT_ROLES, DEFAULTENTRIES))

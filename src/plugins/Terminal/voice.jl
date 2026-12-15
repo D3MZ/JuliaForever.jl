@@ -128,7 +128,14 @@ function startvoice!(model, mode, plugin)
     Threads.@spawn begin
         update = (kind, value) -> (!voice.stop[] || kind ∈ (:done, :error)) ? queue!(model, Notice(voice.session, :voice, :terminal_voice, (voice, kind, value))) : voice
         try
-            mode === :voice ? update(:done, recordlivevoice(voice, plugin, update)) : recorddictation(voice, plugin, update)
+            if mode === :voice
+                generation = model.display.generation[]
+                withvoice(agenthost(model.submit), voice.session, "terminal", agent -> terminalagent(agent, model, generation)) do
+                    update(:done, recordlivevoice(voice, plugin, update))
+                end
+            else
+                recorddictation(voice, plugin, update)
+            end
         catch error
             error isa InterruptException && rethrow()
             update(:error, voicemessage(error, "Voice session could not finish."))
@@ -171,7 +178,7 @@ function acceptvoice!(model, voice, kind, value)
     model
 end
 
-voicekey!(model, action) = voicekey!(model, model.voice, action)
+voicekey!(model, action) = (isempty(model.requests.banner) || action === :voice || action === :cancel) && voicekey!(model, model.voice, action)
 voicekey!(model, ::Nothing, action) = false
 function voicekey!(model, voice, action)
     if action ∈ (:cancel, :clear) || (voice.mode === :voice && action === :voice)

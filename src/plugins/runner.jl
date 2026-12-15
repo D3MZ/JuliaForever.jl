@@ -18,9 +18,10 @@ struct RunWake end
 struct ActionInbox
     events::Channel{Union{ActionResult,PendingReply,RunWake}}
     pending::Set{Symbol}
+    waits::Lockable{Dict{UUID,Channel{String}},ReentrantLock}
 end
 
-ActionInbox() = ActionInbox(Channel{Union{ActionResult,PendingReply,RunWake}}(Inf), Set{Symbol}())
+ActionInbox() = ActionInbox(Channel{Union{ActionResult,PendingReply,RunWake}}(Inf), Set{Symbol}(), Lockable(Dict{UUID,Channel{String}}()))
 Base.isempty(inbox::ActionInbox) = !isready(inbox.events)
 Base.put!(inbox::ActionInbox, event) = put!(inbox.events, event)
 receive!(inbox::ActionInbox, event::ActionResult) = (event,)
@@ -104,6 +105,9 @@ Base.put!(target::Union{Run,RunHandle}, result::ActionResult) = put!(target.inbo
 function stop!(handle::RunHandle)
     last(handle.control)[] = false
     put!(handle.inbox, RunWake())
+    lock(handle.inbox.waits) do waits
+        foreach(channel -> isready(channel) || put!(channel, ""), values(waits))
+    end
     foreach(stop!, lock(children -> Tuple(values(children)), handle.children))
     handle
 end
@@ -247,7 +251,8 @@ function executetool(run, session, call, operation=perform)
         logging, sessionid, runid = run.agent.plugins.logging, session.id, run.id
         trace = (kind, extra) -> rundiagnostic(logging, sessionid, runid, kind, (; fields..., extra...))
         value = ScopedValues.with(TOOL_TRACE => trace) do
-            operation(run, session, invocation, call.id)
+            decision = authorize(CONVERSATION[], run, call)
+            decision === nothing ? operation(run, session, invocation, call.id) : decision
         end
         status, outcome = toolstatus(value, call)
         tracepoint(run, session, status, (; fields..., duration_ms=elapsedms(started), outcome...))

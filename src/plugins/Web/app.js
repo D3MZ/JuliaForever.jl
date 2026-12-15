@@ -3,6 +3,8 @@ import { workspace } from './workspace.js';
 import { audio } from './audio.js';
 import { remote, claim, showAuthorized, showLocked } from './access.js';
 import { themes } from './themes.js';
+import { controlsPanel } from './controls.js';
+import { mobile, remember, reopen, preview, forget, lastChat } from './mobile.js';
 
 const find = selector => document.querySelector(selector);
 const message = find('#message');
@@ -16,12 +18,15 @@ let streamFrame = 0;
 const pendingDelta = new Map();
 const drafts = composer(find('#composer'), message, controls, notify, open);
 const screen = workspace(transcript);
-const sound = audio(request, drafts, notify, controls);
+const client = crypto.randomUUID();
+let expires, instance, expiryTimer;
+const sound = audio(request, drafts, notify, controls, client);
+const panel = controlsPanel(request, send, open, select, notify, refresh);
 const appearance = themes(open, async theme => { await send(`/themes ${theme}`); await refresh(); }, notify);
 drafts.select(selected);
 
 async function request(path, options = {}, target = selected) {
-  const response = await fetch(path, { ...options, headers: { 'X-JuliaForever': 'web', ...(target ? { 'X-JuliaForever-Session': encodeURIComponent(target) } : {}), ...options.headers } });
+  const response = await fetch(path, { ...options, headers: { 'X-JuliaForever': 'web', 'X-JF-Client': client, ...(instance && path.startsWith('/view/') ? { 'X-JF-Instance': instance } : {}), ...(target ? { 'X-JuliaForever-Session': encodeURIComponent(target) } : {}), ...options.headers } });
   if (!response.ok) {
     const result = await response.json().catch(() => ({}));
     const text = result.error ?? `Request failed (${response.status}).`;
@@ -30,9 +35,14 @@ async function request(path, options = {}, target = selected) {
       subscription?.abort();
       sound.stop();
       connect(false);
+      await forget();
       showLocked(text);
     }
     throw Object.assign(new Error(text), { status: response.status });
+  }
+  if (remote) {
+    const expiry = Number(response.headers.get('X-JF-Expires'));
+    if (expires !== expiry) expireAt(expiry);
   }
   return response.json();
 }
@@ -96,6 +106,7 @@ function applyDelta(view) {
 
 function apply(view) {
   if ('delta' in view) { applyDelta(view); return; }
+  if (find('#cached')) { find('#cached').remove(); patches.clear(); }
   const switched = view.active !== current.active;
   const initial = current.active === undefined;
   if (streamFrame) cancelAnimationFrame(streamFrame);
@@ -112,6 +123,7 @@ function apply(view) {
   selected = view.active;
   cursor = view.cursor;
   current = view;
+  instance = view.instance;
   showAuthorized();
   switching = false;
   transcript.removeAttribute('aria-busy');
@@ -128,9 +140,11 @@ function apply(view) {
   const changed = screen.show(view);
   screen.pending(outbox.get(selected));
   for (const notice of view.notices ?? []) notify(notice);
+  panel.apply(view);
   if (switched || changed) scrolldown();
   find('#jump-bottom').hidden = following;
   connect(true);
+  if (!remote || expires) remember(view, expires).catch(console.error);
 }
 
 function viewpath(waiting = false, bootstrap = false) {
@@ -148,12 +162,19 @@ async function refresh(bootstrap = false) {
 
 async function bootstrap() {
   cursor = 0;
-  await refresh(true);
+  instance = undefined;
+  try { await refresh(true); }
+  catch (error) {
+    if (error.status !== 400 || !selected) throw error;
+    selected = '';
+    await refresh(true);
+  }
 }
 
 async function select(session) {
   if (session === selected) return;
   selected = session;
+  if (!connected) { await cached(session); return; }
   switching = following = true;
   transcript.setAttribute('aria-busy', 'true');
   transcript.dataset.switching = '';
@@ -172,6 +193,11 @@ async function send(command) {
 async function submit(event) {
   event?.preventDefault();
   if (find('#send-button').disabled) return;
+  if (['/schedules', '/devices', '/connections', '/policy'].includes(drafts.value().text.trim()) && !drafts.value().files.length) {
+    drafts.replace('');
+    panel.show();
+    return;
+  }
   if (drafts.value().text.trim() === '/themes' && !drafts.value().files.length) {
     drafts.replace('');
     appearance.show();
@@ -289,22 +315,23 @@ dialogs.forEach(dialog => dialog.addEventListener('click', event => {
   const bounds = dialog.getBoundingClientRect();
   if (event.target === dialog && (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom)) dialog.close();
 }));
-const viewport = window.visualViewport;
-viewport?.addEventListener('resize', () => {
-  if (viewport.scale === 1) document.documentElement.style.setProperty('--app-height', `${viewport.height}px`);
-});
-window.addEventListener('online', () => { if (!connected && !closing) refresh().catch(() => connect(false)); });
+mobile(sidebar, scrolldown);
+function resume() {
+  if (!closing && !document.hidden) bootstrap().catch(() => connect(false));
+}
+window.addEventListener('online', resume);
+document.addEventListener('visibilitychange', resume);
 window.addEventListener('pagehide', () => { closing = true; subscription?.abort(); });
 window.addEventListener('pageshow', event => { if (event.persisted) { closing = false; start(); } });
 
 async function follow() {
   let delay = 300;
   while (!closing) {
-    const version = revision;
+    const version = revision, offset = cursor;
     subscription = new AbortController();
     try {
       const view = await request(viewpath(true), { signal: subscription.signal });
-      if (version === revision && view.cursor >= cursor) apply(view);
+      if (version === revision && offset === cursor && view.cursor >= cursor) apply(view);
       delay = 300;
     } catch (error) {
       if (closing) break;
@@ -312,12 +339,51 @@ async function follow() {
       connect(false);
       await new Promise(resolve => setTimeout(resolve, delay));
       delay = Math.min(delay * 2, 5000);
-      if (error.status === 400) await bootstrap().catch(() => {});
+      if (error.status === 400 || error.status === 409) await bootstrap().catch(() => {});
     }
   }
 }
-async function start() {
-  try { await claim(); await bootstrap(); follow(); }
-  catch (error) { if (!closing) { connect(false); notify(error.message, true); setTimeout(start, 1500); } }
+function expireAt(deadline) {
+  clearTimeout(expiryTimer);
+  expires = deadline;
+  const expire = () => {
+    const wait = expires * 1000 - Date.now();
+    if (wait > 0) expiryTimer = setTimeout(expire, Math.min(wait, 2147483647));
+    else {
+      closing = true;
+      subscription?.abort();
+      sound.stop();
+      forget();
+      showLocked('Pair this device again.');
+    }
+  };
+  expire();
 }
-start();
+async function cached(id) {
+  await reopen(id, (entry, chats) => {
+    if (connected || closing || selected !== id) return;
+    selected = entry.active;
+    drafts.select(selected);
+    preview(entry, chats, id => { sidebar(false); select(id); });
+    if (entry.expires) expireAt(entry.expires);
+    showAuthorized();
+    connect(false);
+    scrolldown();
+  });
+}
+async function start() {
+  try {
+    await claim();
+    if (!selected) selected = await lastChat().catch(() => '') || '';
+    await bootstrap();
+    follow();
+  } catch (error) {
+    if (!closing) {
+      connect(false);
+      if (!find('#cached') && !error.status) cached(selected).catch(console.error);
+      setTimeout(start, 1500);
+    }
+  }
+}
+if (remote && navigator.onLine) start();
+else cached(selected).catch(console.error).finally(start);

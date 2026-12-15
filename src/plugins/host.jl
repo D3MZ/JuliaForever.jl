@@ -43,8 +43,13 @@ function Host(agent::Agent=Agent(); session=Session(agent.journal, :main), regis
     runs = SessionTable(Dict{Symbol,RunHandle}())
     pending = SessionTable(Dict{Symbol,Tuple}())
     owners = SessionTable(Dict{Symbol,Symbol}(id => session.id for id in messageids(session)))
-    state = (; agent, active=session.id, sessions, runs, pending, owners)
-    Host(Lockable(HostState(state)), Channel{Notice}(Inf), registry, savepreferences, repair)
+    desk = Desk(agent.journal, agent.settings)
+    access = WebAccess(storage(agent.journal, "devices.json"), agent.settings.web)
+    state = (; agent, active=session.id, sessions, runs, pending, owners, desk, access)
+    host = Host(Lockable(HostState(state)), Channel{Notice}(Inf), registry, savepreferences, repair)
+    restorechats!(host)
+    startautomations!(host)
+    host
 end
 
 hostrequirements() = (:commands, :keybindings)
@@ -92,6 +97,8 @@ end
 function observehost(host, notice)
     remember(host, notice)
     publishhost(host, notice)
+    trigger!(host, notice)
+    notice
 end
 
 target(state, selected) = something(selected, state.active)
@@ -111,11 +118,14 @@ end
 
 submit(host::Host, selected, event::Event; adapt=identity) = enqueue!(host, selected, event, adapt)
 
-function enqueue!(host::Host, selected, event, adapt)
+function enqueue!(host::Host, selected, event, adapt; client="")
     ScopedValues.with(RUN_INCIDENTS => repairsink(host)) do
         lock(host.state) do value
             state = currenthost(host, value[])
-            enqueue!(host, state, target(state, selected), adapt(state.agent), event)
+            chat = target(state, selected)
+            ScopedValues.with(CONVERSATION => Conversation(host, chat, client)) do
+                enqueue!(host, state, chat, adapt(projectagent(state, chat)), event)
+            end
         end
     end
 end
@@ -143,11 +153,12 @@ function switchsession!(value, selected, session::Session)
     visible(session)
 end
 
-function addsession!(value, selected, session)
+function addsession!(value, selected, session, options=chatsettings(value[].desk, session.id))
     state = value[]
     if haskey(state.sessions, session.id)
         InvalidCommand("Session $(session.id) already exists.")
     else
+        registerchat!(state.desk, session.id, options)
         value[] = merge(state, (; sessions=withentry(state.sessions, session.id, session)))
         activate!(value, selected, session.id)
         session

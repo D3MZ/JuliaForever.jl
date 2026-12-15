@@ -47,9 +47,9 @@ function Base.display(screen::TerminalScreen, (name, text)::Pair{Symbol,<:Abstra
     display(screen, name => (; layout, draw=(buffer, area) -> drawscreenlines!(buffer, area, lines)))
 end
 
-function drawscreenlines!(buffer, area, lines)
+function drawscreenlines!(buffer, area, lines, style=tstyle(:text))
     for (i, line) in enumerate(Iterators.take(lines, area.height))
-        set_string!(buffer, area.x, area.y + i - 1, line, tstyle(:text), area)
+        set_string!(buffer, area.x, area.y + i - 1, line, style, area)
     end
     buffer
 end
@@ -146,7 +146,7 @@ end
 
 function submit!(model::Terminal, host, chat, message, generation)
     try
-        handle = submit(host, chat, message; adapt=agent -> terminalagent(agent, model, generation))
+        handle = submit(host, chat, message; client="terminal", adapt=agent -> terminalagent(agent, model, generation))
         attach!(model, handle, model.events)
     catch error
         error isa InterruptException && rethrow()

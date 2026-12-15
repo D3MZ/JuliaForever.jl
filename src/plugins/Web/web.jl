@@ -4,12 +4,12 @@ include("voice.jl")
 include("themes.jl")
 
 webassetdata(content) = (; content, etag="\"$(bytes2hex(sha256(content)))\"")
-const WEBMIMES = Dict(".css" => "text/css", ".js" => "text/javascript", ".svg" => "image/svg+xml")
+const WEBMIMES = Dict(".css" => "text/css", ".js" => "text/javascript", ".svg" => "image/svg+xml", ".webmanifest" => "application/manifest+json", ".png" => "image/png")
 include_dependency(@__DIR__)
 const WEBASSETS = merge(Dict(name => begin
     path = joinpath(@__DIR__, name)
     include_dependency(path)
-    webassetdata(read(path, String))
+    webassetdata(endswith(name, ".png") ? read(path) : read(path, String))
 end for name in readdir(@__DIR__) if name == "views.jl" || endswith(name, ".html") || haskey(WEBMIMES, splitext(name)[2])), Dict("themes.css" => webassetdata(webthemesheet())))
 const WEBVIEWS = Lockable(Ref(false))
 
@@ -60,6 +60,7 @@ struct Web{F,E,S,C,U,T,P,I}
     feed::Vector{NamedTuple}
     projections::Dict{String,NamedTuple}
     condition::Threads.Condition
+    instance::UUID
 end
 
 const WebInterface = Web
@@ -68,9 +69,9 @@ webcatalogue() = (components=(), generation=0)
 webunconfigured(name, enabled) = throw(ArgumentError("Component mergesettings is unavailable."))
 
 function Web(submit; events=nothing, snapshot=websnapshot, catalogue=webcatalogue, configure=webunconfigured, targeted=nothing, service=Returns(nothing), on_incident=nothing)
-    fallback = (; submit=(session, text) -> submit(text), snapshot=session -> snapshot(), asset=(session, id) -> nothing, exists=Returns(true), chat=identity)
+    fallback = (; voice=(open, session, client) -> open(), submit=(session, text) -> submit(text), snapshot=session -> snapshot(), asset=(session, id) -> nothing, exists=Returns(true), chat=identity)
     scoped = merge(fallback, something(targeted, (;)))
-    Web(submit, events, snapshot, catalogue, configure, scoped, service, on_incident, Lockable(Dict{String,NamedTuple}()), NamedTuple[], Dict{String,NamedTuple}(), Threads.Condition())
+    Web(submit, events, snapshot, catalogue, configure, scoped, service, on_incident, Lockable(Dict{String,NamedTuple}()), NamedTuple[], Dict{String,NamedTuple}(), Threads.Condition(), uuid4())
 end
 
 function webappend(interface, event)
@@ -94,6 +95,8 @@ webnotice(notice, ::Val{:usage}) = (; session=string(notice.session), chat=strin
 
 webrecord(interface, notice::Notice) = webrecord(interface, notice, Val(notice.kind))
 webrecord(interface, notice, ::Val{:workspace}) = webappend(interface, (; kind="workspace", session=string(notice.session)))
+webrecord(interface, notice, ::Val{:controls}) = webappend(interface, (; kind="controls"))
+webrecord(interface, notice, ::Val{:navigate}) = webappend(interface, (; kind="navigate", client=notice.value, destination=string(notice.session)))
 webrecord(interface, notice, ::Val{:theme}) = webappend(interface, (; kind="theme"))
 
 function webrecord(interface, notice, ::Val)
@@ -158,10 +161,15 @@ function webasset(name, request; remote=false, sockets="ws: wss:", theme=first(A
             "Content-Security-Policy" => "default-src 'self'; connect-src 'self' $sockets; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
             "Permissions-Policy" => "microphone=(self)", "Referrer-Policy" => "no-referrer")
         HTTP.Response(200, headers, invokelatest(webpage, remote; theme))
+    elseif name == "worker.js"
+        assets = sort!([key for key in keys(WEBASSETS) if key != name && haskey(WEBMIMES, splitext(key)[2])])
+        version = bytes2hex(sha256(join(WEBASSETS[key].etag for key in sort!(collect(keys(WEBASSETS))))))
+        script = replace(WEBASSETS[name].content, "{{version}}" => version, "/* manifest */ []" => JSON.json(["/"; "/" .* assets]))
+        HTTP.Response(200, webheaders("text/javascript"), script)
     elseif haskey(WEBASSETS, name) && haskey(WEBMIMES, splitext(name)[2])
         (; content, etag) = WEBASSETS[name]
         mime = WEBMIMES[splitext(name)[2]]
-        headers = webheaders("$mime; charset=utf-8", "private, no-cache", "ETag" => etag)
+        headers = webheaders(endswith(name, ".png") ? mime : "$mime; charset=utf-8", "private, no-cache", "ETag" => etag)
         HTTP.header(request, "If-None-Match", "") == etag ? HTTP.Response(304, headers, "") : HTTP.Response(200, headers, content)
     else
         webmissing()
@@ -288,6 +296,8 @@ function respond(interface, ::Val{:GET}, ::Val{:view}, request, path)
     query = HTTP.URIs.queryparams(HTTP.URI(request.target))
     offset = tryparse(Int, get(path, 2, string(lock(() -> length(interface.feed), interface.condition))))
     waiting = get(query, "wait", "false") == "true"
+    instance = HTTP.header(request, "X-JF-Instance", "")
+    isempty(instance) || instance == string(interface.instance) || return failure(409, "Server restarted.")
     batch = webbatch(interface, offset, waiting)
     started = time_ns()
     response = webviewresponse(interface, batch, selected, query, offset, waiting)
@@ -307,7 +317,8 @@ function webviewresponse(interface, batch, selected, query, offset, waiting)
     end
     snapshot = websnapshot(interface, selected)
     view = invokelatest(webviews, snapshot; sessionquery=get(query, "sessions", ""), componentquery=get(query, "components", ""), componentfilter=get(query, "filter", "All"), commandquery=get(query, "commands", ""), asset=interface.targeted.asset)
-    webjson(200, merge(view, (; snapshot.cursor, theme=webtheme(interface).name, notices=webnotices(interface, offset, snapshot.cursor))))
+    controls = webcontrols(interface, snapshot.active, offset, snapshot.cursor)
+    webjson(200, merge(view, controls, (; instance=string(interface.instance), snapshot.cursor, theme=webtheme(interface).name, notices=webnotices(interface, offset, snapshot.cursor))))
 end
 
 function webdeltaview(interface, selected, cursor, events, drafts)
@@ -351,7 +362,9 @@ function respond(interface, request; loopback=false)
     waiting = area in (:events, :view) && occursin("wait=true", request.target)
     started = time_ns()
     response = webcatch(interface.incidents, area) do
-        respond(interface, Val(Symbol(request.method)), Val(route), request, path)
+        ScopedValues.with(WEB_CLIENT => webclient(HTTP.header(request, "X-JF-Client", ""))) do
+            respond(interface, Val(Symbol(request.method)), Val(route), request, path)
+        end
     end
     waiting || observeweb!(interface.incidents, area, response, time_ns() - started)
     response
@@ -380,7 +393,7 @@ function webrequesterror(error)
     failure(500, "The request failed.")
 end
 
-function webupgrade(interface, stream, loopback)
+function webupgrade(interface, stream, loopback, access)
     request = stream.message
     uri = HTTP.URI(request.target)
     launcher = interface.service(:live_voice)
@@ -390,7 +403,17 @@ function webupgrade(interface, stream, loopback)
         HTTP.setstatus(stream, isempty(denial) ? 404 : only(denial).status)
         HTTP.startwrite(stream)
     else
-        WS.upgrade(socket -> webvoice(socket, launcher), stream; maxframesize=128 * 1024)
+        client = webclient(get(HTTP.URIs.queryparams(uri), "client", ""))
+        WS.upgrade(stream; maxframesize=128 * 1024) do socket
+            timer = access === nothing ? nothing : Timer(_ -> webauthorized(access, request) || close(socket), 1; interval=1)
+            try
+                interface.targeted.voice(session, client) do
+                    webvoice(socket, launcher)
+                end
+            finally
+                timer === nothing || close(timer)
+            end
+        end
     end
     stream
 end
@@ -401,15 +424,27 @@ include("access.jl")
     enabled::Bool = DEFAULTS.web.enabled
     port::Int = DEFAULTS.web.port
     standalone_port::Int = DEFAULTS.web.standalone_port
+    device_seconds::Int = DEFAULTS.web.device_seconds
+    invitation_seconds::Int = DEFAULTS.web.invitation_seconds
+    https_origin::String = DEFAULTS.web.https_origin
+    proxy_port::Int = DEFAULTS.web.proxy_port
 end
 
 webgate(interface, ::Nothing, handler) = handler
 
 function weblisten(interface, host, port; access=nothing, max_body_bytes=nothing, options...)
     loopback = access === nothing && host in ("127.0.0.1", "localhost", "::1")
-    handle = request -> respond(interface, request; loopback)
+    handle = function (request)
+        response = respond(interface, request; loopback)
+        if access === nothing
+            response
+        else
+            device = webdevice(access, request)
+            device === nothing ? webunauthorized() : expiring(response, device)
+        end
+    end
     buffered = max_body_bytes === nothing ? HTTP.streamhandler(handle) : HTTP.streamhandler(handle; max_body_bytes)
-    handler = stream -> WS.isupgrade(stream.message) ? webupgrade(interface, stream, loopback) : buffered(stream)
+    handler = stream -> WS.isupgrade(stream.message) ? webupgrade(interface, stream, loopback, access) : buffered(stream)
     HTTP.listen!(webgate(interface, access, handler), host, port; invokelatest=true, options...)
 end
 
@@ -447,9 +482,10 @@ weburl(server, host="127.0.0.1") = "http://$(host == "::1" ? "[::1]" : host):$(H
 
 webpublish(interface, server, ::Nothing, announce; options...) = server
 function webpublish(interface, server, publish, announce; options...)
-    access = WebAccess()
-
-    origin = weblisten(interface, "127.0.0.1", 0; access, options...)
+    access = interface.service(:access)
+    access === nothing && (access = WebAccess())
+    port = publish isa WebProxy ? publish.port : 0
+    origin = weblisten(interface, "127.0.0.1", port; access, options...)
     tunnel = try
         publish(weburl(origin), (url, status) -> begin
             publish!(access, url)

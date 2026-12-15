@@ -270,7 +270,9 @@ end
 
 function act!(model, ::Val{:complete}, event)
     draft = Tachikoma.text(model.input)
-    if isempty(draft)
+    if isempty(draft) && !isempty(model.requests.answer)
+        set_text!(model.input, model.requests.answer)
+    elseif isempty(draft)
         switchsession!(model, 1)
     elseif startswith(draft, '/') && !any(isspace, draft)
         picker!(model, commandpicker(draft))
@@ -359,11 +361,13 @@ function submitdraft!(model, event, draft, text)
         push!(model.history, draft)
     elseif parsed.name === :agents && agenthost(model.submit) !== nothing
         picker!(model, AgentsPanel())
+    elseif parsed.name in (:questions, :schedules, :connections, :devices) && isempty(strip(parsed.argument))
+        review!(model, parsed.name, draft)
     elseif parsed.name === :voice
         act!(model, Val(:voice), event)
     elseif !webcommand!(model, Val(parsed.name), parsed.argument)
         send!(model, model.submit, Val(parsed.name), parsed.argument, draft)
-        push!(model.history, draft)
+        parsed.name === :answer || push!(model.history, draft)
     end
     model.historyindex = length(model.history) + 1
     clear!(model.input)
