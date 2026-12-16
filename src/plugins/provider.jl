@@ -202,7 +202,7 @@ function responseevent(protocol::Anthropic, response)
     calls = Tuple(ToolCall(Symbol(block.id), Symbol(block.name), block.input) for block in response.content if block.type == "tool_use")
     content = citedtext(block for block in response.content if block.type == "text")
     usage = get(response, :usage, (;))
-    native = (protocol=:anthropic, blocks=((role="assistant", content=response.content),), cache_write=get(usage, :cache_creation_input_tokens, 0))
+    native = (protocol=:anthropic, blocks=((role="assistant", content=response.content),), stop_reason=get(response, :stop_reason, nothing), cache_write=get(usage, :cache_creation_input_tokens, 0))
     modelreply(content, calls, normalizedusage(protocol, usage), native)
 end
 
@@ -270,7 +270,8 @@ claudeblock(::Union{Val{:tool_use},Val{:server_tool_use}}, start, deltas) = merg
 function streamresponse(::Anthropic, chunks)
     content = Tuple(claudeblock(chunk.content_block, claudefragments(chunks, chunk.index)) for chunk in chunks if chunk.type == "content_block_start")
     usage = merge((;), (get(get(chunk, :message, chunk), :usage, (;)) for chunk in chunks)...)
-    (; content, usage)
+    message = merge((;), (chunk.delta for chunk in chunks if chunk.type == "message_delta")...)
+    (; message..., content, usage)
 end
 
 function streamresponse(::Gemini, chunks)

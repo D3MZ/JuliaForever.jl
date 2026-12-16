@@ -43,7 +43,7 @@ end
 function search(service, headers, query, settings)
     body = JSON.json((; get(service, :parameters, (;))..., Symbol(service.query) => query))
     response = HTTP.post(service.endpoint; headers=["Content-Type" => "application/json", headers...], body,
-        cookies=false, redirect=false, retry=false, connect_timeout=settings.connect_timeout_seconds, request_timeout=settings.request_timeout_seconds)
+        cookies=false, redirect=false, retry=false, connect_timeout=settings.connect_timeout_seconds, read_idle_timeout=settings.read_idle_timeout_seconds, request_timeout=settings.request_timeout_seconds)
     hits = foldl(getindex, service.results; init=JSON.parse(response.body))
     String[excerpt(hit) for hit in hits]
 end

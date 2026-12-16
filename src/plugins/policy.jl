@@ -8,6 +8,7 @@ nextactions(session::Session) = nextactions(session.history)
 @nospecializeinfer nextactions(event::FinalResponse, @nospecialize(history::Tuple)) = nextactions(event, latest(isaction, history))
 nextactions(event, history) = nextactions(event)
 nextactions(::Union{Nothing,Failure,FinalResponse}) = ()
+nextactions(event::FinalResponse{T,U,<:NamedTuple}) where {T,U} = get(event.native, :stop_reason, nothing) == "pause_turn" ? (Infer(),) : ()
 nextactions(::Union{UserMessage,ToolsCompleted}) = (Infer(),)
 nextactions(event::ToolRequests) = (ExecuteTools(event.calls),)
 
