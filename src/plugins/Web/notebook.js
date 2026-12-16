@@ -21,24 +21,29 @@ function authors(rows) {
   return spans;
 }
 
-// Apply authorship without changing Markdown markup or controls.
+// Match visible Markdown text to the source, excluding controls and peer labels.
+function* fragments(el, source) {
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  let end = 0;
+  while (walker.nextNode()) {
+    const node = walker.currentNode;
+    if (node.parentElement.closest('button,.code-heading,.peer')) continue;
+    const start = source.indexOf(node.data, end);
+    if (start < 0) continue;
+    end = start + node.length;
+    yield { node, start, end };
+  }
+}
+
 export function paint(el, source, spans) {
   if (!spans.length) return;
-  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-  const nodes = [];
-  while (walker.nextNode()) nodes.push(walker.currentNode);
-  let position = 0;
-  for (const node of nodes) {
-    if (node.parentElement.closest('button,.code-heading')) continue;
-    const start = source.indexOf(node.data, position);
-    if (start < 0) continue;
-    position = start + node.length;
+  for (const { node, start, end } of [...fragments(el, source)]) {
     let rest = node, at = start;
     for (const span of spans) {
-      if (span.end <= at || span.start >= position) continue;
+      if (span.end <= at || span.start >= end) continue;
       if (span.start > at) { rest = rest.splitText(span.start - at); at = span.start; }
       const part = rest;
-      if (span.end < position) rest = rest.splitText(span.end - at);
+      if (span.end < end) rest = rest.splitText(span.end - at);
       const color = document.createElement('span');
       color.className = 'agent';
       part.replaceWith(color);
@@ -103,7 +108,39 @@ export function notebook(input, client, request, notify, changed, disconnected) 
   editor.querySelector('.composer-toolbar').onpointerdown = event => {
     if (document.activeElement === input) event.preventDefault();
   };
-  window.addEventListener('resize', resize);
+  window.addEventListener('resize', () => { resize(); align(); });
+
+  // A row can begin with blank lines or earlier paragraphs. Measure the first
+  // glyph of the submitted passage in the visible Markdown or editor surface.
+  const markers = new Map();
+  let alignment;
+  function align() {
+    if (alignment || !markers.size) return;
+    alignment = requestAnimationFrame(() => {
+      alignment = null;
+      const positions = Array.from(markers, ([id, marker]) => [marker, center(marker, page.rows.get(id))]);
+      for (const [marker, top] of positions) marker.style.top = top;
+    });
+  }
+
+  function center(marker, row) {
+    const host = marker.parentElement;
+    const body = host === editor ? (preview.hidden ? ink : preview) : host;
+    const base = host === editor ? row.start - first.start : 0;
+    const target = base + Math.max(0, row.text.lastIndexOf(marker.prompt));
+    for (const { node, start, end } of fragments(body, body.source)) {
+      if (end <= target) continue;
+      const from = Math.max(0, target - start);
+      const skip = node.data.slice(from).search(/\S/);
+      if (skip < 0) continue;
+      const range = document.createRange();
+      range.setStart(node, from + skip);
+      range.setEnd(node, from + skip + 1);
+      const rect = range.getBoundingClientRect();
+      return `${rect.top + rect.height / 2 - host.getBoundingClientRect().top}px`;
+    }
+    return '';
+  }
 
   function position(index) {
     return index - Math.min(draft.length, Math.max(0, index - offset));
@@ -140,6 +177,7 @@ export function notebook(input, client, request, notify, changed, disconnected) 
       if (el.row !== row || !body.querySelector(':not(p)')) return;
       el.replaceChildren(body, ...el.querySelectorAll(':scope > .activity-toggle'));
       paint(el, text, spans);
+      align();
     }
     if (original) format(original.cloneNode(true));
     else request('/markdown', { method: 'POST', body: text }).then(({ html }) => {
@@ -157,8 +195,8 @@ export function notebook(input, client, request, notify, changed, disconnected) 
     preview.hidden = first !== last || !first.text || Boolean(draft);
     if (!preview.hidden) render(preview, first);
   }
-  input.addEventListener('blur', read);
-  input.addEventListener('focus', () => { preview.hidden = true; resize(); });
+  input.addEventListener('blur', () => { read(); align(); });
+  input.addEventListener('focus', () => { preview.hidden = true; resize(); align(); });
   input.addEventListener('selectionchange', () => {
     if (!page || composing || document.activeElement !== input) return;
     const [start, end] = selection();
@@ -198,14 +236,15 @@ export function notebook(input, client, request, notify, changed, disconnected) 
 
   // Turn IDs reference the original, immutable journal entries, not their current wording.
   function place() {
-    const invoked = new Set(), running = new Set(), complete = new Set(), activity = new Map();
-    for (const el of find('#messages').children) {
+    const prompts = new Map(), running = new Set(), complete = new Set(), activity = new Map();
+    for (const el of messages.children) {
       const anchor = page.turns.get(el.dataset.turn);
       const row = anchor?.prompt;
       el.style.order = row ? row.order * 2 + 1 : '';
       const tools = el.querySelector(':scope > .tool-message');
       if (row) {
-        invoked.add(row.id);
+        const entry = page.entries.get(el.dataset.id);
+        if (entry && !entry.agent) prompts.set(row.id, entry.text.trim());
         if (el.dataset.id.startsWith('message-stream-') || el.querySelector('[data-start-ms]')) running.add(row.id);
         if (el.querySelector(':scope > [data-message-type="FinalResponse"]')) complete.add(row.id);
         if (tools) {
@@ -219,28 +258,35 @@ export function notebook(input, client, request, notify, changed, disconnected) 
         article.classList.toggle('files-only', !article.hidden);
       }
     }
-    for (const el of [editor, ...lines.children]) {
-      const id = el === editor ? first.id : el.dataset.row;
-      el.classList.toggle('invoked', invoked.has(id));
-      el.classList.toggle('running', running.has(id));
+    const hosts = new Map([...lines.children].map(el => [el.dataset.row, el]));
+    for (const id of new Set([...markers.keys(), ...running, ...activity.keys()])) {
       const items = activity.get(id);
       const fold = items && complete.has(id) && !running.has(id);
       const atom = page.atoms.get(id);
       const open = expanded.has(atom);
       for (const item of items ?? []) item.hidden = fold && !open;
-      let toggle = el.querySelector(':scope > .activity-toggle');
-      if (!fold) { toggle?.remove(); continue; }
-      if (!toggle) {
-        toggle = document.createElement('button');
-        toggle.className = 'activity-toggle';
-        toggle.type = 'button';
-        el.append(toggle);
+      let marker = markers.get(id);
+      if (!fold && !running.has(id)) {
+        marker?.remove();
+        markers.delete(id);
+        continue;
       }
-      toggle.title = items.map(item => item.querySelector('summary > span')?.textContent).join(' · ');
-      toggle.setAttribute('aria-label', toggle.title);
-      toggle.setAttribute('aria-expanded', String(open));
-      toggle.onclick = () => { open ? expanded.delete(atom) : expanded.add(atom); place(); };
+      if (!marker) {
+        marker = document.createElement('button');
+        marker.className = 'activity-toggle';
+        marker.type = 'button';
+        markers.set(id, marker);
+      }
+      const host = hosts.get(id) ?? editor;
+      if (marker.parentElement !== host) host.append(marker);
+      marker.prompt = prompts.get(id);
+      marker.disabled = !fold;
+      marker.title = fold ? items.map(item => item.querySelector('summary > span')?.textContent).join(' · ') : 'Running';
+      marker.setAttribute('aria-label', marker.title);
+      marker.setAttribute('aria-expanded', String(open));
+      marker.onclick = () => { open ? expanded.delete(atom) : expanded.add(atom); place(); };
     }
+    align();
   }
 
   function focus(position) {
