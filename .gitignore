@@ -1,3 +1,4 @@
 /Manifest.toml
 /.juliaforever/
+/.*-assets/
 __pycache__/
