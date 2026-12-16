@@ -316,7 +316,7 @@ function runstate(run)
     done = istaskdone(run.task)
     if istaskfailed(run.task) || (done && step(run.checkpoint[].history) isa Failure)
         :failed
-    elseif !all(signal -> signal[], run.control)
+    elseif !isactive(run)
         done ? :stopped : :stopping
     elseif done
         :complete

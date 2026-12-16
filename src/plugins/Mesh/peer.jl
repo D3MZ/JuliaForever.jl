@@ -103,8 +103,8 @@ end
 function meshrun(agent, node, session; emit=identity, ancestry=Dict())
     configured = meshagent(agent, node)
     account = meshaccount(configured.journal, ancestry)
-    Run(configured, session, nothing, Symbol(uuid4()), emit, emit, (Threads.Atomic{Bool}(true),),
-        skills(configured), childruns(session), account, ActionInbox(), Threads.Atomic{Bool}(false))
+    state = RunState(session, Symbol(uuid4()), nothing, (), Ref(account))
+    Run(configured, session, emit, emit, skills(configured), state)
 end
 
 meshnotice(node, id, notice::Notice) = notice
@@ -446,24 +446,17 @@ function delegateagent(mesh, agent, payload, ::Nothing)
     Fabric.submit!(mesh.node, :agent, merge(payload, Dict("profile" => meshprofile(agent))); requirements=required, target, replayable=false)
 end
 
-function (driver::MeshDriver)(agent, source, input, id, emit, observe, control, children, checkpoint, account, inbox, clock, handoff)
+function (driver::MeshDriver)(run::Run)
+    (; agent, initial, input, control) = run
     mesh = driver.mesh
-    session = initialsession(source, account, agent.settings.prices)
-    isassigned(account) || (account[] = costaccount(agent.plugins.journal))
-    clock.started[] = time_ns()
-    payload = Dict("session" => meshsession(session; assets=agent), "input" => (isnothing(input) ? nothing : meshevent(input; assets=agent)), "run" => string(id),
-        meshaccount(account[])...)
+    payload = Dict("session" => meshsession(initial; assets=agent), "input" => meshvalue(input; assets=agent), "run" => string(run.id), meshaccount(run.account)...)
     submitted = delegateagent(mesh, agent, payload, driver.target)
-    response = meshresult(mesh, submitted, value -> meshsession(value; assets=agent); control, emit=delta -> emit(Notice(session.id, id, :delta, delta)))
-    completed = meshcompletion(response, session)
-    events = Tuple(Iterators.drop(completed.history, length(session.history)))
-    commit = Commit(id, session, events)
-    meshcomplete!(agent.journal, response, account[])
-    checkpoint[] = completed
-    emit(Notice(session.id, id, :commit, commit))
-    emit(Notice(session.id, id, :usage, usage(agent, completed.history)))
-    emit(Notice(session.id, id, :finished, completed))
-    completed
+    response = meshresult(mesh, submitted, value -> meshsession(value; assets=agent); control, emit=delta -> publish(run, initial, :delta, delta))
+    completed = meshcompletion(response, initial)
+    events = Tuple(Iterators.drop(completed.history, length(initial.history)))
+    meshcomplete!(agent.journal, response, run.account)
+    run.checkpoint[] = completed
+    publish(run, completed, Commit(run.id, initial, events))
 end
 
 meshcompletion(session::Session, initial) = session

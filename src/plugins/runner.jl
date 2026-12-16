@@ -53,21 +53,6 @@ nextactions(::FinalResponse, ::ActionResult{<:RunResult}) = (Infer(),)
 settle!(inbox::ActionInbox, ::ActionResult) = inbox
 settle!(inbox::ActionInbox, event::ActionResult{<:RunResult}) = (delete!(inbox.pending, event.id); inbox)
 
-struct Run{A,I,E,O,C,K,J,U}
-    agent::A
-    initial::Session
-    input::I
-    id::Symbol
-    emit::E
-    observe::O
-    control::C
-    skills::K
-    children::J
-    account::U
-    inbox::ActionInbox
-    handoff::Threads.Atomic{Bool}
-end
-
 struct RunClock
     scheduled::UInt64
     started::Threads.Atomic{UInt64}
@@ -76,23 +61,55 @@ end
 
 RunClock() = RunClock(time_ns(), Threads.Atomic{UInt64}(0), Threads.Atomic{UInt64}(0))
 
-struct RunHandle{C,J,U}
-    session::Symbol
+struct RunState{C,J,U}
     id::Symbol
-    initial::Session
     input::Union{Event,Nothing}
-    queued::Bool
     clock::RunClock
-    task::Task
-    events::Channel{Notice}
     control::C
     children::J
     checkpoint::RefValue{Session}
     account::U
     inbox::ActionInbox
-    result::Channel{RunResult}
     handoff::Threads.Atomic{Bool}
 end
+
+function RunState(origin, id, input, control, account)
+    signals = (control..., Threads.Atomic{Bool}(true))
+    RunState(id, input, RunClock(), signals, childruns(origin), Ref(initialsnapshot(origin)), account, actioninbox(origin), Threads.Atomic{Bool}(false))
+end
+
+struct Run{A,E,O,K,S}
+    agent::A
+    initial::Session
+    emit::E
+    observe::O
+    skills::K
+    state::S
+end
+
+struct RunHandle{S}
+    state::S
+    initial::Session
+    queued::Bool
+    task::Task
+    events::Channel{Notice}
+    result::Channel{RunResult}
+end
+
+function Base.getproperty(run::Union{Run,RunHandle}, name::Symbol)
+    if hasfield(typeof(run), name)
+        getfield(run, name)
+    elseif name === :account && run isa Run
+        run.state.account[]
+    elseif name === :session && run isa RunHandle
+        run.initial.id
+    else
+        getfield(run.state, name)
+    end
+end
+
+Base.propertynames(run::Run) = (fieldnames(typeof(run))..., fieldnames(typeof(run.state))...)
+Base.propertynames(handle::RunHandle) = (:session, fieldnames(typeof(handle))..., fieldnames(typeof(handle.state))...)
 
 struct Restoration{S,J}
     source::S
@@ -119,7 +136,9 @@ function handoff!(handle::RunHandle)
     handle
 end
 
-isrunning(run, session) = all(signal[] for signal in run.control) && run.agent.plugins.limits((; history=session.history, run.agent.settings.limits...))
+isactive(run::Union{RunState,Run,RunHandle}) = all(signal -> signal[], run.control)
+isqueued(previous) = previous !== nothing && !istaskdone(previous.task)
+isrunning(run, session) = isactive(run) && run.agent.plugins.limits((; history=session.history, run.agent.settings.limits...))
 iswaiting(run, session) = iswaiting(run.agent.plugins.policy, run, session, step(session.history))
 iswaiting(policy, run, session, event) = false
 iswaiting(::Policy, run, session, ::FinalResponse) = !isempty(run.inbox.pending) && isrunning(run, session) && !run.handoff[]
@@ -175,9 +194,14 @@ end
     journal = run.agent.journal
     charge!(journal, run.account, recordedcost(run.agent.settings.prices, events))
     savecheckpoint(journal, commit, run.account)
-    publish(run, next, :commit, commit)
-    publish(run, next, :usage, usage(run.agent, next.history))
+    publish(run, next, commit)
     (next, next)
+end
+
+function publish(run, session, commit::Commit)
+    publish(run, session, :commit, commit)
+    publish(run, session, :usage, usage(run.agent, session.history))
+    session
 end
 
 tracepoint(run, session, kind, fields=(;)) = rundiagnostic(logging(run.agent), session.id, run.id, kind, fields)
@@ -313,39 +337,40 @@ function realize(run, intent::ResultIntent, reply)
     fetch(child.result)
 end
 
-runresult(id, session) = runresult(id, session.id, step(session.history))
-runresult(id, session::Session, control::Tuple) = runresult(id, session.id, step(session.history), all(signal[] for signal in control))
-runresult(id, session, event, running::Bool) = runresult(id, session, event)
-runresult(id, session, event::FinalResponse, running::Bool) = RunResult(id, session, running ? :complete : :stopped, event.content, nothing)
-runresult(id, session, ::Union{Event,Nothing}) = RunResult(id, session, :stopped, nothing, nothing)
-runresult(id, session, event::FinalResponse) = RunResult(id, session, :complete, event.content, nothing)
-runresult(id, session, event::Failure) = RunResult(id, session, :failed, nothing, eventtext(event))
+runresult(state, session::Session) = runresult(state, session.id, step(session.history))
+runresult(state, id, event::FinalResponse) = RunResult(state.id, id, isactive(state) ? :complete : :stopped, event.content, nothing)
+runresult(state, id, ::Union{Event,Nothing}) = RunResult(state.id, id, :stopped, nothing, nothing)
+runresult(state, id, event::Failure) = RunResult(state.id, id, :failed, nothing, eventtext(event))
 runend(::Union{Event,Nothing}) = :complete
 runend(::Failure) = :provider_error
 
 realize(run, ::StatusIntent, reply) = lock(children -> Tuple((; run=string(id), done=istaskdone(handle.task)) for (id, handle) in children), run.children)
 
-function drive(agent, source, input, id, emit, observe, control, children, checkpoint, account, inbox, clock, handoff)
-    scheduled = clock.scheduled
+function drive(run::Run)
+    for next in run
+        run.checkpoint[] = next
+    end
+    run.checkpoint[]
+end
+
+function execute(driver, state::RunState, agent, source, emit, observe)
+    (; id, checkpoint, account, clock) = state
     previous = previoushandle(unwrap(source))
     logger, sessionid = logging(agent), checkpoint[].id
-    if previous !== nothing && !istaskdone(previous.task)
+    if isqueued(previous)
         rundiagnostic(logger, sessionid, id, :run_waiting, (; predecessor=previous.id))
     end
     session = initialsession(source, account, agent.settings.prices)
-    isassigned(account) || (account[] = costaccount(agent.plugins.journal))
+    isassigned(account) || (account[] = costaccount(agent.journal))
     checkpoint[] = session
     clock.started[] = time_ns()
-    rundiagnostic(logger, sessionid, id, :run_active, (; queued_ms=elapsedms(scheduled),
+    rundiagnostic(logger, sessionid, id, :run_active, (; queued_ms=elapsedms(clock.scheduled),
         predecessor=previous === nothing ? nothing : previous.id, predecessor_failed=previous !== nothing && istaskfailed(previous.task)))
-    run = Run(agent, session, input, id, emit, observe, control, skills(agent), children, account[], inbox, handoff)
+    run = Run(agent, session, emit, observe, skills(agent), state)
     publish(run, session, :account, run.account)
-    for next in run
-        checkpoint[] = next
-    end
-    current = checkpoint[]
-    outcome = all(signal[] for signal in control) ? runend(step(current.history)) : :stopped
-    tracepoint(run, current, :run_ended, (; outcome, duration_ms=elapsedms(scheduled)))
+    current = driver(run)
+    outcome = isactive(state) ? runend(step(current.history)) : :stopped
+    tracepoint(run, current, :run_ended, (; outcome, duration_ms=elapsedms(clock.scheduled)))
     publish(run, current, :finished, current)
     current
 end
@@ -388,40 +413,34 @@ function submit(agent::Agent, source, input::Union{Event,Nothing}=nothing; id::S
     origin = unwrap(source)
     events = Channel{Notice}(Inf)
     result = Channel{RunResult}(1)
-    signals = (control..., Threads.Atomic{Bool}(true))
-    children = childruns(origin)
-    inbox = actioninbox(origin)
+    state = RunState(origin, id, input, control, account)
+    initial = state.checkpoint[]
     emit = notice -> (observe(notice); put!(events, notice))
     complete = outcome -> (onresult(outcome); put!(result, outcome))
     ready = Base.Event()
-    handoff = Threads.Atomic{Bool}(false)
-    initial = initialsnapshot(origin)
-    checkpoint = Ref(initial)
-    clock = RunClock()
-    previous = previoushandle(origin)
-    queued = previous !== nothing && !istaskdone(previous.task)
+    queued = isqueued(previoushandle(origin))
     task = Threads.@spawn begin
         wait(ready)
         session = try
-            invokelatest(driver, agent, source, input, id, emit, observe, signals, children, checkpoint, account, inbox, clock, handoff)
+            invokelatest(execute, driver, state, agent, source, emit, observe)
         catch error
             backtrace = catch_backtrace()
             exception = failurefields(error, backtrace)
-            rundiagnostic(logging(agent), initial.id, id, :run_failed, (; duration_ms=elapsedms(clock.scheduled), exception...))
+            rundiagnostic(logging(agent), initial.id, id, :run_failed, (; duration_ms=elapsedms(state.clock.scheduled), exception...))
             report!(RUN_INCIDENTS[], :runner, :run, error, backtrace)
             failure = modelfailure(error)
-            invokelatest(complete, runresult(id, initial.id, failure))
+            invokelatest(complete, runresult(state, initial.id, failure))
             invokelatest(emit, Notice(initial.id, id, :failed, failure.message))
             rethrow()
         finally
-            clock.finished[] = time_ns()
+            state.clock.finished[] = time_ns()
         end
-        invokelatest(complete, runresult(id, session, signals))
+        invokelatest(complete, runresult(state, session))
         session
     end
     bind(events, task)
     bind(result, task)
-    handle = RunHandle(initial.id, id, initial, input, queued, clock, task, events, signals, children, checkpoint, account, inbox, result, handoff)
+    handle = RunHandle(state, initial, queued, task, events, result)
     register(handle)
     handoff!(origin)
     notice = Notice(handle.session, id, :started, handle)

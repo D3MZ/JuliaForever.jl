@@ -10,7 +10,7 @@ function compact(session::Session, summary::AbstractString)
     ContextSelection(indices, String(summary), length(history))
 end
 
-beginrun(run::Run, input::Compact) = all(signal[] for signal in run.control) ? compactrun(run, input) : ()
+beginrun(run::Run, input::Compact) = isactive(run) ? compactrun(run, input) : ()
 
 function compactrun(run, input)
     session = run.initial

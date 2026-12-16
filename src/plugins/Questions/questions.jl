@@ -124,7 +124,7 @@ function inquire(context, run, kind, prompt, choices; client="")
     lock(host.state) do state
         lock(run.inbox.waits) do waits
             waits[item.id] = channel
-            all(signal -> signal[], run.control) || put!(channel, "")
+            isactive(run) || put!(channel, "")
         end
         push!(state[].desk.pending, item)
         changed!(host, chat)
@@ -190,11 +190,11 @@ function dispatchcommand(host, selected, ::Val{:questions}, _)
     isempty(items) ? "No pending requests." : join(describe.(items), "\n\n")
 end
 
-permission(context, run, prompt) = inquire(context, run, :approval, prompt, ["Allow once", "Deny"]) == "Allow once" && all(signal -> signal[], run.control)
+permission(context, run, prompt) = inquire(context, run, :approval, prompt, ["Allow once", "Deny"]) == "Allow once" && isactive(run)
 authorize(::Nothing, run, call) = nothing
 function authorize(context, run, call)
     policy = lock(state -> chatsettings(state[].desk, context.chat).policy, context.host.state)
-    if !all(signal -> signal[], run.control)
+    if !isactive(run)
         (; error="Run stopped.")
     elseif call.name in (:ask, :approve) || policy == "allow"
         nothing

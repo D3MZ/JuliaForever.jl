@@ -22,7 +22,7 @@ tools(name::Symbol; arguments...) = tools(TOOL_SCOPE[], name, (; arguments...))
 
 function tools(scope::ToolScope, name, arguments)
     call = ToolCall(gensym(name), name, arguments)
-    result = execute(scope, call, all(signal[] for signal in scope.run.control))
+    result = execute(scope, call, isactive(scope.run))
     put!(scope.run, ActionResult(call.id, ToolExecution(scope.parent, call, result)))
     read(scope.run.agent.objects, result.value)
 end
