@@ -52,3 +52,6 @@ implementation(::CLI) = launchcli
 
 componentcategory(::Type{CLI}) = "Interfaces"
 componenttitle(::Type{CLI}) = "Command line"
+
+include("rpc.jl")
+include("execution.jl")

@@ -1,0 +1,78 @@
+const CLI_USAGE = """
+jf exec [--json] [OPTIONS] [--] [PROMPT...]   Print the final answer or stream JSONL events. Omit PROMPT or use - for stdin.
+jf rpc [OPTIONS]                              Read JSONL commands on stdin. Run jf rpc --help for the protocol.
+Options: --session ID (start or continue; otherwise fresh), --provider ID, --model ID, --thinking LEVEL.
+Aliases for exec: -p, --print."""
+
+appcommand(::Union{Val{Symbol("-p")},Val{Symbol("--print")}}, args) = appcommand(Val(:exec), args)
+
+function appcommand(mode::Union{Val{:exec},Val{:rpc}}, args)
+    words = Iterators.Stateful(args)
+    session = Symbol(uuid4())
+    env = copy(ENV)
+    variables = Dict("--provider" => "JULIAFOREVER_PROTOCOL", "--model" => "JULIAFOREVER_MODEL", "--thinking" => "JULIAFOREVER_THINKING")
+    while !isempty(words) && startswith(peek(words), "--") && peek(words) != "--"
+        flag = popfirst!(words)
+        if flag == "--session"
+            session = Symbol(popfirst!(words))
+        elseif flag == "--help"
+            mode = Val(:help)
+        elseif flag == "--json" && mode === Val(:exec)
+            mode = Val(:json)
+        else
+            env[variables[flag]] = popfirst!(words)
+        end
+    end
+    peek(words) == "--" && popfirst!(words)
+    headless(mode, Tuple(words), session, env)
+end
+
+headless(::Val{:help}, ::Tuple{}, session, env) = appprint(join((CLI_USAGE, RPC_USAGE), "\n"))
+
+function headless(mode, arguments, id, env)
+    output = stdout
+    # Pipe EOF closes the reader. Keep stdin intact for redirect_stdio to restore.
+    open(Base.dup(RawFD(0))) do input
+        redirect_stdio(; stdin=devnull, stdout=stderr) do
+            host = clihost(id; env)
+            hoststate(host).agent.plugins.cli(host, mode, arguments; input, output)
+        end
+    end
+end
+
+function clihost(id; root=pwd(), options...)
+    registry = PluginRegistry()
+    agent = appagent(; registry, root, directory=joinpath(root, ".juliaforever", "cli"), options...)
+    Host(agent; registry, session=Session(agent.journal, id))
+end
+
+function execute!(rpc, mode::Union{Val{:exec},Val{:json}}, arguments, input, output)
+    message = isempty(arguments) || arguments == ("-",) ? read(input, String) : join(arguments, ' ')
+    handle = prompt!(rpc.host, message)
+    result = fetch(handle.result)
+    if mode === Val(:exec) && result.status === :complete
+        println(output, result.response)
+    end
+    Int(result.status !== :complete)
+end
+
+function launchcli(host::Host, mode=Val(:rpc), arguments=(); input=stdin, output=stdout)
+    rpc = RPC(host, Lockable(output), Threads.Atomic{Bool}(mode === Val(:rpc)))
+    task = Base.Experimental.@sync begin
+        Threads.@spawn for notice in host.events
+            if notice.value isa RunHandle
+                Threads.@spawn stream(rpc, notice.value, mode)
+            elseif notice.kind === :controls
+                decisions!(rpc, notice)
+            end
+        end
+        Threads.@spawn try
+            status = execute!(rpc, mode, arguments, input, output)
+            foreach(wait, agents(hoststate(host)))
+            status
+        finally
+            close(host)
+        end
+    end
+    fetch(task)
+end

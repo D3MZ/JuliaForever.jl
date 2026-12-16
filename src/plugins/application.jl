@@ -140,7 +140,7 @@ appcommand(::Val{Symbol("--version")}, ::Tuple{}) = appprint(APP_VERSION)
 appcommand(::Val{Symbol("--settings")}, ::Tuple{}) = appprint(settingsdescription(appagent().settings))
 appcommand(::Val{:login}, ::Tuple{}) = applogin()
 appcommand(::Val{:logout}, ::Tuple{}) = appauth(chatgptlogout, "Removed jf's local ChatGPT sign-in.")
-appcommand(::Union{Val{Symbol("--help")},Val{Symbol("-h")}}, ::Tuple{}) = appprint(APP_USAGE)
+appcommand(::Union{Val{Symbol("--help")},Val{Symbol("-h")}}, ::Tuple{}) = appprint(join((APP_USAGE, CLI_USAGE), "\n"))
 function appcommand(::Val{Symbol("--replay-intro")}, arguments::NTuple{4,AbstractString})
     staged, columns, rows, fps = arguments
     JSON.print(stdout, replayintro(parse(Bool, staged), (parse(Int, columns), parse(Int, rows)), parse(Float64, fps)))

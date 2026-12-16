@@ -6,6 +6,18 @@ function warmreply(request, emit)
         ToolRequests((ToolCall(:sum, :julia, (; code="1 + 1")),))
 end
 
+function warmcli(root)
+    plugins = merge(baseplugins(; root), (; provider=warmreply, authentication=Returns(()), logging=JuliaForever.RunLog(joinpath(root, "events.jsonl"))))
+    commands = """
+    {"id":1,"type":"get_state"}
+    {"id":2,"type":"prompt","message":"Precompile submission"}
+    """
+    for mode in (:exec, :json, :rpc)
+        host = JuliaForever.clihost(mode; root, path=nothing, env=Dict{String,String}(), plugins)
+        launchcli(host, Val(mode), mode === :rpc ? () : ("Precompile submission",); input=IOBuffer(commands), output=devnull)
+    end
+end
+
 function warmterminal(root; web)
     plugins = merge(baseplugins(; root), (; provider=warmreply, authentication=Returns(())))
     saved = (; web=(; enabled=web), fast=(; model=""))
@@ -54,6 +66,7 @@ mktempdir() do directory
             JuliaForever.appterminal(host; launch=JuliaForever.Terminal)
             close(host)
         end
+        warmcli(mktempdir(directory))
         close(warmterminal(mktempdir(directory); web=false))
         root = mktempdir(directory)
         host = warmterminal(root; web=true)
