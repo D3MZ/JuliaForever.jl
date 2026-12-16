@@ -6,11 +6,25 @@ Base.display(::Screen, value) = displayscreen(SCREEN_TARGET[], value)
 displayscreen(screen::AbstractDisplay, value) = display(screen, value)
 displayscreen(::Nothing, value) = (; error="This client has no active workspace display.")
 
-function setpanel!(owner, entry)
-    panels = owner.panels
+struct Scene{I,P}
+    inline::Vector{I}
+    panels::Vector{Pair{Symbol,P}}
+end
+
+Scene{I,P}() where {I,P} = Scene(I[], Pair{Symbol,P}[])
+Base.copy(scene::Scene) = Scene(copy(scene.inline), copy(scene.panels))
+
+function Base.push!(scene::Scene, output)
+    index = searchsortedlast(scene.inline, output; by=item -> item.anchor)
+    insert!(scene.inline, index + 1, output)
+    scene
+end
+
+function Base.push!(scene::Scene, entry::Pair{Symbol})
+    panels = scene.panels
     index = something(findfirst(panel -> first(panel) === first(entry), panels), length(panels) + 1)
     splice!(panels, index:min(index, length(panels)), last(entry) === nothing ? () : (entry,))
-    owner
+    scene
 end
 
 screenagent(agent, adapter, instructions::Symbol; bindings=(;)) = screenagent(agent, get(agent.plugins, :screen, nothing), get(agent.plugins, :code, nothing), get(agent.settings.tools, :julia, nothing), adapter, get(agent.settings, :instructions, DEFAULTS.instructions)[instructions], bindings)

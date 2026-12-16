@@ -117,7 +117,7 @@ function terminalagent(agent, model, generation)
     screenagent(agent, adapter, :terminal_display; bindings=(; Tachikoma))
 end
 
-parsecommand(callback::HostSubmission, text) = invokelatest(terminalplugins(callback).commands, text)
+parsecommand(callback::HostSubmission, text) = parsecommand(hoststate(callback.x).agent, text)
 terminalswitch(::HostSubmission, session) = session
 
 drain(::Nothing) = nothing
@@ -125,7 +125,7 @@ drain(task::Task) = wait(task; throw=false)
 
 function submit(callback::HostSubmission, model, action, argument, draft)
     drain(model.submission)
-    invokelatest(dispatchcommand, callback.x, model.selected, action, argument)
+    submit(callback.x, model.selected, action, argument)
 end
 
 function send!(model, callback::HostSubmission, ::Val{:submit}, text, _)

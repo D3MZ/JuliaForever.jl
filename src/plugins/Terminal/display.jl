@@ -15,12 +15,11 @@ end
 TerminalPanel(layout, draw) = TerminalPanel(layout, draw, InlineRepair(true))
 
 mutable struct TerminalDecoration
-    figures::Vector{TerminalFigure}
-    panels::Vector{Pair{Symbol,TerminalPanel}}
+    scene::Scene{TerminalFigure,TerminalPanel}
     theme::Union{Nothing,Theme}
     notice::String
 end
-TerminalDecoration() = TerminalDecoration(TerminalFigure[], Pair{Symbol,TerminalPanel}[], nothing, "")
+TerminalDecoration() = TerminalDecoration(Scene{TerminalFigure,TerminalPanel}(), nothing, "")
 
 displaytheme(::Nothing) = nothing
 displaytheme(decoration::TerminalDecoration) = decoration.theme
@@ -80,9 +79,8 @@ function acceptdisplay!(model, notice)
     model
 end
 
-applydisplay!(decoration, figure::TerminalFigure) = push!(decoration.figures, figure)
+applydisplay!(decoration, update) = push!(decoration.scene, update)
 applydisplay!(decoration, theme::Theme) = decoration.theme = theme
-applydisplay!(decoration, entry::Pair{Symbol}) = setpanel!(decoration, entry)
 
 function fitsdisplay(outer, inner)
     inner.width >= 0 && inner.height >= 0 && (Tachikoma.area(inner) == 0 ||
@@ -98,7 +96,7 @@ end
 decoratedterminal(drawchat, model, frame, ::Nothing) = drawchat(model, frame, frame.area)
 function decoratedterminal(drawchat, model, frame, decoration::TerminalDecoration)
     chat = frame.area
-    for (name, panel) in Iterators.reverse(decoration.panels)
+    for (name, panel) in Iterators.reverse(decoration.scene.panels)
         name === :workspace && continue
         Tachikoma.area(chat) == 0 && break
         try
@@ -124,8 +122,9 @@ end
 
 takeover(::Nothing) = nothing
 function takeover(decoration::TerminalDecoration)
-    position = findfirst(panel -> first(panel) === :workspace, decoration.panels)
-    position === nothing ? nothing : last(decoration.panels[position])
+    panels = decoration.scene.panels
+    position = findfirst(panel -> first(panel) === :workspace, panels)
+    position === nothing ? nothing : last(panels[position])
 end
 
 function drawworkspace!(model, decoration, panel, frame, area)
@@ -233,7 +232,7 @@ function TranscriptRows(layout::ReplyLayout, snapshot::TranscriptContent, figure
         end
     end
     position = 0
-    for figure in sort(collect(figures); by=figure -> figure.anchor)
+    for figure in figures
         anchor = clamp(figure.anchor, position, length(snapshot.lines))
         insertlines((position + 1):anchor)
         rows = (length(visual) + 1):(length(visual) + figure.rows)
@@ -267,7 +266,7 @@ function slotrows!(model, id, width)
     layout = ReplyLayout(model.activity, Fix1(thumbnail!, model), width, Tachikoma.graphics_protocol())
     rows = get!(layouts, width) do
         decoration = get(model.display.sessions, id, nothing)
-        figures = decoration === nothing ? () : decoration.figures
+        figures = decoration === nothing ? () : decoration.scene.inline
         TranscriptRows(layout, TranscriptContent(model.views[id]), figures)
     end
     snapshot = model.views[id]

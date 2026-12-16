@@ -110,7 +110,7 @@ function queuemodel!(model, action, argument, draft)
     else
         chat = model.selected
         spawn_task!(model.activity.jobs, :model_command) do
-            ModelCommand(chat, invokelatest(dispatchcommand, host, chat, action, argument))
+            ModelCommand(chat, submit(host, chat, action, argument))
         end
     end
 end

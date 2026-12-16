@@ -123,16 +123,17 @@ parsecommand(agent::Agent, text) = invokelatest(agent.plugins.commands, text)
 
 submit(host::Host, input; options...) = submit(host, nothing, input; options...)
 
-function submit(host::Host, selected, text::AbstractString)
+function submit(host::Host, selected, text::AbstractString, context...)
     state = hoststate(host)
     if haskey(state.sessions, target(state, selected))
         parsed = parsecommand(state.agent, text)
-        invokelatest(dispatchcommand, host, selected, Val(parsed.name), parsed.argument)
+        submit(host, selected, Val(parsed.name), parsed.argument, context...)
     else
         InvalidCommand("Choose an existing session.")
     end
 end
 
+submit(host::Host, selected, action::Val, argument, context...) = invokelatest(dispatchcommand, host, selected, action, argument, context...)
 submit(host::Host, selected, event::Event; adapt=identity) = enqueue!(host, selected, event, adapt)
 
 function enqueue!(host::Host, selected, event, adapt; client="")

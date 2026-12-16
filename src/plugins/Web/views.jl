@@ -223,7 +223,7 @@ function webtimeline!(lengths, session, display, chat, asset, grouped)
     activity = get(() -> session.events isa SessionEvents ? conversationview(session.events.source) : nothing, session, :activity)
     source = (; id=chat, activity, grouped, threads=get(session, :threads, ()))
     history = activity === nothing ? session.events : activity.source.history
-    outputs = sort(display.inline; by=output -> output.anchor)
+    outputs = display.inline
     position = 1
     for index in 0:length(session.events)
         if index > 0 && session.events[index].type == "UserMessage"
@@ -325,7 +325,7 @@ function webrunline(session)
     @htl("<span class='run-state'><span class='status-dot' id='run-dot' data-status=$(session.status)></span><span id='run-status'>$label</span></span><span id='usage' class='usage'>$(webusage(get(session, :usage, nothing)))</span>")
 end
 
-webdisplay(session) = something(get(session, :display, nothing), (; inline=BrowserOutput[], panels=Pair{Symbol,BrowserOutput}[]))
+webdisplay(session) = @something get(session, :display, nothing) WebScene()
 
 function webviews(snapshot; sessionquery="", componentquery="", componentfilter="All", commandquery="", asset=Returns(nothing))
     index = something(findfirst(session -> session.id == snapshot.active, snapshot.sessions), 0)

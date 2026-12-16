@@ -126,14 +126,9 @@ function webstate(controller::ComponentController, selected::Symbol; workspace=n
     merge(snapshot, (; active=string(selected)))
 end
 
-function websubmit(host, selected, text::AbstractString, workspace, signal)
-    parsed = parsecommand(hoststate(host).agent, text)
-    Base.invokelatest(dispatchweb, host, selected, Val(parsed.name), parsed.argument, workspace, signal)
-end
-
-dispatchweb(host, selected, action, argument, workspace, signal) = dispatchcommand(host, selected, action, argument)
-dispatchweb(host, selected, ::Val{:submit}, text, workspace, signal) = webprompt(host, selected, text, workspace, signal)
-websubmit(host, selected, message::AttachedMessage, workspace, signal) = webprompt(host, selected, message, workspace, signal)
+dispatchcommand(host, selected, action, argument, workspace::WebWorkspace, signal) = dispatchcommand(host, selected, action, argument)
+dispatchcommand(host, selected, ::Val{:submit}, text, workspace::WebWorkspace, signal) = webprompt(host, selected, text, workspace, signal)
+submit(host::Host, selected, message::AttachedMessage, workspace::WebWorkspace, signal) = webprompt(host, selected, message, workspace, signal)
 
 webturn(id, number) = "$id:$number"
 
@@ -179,7 +174,7 @@ function webprompt(host, selected, message, workspace, signal)
     end
 end
 
-function dispatchweb(host, selected, ::Val{Symbol("reset-ui")}, argument, workspace, signal)
+function dispatchcommand(host, selected, ::Val{Symbol("reset-ui")}, argument, workspace::WebWorkspace, signal)
     state = hoststate(host)
     session = state.sessions[target(state, selected)]
     reset!(workspace, session.id, messageids(session))
@@ -206,14 +201,14 @@ function serveweb(harness::Host; controller=ComponentController(harness), events
     stream = events === nothing ? subscribe(harness) : events
     workspace = WebWorkspace()
     signal = session -> publishhost(harness, Notice(session, :display, :workspace, nothing))
-    submit = payload -> websubmit(harness, nothing, payload, workspace, signal)
+    send = (session, payload) -> submit(harness, session, payload, workspace, signal)
     voice = (open, session, client) -> withvoice(open, harness, session, client, agent -> webagent(agent, workspace, session, signal))
-    targeted = (; host=harness, voice, submit=(session, payload) -> websubmit(harness, session, payload, workspace, signal), snapshot=session -> webstate(controller, session; workspace),
+    targeted = (; host=harness, voice, submit=send, snapshot=session -> webstate(controller, session; workspace),
         asset=(session, id) -> webfindasset(harness, workspace, session, id), exists=session -> haskey(hoststate(harness).sessions, session), chat=session -> owner(harness, session))
     adapter = hoststate(harness).agent.plugins.web
     service = name -> webservice(harness, Val(name))
     monitoring = adapter === serveweb ? (; on_incident=repairsink(harness)) : (;)
-    server = Base.invokelatest(adapter, submit; events=stream, snapshot=() -> webstate(controller; workspace), catalogue=() -> componentcatalog(controller), configure=(name, enabled) -> setcomponent!(controller, name, enabled), targeted, service, monitoring..., options...)
+    server = Base.invokelatest(adapter, Fix1(send, nothing); events=stream, snapshot=() -> webstate(controller; workspace), catalogue=() -> componentcatalog(controller), configure=(name, enabled) -> setcomponent!(controller, name, enabled), targeted, service, monitoring..., options...)
     Threads.@spawn begin
         wait(server)
         events === nothing && unsubscribe!(harness, stream)
