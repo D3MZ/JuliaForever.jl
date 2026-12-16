@@ -34,7 +34,6 @@ execute(scope::ToolScope, call, ::Val{false}) = ToolResult(scope.run, call, Tool
 performchild(run, session, invocation, id) = perform(run, session, invocation, id)
 performchild(run, session, ::Invocation{:code}, id) = ToolFailure("Evaluate Julia directly in the current cell.", String[])
 
-contextstep!(history::Vector{Event}, ::ActionResult{<:ToolExecution}) = history
 eventtext(event::ActionResult{<:ToolExecution}) = string(event.value.call.name, " (", event.value.call.id, ") inside ", event.value.parent)
 
 sessionhistory() = TOOL_SCOPE[].session.history

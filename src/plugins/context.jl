@@ -40,19 +40,9 @@ ispaired(completed::ToolsCompleted, request::ToolRequests) = ispaired(request, c
 select(history, index::Int, event::Event) = (index,)
 select(history, index::Int, event::Union{ToolRequests,ToolsCompleted}) = (index, only(findall(Base.Fix1(ispaired, event), history)))
 
-function select(history, indices)
-    selected = Int[]
-    for index in indices
-        append!(selected, select(history, index, history[index]))
-    end
-    sort!(unique!(selected))
-end
-
-select(history, indices, ::ContextRecord) = select(history, indices)
-select(history, indices, record::ContextRecord{<:ToolRequests}) = sort!(unique!(push!(select(history, setdiff(indices, (record.index,))), record.index)))
+recent(history, predicate) = Iterators.take(Iterators.filter(i -> predicate(history[i]), Iterators.reverse(eachindex(history))), 1)
 
 contextstep!(history::Vector{Event}, event::Event) = push!(history, event)
-contextstep!(history::Vector{Event}, ::Union{ContextSelection,ActionResult{ContextSelection}}) = history
 contextstep!(history::Vector{Event}, event::ToolsCompleted) = insert!(history, something(findlast(!isreceipt, history), 0) + 1, event)
 
 @nospecializeinfer contexthistory(@nospecialize(history::Tuple), bytes=nothing) = contexthistory(collect(Event, history), bytes)
@@ -68,28 +58,6 @@ function contexthistory(history::AbstractVector{<:Event}, bytes=nothing)
     projected
 end
 
-struct ContextUsage
-    event::Union{Nothing,Int}
-    input::Union{Nothing,Int}
-    output::Union{Nothing,Int}
-    model::Union{Nothing,String}
-    window::Union{Nothing,Int}
-end
-
-contextusage(history, ::Nothing) = ContextUsage(nothing, nothing, nothing, nothing, nothing)
-contextusage(history, index::Int) = contextusage(history[index], index)
-function contextusage(event::Union{FinalResponse,ToolRequests}, index::Int)
-    details = responseusage(event)
-    ContextUsage(index, get(event.usage, :input, nothing), get(event.usage, :output, nothing), details.model_id, details.context_window)
-end
-
-function contextstate(original, projected)
-    chosen = selection(original)
-    measured = findlast(event -> event isa Union{FinalResponse,ToolRequests}, original)
-    state = (; journal_events=length(original), selected_events=count(_ -> true, selected(original, chosen)), projected_events=length(projected), selected_through=chosen.through, previous_usage=contextusage(original, measured))
-    UserMessage("Runtime context metadata, not a user request. previous_usage describes a prior response, not this request's token count. " * JSON.json(state))
-end
-
 replyvalue(value) = value
 replyvalue(value::RunResult) = @something value.error value.response string(value.status)
 
@@ -103,8 +71,7 @@ function context(request::InferenceRequest, projection=contexthistory)
     shell = shellcontext(request.workdir)
     instructions = join((request.system, shell..., (skill.content for skill in request.skills)...), "\n\n")
     system = any(event -> event isa Union{ActionResult,Failure}, history) ? instructions * "\n\n" * REPLY_INSTRUCTIONS : instructions
-    projected = [history; contextstate(request.history, history)]
-    InferenceRequest(projected, request.model, system, request.tools, request.skills, request.headers, request.options, request.result_bytes, request.conversation_id, request.workdir, request.responses)
+    InferenceRequest(history, request.model, system, request.tools, request.skills, request.headers, request.options, request.result_bytes, request.conversation_id, request.workdir, request.responses)
 end
 
 struct Context{P} <: Component
@@ -116,10 +83,11 @@ Context() = Context(contexthistory)
 
 function select(::Context, session::Session, indices, summary)
     history = collect(Event, session.history)
-    index = findlast(!isreceipt, history)
-    selected = select(history, indices, ContextRecord(index, history[index]))
-    push!(selected, findlast(event -> event isa UserMessage, history))
-    ContextSelection(sort!(unique!(selected)), String(summary), length(history))
+    pending = Tuple(i for i in recent(history, !isreceipt) if history[i] isa ToolRequests)
+    retained = Iterators.flatmap(i -> select(history, i, history[i]), setdiff(indices, pending))
+    users = recent(history, event -> event isa UserMessage)
+    selected = union!(Int[], retained, pending, users)
+    ContextSelection(sort!(selected), String(summary), length(history))
 end
 
 Base.read(::Context, session::Session, indices) = map(index -> ContextRecord(index, session.history[index]), indices)

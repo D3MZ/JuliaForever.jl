@@ -23,7 +23,6 @@ Base.@nospecializeinfer function visible(@nospecialize(history::Tuple))
     Tuple(events)
 end
 
-contextstep!(history::Vector{Event}, ::MessageRef) = history
 iscontext(::MessageRef) = false
 isreceipt(::MessageRef) = true
 

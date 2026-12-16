@@ -4,10 +4,9 @@ end
 
 function compact(session::Session, summary::AbstractString)
     history = session.history
-    users = findall(event -> event isa UserMessage, history)
-    replies = findall(event -> event isa FinalResponse, history)
-    indices = sort!(unique!([users; collect(Iterators.take(Iterators.reverse(replies), 1))]))
-    ContextSelection(indices, String(summary), length(history))
+    indices = findall(event -> event isa UserMessage, history)
+    append!(indices, recent(history, event -> event isa FinalResponse))
+    ContextSelection(sort!(indices), String(summary), length(history))
 end
 
 beginrun!(run::Run, input::Compact) = isactive(run) ? compactrun!(run, input) : nothing
