@@ -33,7 +33,7 @@ function warmterminal(root; web)
     @assert occursin("[main]", String(take!(output)))
     host = JuliaForever.booted(intro).submit.x
     state = hoststate(host)
-    wait(state.runs[only(JuliaForever.messageids(state.sessions.main))].task)
+    wait(last(state.runs[only(JuliaForever.messageids(state.sessions[:main]))]))
     host
 end
 

@@ -10,13 +10,13 @@ function compact(session::Session, summary::AbstractString)
     ContextSelection(indices, String(summary), length(history))
 end
 
-beginrun(run::Run, input::Compact) = isactive(run) ? compactrun(run, input) : ()
+beginrun!(run::Run, input::Compact) = isactive(run) ? compactrun!(run, input) : nothing
 
-function compactrun(run, input)
+function compactrun!(run, input)
     session = run.initial
     event = run.agent.plugins.compaction(session, input.summary)
-    publish(run, session, :compaction, "Context compacted.")
-    commitstep(run, session, (event,))
+    publish!(run, session, :compaction, "Context compacted.")
+    commit!(run, session, (event,))
 end
 
 nextactions(::ContextSelection) = ()

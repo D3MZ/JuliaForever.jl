@@ -52,22 +52,21 @@ function registerchat!(desk, chat, options=chatsettings(desk, chat))
     options
 end
 
-function restorechats!(host)
-    state = host.state.value[]
-    for name in keys(state.desk.chats)
-        id = Symbol(name)
-        if !haskey(state.sessions, id)
-            chat = Session(state.agent.journal, id)
-            getfield(state.sessions, :entries)[id] = chat
-            for slot in messageids(chat)
-                getfield(state.sessions, :entries)[slot] = Session(state.agent.journal, slot)
-                getfield(state.owners, :entries)[slot] = id
-            end
+function restorechats(journal, desk, initial)
+    sessions = PersistentDict{Symbol,Session}()
+    owners = PersistentDict{Symbol,Symbol}()
+    chats = (Session(journal, id) for id in Iterators.map(Symbol, keys(desk.chats)) if id !== initial.id)
+    for chat in Iterators.flatten(((initial,), chats))
+        sessions = PersistentDict(sessions, chat.id, chat)
+        for id in messageids(chat)
+            sessions = PersistentDict(sessions, id, restore(journal(:load, id)))
+            owners = PersistentDict(owners, id, chat.id)
         end
     end
+    sessions, owners
 end
 
-changed!(host, chat) = publishhost(host, Notice(chat, :controls, :controls, nothing))
+changed!(host, chat) = publishhost!(host, Notice(chat, :controls, :controls, nothing))
 function dispatchcommand(host, selected, ::Val{:policy}, argument)
     lock(host.state) do value
         chat = target(value[], selected)
@@ -119,10 +118,11 @@ questions(desk) = filter(item -> item.kind !== :screen, desk.pending)
 
 function inquire(context, run, kind, prompt, choices; client="")
     (; host, chat) = context
-    item = Decision(uuid4(), chat, kind, prompt, choices, client, run.inbox)
+    inbox = run.handle.inbox
+    item = Decision(uuid4(), chat, kind, prompt, choices, client, inbox)
     channel = Channel{String}(1)
     lock(host.state) do state
-        lock(run.inbox.waits) do waits
+        lock(inbox.waits) do waits
             waits[item.id] = channel
             isactive(run) || put!(channel, "")
         end
@@ -135,7 +135,7 @@ function inquire(context, run, kind, prompt, choices; client="")
     finally
         timer === nothing || close(timer)
         lock(host.state) do state
-            lock(waits -> delete!(waits, item.id), run.inbox.waits)
+            lock(waits -> delete!(waits, item.id), inbox.waits)
             filter!(!isequal(item), state[].desk.pending)
             changed!(host, chat)
         end

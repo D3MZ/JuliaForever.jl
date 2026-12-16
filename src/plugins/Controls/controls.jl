@@ -56,7 +56,7 @@ function operate(control, context, request, action::Val{name}, value) where name
         if session isa InvalidCommand
             (; error=session.message)
         else
-            publishhost(host, Notice(session.id, :controls, :navigate, client))
+            publishhost!(host, Notice(session.id, :controls, :navigate, client))
             (; conversation=session.id, navigation=!isempty(client))
         end
     elseif name in PREFERENCES || name === :schedules

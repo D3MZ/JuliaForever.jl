@@ -1,21 +1,9 @@
-struct SessionTable{T}
-    entries::Dict{Symbol,T}
-end
+import Base: PersistentDict
 
-Base.getproperty(table::SessionTable, id::Symbol) = table[id]
-Base.propertynames(table::SessionTable, ::Bool=false) = Tuple(keys(table))
-Base.getindex(table::SessionTable, id::Symbol) = getfield(table, :entries)[id]
-Base.get(table::SessionTable, id::Symbol, default) = get(getfield(table, :entries), id, default)
-Base.haskey(table::SessionTable, id::Symbol) = haskey(getfield(table, :entries), id)
-Base.keys(table::SessionTable) = keys(getfield(table, :entries))
-Base.values(table::SessionTable) = values(getfield(table, :entries))
-Base.pairs(table::SessionTable) = pairs(getfield(table, :entries))
-
-function withentry(table, id, value)
-    entries = copy(getfield(table, :entries))
-    entries[id] = value
-    SessionTable(entries)
-end
+const RunQueues = PersistentDict{Symbol,Vector{RunHandle}}
+queue(state, id) = get(Vector{RunHandle}, state.runs, id)
+latest(state, id::Symbol, default=nothing) = last(get(state.runs, id, (default,)))
+pending(state, id) = Iterators.filter(handle -> !istaskdone(handle.task), queue(state, id))
 
 mutable struct HostState
     @atomic value::NamedTuple
@@ -26,6 +14,7 @@ Base.setindex!(state::HostState, value) = @atomic state.value = value
 struct Host{F,R,P}
     state::Lockable{HostState,ReentrantLock}
     events::Channel{Notice}
+    observers::Vector{Channel{Notice}}
     registry::P
     savepreferences::F
     repair::R
@@ -37,17 +26,11 @@ Session(id::Symbol, ::Nothing) = Session(id)
 Session(id::Symbol, record::Union{Commit,CostCheckpoint}) = Session(id, restore(checkpoint(record)).history)
 
 function Host(agent::Agent=Agent(); session=Session(agent.journal, :main), registry=get(PluginRegistry, agent.settings, :pluginregistry), savepreferences=(_, patch) -> patch, repair=nothing)
-    entries = Dict{Symbol,Session}(id => restore(agent.journal(:load, id)) for id in messageids(session))
-    entries[session.id] = session
-    sessions = SessionTable(entries)
-    runs = SessionTable(Dict{Symbol,RunHandle}())
-    pending = SessionTable(Dict{Symbol,Tuple}())
-    owners = SessionTable(Dict{Symbol,Symbol}(id => session.id for id in messageids(session)))
     desk = Desk(agent.journal, agent.settings)
+    sessions, owners = restorechats(agent.journal, desk, session)
     access = WebAccess(storage(agent.journal, "devices.json"), agent.settings.web)
-    state = (; agent, active=session.id, sessions, runs, pending, owners, desk, access)
-    host = Host(Lockable(HostState(state), registry.snapshot.lock), Channel{Notice}(Inf), registry, savepreferences, repair)
-    restorechats!(host)
+    state = (; agent, active=session.id, sessions, runs=RunQueues(), owners, desk, access)
+    host = Host(Lockable(HostState(state), registry.snapshot.lock), Channel{Notice}(Inf), Channel{Notice}[], registry, savepreferences, repair)
     install!(host, agent; source=registry)
     host
 end
@@ -58,7 +41,7 @@ hoststate(host) = host.state.value[]
 settings(host::Host) = host.state.value[].agent.settings
 activesession(host) = lock(value -> visible(value[].sessions[value[].active]), host.state)
 
-function updatehost(host, change)
+function updatehost!(host, change)
     lock(host.state) do value
         value[] = change(value[])
     end
@@ -73,7 +56,7 @@ snapshot!(host::Host, ::Nothing, plugins, tools) = snapshot!(host, hoststate(hos
 function snapshot!(host::Host, agent::Agent, plugins, tools)
     settings = Base.structdiff(agent.settings, NamedTuple{(:pluginregistry,)})
     snapshot = Agent(plugins, merge(settings, (; tools)); scheduler=agent.scheduler)
-    updatehost(host, state -> merge(state, (; agent=snapshot)))
+    updatehost!(host, state -> merge(state, (; agent=snapshot)))
     snapshot
 end
 
@@ -81,39 +64,41 @@ function Base.close(host::Host)
     lock(host.state) do _
         registry = host.registry
         reconcileplugins!(registry, registry.snapshot.value, (), (; host=nothing, roles=(), tools=(;)))
+        foreach(close, host.observers)
         close(host.events)
     end
 end
 
-remember(host, notice::Notice) = remember(host, Val(notice.kind), notice.value)
-remember(host, ::Val, value) = value
-remember(host, ::Val{:commit}, commit::Commit) = remembersession(host, restore(commit))
-remember(host, ::Val{:finished}, session::Session) = remembersession(host, session)
-remembersession(host, session) = updatehost(host, state -> merge(state, (; sessions=withentry(state.sessions, session.id, session))))
-
-function remember(host, ::Val{:started}, handle::RunHandle)
-    updatehost(host, state -> begin
-        pending = filter(handle -> !istaskdone(handle.task), get(state.pending, handle.session, ()))
-        session = get(state.sessions, handle.session, handle.initial)
-        merge(state, (; sessions=withentry(state.sessions, handle.session, session),
-                       runs=withentry(state.runs, handle.session, handle),
-                       pending=withentry(state.pending, handle.session, (pending..., handle))))
-    end)
+remember(state, session::Session) = merge(state, (; sessions=PersistentDict(state.sessions, session.id, session)))
+function remember(state, handle::RunHandle)
+    id = handle.session
+    runs = push!(collect(pending(state, id)), handle)
+    sessions = PersistentDict(state.sessions, id, get(state.sessions, id, handle.initial))
+    merge(state, (; sessions, runs=PersistentDict(state.runs, id, runs)))
 end
 
 function activity!(host)
-    updatehost(host, state -> haskey(state, :labels) ? state : merge(state, (; labels=Base.Semaphore(state.agent.settings.instructions.tool_label_concurrency))))
+    updatehost!(host, state -> merge((; labels=Base.Semaphore(state.agent.settings.instructions.tool_label_concurrency)), state))
 end
 
-function observehost(host, notice)
-    remember(host, notice)
-    publishhost(host, notice)
-    if notice.kind === :commit
-        state = host.state.value[]
-        if haskey(state, :labels) && fastenabled(state.agent.settings)
-            queuelabels!(Fix1(publishhost, host), Fix1(describecall, state.agent), state.labels, notice)
-        end
+observehost!(host, notice) = publishhost!(host, notice)
+function observehost!(host, notice::Notice{RunHandle})
+    updatehost!(host, state -> remember(state, notice.value))
+    publishhost!(host, notice)
+end
+
+function observehost!(host, notice::Notice{<:Commit})
+    state = updatehost!(host, state -> remember(state, restore(notice.value)))
+    publishhost!(host, notice)
+    if haskey(state, :labels) && fastenabled(state.agent.settings)
+        queuelabels!(Fix1(publishhost!, host), Fix1(describecall, state.agent), state.labels, notice)
     end
+    notice
+end
+
+function observehost!(host, notice::Notice{Session})
+    updatehost!(host, state -> remember(state, notice.value))
+    publishhost!(host, notice)
     trigger!(host, notice)
     notice
 end
@@ -149,8 +134,8 @@ function enqueue!(host::Host, selected, event, adapt; client="")
 end
 
 function enqueue!(host, state, id, agent, event)
-    source = get(state.runs, id, state.sessions[id])
-    submit(agent, source, event; observe=Fix1(observehost, host))
+    source = latest(state, id, state.sessions[id])
+    submit(agent, source, event; observe=Fix1(observehost!, host))
 end
 
 dispatchcommand(host, selected, ::Val{:submit}, text, adapt=identity) = submit(host, selected, UserMessage(text); adapt)
@@ -177,7 +162,7 @@ function addsession!(value, selected, session, options=chatsettings(value[].desk
         InvalidCommand("Session $(session.id) already exists.")
     else
         registerchat!(state.desk, session.id, options)
-        value[] = merge(state, (; sessions=withentry(state.sessions, session.id, session)))
+        value[] = remember(state, session)
         activate!(value, selected, session.id)
         session
     end
@@ -210,7 +195,7 @@ function dispatchcommand(host, selected, ::Val{:resume}, name)
     lock(host.state) do value
         state = value[]
         id = Symbol(name)
-        source = get(state.runs, id, get(state.sessions, id, Session(id)))
+        source = latest(state, id, get(state.sessions, id, Session(id)))
         activate!(value, selected, id)
         agent = Agent(merge(state.agent.plugins, (; policy=Returns(()))), state.agent.settings; scheduler=state.agent.scheduler)
         journal = state.agent.journal
@@ -318,11 +303,8 @@ function agentlabel(chat, input::UserMessage)
 end
 
 function agents(state)
-    runs = collect(values(state.runs))
-    for queued in values(state.pending)
-        append!(runs, queued)
-    end
-    sort!(unique!(run -> run.task, runs); by=run -> run.clock.scheduled, rev=true)
+    runs = collect(Iterators.flatten(values(state.runs)))
+    sort!(runs; by=run -> run.clock.scheduled, rev=true)
 end
 
 function runstate(run)
@@ -367,10 +349,10 @@ function dispatchcommand(host, selected, ::Val{:cancel}, _)
     state = hoststate(host)
     session = target(state, selected)
     ids = slots(state.sessions[session])
-    running = [handle for id in ids for handle in get(state.pending, id, ()) if !istaskdone(handle.task)]
+    running = collect(Iterators.flatmap(id -> pending(state, id), ids))
     logger = logging(state.agent)
     if isempty(running)
-        previous = get(state.runs, session, nothing)
+        previous = latest(state, session)
         rundiagnostic(logger, session, previous === nothing ? :none : previous.id, :cancel_ignored,
             (; last_run_failed=previous !== nothing && istaskfailed(previous.task)))
         "No active run."

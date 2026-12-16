@@ -207,15 +207,8 @@ function record!(journal::Journal, path, amount)
     open(stream -> write(stream, object), ledgerpath(journal, first(path)), "a")
 end
 
-function restoreaccount!(ref, journal, record::CostCheckpoint, prices)
-    ref[] = costaccount(journal, record.path, record.prior)
-    ref[]
-end
-
-function restoreaccount!(ref, journal, record::Commit, prices)
-    ref[] = costaccount(journal, (uuid4(),), recordedcost(prices, restore(record).history))
-    ref[]
-end
+costaccount(journal, record::CostCheckpoint, prices) = costaccount(journal, record.path, record.prior)
+costaccount(journal, record::Commit, prices) = costaccount(journal, (uuid4(),), recordedcost(prices, restore(record).history))
 
 component(::Type{Journal}, options) = Journal(options.directory)
 componenttitle(::Type{Journal}) = "Session history"

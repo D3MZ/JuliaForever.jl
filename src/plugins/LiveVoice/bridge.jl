@@ -27,7 +27,7 @@ function transcript!(role, text, caption)
             bridge.transcript = ""
             lock(host.state) do state
                 turn = recordmessage!(host, state[].sessions[chat], state[].agent, message, (message.input, FinalResponse(text)))
-                publishhost(host, routed(Notice(turn.id, turn.id, :snapshot, turn), chat))
+                publishhost!(host, routed(Notice(turn.id, turn.id, :snapshot, turn), chat))
             end
         end
     end

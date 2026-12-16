@@ -66,7 +66,7 @@ message(session, index) = (; id=messageid(index), prompt=eventtext(first(session
 end
 
 function chatagent(agent, host, state, chat)
-    active = [messageid(index) for (index, id) in enumerate(messageids(chat)) if any(handle -> !istaskdone(handle.task), get(state.pending, id, ()))]
+    active = [messageid(index) for (index, id) in enumerate(messageids(chat)) if !isempty(pending(state, id))]
     instructions = "Handle this message independently. Use `messages` to look up other messages in this chat if needed. Chat: $(chat.id). Other messages running at submission ($(length(active))): [$(join(active, ", "))]."
     tool = Capability(:messages, :messages, "Look up prior spoken or typed prompts and finished replies in this chat by message ID or text. Use an empty query for all messages. This never waits for a reply.", FindMessages; operation=:search)
     plugins = merge(agent.plugins, (; messages=request -> messages(host, chat.id, request)))
@@ -90,7 +90,7 @@ function enqueue!(host, state, session, agent, message::ChatMessage)
     chat = state.sessions[session]
     id = message.id
     initial = recordmessage!(host, chat, agent, message, (message.input,))
-    submit(chatagent(agent, host, state, chat), initial; id, observe=notice -> observehost(host, routed(notice, chat.id, id)))
+    submit(chatagent(agent, host, state, chat), initial; id, observe=notice -> observehost!(host, routed(notice, chat.id, id)))
 end
 
 function recordmessage!(host, chat, agent, message, events)
@@ -101,11 +101,14 @@ function recordmessage!(host, chat, agent, message, events)
     journal(:append, prompt)
     journal(:append, link)
     initial = restore(prompt)
-    updatehost(host, state -> merge(state, (; sessions=withentry(withentry(state.sessions, chat.id, restore(link)), id, initial), owners=withentry(state.owners, id, chat.id))))
+    updatehost!(host, state -> begin
+        sessions = PersistentDict(PersistentDict(state.sessions, chat.id, restore(link)), id, initial)
+        merge(state, (; sessions, owners=PersistentDict(state.owners, id, chat.id)))
+    end)
     initial
 end
 
-observechat(host, journal, notice, ::Val) = observehost(host, notice)
+observechat(host, journal, notice, ::Val) = observehost!(host, notice)
 
 function observechat(host, journal, notice, ::Val{:finished})
     chat = notice.value
@@ -116,15 +119,15 @@ function observechat(host, journal, notice, ::Val{:finished})
         state = value[]
         sessions, owners = state.sessions, state.owners
         for message in restored
-            sessions = withentry(sessions, message.id, message)
-            owners = withentry(owners, message.id, chat.id)
+            sessions = PersistentDict(sessions, message.id, message)
+            owners = PersistentDict(owners, message.id, chat.id)
         end
         current = state.sessions[chat.id]
         chat = appendhistory(chat, Tuple(MessageRef(id) for id in messageids(current) if id ∉ ids))
         value[] = merge(state, (; sessions, owners))
         for message in restored
-            publishhost(host, routed(Notice(message.id, message.id, :snapshot, message), chat.id))
+            publishhost!(host, routed(Notice(message.id, message.id, :snapshot, message), chat.id))
         end
-        observehost(host, Notice(chat.id, notice.run, :finished, chat, notice.at_ns))
+        observehost!(host, Notice(chat.id, notice.run, :finished, chat, notice.at_ns))
     end
 end

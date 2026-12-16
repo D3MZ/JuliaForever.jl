@@ -66,22 +66,23 @@ end
 
 function webslot(state, session, workspace)
     session = visible(session)
-    active = filter(handle -> !istaskdone(handle.task), get(state.pending, session.id, ()))
-    handle = get(active, 1, get(state.runs, session.id, nothing))
-    pending = Tuple(string(run.id) for run in active)
+    active = collect(pending(state, session.id))
+    handle = get(active, 1, latest(state, session.id))
+    ids = Tuple(string(run.id) for run in active)
     id, entries = jsonview(session)
     files = Dict(index => attached for (index, event) in enumerate(events(session)) for attached in (attachments(event),) if !isempty(attached))
     display = workspace === nothing ? nothing : scene(workspace, session.id)
-    (; id, title=webtitle(entries, id), events=entries, files, display, status=sessionstatus(handle), run=sessionrun(handle), pending)
+    (; id, title=webtitle(entries, id), events=entries, files, display, status=sessionstatus(handle), run=sessionrun(handle), pending=ids)
 end
 
 function webchildren(state, id)
-    run = get(state.runs, id, nothing)
-    children = run === nothing ? () : lock(entries -> Tuple(values(entries)), run.children)
-    sort!([child for child in children if haskey(state.runs, child.session) && state.runs[child.session].children === child.children]; by=child -> child.clock.scheduled)
+    children = webchildren(latest(state, id))
+    sort!([child for child in children if haskey(state.runs, child.session) && last(state.runs[child.session]).children === child.children]; by=child -> child.clock.scheduled)
 end
 
-webhistory(state, id) = haskey(state.sessions, id) ? state.sessions[id] : Session(state.agent.journal, id)
+webchildren(::Nothing) = ()
+webchildren(run::RunHandle) = lock(entries -> Tuple(values(entries)), run.children)
+webhistory(state, id) = get(() -> Session(state.agent.journal, id), state.sessions, id)
 
 function webthreads(state, session, workspace, ancestors=())
     children = webchildren(state, session.id)
@@ -139,15 +140,15 @@ end
 
 function enqueue!(host, state, chat, agent, reply::WebReply)
     history = webhistory(state, reply.id)
-    source = get(state.runs, reply.id, history)
+    source = latest(state, reply.id, history)
     number = count(event -> event isa UserMessage, events(history)) + 1
-    pending = get(state.pending, reply.id, ())
-    while any(run -> string(run.id) == webturn(reply.id, number), pending)
+    runs = queue(state, reply.id)
+    while any(run -> string(run.id) == webturn(reply.id, number), runs)
         number += 1
     end
     id = Symbol(webturn(reply.id, number))
     handle = submit(chatagent(agent, host, state, state.sessions[chat]), source, reply.input; id,
-        observe=notice -> observehost(host, routed(notice, chat, reply.id)))
+        observe=notice -> observehost!(host, routed(notice, chat, reply.id)))
     WebReply(chat, handle)
 end
 
@@ -200,7 +201,7 @@ function serveweb(harness::Host; controller=ComponentController(harness), events
     activity!(harness)
     stream = events === nothing ? subscribe(harness) : events
     workspace = WebWorkspace()
-    signal = session -> publishhost(harness, Notice(session, :display, :workspace, nothing))
+    signal = session -> publishhost!(harness, Notice(session, :display, :workspace, nothing))
     send = (session, payload) -> submit(harness, session, payload, workspace, signal)
     voice = (open, session, client) -> withvoice(open, harness, session, client, agent -> webagent(agent, workspace, session, signal))
     targeted = (; host=harness, voice, submit=send, snapshot=session -> webstate(controller, session; workspace),

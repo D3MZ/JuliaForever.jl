@@ -41,7 +41,7 @@ themestatus(theme) = "Theme: $(themelabel(theme))"
 function settheme!(host, theme)
     lock(host.state) do value
         status = setpreferences!(host, (; theme=theme.name), themestatus(theme))
-        publishhost(host, Notice(value[].active, :appearance, :theme, theme))
+        publishhost!(host, Notice(value[].active, :appearance, :theme, theme))
         status
     end
 end

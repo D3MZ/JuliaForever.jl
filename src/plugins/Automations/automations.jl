@@ -188,7 +188,7 @@ function emit!(host, service, event, source=nothing)
 end
 
 function trigger!(host, notice)
-    if notice.kind === :finished && notice.chat !== notice.session && step(notice.value.history) isa FinalResponse
+    if notice.chat !== notice.session && step(notice.value.history) isa FinalResponse
         service = get(pluginprofile(host.registry).plugins, :automations, nothing)
         service isa Automations && emit!(host, service, "message.finished", notice.chat)
     end

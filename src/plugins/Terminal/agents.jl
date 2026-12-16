@@ -1,5 +1,5 @@
 mutable struct AgentsPanel
-    source::Union{Nothing,SessionTable{RunHandle}}
+    source::Union{Nothing,RunQueues}
     runs::Vector{RunHandle}
     labels::Vector{String}
     width::Int

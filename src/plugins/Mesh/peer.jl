@@ -20,7 +20,7 @@ function enqueue!(host, state, chat, agent, work::PeerMessage)
     message = work.message
     initial = recordmessage!(host, state.sessions[chat], agent, message, (message.input,))
     driver = MeshDriver(computer(agent), work.target)
-    submit(agent, initial; message.id, driver, observe=notice -> observehost(host, routed(notice, chat, message.id)))
+    submit(agent, initial; message.id, driver, observe=notice -> observehost!(host, routed(notice, chat, message.id)))
 end
 
 meshpeers(::LocalCompute) = Pair{String,String}[]
@@ -103,8 +103,9 @@ end
 function meshrun(agent, node, session; emit=identity, ancestry=Dict())
     configured = meshagent(agent, node)
     account = meshaccount(configured.journal, ancestry)
-    state = RunState(session, Symbol(uuid4()), nothing, (), Ref(account))
-    Run(configured, session, emit, emit, skills(configured), state)
+    handle = RunHandle(current_task(), session, Symbol(uuid4()), nothing, ())
+    handle.account[] = account
+    Run(configured, session, account, handle, emit, skills(configured))
 end
 
 meshnotice(node, id, notice::Notice) = notice
@@ -377,7 +378,7 @@ function compute(mesh::Mesh, run, session, invocation::Invocation{Role}, id, ::V
         "session" => meshsession(session; assets=run.agent), "call_id" => string(id),
         "settings" => meshvalue((; read=settingsfields(run.agent.settings.read), shell=settingsfields(run.agent.settings.shell), tool_results=run.agent.settings.tool_results)))
     submitted = Fabric.submit!(mesh.node, :tool, payload; requirements=required, target, replayable=Role === :files && invocation.operation in (:read, :list, :search))
-    meshresult(mesh, submitted, value -> meshdecode(value; assets=run.agent); control=run.control)
+    meshresult(mesh, submitted, value -> meshdecode(value; assets=run.agent); control=run.handle.control)
 end
 
 function meshresult(mesh, submitted, decode; control=(), emit=identity)
@@ -414,7 +415,7 @@ function inference(mesh::Mesh, run, session, ::Val{true})
     payload = Dict(meshmodel(run.agent.settings, run.skills)..., "session" => meshsession(session; assets=run.agent),
         "tools" => meshvalue(toolcatalog(run.agent.capabilities)), meshaccount(run.account)...)
     submitted = Fabric.submit!(mesh.node, :infer, payload; requirements=meshrequirements(mesh, run, :infer), replayable=false)
-    response = meshresult(mesh, submitted, value -> meshevent(value; assets=run.agent); control=run.control, emit=delta -> publish(run, session, :delta, delta))
+    response = meshresult(mesh, submitted, value -> meshevent(value; assets=run.agent); control=run.handle.control, emit=delta -> publish!(run, session, :delta, delta))
     inferresult(response)
 end
 
@@ -446,16 +447,16 @@ function delegateagent(mesh, agent, payload, ::Nothing)
 end
 
 function (driver::MeshDriver)(run::Run)
-    (; agent, initial, input, control) = run
+    (; agent, initial, handle) = run
+    (; input, control, id) = handle
     mesh = driver.mesh
-    payload = Dict("session" => meshsession(initial; assets=agent), "input" => meshvalue(input; assets=agent), "run" => string(run.id), meshaccount(run.account)...)
+    payload = Dict("session" => meshsession(initial; assets=agent), "input" => meshvalue(input; assets=agent), "run" => string(id), meshaccount(run.account)...)
     submitted = delegateagent(mesh, agent, payload, driver.target)
-    response = meshresult(mesh, submitted, value -> meshsession(value; assets=agent); control, emit=delta -> publish(run, initial, :delta, delta))
+    response = meshresult(mesh, submitted, value -> meshsession(value; assets=agent); control, emit=delta -> publish!(run, initial, :delta, delta))
     completed = meshcompletion(response, initial)
     events = Tuple(Iterators.drop(completed.history, length(initial.history)))
     meshcomplete!(agent.journal, response, run.account)
-    run.checkpoint[] = completed
-    publish(run, completed, Commit(run.id, initial, events))
+    publish!(run, completed, Commit(id, initial, events))
 end
 
 meshcompletion(session::Session, initial) = session
