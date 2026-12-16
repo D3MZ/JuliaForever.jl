@@ -172,7 +172,7 @@ timeout_seconds = 30
 [web]
 enabled = true
 port = 0
-standalone_port = 8080
+standalone_port = 0
 device_seconds = 2592000
 invitation_seconds = 600
 https_origin = ""
