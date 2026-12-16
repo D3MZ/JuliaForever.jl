@@ -19,9 +19,9 @@ implementation(::Spawn) = spawnplan
     through::Union{Nothing,Int} = nothing
 end
 
-componenttools(::Type{Spawn}) = (
-    spawn=Capability(:spawn, :spawn, "Start an independent named agent. Inherit the first through events when supplied; otherwise use empty history. Its reply arrives automatically.", SpawnAgent),
-    agentresult=Capability(:spawn, :agentresult, "Read a spawned agent result.", NamedTask; operation=:result),
-    agents=Capability(:spawn, :agents, "List child task states.", NoArguments; operation=:status),
+componenttools(::Type{Spawn}) = capabilities(
+    Capability(:spawn, :spawn, "Start an independent named agent. Inherit the first through events when supplied; otherwise use empty history. Its reply arrives automatically.", SpawnAgent),
+    Capability(:spawn, :agentresult, "Read a spawned agent result.", NamedTask; operation=:result),
+    Capability(:spawn, :agents, "List child task states.", NoArguments; operation=:status),
 )
 componenttitle(::Type{Spawn}) = "Agents"

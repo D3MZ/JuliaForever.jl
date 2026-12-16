@@ -169,18 +169,17 @@ function historypage(history, input::HistoryInput, settings)
         active = iscontext(event) && (index > chosen.through || index in retained)
         "$index $(nameof(typeof(event))) $(active ? "active" : "archived") "
     end
-    sizes = cumsum(ncodeunits.(labels) .+ 1)
-    shown = something(findlast(<=(settings.max_bytes), sizes), 0)
-    bytes = (settings.max_bytes - sum(ncodeunits, view(labels, 1:shown); init=0) - shown) ÷ max(shown, 1)
+    shown, available = pagebudget((label, _) -> ncodeunits(label) + 1, labels, settings.max_bytes)
+    bytes = available ÷ max(shown, 1)
     lines = (labels[index] * prefixbytes(excerpt(history[input.offset + index - 1], bytes), bytes) for index in 1:shown)
     note = shown == 0 && rows > 0 ? "No event metadata fits read.max_bytes=$(settings.max_bytes)." : "Next offset: $(input.offset + shown)."
     TextPage(join(lines, '\n') * "\n[Journal events: $(length(history)). $note Read exact events with recall(indices=[...]).]")
 end
 
-componenttools(::Type{<:Context}) = (
-    history=Capability(:context, :history, "List original journal event indices, active/archive state, and excerpts. Supply one-based offset and positive limit. Page content uses read.max_lines/max_bytes, followed by a short paging footer. Use the indices with recall or context.", HistoryInput; operation=:history, execution=ParallelTools()),
-    context=Capability(:context, :context, "Select original journal event indices and supply a summary for the next inference. Later events, the latest user message, and matching tool requests/results remain. Indices are one-based; use recall or sessionhistory() to inspect originals.", ContextInput; operation=:select),
-    recall=Capability(:context, :recall, "Return records with index and event for original one-based journal indices, including omitted events. In Julia, only(tools(:recall; indices=[i])).event retrieves one native event.", RecallInput; operation=:read, execution=ParallelTools()),
+componenttools(::Type{<:Context}) = capabilities(
+    Capability(:context, :history, "List original journal event indices, active/archive state, and excerpts. Supply one-based offset and positive limit. Page content uses read.max_lines/max_bytes, followed by a short paging footer. Use the indices with recall or context.", HistoryInput; execution=ParallelTools()),
+    Capability(:context, :context, "Select original journal event indices and supply a summary for the next inference. Later events, the latest user message, and matching tool requests/results remain. Indices are one-based; use recall or sessionhistory() to inspect originals.", ContextInput; operation=:select),
+    Capability(:context, :recall, "Return records with index and event for original one-based journal indices, including omitted events. In Julia, only(tools(:recall; indices=[i])).event retrieves one native event.", RecallInput; operation=:read, execution=ParallelTools()),
 )
 
 (projection::Context)(request::ToolRequest{ContextInput}) = select(projection, request.session, request.arguments.indices, request.arguments.summary)

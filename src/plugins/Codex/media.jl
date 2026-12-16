@@ -62,7 +62,7 @@ function codextranscribe(audio)
     strip(response.text)
 end
 
-codexmediatools() = (generate_image=Capability(:image_generation, :generate_image,
+codexmediatools() = capabilities(Capability(:image_generation, :generate_image,
     "Generate a PNG using Codex. With Attachments enabled, returns an asset ID for a reply gallery; otherwise returns the PNG path.", Prompt; operation=:generate),)
 
 include("voice.jl")

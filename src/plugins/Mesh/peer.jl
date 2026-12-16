@@ -215,11 +215,10 @@ function (mesh::Mesh)(request)
     operation = Val(request.arguments.operation)
     result = meshcall(mesh, operation, request.arguments.arguments)
     agent = request.run.agent
-    object = write(agent.objects, result)
-    text = JSON.json(receipt(operation, result, object))
-    Output(object, preview(text, object, resultbudget(agent.settings)))
+    Output(agent.objects, result, resultbudget(agent.settings), request.arguments)
 end
 
+displayvalue(action::MeshAction, result, object) = JSON.json(receipt(Val(action.operation), result, object))
 receipt(operation, result, object) = result
 function receipt(::Val{:status}, result, object)
     peers = [(; id=p["id"], endpoint=p["endpoint"], reachable=p["reachable"], slots=p["slots"],

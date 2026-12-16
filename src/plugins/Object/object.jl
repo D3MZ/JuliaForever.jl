@@ -45,11 +45,7 @@ end
 
 function Base.write(objects::ObjectStore, digest::NTuple{32,UInt8}, bytes::Vector{UInt8})
     path = joinpath(objects.directory, bytes2hex(digest))
-    mktemp(objects.directory) do temporary, stream
-        write(stream, bytes)
-        close(stream)
-        Base.Filesystem.rename(temporary, path)
-    end
+    atomicwrite(io -> write(io, bytes), path)
     length(bytes)
 end
 

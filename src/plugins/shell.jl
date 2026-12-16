@@ -160,6 +160,6 @@ componentname(::Type{ShellTools}) = :shell
     images::Union{Nothing,Vector{String}} = nothing
 end
 
-componenttools(::Type{ShellTools}) = (
-    shell=Capability(:shell, :shell, "Run a command at the workspace root (Bash by default, configurable). Return views and their dimensions in the same result with image or images. On failure, existing attachments may be stale. Read the retained log for truncated stdout/stderr. Timeout is seconds; zero disables it.", RunShell; operation=:run),
+componenttools(::Type{ShellTools}) = capabilities(
+    Capability(:shell, :shell, "Run a command at the workspace root (Bash by default, configurable). Return views and their dimensions in the same result with image or images. On failure, existing attachments may be stale. Read the retained log for truncated stdout/stderr. Timeout is seconds; zero disables it.", RunShell; operation=:run),
 )

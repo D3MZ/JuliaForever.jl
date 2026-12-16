@@ -35,8 +35,8 @@ end
 meshfield(field, value) = value
 meshfield(::Union{Val{:requirements},Val{:payload}}, value::String) = symbolkeys(JSON.parse(value))
 
-componenttools(::Type{Mesh}) = (
-    mesh=Capability(:mesh, :mesh, "Inspect peers, route or submit work, retrieve results by id, and read/write causal memory by key. Resolve conflicts with explicit parents. requirements and payload are JSON object strings. Submit kind process (argv), tool (role, operation, arguments), or agent (prompt); target is a peer id or auto. replayable permits duplicates after partitions: use only for pure or idempotent work. Probe or bootstrap authorized SSH hosts with native Julia executable, project and config paths; system is posix, linux, macos or windows. Bootstrap takes a TOML configuration string and endpoint.", MeshAction; operation=:dispatch),
+componenttools(::Type{Mesh}) = capabilities(
+    Capability(:mesh, :mesh, "Inspect peers, route or submit work, retrieve results by id, and read/write causal memory by key. Resolve conflicts with explicit parents. requirements and payload are JSON object strings. Submit kind process (argv), tool (role, operation, arguments), or agent (prompt); target is a peer id or auto. replayable permits duplicates after partitions: use only for pure or idempotent work. Probe or bootstrap authorized SSH hosts with native Julia executable, project and config paths; system is posix, linux, macos or windows. Bootstrap takes a TOML configuration string and endpoint.", MeshAction; operation=:dispatch),
 )
 
 computer(agent) = computer(get(agent.plugins, :mesh, LocalCompute()))

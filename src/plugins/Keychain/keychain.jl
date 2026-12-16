@@ -16,8 +16,8 @@ connections(service) = Dict{String,Connection}()
     name::Union{Nothing,String} = nothing
     body::Union{Nothing,String} = nothing
 end
-componenttools(::Type{Keychain}) = (
-    connection=Capability(:keychain, :connection, "Omit name to list saved operations. Use name for an approved HTTPS operation, optionally body as JSON for POST/PUT/PATCH. The user approves each exact request. Returns HTTP status only, never credentials or response content.", Connect),
+componenttools(::Type{Keychain}) = capabilities(
+    Capability(:keychain, :connection, "Omit name to list saved operations. Use name for an approved HTTPS operation, optionally body as JSON for POST/PUT/PATCH. The user approves each exact request. Returns HTTP status only, never credentials or response content.", Connect),
 )
 
 function destination(connection)

@@ -44,8 +44,8 @@ dependencies(::Type{Automations}) = (:journal,)
     event::Union{Nothing,String} = nothing
     missed::Union{Nothing,String} = nothing
 end
-componenttools(::Type{Automations}) = (
-    schedule=Capability(:automations, :schedule, "List schedules and current UTC (list), inspect history, create, pause, resume, run now (run), or delete by id. Create with name, prompt and ISO UTC at (YYYY-MM-DDTHH:MM:SSZ), positive every_seconds, or event. Optional recurrence every_seconds with at. Missed: skip, latest or all. Event message.finished follows this chat; other names fire via /emit NAME. Each execution starts a new conversation while JF is open.", ScheduleAction),
+componenttools(::Type{Automations}) = capabilities(
+    Capability(:automations, :schedule, "List schedules and current UTC (list), inspect history, create, pause, resume, run now (run), or delete by id. Create with name, prompt and ISO UTC at (YYYY-MM-DDTHH:MM:SSZ), positive every_seconds, or event. Optional recurrence every_seconds with at. Missed: skip, latest or all. Event message.finished follows this chat; other names fire via /emit NAME. Each execution starts a new conversation while JF is open.", ScheduleAction),
 )
 
 const MISSED = ("skip", "latest", "all")

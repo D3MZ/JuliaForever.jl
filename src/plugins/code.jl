@@ -29,7 +29,7 @@ end
 
 execute(scope::ToolScope, call, running::Bool) = execute(scope, call, Val(running))
 execute(scope::ToolScope, call, ::Val{true}) = executetool(scope.run, scope.session, call, performchild)
-execute(scope::ToolScope, call, ::Val{false}) = ToolResult(call.id, Output(scope.run.agent.objects, ToolFailure("Run stopped.", String[]), resultbudget(scope.run.agent.settings)))
+execute(scope::ToolScope, call, ::Val{false}) = ToolResult(scope.run, call, ToolFailure("Run stopped.", String[]))
 
 performchild(run, session, invocation, id) = perform(run, session, invocation, id)
 performchild(run, session, ::Invocation{:code}, id) = ToolFailure("Evaluate Julia directly in the current cell.", String[])
@@ -67,19 +67,14 @@ function evaluatecode(scope, request)
     end
 end
 
-function Output(objects::Objects, value, bytes, ::Val{false})
+function Output(objects::Objects, value, bytes, display=Val(false))
     object = write(objects, value)
-    Output(object, preview(value, object, bytes))
+    Output(object, preview(displayvalue(display, value, object), object, bytes))
 end
 
-function Output(objects::Objects, value, bytes, ::Val{true})
-    object = write(objects, value)
-    text = sprint(show, MIME"text/plain"(), value; context=:limit => true)
-    Output(object, preview(text, object, bytes))
-end
-
-Output(objects::Objects, value::Union{ImagePage,ShellImage}, bytes, ::Val{true}) = Output(objects, value, bytes, Val(false))
-Output(objects::Objects, value, bytes) = Output(objects, value, bytes, Val(false))
+displayvalue(::Val{false}, value, object) = value
+displayvalue(::Val{true}, value, object) = sprint(show, MIME"text/plain"(), value; context=:limit => true)
+displayvalue(::Val{true}, value::Union{ImagePage,ShellImage}, object) = value
 Output(objects::Objects, value::Output, bytes) = value
 Base.read(objects::Objects, output::Output) = read(objects, output.object)
 Base.show(io::IO, output::Output) = show(io, output.preview)
@@ -99,7 +94,7 @@ end
 
 component(::Type{CodeMode}, options) = CodeMode()
 componentname(::Type{CodeMode}) = :code
-componenttools(::Type{CodeMode}) = (
-    julia=Capability(:code, :julia, "Evaluate Julia in this session's persistent workspace. Compose registered capabilities with tools(:read; path=\"file\"). Read durable native results with read(objects, digest). Use submit(agent.scheduler, Job(f, arguments...)) and Dependency(handle) for computation. Join submitted jobs before returning. sessionhistory() reads original events. Return the shell result to attach its images; display=true formats other values. Return durable data.", Evaluate; operation=:evaluate),
+componenttools(::Type{CodeMode}) = capabilities(
+    Capability(:code, :julia, "Evaluate Julia in this session's persistent workspace. Compose registered capabilities with tools(:read; path=\"file\"). Read durable native results with read(objects, digest). Use submit(agent.scheduler, Job(f, arguments...)) and Dependency(handle) for computation. Join submitted jobs before returning. sessionhistory() reads original events. Return the shell result to attach its images; display=true formats other values. Return durable data.", Evaluate; operation=:evaluate),
 )
 componenttitle(::Type{CodeMode}) = "Julia workspace"

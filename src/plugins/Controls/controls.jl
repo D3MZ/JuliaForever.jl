@@ -11,8 +11,8 @@ end
 
 const PREFERENCES = (:model, :thinking, :fastmodel, :fastthinking, :themes, :skills)
 const NAVIGATION = (:new, :switch, :project)
-componenttools(::Type{Controls}) = (
-    application=Capability(:controls, :application, "Discover application operations with action=help. Read screen, list conversations, change settings, switch or create chats and projects. Supply value for commands.", Operation),
+componenttools(::Type{Controls}) = capabilities(
+    Capability(:controls, :application, "Discover application operations with action=help. Read screen, list conversations, change settings, switch or create chats and projects. Supply value for commands.", Operation),
 )
 
 function (control::Controls)(request)

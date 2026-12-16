@@ -91,9 +91,9 @@ struct Questions <: Component end
     prompt::String
     choices::Union{Nothing,Vector{String}} = nothing
 end
-componenttools(::Type{Questions}) = (
-    ask=Capability(:questions, :ask, "Suspend this run until the user answers a question. Omit choices for free text, or provide distinct options for single selection. Never request secrets.", Question),
-    approve=Capability(:questions, :approve, "Suspend for explicit user approval of a described action. A refusal means do not perform it.", Prompt),
+componenttools(::Type{Questions}) = capabilities(
+    Capability(:questions, :ask, "Suspend this run until the user answers a question. Omit choices for free text, or provide distinct options for single selection. Never request secrets.", Question),
+    Capability(:questions, :approve, "Suspend for explicit user approval of a described action. A refusal means do not perform it.", Prompt),
 )
 
 function (service::Questions)(request)

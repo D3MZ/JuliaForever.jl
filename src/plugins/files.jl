@@ -51,39 +51,66 @@ function readvariant(files, raw, original)
     index === nothing ? original : candidates[index]
 end
 
+@kwdef struct ReadFile <: Arguments
+    path::String
+    offset::Union{Nothing,Int} = nothing
+    limit::Union{Nothing,Int} = nothing
+end
+
+@kwdef struct ImageAsset <: Arguments
+    path::String
+end
+
+@kwdef struct CropImage <: Arguments
+    path::String
+    x::Int
+    y::Int
+    width::Int
+    height::Int
+end
+
 (files::FileTools)(request) = files(Val(request.operation), request)
 (files::FileTools)(operation, request) = files(operation; pairs(request.arguments)...)
-(files::FileTools)(operation::Val{:read}, request) = files(operation; pairs(request.arguments)..., settings=request.run.agent.settings.read, assets=assetsource(get(request.run.agent.plugins, :assets, nothing)))
-(files::FileTools)(::Val{:image_asset}, request) = imageasset(files, request.arguments.path, request.run.agent.settings.read, assetsource(get(request.run.agent.plugins, :assets, nothing)))
-(files::FileTools)(::Val{:crop}, request) = crop(files, request.arguments, request.run.agent.settings.read, assetsource(get(request.run.agent.plugins, :assets, nothing)))
+function (files::FileTools)(operation::Union{Val{:read},Val{:crop},Val{:image_asset}}, request)
+    agent = request.run.agent
+    readfile(files, request.arguments, agent.settings.read, assetsource(get(agent.plugins, :assets, nothing)))
+end
 
 (files::FileTools)(::Val{:list}; path=".") = readdir(resolve(files, path))
 
 isrecordfile(path) = lowercase(last(splitext(path))) in (".csv", ".tsv", ".jsonl", ".ndjson")
 readrows(path, settings) = isrecordfile(path) ? min(settings.max_lines, settings.record_lines) : settings.max_lines
 
-function (files::FileTools)(::Val{:read}; path, offset=1, limit=nothing, settings=ReadSettings(), assets=nothing)
-    firstline = something(offset, 1)
-    rows = min(something(limit, settings.max_lines), readrows(path, settings))
-    if firstline < 0
+(files::FileTools)(::Val{:read}; path, offset=1, limit=nothing, settings=ReadSettings(), assets=nothing) = readfile(files, ReadFile(path, offset, limit), settings, assets)
+
+function readfile(files, request::ReadFile, settings, assets)
+    offset = something(request.offset, 1)
+    rows = min(something(request.limit, settings.max_lines), readrows(request.path, settings))
+    if offset < 0
         (; error="offset must be nonnegative. The first line is 1.")
     elseif rows < 0
         (; error="limit must be nonnegative.")
     else
-        readfile(files, path, max(1, firstline), rows, settings, assets)
+        readpage(readpath(files, request.path), ReadFile(request.path, max(1, offset), rows), settings, assets)
     end
 end
 
-function readfile(files, path, firstline, rows, settings, assets)
-    target = readpath(files, path)
-    open(target; lock=false) do input
+readfile(files, request::CropImage, settings, assets) = readpage(readpath(files, request.path), request, settings, assets)
+readfile(files, request::ImageAsset, settings, ::Nothing) = (; error="Enable Attachments to publish an image.")
+readfile(files, request::ImageAsset, settings, assets::Assets) = imageasset(readpage(readpath(files, request.path), request, settings, assets))
+
+function readpage(path, request, settings, assets)
+    open(path; lock=false) do input
         header = read(input, 32)
         seekstart(input)
-        readpage(input, imagemime(header), header, basename(target), firstline, rows, settings, assets)
+        readpage(input, imagemime(header), header, basename(path), request, settings, assets)
     end
 end
 
-function readpage(input, ::Nothing, header, name, offset, rows, settings, assets)
+readpage(input, ::Nothing, header, name, ::CropImage, settings, assets) = (; error="$name is not a supported image.")
+readpage(input, ::Nothing, header, name, ::ImageAsset, settings, assets) = (; error="Not a supported raster image: $name")
+function readpage(input, ::Nothing, header, name, request::ReadFile, settings, assets)
+    offset, rows = request.offset, request.limit
     if any(iszero, header)
         (; error="$name is not text or a supported image.")
     elseif seekline(input, offset)
@@ -161,49 +188,35 @@ function pngdimensions(bytes)
 end
 animatedwebp(header) = length(header) >= 21 && signature(header, b"VP8X", 12) && !iszero(header[21] & 0x02)
 
-readpage(input, mime::String, header, name, offset, rows, settings, assets) = readimage(input, dimensions(input, mime), mime, header, name, settings, assets)
-
-readimage(input, ::Tuple{}, mime, header, name, settings, assets) = (; error="Cannot decode $name as $mime.")
-
-function readimage(input, size::Tuple, mime, header, name, settings, assets)
-    width, height, orientation = size
+function readpage(input, mime::String, header, name, request, settings, assets)
+    size = dimensions(input, mime)
     seekstart(input)
-    extent = min(width, settings.image_width), min(height, settings.image_height)
-    cap = settings.image_base64_bytes ÷ 4 * 3
-    original = mime in ("image/png", "image/jpeg", "image/webp") && !animatedwebp(header) && orientation in ("Undefined", "TopLeft") &&
-        extent == (width, height) && filesize(input) <= cap
-    original ? imagepage(assets, name, mime, read(input), (width, height), (width, height)) : thumbnailpage(input, mime, extent, cap, assets, name, (width, height))
+    isempty(size) ? (; error="Cannot decode $name as $mime.") : readimage(input, size, mime, header, name, request, settings, assets)
 end
 
-function thumbnailpage(input, mime, extent, cap, assets, name, original, region=())
-    bytes = thumbnail(input, mime, extent, cap, region)
-    isempty(bytes) ? (; error="$name could not be rendered within the inline image limits.") : imagepage(assets, name, "image/png", bytes, pngdimensions(bytes), original)
+function readimage(input, (width, height, orientation), mime, header, name, request, settings, assets)
+    original = mime in ("image/png", "image/jpeg", "image/webp") && !animatedwebp(header) && orientation in ("Undefined", "TopLeft")
+    imagepage(input, mime, name, (width, height), settings, assets; original)
 end
 
-function crop(files::FileTools, region, settings, assets)
-    target = readpath(files, region.path)
-    open(target; lock=false) do input
-        mime = imagemime(read(input, 32))
-        seekstart(input)
-        crop(input, mime, basename(target), region, settings, assets)
-    end
-end
-
-crop(input, ::Nothing, name, region, settings, assets) = (; error="$name is not a supported image.")
-crop(input, mime::String, name, region, settings, assets) = crop(input, dimensions(input, mime), mime, name, region, settings, assets)
-crop(input, ::Tuple{}, mime, name, region, settings, assets) = (; error="Cannot decode $name as $mime.")
-
-function crop(input, size::Tuple, mime, name, region, settings, assets)
-    width, height, _ = size
+function readimage(input, (width, height), mime, header, name, region::CropImage, settings, assets)
     (; x, y) = region
     w, h = region.width, region.height
     if w > 0 && h > 0 && 0 <= x <= width - w && 0 <= y <= height - h
-        seekstart(input)
-        extent = min(w, settings.image_width), min(h, settings.image_height)
-        label = "$name region ($x,$y)"
-        thumbnailpage(input, mime, extent, settings.image_base64_bytes ÷ 4 * 3, assets, label, (w, h), ("-crop", "$(w)x$(h)+$x+$y", "+repage"))
+        imagepage(input, mime, "$name region ($x,$y)", (w, h), settings, assets; region=("-crop", "$(w)x$(h)+$x+$y", "+repage"))
     else
         (; error="Crop must be inside $name ($(width)×$(height)) with positive width and height.")
+    end
+end
+
+function imagepage(input::IO, mime, name, size, settings, assets; original=false, region=())
+    extent = min.(size, (settings.image_width, settings.image_height))
+    cap = settings.image_base64_bytes ÷ 4 * 3
+    if original && extent == size && filesize(input) <= cap
+        imagepage(assets, name, mime, read(input), size, size)
+    else
+        bytes = thumbnail(input, mime, extent, cap, region)
+        isempty(bytes) ? (; error="$name could not be rendered within the inline image limits.") : imagepage(assets, name, "image/png", bytes, pngdimensions(bytes), size)
     end
 end
 
@@ -214,19 +227,6 @@ function imagepage(assets, name, mime, bytes, size, original)
     width, height = size
     resized = size == original ? "" : " Resized from $(original[1])×$(original[2]); map coordinates to original dimensions."
     ImagePage(mime, imagepayload(assets, name, mime, bytes), "Image $name [$mime, $(width)×$(height)].$resized")
-end
-
-imageasset(files, path, settings, ::Nothing) = (; error="Enable Attachments to publish an image.")
-
-function imageasset(files, path, settings, assets::Assets)
-    target = readpath(files, path)
-    open(target; lock=false) do input
-        header = read(input, 32)
-        seekstart(input)
-        mime = imagemime(header)
-        mime === nothing ? (; error="Not a supported raster image: $(basename(target))") :
-            imageasset(readpage(input, mime, header, basename(target), 1, 0, settings, assets))
-    end
 end
 
 imageasset(page::ImagePage) = page.data
@@ -315,18 +315,23 @@ tooloutput(page::FilePage) = length(page.items) == page.total ? JSON.json(page.i
 wirebound(text::String) = 2 + sum(byte -> 1 + 5 * (byte < 0x20) + (byte in (0x22, 0x5c)), codeunits(text); init=0)
 wirebound(hit::FileMatch) = sizeof(raw"""{"path":,"line":,"text":}""") + wirebound(hit.path) + ndigits(hit.line) + wirebound(hit.text)
 
-function fit(items::Vector{<:Union{String,FileMatch}}, bytes)
-    for (index, item) in enumerate(items)
-        remaining(item, bytes) < 0 && return index - 1
-        bytes -= wirebound(item) + (index > 1)
-        bytes < 0 && return index - 1
+function pagebudget(cost, items, bytes)
+    shown = 0
+    for item in items
+        remaining(item, bytes) < 0 && break
+        size = cost(item, shown)
+        size > bytes && break
+        bytes -= size
+        shown += 1
     end
-    length(items)
+    shown, bytes
 end
 
 function preview(items::Vector{T}, object, bytes::Int) where {T<:Union{String,FileMatch}}
     total, ref = length(items), string(object)
-    count = fit(items, bytes - ncodeunits(JSON.json((; items=(), total, ref))))
+    count, _ = pagebudget(items, bytes - ncodeunits(JSON.json((; items=(), total, ref)))) do item, shown
+        wirebound(item) + !iszero(shown)
+    end
     FilePage(count == total ? items : items[1:count], total, ref)
 end
 
@@ -351,24 +356,6 @@ end
 
 component(::Type{FileTools}, options) = FileTools(options.root)
 componentname(::Type{FileTools}) = :files
-@kwdef struct ReadFile <: Arguments
-    path::String
-    offset::Union{Nothing,Int} = nothing
-    limit::Union{Nothing,Int} = nothing
-end
-
-@kwdef struct ImageAsset <: Arguments
-    path::String
-end
-
-@kwdef struct CropImage <: Arguments
-    path::String
-    x::Int
-    y::Int
-    width::Int
-    height::Int
-end
-
 @kwdef struct WriteFile <: Arguments
     path::String
     content::String
@@ -394,12 +381,12 @@ end
 end
 
 dependencies(tool::Capability{ImageAsset}) = (tool.owner, :assets)
-componenttools(::Type{FileTools}) = (
-    read=Capability(:files, :read, "Read UTF-8 text or images. Offset is a line number; 0 and 1 start at the top. Use the returned offset to page; process bulk CSV/TSV/JSONL data locally instead of paging through it.", ReadFile; execution=ParallelTools()),
-    image_asset=Capability(:files, :image_asset, "Register a local raster image for embedding in a reply gallery. Returns an asset ID without attaching pixels to model context.", ImageAsset; execution=ParallelTools()),
-    crop=Capability(:files, :crop, "Inspect a region of a local raster image without modifying it or needing an external crop command. Pixel x and y start at zero at the oriented top left; width and height are in pixels.", CropImage; execution=ParallelTools()),
-    write=Capability(:files, :write, "Write a UTF-8 file.", WriteFile),
-    edit=Capability(:files, :edit, "Replace exact, unique, nonoverlapping text against the original UTF-8 file.", EditFile),
-    list=Capability(:files, :list, "List directory files; omitted path selects the workspace.", ListFiles; execution=ParallelTools()),
-    search=Capability(:files, :search, "Find literal text in a UTF-8 file or directory tree.", SearchFiles; execution=ParallelTools()),
+componenttools(::Type{FileTools}) = capabilities(
+    Capability(:files, :read, "Read UTF-8 text or images. Offset is a line number; 0 and 1 start at the top. Use the returned offset to page; process bulk CSV/TSV/JSONL data locally instead of paging through it.", ReadFile; execution=ParallelTools()),
+    Capability(:files, :image_asset, "Register a local raster image for embedding in a reply gallery. Returns an asset ID without attaching pixels to model context.", ImageAsset; execution=ParallelTools()),
+    Capability(:files, :crop, "Inspect a region of a local raster image without modifying it or needing an external crop command. Pixel x and y start at zero at the oriented top left; width and height are in pixels.", CropImage; execution=ParallelTools()),
+    Capability(:files, :write, "Write a UTF-8 file.", WriteFile),
+    Capability(:files, :edit, "Replace exact, unique, nonoverlapping text against the original UTF-8 file.", EditFile),
+    Capability(:files, :list, "List directory files; omitted path selects the workspace.", ListFiles; execution=ParallelTools()),
+    Capability(:files, :search, "Find literal text in a UTF-8 file or directory tree.", SearchFiles; execution=ParallelTools()),
 )

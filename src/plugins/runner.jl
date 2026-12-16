@@ -274,6 +274,8 @@ function execute!(pending, ::SequentialTools, run, session, call)
     task
 end
 
+ToolResult(run::Run, call, value) = ToolResult(call.id, Output(run.agent.objects, value, resultbudget(run.agent.settings)))
+
 function executetool(run, session, call, operation=perform)
     fields = (; call_id=call.id, tool=call.name)
     started = time_ns()
@@ -288,12 +290,12 @@ function executetool(run, session, call, operation=perform)
         end
         status, outcome = toolstatus(value, call)
         tracepoint(run, session, status, (; fields..., duration_ms=elapsedms(started), outcome...))
-        ToolResult(call.id, Output(run.agent.objects, value, resultbudget(run.agent.settings)))
+        ToolResult(run, call, value)
     catch error
         tracepoint(run, session, :tool_failed, (; fields..., duration_ms=elapsedms(started), failurefields(error, catch_backtrace())...))
         error isa InterruptException && rethrow()
         failure = ToolFailure(sprint(showerror, error; context=:limit => true), [string(frame.func, " at ", frame.file, ":", frame.line) for frame in stacktrace(catch_backtrace()) if !frame.from_c])
-        ToolResult(call.id, Output(run.agent.objects, failure, resultbudget(run.agent.settings)))
+        ToolResult(run, call, failure)
     end
 end
 

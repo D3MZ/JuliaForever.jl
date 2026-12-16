@@ -41,6 +41,7 @@ end
 
 schema(capability::Capability{I}) where I = (name=capability.name, description=capability.description, parameters=schema(I))
 execution(capability::Capability) = capability.execution
+capabilities(tools::Capability...) = NamedTuple{map(tool -> tool.name, tools)}(tools)
 
 decode(::Type{String}, value::AbstractString) = String(value)
 decode(::Type{Bool}, value::Bool) = value
