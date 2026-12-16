@@ -86,6 +86,7 @@ endpoint = "https://generativelanguage.googleapis.com/v1beta"
 environment = "GEMINI_API_KEY"
 
 [web_search]
+native = true
 openai = { type = "web_search", external_web_access = true }
 openrouter = { type = "openrouter:web_search" }
 anthropic = { type = "web_search_20250305", name = "web_search" }

@@ -51,7 +51,7 @@ modeltag(model) = "model:$(model.protocol):$(model.model):$(bytes2hex(sha256(mod
 function assemble!(registry, agent, root, directory, ::Val{true})
     settings = agent.settings
     push!(settings.mesh.tags, modeltag(settings.model))
-    append!(settings.mesh.tags, ("tool:" * string(name) for name in keys(settings.tools)))
+    append!(settings.mesh.tags, ("tool:" * string(name) for name in keys(agent.capabilities)))
     append!(settings.mesh.tags, ("role:" * string(name) for name in keys(agent.plugins)))
     executor = MeshExecutor(agent, root, joinpath(directory, "mesh"))
     plugins = merge(unregistered(registry, agent), (; journal=executor, mesh=Mesh))
@@ -110,8 +110,9 @@ end
 meshnotice(node, id, notice::Notice) = notice
 meshnotice(node, id, notice::Notice{StreamDelta}) = Fabric.publish!(node, id, string(notice.value.kind), notice.value.text)
 
-function meshmodel(settings, skills)
-    Dict("model" => settingsfields(settings.model), "system" => settings.system,
+function meshrequest(agent, skills)
+    settings = agent.settings
+    Dict("model" => settingsfields(settings.model), "system" => settings.system, "hosted_search" => ishosted(agent),
         "options" => meshvalue(settings.options), "tool_results" => meshvalue(settings.tool_results),
         "prices" => meshvalue(settings.prices), "responses" => settingsfields(settings.responses),
         "pricing" => meshpricing(settings.pricing), "skills" => settingsfields.(collect(skills)))
@@ -119,14 +120,15 @@ end
 
 function meshprofile(agent)
     settings = agent.settings
-    Dict(meshmodel(settings, skills(agent))..., "limits" => meshvalue(settings.limits),
+    Dict(meshrequest(agent, skills(agent))..., "limits" => meshvalue(settings.limits),
         "read" => settingsfields(settings.read), "shell" => settingsfields(settings.shell), "tools" => toolcatalog(agent.capabilities))
 end
 
 function meshmodel(agent::Agent, profile; overrides...)
     model = agent.settings.model
     skills = Tuple(Skill(value["name"], value["path"], value["content"]) for value in profile["skills"])
-    settings = merge(agent.settings, (; model, system=String(profile["system"]), options=meshdecode(profile["options"]),
+    web_search = merge(agent.settings.web_search, (; native=ishosted(agent) && profile["hosted_search"]))
+    settings = merge(agent.settings, (; model, web_search, system=String(profile["system"]), options=meshdecode(profile["options"]),
         tool_results=meshdecode(profile["tool_results"]), prices=meshdecode(profile["prices"]),
         responses=responsesettings(symbolkeys(profile["responses"])), pricing=meshpricing(agent.settings.pricing, profile["pricing"]), overrides...))
     Agent(merge(agent.plugins, (; skills=Returns(skills))), settings; scheduler=agent.scheduler)
@@ -399,7 +401,7 @@ end
 inference(mesh::Mesh, run, session, ::Val{false}) = inferlocal(run, session)
 
 function inference(mesh::Mesh, run, session, ::Val{true})
-    payload = Dict(meshmodel(run.agent.settings, run.skills)..., "session" => meshsession(session; assets=run.agent),
+    payload = Dict(meshrequest(run.agent, run.skills)..., "session" => meshsession(session; assets=run.agent),
         "tools" => meshvalue(toolcatalog(run.agent.capabilities)), meshaccount(run.account)...)
     submitted = Fabric.submit!(mesh.node, :infer, payload; requirements=meshrequirements(mesh, run, :infer), replayable=false)
     meshresult(mesh, submitted, value -> meshevent(value; assets=run.agent); control=run.handle.control, emit=delta -> publish!(run, session, :delta, delta))
@@ -412,7 +414,7 @@ function portable(mesh, agent)
     modeltag(agent.settings.model) in mesh.node.settings.tags && portableplugins(agent, original, (:policy, :context, :provider, :authentication, :limits)) &&
         all(name -> name === :mesh || haskey(original.settings.tools, name) &&
         agent.settings.tools[name] === original.settings.tools[name] &&
-        portabletool(agent.settings.tools[name], agent, original), keys(agent.settings.tools))
+        portabletool(agent.settings.tools[name], agent, original), keys(agent.capabilities))
 end
 
 portableplugins(agent, original, roles) = all(role -> agent.plugins[role] === original.plugins[role], roles)
@@ -424,7 +426,7 @@ portabletool(owner::Symbol, agent, original) = haskey(original.plugins, owner) &
 # transfers a portable local profile and requires a matching workspace.
 delegateagent(mesh, agent, payload, target::String) = Fabric.submit!(mesh.node, :agent, payload; requirements=Fabric.Requirements(; threads=0), target, replayable=false)
 function delegateagent(mesh, agent, payload, ::Nothing)
-    capabilities = [modeltag(agent.settings.model); ["tool:" * string(name) for name in keys(agent.settings.tools) if name !== :mesh]]
+    capabilities = [modeltag(agent.settings.model); ["tool:" * string(name) for name in keys(agent.capabilities) if name !== :mesh]]
     required = Fabric.Requirements(; capabilities, workspace=mesh.node.settings.workspace, threads=0)
     target = isempty(mesh.node.settings.workspace) ? mesh.node.id : "auto"
     Fabric.submit!(mesh.node, :agent, merge(payload, Dict("profile" => meshprofile(agent))); requirements=required, target, replayable=false)
