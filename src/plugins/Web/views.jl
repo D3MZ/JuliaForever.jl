@@ -146,7 +146,7 @@ end
 webmessage(event::JSONEvent, index, session, asset) = webmessage(event; session=session.id, asset)
 
 function webdetails(id, label, body, suffix="")
-    @htl("<details data-tool=$id><summary>$(icon(:chevron))<span>$label</span><span class='tool-count'>$suffix</span></summary>$body</details>")
+    @htl("<details data-tool=$id><summary><span>$label</span><span class='tool-count'>$suffix</span></summary>$body</details>")
 end
 
 function webpayload(card)

@@ -39,8 +39,6 @@
 .tool-message{margin:0;padding-block:.25em;font:12px/1.5 var(--mono);overflow-wrap:anywhere}
 .tool-message summary{display:flex;align-items:baseline;gap:.55em;padding:.35em 0;color:var(--accent);cursor:pointer;list-style:none}
 .tool-message summary::-webkit-details-marker{display:none}
-.tool-message summary svg{flex:none;align-self:flex-start;margin-top:.2em;width:1.1em;height:1.1em;transform:rotate(-90deg)}
-.tool-message details[open]>summary svg{transform:none}
 .tool-message .tool-count{margin-left:auto;white-space:nowrap;color:var(--text-dim);font-variant-numeric:tabular-nums}
 .tool-message details details{margin-left:1.65em}
 .tool-message details details summary{color:var(--text-dim)}

@@ -14,9 +14,6 @@
   <symbol id="command" viewBox="0 0 18 18">
     <path d="M6 6V4a2 2 0 1 0-2 2h8a2 2 0 1 0-2-2v8a2 2 0 1 0 2-2H4a2 2 0 1 0 2 2V6"/>
   </symbol>
-  <symbol id="chevron" viewBox="0 0 18 18">
-    <path d="m5 7 4 4 4-4"/>
-  </symbol>
   <symbol id="up" viewBox="0 0 18 18">
     <path d="M9 14V4m-5 5 5-5 5 5"/>
   </symbol>
