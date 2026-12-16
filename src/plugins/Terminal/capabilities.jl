@@ -64,15 +64,6 @@ function probe!(pending, terminal)
     terminal
 end
 
-function post_render!(model::Terminal)
-    monitor = model.performance
-    !iszero(monitor.budget) && observe!(monitor)
-    model.reports !== nothing && model.terminal.frame_count == 1 && probe!(model.reports, model.terminal)
-    startweb!(model.web, model)
-    monitor.finish = time_ns()
-    model
-end
-
 acceptreport!(::Nothing, terminal, raw) = false
 function acceptreport!(pending, terminal, raw)
     if !isempty(pending) && !isempty(raw) && first(raw) == 0x1b

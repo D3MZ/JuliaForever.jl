@@ -20,7 +20,7 @@ struct IntroStarted
     key::Union{Nothing,Tuple{Symbol,Char}}
 end
 
-mutable struct Intro{F,A} <: Tachikoma.Model
+mutable struct Intro{F,A} <: TerminalInterface
     load::F
     art::A
     prompt::StartPrompt
@@ -45,7 +45,6 @@ function init!(intro::Intro, terminal::Tachikoma.Terminal)
     intro
 end
 
-performance(intro::Intro) = intro.performance
 set_wake!(intro::Intro, wake::Function) = (intro.wake[] = wake)
 handle_all_key_actions(::Intro) = true
 booted(intro) = booted(intro, intro.phase)
@@ -75,26 +74,18 @@ function closechat!(model::Terminal)
     end
 end
 
-pre_render!(intro::Intro) = prepare!(intro, intro.phase)
-function prepare!(intro, ::Nothing)
-    prepare!(intro.performance, IntroFrames)
-    resizeterminal!(intro.reports, intro.terminal)
-end
-function prepare!(intro, state::IntroReady)
-    prepare!(intro.performance, IntroFrames)
-    pump!(booted(intro, state))
-end
-prepare!(intro, state::IntroStarted) = pre_render!(booted(intro, state))
+framephase(intro::Intro) = intro.phase isa IntroStarted ? ChatFrames : IntroFrames
+frameage(intro::Intro) = intro.phase isa IntroStarted ? 0 : intro.tick - 1
+isloading(intro::Intro) = intro.phase === nothing && intro.loading !== nothing
+pump!(intro::Intro) = intro.phase === nothing ? resizeterminal!(intro.reports, intro.terminal) : pump!(booted(intro))
 
-post_render!(intro::Intro) = finish!(intro, intro.phase)
-finish!(intro, state::IntroStarted) = post_render!(booted(intro, state))
-function finish!(intro, state::Union{Nothing,IntroReady})
-    monitor = intro.performance
-    loading = state === nothing && intro.loading !== nothing
-    !iszero(monitor.budget) && observe!(monitor, intro.tick - 1; loading) && recover!(intro)
-    state === nothing && !intro.quit && boot!(intro, intro.loading)
-    monitor.finish = time_ns()
-    intro
+function presented!(intro::Intro, lag)
+    if intro.phase isa IntroStarted
+        presented!(booted(intro), lag)
+    else
+        lag && recover!(intro)
+        intro.phase === nothing && !intro.quit && boot!(intro, intro.loading)
+    end
 end
 
 function recover!(intro::Intro)
@@ -190,21 +181,9 @@ function press!(intro, state::IntroStarted, event)
     intro
 end
 
-function Tachikoma.view(intro::Intro, frame::Frame)
-    drawintro!(intro, frame, intro.phase)
+function drawterminal!(intro::Intro, frame)
+    draw!(intro, frame, intro.phase)
     intro.tick += 1
-    frame
-end
-
-function drawintro!(intro, frame, state::Union{Nothing,IntroReady})
-    drawperf!(intro.performance, frame.area) do
-        draw!(intro, frame, state)
-    end
-end
-function drawintro!(intro, frame, state::IntroStarted)
-    draw!(intro, frame, state)
-    intro.performance.output = time_ns()
-    frame
 end
 
 function splash!(intro, frame)
@@ -224,7 +203,7 @@ function draw!(intro, frame, state::IntroReady)
 end
 
 function draw!(intro, frame, state::IntroStarted)
-    Tachikoma.view(booted(intro, state), frame)
+    drawterminal!(booted(intro, state), frame)
     age = intro.tick - state.tick
     duration = intro.art.settings.confirm_frames
     intro.motion && age < duration && flash!(frame, age, duration)

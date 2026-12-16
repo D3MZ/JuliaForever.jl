@@ -1,8 +1,8 @@
-mutable struct ChoicePicker{K}
+mutable struct ChoicePicker{K,T}
     kind::K
     input::TextInput
     list::SelectableList
-    source::Vector{String}
+    source::Vector{T}
     width::Int
     message::String
     pressed::Union{Nothing,CellPoint}
@@ -28,12 +28,12 @@ end
 selected(picker::ChoicePicker) = selected(picker.list)
 selected(list::SelectableList) = isempty(list.items) ? nothing : list.items[value(list)].content
 
-function filterchoices!(picker; selected=nothing, offset=0)
+function filterchoices!(picker; selected=nothing, index=1, offset=0)
     picker.list.items = choices(picker.kind, picker.source, strip(text(picker.input)))
     picker.pressed = nothing
     picker.list.offset = offset
     picker.list.last_area = Rect()
-    set_value!(picker.list, something(findfirst(item -> item.content == selected, picker.list.items), 1))
+    set_value!(picker.list, selected === nothing ? index : something(findfirst(item -> item.content == selected, picker.list.items), 1))
     picker
 end
 
@@ -48,24 +48,17 @@ choose!(model, picker::ChoicePicker, ::Nothing) = model
 choose!(model, picker::ChoicePicker, choice) = choose!(model, picker.kind, choice)
 choose!(model, picker::ChoicePicker) = choose!(model, picker, selected(picker))
 
-function dispatchkey!(model, picker::ChoicePicker, event)
-    picker.pressed = nothing
-    if event.key in (:escape, :ctrl_c)
-        picker!(model, nothing)
-    elseif event.key in (:enter, :kp_enter, :tab)
-        event.action !== key_repeat && choose!(model, picker)
-    else
-        edit!(picker, event)
-    end
-    model
-end
-
 function edit!(picker::ChoicePicker, event)
-    picker.pressed = nothing
-    !handle_key!(picker.list, event) && edit!(picker.input, event) && filterchoices!(picker)
+    if handle_key!(picker.list, event)
+        navigated!(picker)
+    elseif edit!(picker.input, event)
+        navigated!(picker)
+        filterchoices!(picker)
+    end
 end
 
-function pasteinto!(model, picker::ChoicePicker, draft)
+navigated!(picker) = nothing
+function insertdraft!(picker::ChoicePicker, draft)
     insertdraft!(picker.input, draft)
     filterchoices!(picker)
 end
@@ -91,8 +84,6 @@ function clickselect!(picker, list, event)
         false
     end
 end
-
-dispatchmouse!(model, picker::ChoicePicker, event) = !(event.shift || event.alt || event.ctrl) && (handle_mouse!(picker.input, event) || (clickselect!(picker, picker.list, event) && choose!(model, picker)))
 
 function drawchoice!(picker, area, buffer; title=caption(picker.kind), hint="↑↓ Move   Enter Select   Esc Close", apply=nothing)
     buttonwidth = apply === nothing ? 0 : intrinsic_size(apply)[1] + 2

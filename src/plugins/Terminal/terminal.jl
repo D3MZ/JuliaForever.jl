@@ -21,7 +21,9 @@ include("settings.jl")
 include("agents.jl")
 include("decisions.jl")
 
-mutable struct Terminal{F,B,E,A,P} <: Tachikoma.Model
+abstract type TerminalInterface <: Tachikoma.Model end
+
+mutable struct Terminal{F,B,E,A,P} <: TerminalInterface
     submit::F
     views::Dict{Symbol,NamedTuple}
     chat::TerminalChat
@@ -50,7 +52,7 @@ mutable struct Terminal{F,B,E,A,P} <: Tachikoma.Model
     pointer::TerminalPointer
     transcript::TerminalTranscript
     theme::Theme
-    picker::Union{Nothing,ThemePicker,SettingsPicker,AgentsPanel,ChoicePicker{Val{:commands}},ChoicePicker{ModelSelection}}
+    picker::Union{Nothing,ThemePicker,SettingsPicker,AgentsPanel,ChoicePicker{Val{:commands},String},ChoicePicker{ModelSelection,String}}
     catalogues::ModelCatalogues
     voice::Union{Nothing,TerminalVoice}
     web::P
@@ -78,7 +80,7 @@ include("loop.jl")
 include("capabilities.jl")
 include("input.jl")
 
-performance(model::Terminal) = model.performance
+performance(model::TerminalInterface) = model.performance
 repairsink(model::Terminal) = repairsink(agenthost(model.submit))
 should_quit(model::Terminal) = model.quit
 function cleanup!(model::Terminal)
@@ -139,10 +141,29 @@ end
 
 attach!(model::Terminal, value) = model.views[model.selected] = merge(model.views[model.selected], (; status=string(value)))
 
-function pre_render!(model::Terminal)
-    prepare!(model.performance, ChatFrames)
-    applyadvice!(model.performance)
+function pre_render!(model::TerminalInterface)
+    monitor = performance(model)
+    stage = framephase(model)
+    prepare!(monitor, stage)
+    stage === ChatFrames && applyadvice!(monitor)
     pump!(model)
+end
+
+framephase(::Terminal) = ChatFrames
+frameage(::Terminal) = 0
+isloading(::Terminal) = false
+
+function post_render!(model::TerminalInterface)
+    monitor = performance(model)
+    lag = !iszero(monitor.budget) && observe!(monitor, frameage(model); loading=isloading(model))
+    presented!(model, lag)
+    monitor.finish = time_ns()
+    model
+end
+
+function presented!(model::Terminal, lag)
+    model.reports !== nothing && model.terminal.frame_count == 1 && probe!(model.reports, model.terminal)
+    startweb!(model.web, model)
 end
 
 function pump!(model::Terminal)
@@ -199,10 +220,13 @@ terminalswitch(callback, session) = callback("/switch $session")
 terminalsettings(callback) = nothing
 palette(model::Terminal, decoration=get(model.display.sessions, model.selected, nothing)) = something(displaytheme(decoration), model.theme)
 
-function Tachikoma.view(model::Terminal, frame::Frame)
-    drawperf!(model.performance, frame.area) do
-        drawterminal!(model, frame)
-    end
+function Tachikoma.view(model::TerminalInterface, frame::Frame)
+    monitor = performance(model)
+    monitor.size = (frame.area.width, frame.area.height)
+    monitor.view = time_ns()
+    drawterminal!(model, frame)
+    monitor.output = time_ns()
+    frame
 end
 
 function drawterminal!(model, frame)

@@ -100,11 +100,6 @@ const PRESS_ACTIONS = (:clear, :submit, :hotkeys, :mouse, :tool_details, :dictat
 const HELP_ACTIONS = (:cancel, :hotkeys, :history, :scroll, :top, :bottom, :line_start, :line_end, :clear, :mouse)
 
 dispatchkey!(model, event) = dispatchkey!(model, model.picker, event)
-dispatchkey!(model, picker::ThemePicker, event) = dispatchkey!(model, picker, event, Val(event.key))
-dispatchkey!(model, picker::ThemePicker, event, ::Val) = handle_key!(picker.list, event)
-dispatchkey!(model, picker::ThemePicker, event, ::Val{:escape}) = picker!(model, nothing)
-dispatchkey!(model, picker::ThemePicker, event, key::Union{Val{:enter},Val{:tab},Val{:backtab}}) = event.action !== key_repeat && applytheme!(model, pick(picker, key))
-
 function dispatchkey!(model, ::Nothing, event)
     action = keycommand(event, model.bindings)
     if !(action in PRESS_ACTIONS && event.action === key_repeat) && (action === :mouse || !voicekey!(model, action))

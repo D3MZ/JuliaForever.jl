@@ -96,31 +96,25 @@ function toggle!(picker::ChoicePicker{SkillSelection}, name::String)
 end
 toggle!(picker::ChoicePicker{SkillSelection}, ::Nothing) = picker
 
-mutable struct SettingsPicker
-    rows::Vector{Preference}
-    visible::Vector{Int}
-    list::SelectableList
-    search::TextInput
-    editor::Union{Nothing,TextInput,SelectableList,ThemePicker,ChoicePicker{ModelSelection},ChoicePicker{SkillSelection}}
+mutable struct Preferences
+    visible::Vector{Preference}
+    editor::Union{Nothing,TextInput,SelectableList,ThemePicker,ChoicePicker{ModelSelection,String},ChoicePicker{SkillSelection,String}}
     apply::Button{BracketButton}
-    pressed::Union{Nothing,CellPoint}
-    message::String
 end
 
-function SettingsPicker(settings, query="")
-    menu = SettingsPicker(preferences(settings), Int[], SelectableList(ListItem[]; focused=true), TextInput(; text=String(query), label="Filter  "), nothing, Button("Apply"), nothing, "")
-    filtersettings!(menu)
-    menu
-end
+const SettingsPicker = ChoicePicker{Preferences,Preference}
+choicewidth(rows::Vector{Preference}) = maximum(row -> textwidth(row.label), rows)
+SettingsPicker(settings, query="") = ChoicePicker(Preferences(Preference[], nothing, Button("Apply")), preferences(settings), query)
+navigated!(menu::SettingsPicker) = menu.message = ""
 
-preview(menu::SettingsPicker, theme) = preview(menu.editor, theme)
+preview(menu::SettingsPicker, theme) = preview(menu.kind.editor, theme)
 preview(::Union{TextInput,SelectableList}, theme) = theme
 function acceptmodels!(model, menu::SettingsPicker, lookup)
-    editor = menu.editor
+    editor = menu.kind.editor
     acceptmodels!(model, editor, lookup)
     if editor isa TextInput && lookup.route == modelroute(terminalsettings(model.submit))
         row = selected(menu)
-        row.key === :thinking && text(editor) == row.value && (menu.editor = thinkingoptions(model, row))
+        row.key === :thinking && text(editor) == row.value && (menu.kind.editor = thinkingoptions(model, row))
     end
     menu
 end
@@ -131,29 +125,25 @@ function matches(row::Preference, words)
     all(word -> occursin(word, label), words)
 end
 
-function filtersettings!(menu; selected=1, offset=0)
-    words = split(replace(lowercase(text(menu.search)), r"[._-]" => " "))
-    menu.visible = findall(row -> matches(row, words), menu.rows)
-    width = maximum(row -> textwidth(row.label), menu.rows)
-    menu.list.items = [ListItem(rpad(row.label, width) * "  " * caption(row), RESET) for row in @view menu.rows[menu.visible]]
-    menu.list.offset = offset
-    menu.list.last_area = Rect()
-    set_value!(menu.list, selected)
-    menu
+function choices(kind::Preferences, rows, query)
+    words = split(replace(lowercase(query), r"[._-]" => " "))
+    kind.visible = filter(row -> matches(row, words), rows)
+    width = maximum(row -> textwidth(row.label), rows)
+    [ListItem(rpad(row.label, width) * "  " * caption(row), RESET) for row in kind.visible]
 end
 
-selected(menu::SettingsPicker) = menu.rows[menu.visible[value(menu.list)]]
+selected(menu::SettingsPicker) = menu.kind.visible[value(menu.list)]
 
 function refreshsettings!(model, menu, message)
-    menu.rows = preferences(terminalsettings(model.submit))
-    filtersettings!(menu; selected=value(menu.list), offset=menu.list.offset)
-    menu.editor = nothing
+    menu.source = preferences(terminalsettings(model.submit))
+    filterchoices!(menu; index=value(menu.list), offset=menu.list.offset)
+    menu.kind.editor = nothing
     menu.message = strip(message)
 end
 
 savepreference(callback::HostSubmission, row, value) = setpreferences!(callback.x, (; row.section => (; row.key => value)), "")
 
-applypreference!(model, menu, result::InvalidCommand) = menu.editor.error_msg = result.message
+applypreference!(model, menu, result::InvalidCommand) = menu.kind.editor.error_msg = result.message
 
 function applypreference!(model, menu, value)
     row = selected(menu)
@@ -163,12 +153,12 @@ end
 
 edit!(model, menu, ::Val, value::Bool) = applypreference!(model, menu, !value)
 
-edit!(model, menu, ::Val, theme::Theme) = menu.editor = ThemePicker(theme)
-edit!(model, menu, ::Val{:model}, value::String) = menu.editor = modelpicker(model, selected(menu).section)
-edit!(model, menu, ::Val{:selected}, value::String) = menu.editor = skillpicker(terminalsettings(model.submit))
-edit!(model, menu, ::Val{:enabled}, value::String) = menu.editor = preferenceoptions(["Auto", "On", "Off"], value)
-edit!(model, menu, ::Val{:thinking}, level::String) = menu.editor = thinkingoptions(model, selected(menu))
-edit!(model, menu, ::Val, value) = menu.editor = TextInput(; text=value === nothing ? "" : filter(isprint, string(value)))
+edit!(model, menu, ::Val, theme::Theme) = menu.kind.editor = ThemePicker(theme)
+edit!(model, menu, ::Val{:model}, value::String) = menu.kind.editor = modelpicker(model, selected(menu).section)
+edit!(model, menu, ::Val{:selected}, value::String) = menu.kind.editor = skillpicker(terminalsettings(model.submit))
+edit!(model, menu, ::Val{:enabled}, value::String) = menu.kind.editor = preferenceoptions(["Auto", "On", "Off"], value)
+edit!(model, menu, ::Val{:thinking}, level::String) = menu.kind.editor = thinkingoptions(model, selected(menu))
+edit!(model, menu, ::Val, value) = menu.kind.editor = TextInput(; text=value === nothing ? "" : filter(isprint, string(value)))
 
 function thinkingoptions(model, row)
     entry = selectedmodel(model, row.section)
@@ -181,7 +171,7 @@ end
 preferenceoptions(choices, value) = SelectableList([ListItem(choice, RESET) for choice in choices]; selected=something(findfirst(==(value), choices), 1), focused=true)
 
 function choose!(model, menu::SettingsPicker, ::Nothing)
-    if !isempty(menu.visible)
+    if !isempty(menu.kind.visible)
         row = selected(menu)
         menu.message = ""
         edit!(model, menu, Val(row.key), row.value)
@@ -239,38 +229,44 @@ function parsecount(bounds::AbstractUnitRange, text)
     value !== nothing && value in bounds ? value : InvalidCommand("Enter an integer $requirement.")
 end
 
-back!(model, menu::SettingsPicker, ::Nothing) = picker!(model, nothing)
-back!(model, menu::SettingsPicker, editor) = (menu.editor = nothing; menu)
+editor(menu::ChoicePicker) = menu
+editor(menu::SettingsPicker) = something(menu.kind.editor, menu)
+editor(menu::ThemePicker) = menu
 
-function dispatchkey!(model, menu::SettingsPicker, event)
-    menu.pressed = nothing
-    settingskey!(model, menu, event, Val(event.key))
+back!(model, menu) = picker!(model, nothing)
+function back!(model, menu::SettingsPicker)
+    menu.kind.editor === nothing ? picker!(model, nothing) : (menu.kind.editor = nothing)
 end
-settingskey!(model, menu, event, ::Val) = edit!(menu, menu.editor, event)
-settingskey!(model, menu, event, ::Union{Val{:escape},Val{:ctrl_c}}) = event.action !== key_repeat && back!(model, menu, menu.editor)
-settingskey!(model, menu, event, ::Union{Val{:enter},Val{:kp_enter}}) = event.action !== key_repeat && choose!(model, menu, menu.editor)
-function settingskey!(model, menu, event, ::Val{:char})
-    if event.char == ' ' && menu.editor isa ChoicePicker{SkillSelection}
-        event.action !== key_repeat && toggle!(menu.editor, selected(menu.editor))
-    elseif event.char == ' ' && (menu.editor isa SelectableList || (menu.editor === nothing && isempty(menu.search.buffer)))
-        event.action !== key_repeat && choose!(model, menu, menu.editor)
+
+apply!(model, menu::ChoicePicker) = choose!(model, menu)
+apply!(model, menu::SettingsPicker) = choose!(model, menu, menu.kind.editor)
+apply!(model, picker::ThemePicker) = applytheme!(model, preview(picker))
+
+function dispatchkey!(model, menu::Union{ChoicePicker,ThemePicker}, event)
+    item = editor(menu)
+    menu isa ChoicePicker && (menu.pressed = nothing)
+    item isa ChoicePicker && (item.pressed = nothing)
+    space = event.key === :char && event.char == ' '
+    if event.key in (:escape, :ctrl_c)
+        event.action !== key_repeat && back!(model, menu)
+    elseif item isa ThemePicker && event.key in (:tab, :backtab)
+        if event.action !== key_repeat
+            next = pick(item, Val(event.key))
+            menu isa SettingsPicker ? (menu.kind.editor = next) : picker!(model, next)
+        end
+    elseif space && item isa ChoicePicker{SkillSelection}
+        event.action !== key_repeat && toggle!(item, selected(item))
+    elseif event.key in (:enter, :kp_enter) || (event.key === :tab && menu isa ChoicePicker && !(menu isa SettingsPicker)) ||
+           (space && (item isa SelectableList || (item isa SettingsPicker && isempty(item.input.buffer))))
+        event.action !== key_repeat && apply!(model, menu)
     else
-        edit!(menu, menu.editor, event)
+        edit!(item, event)
     end
+    model
 end
 
-function edit!(menu, ::Nothing, event)
-    if handle_key!(menu.list, event)
-        menu.message = ""
-    elseif edit!(menu.search, event)
-        menu.message = ""
-        filtersettings!(menu)
-    end
-    menu
-end
-edit!(menu, editor, event) = edit!(editor, event)
 edit!(list::SelectableList, event) = handle_key!(list, event)
-edit!(menu, picker::ThemePicker, event) = event.key in (:tab, :backtab) ? (event.action !== key_repeat && (menu.editor = pick(picker, Val(event.key)))) : handle_key!(picker.list, event)
+edit!(picker::ThemePicker, event) = handle_key!(picker.list, event)
 
 function edit!(input::TextInput, event)
     if event.key === :ctrl && event.char == 'u'
@@ -286,14 +282,8 @@ function edit!(input::TextInput, event)
     end
 end
 
-pasteinto!(model, menu::SettingsPicker, text) = pastesetting!(menu, menu.editor, text)
-function pastesetting!(menu, ::Nothing, text)
-    insertdraft!(menu.search, text)
-    filtersettings!(menu)
-end
-pastesetting!(menu, input::TextInput, text) = insertdraft!(input, text)
-pastesetting!(menu, picker::ChoicePicker, text) = pasteinto!(nothing, picker, text)
-pastesetting!(menu, editor, text) = menu
+pasteinto!(model, menu::ChoicePicker, text) = insertdraft!(editor(menu), text)
+insertdraft!(::Union{ThemePicker,SelectableList}, text) = nothing
 
 function insertdraft!(input::TextInput, text)
     chars = collect(filter(isprint, replace(text, r"[\r\n\t]+" => " ")))
@@ -301,23 +291,21 @@ function insertdraft!(input::TextInput, text)
     input.cursor += length(chars)
     input.error_msg = ""
 end
-dispatchmouse!(model, menu::SettingsPicker, event) = !(event.shift || event.alt || event.ctrl) && settingsmouse!(model, menu, menu.editor, event)
-settingsmouse!(model, menu, ::Nothing, event) = handle_mouse!(menu.search, event) || clicksetting!(model, menu, menu.list, event)
-settingsmouse!(model, menu, input::TextInput, event) = handle_mouse!(input, event) || (handle_mouse!(menu.apply, event) && choose!(model, menu, input))
-settingsmouse!(model, menu, picker::ThemePicker, event) = clicksetting!(model, menu, picker.list, event)
-settingsmouse!(model, menu, picker::ChoicePicker{ModelSelection}, event) = handle_mouse!(picker.input, event) || (clickselect!(picker, picker.list, event) && choose!(model, menu, picker))
-function settingsmouse!(model, menu, picker::ChoicePicker{SkillSelection}, event)
-    if handle_mouse!(menu.apply, event)
-        choose!(model, menu, picker)
-        true
-    else
-        handle_mouse!(picker.input, event) || (clickselect!(picker, picker.list, event) && toggle!(picker, selected(picker)))
-    end
+
+function dispatchmouse!(model, menu::ChoicePicker, event)
+    !(event.shift || event.alt || event.ctrl) && click!(model, menu, editor(menu), event)
 end
 
-settingsmouse!(model, menu, list::SelectableList, event) = clicksetting!(model, menu, list, event)
-
-clicksetting!(model, menu, list, event) = clickselect!(menu, list, event) && choose!(model, menu, menu.editor)
+click!(model, menu, input::TextInput, event) = handle_mouse!(input, event) || (handle_mouse!(menu.kind.apply, event) && apply!(model, menu))
+click!(model, menu, list::SelectableList, event) = clickselect!(menu, list, event) && apply!(model, menu)
+click!(model, menu, picker::ThemePicker, event) = click!(model, menu, picker.list, event)
+function click!(model, menu, picker::ChoicePicker, event)
+    if picker isa ChoicePicker{SkillSelection} && handle_mouse!(menu.kind.apply, event)
+        apply!(model, menu)
+    elseif !handle_mouse!(picker.input, event) && clickselect!(picker, picker.list, event)
+        picker isa ChoicePicker{SkillSelection} ? toggle!(picker, selected(picker)) : apply!(model, menu)
+    end
+end
 
 function preferencepanel(buffer, area, title, width, height)
     box = center(area, max(width + 4, textwidth(title) + 6), min(height + 4, max(1, area.height - 2)))
@@ -378,18 +366,18 @@ function preferencefooter!(buffer, footer, hint, button::Button)
 end
 
 function drawsettings!(menu, area, buffer)
-    menu.apply.last_area = Rect()
-    drawsettings!(menu, area, buffer, menu.editor)
+    menu.kind.apply.last_area = Rect()
+    drawsettings!(menu, area, buffer, menu.kind.editor)
 end
 drawsettings!(menu, area, buffer, picker::ThemePicker) = drawthemes!(picker, area, buffer)
 drawsettings!(menu, area, buffer, picker::ChoicePicker{ModelSelection}) = drawchoice!(picker, area, buffer; title="Settings / $(caption(picker.kind))", hint="↑↓ Move   Enter Apply   Esc Back")
-drawsettings!(menu, area, buffer, picker::ChoicePicker{SkillSelection}) = drawchoice!(picker, area, buffer; title="Settings / Skills", hint="↑↓ Move   Space Toggle   Enter Apply   Esc Back", apply=menu.apply)
+drawsettings!(menu, area, buffer, picker::ChoicePicker{SkillSelection}) = drawchoice!(picker, area, buffer; title="Settings / Skills", hint="↑↓ Move   Space Toggle   Enter Apply   Esc Back", apply=menu.kind.apply)
 function drawsettings!(menu, area, buffer, ::Nothing)
     shortcuts = "↑↓ Move   PgUp/PgDn Jump   Enter/Space Edit   Esc Close"
-    hint = isempty(menu.search.buffer) ? shortcuts : "↑↓ Move   PgUp/PgDn Jump   Enter Edit   Esc Close"
-    inner = preferencepanel(buffer, area, "Settings", textwidth(shortcuts), max(1, length(menu.visible)) + 6)
-    detail, footer = drawfiltered!(buffer, inner, menu.search, menu.list, "No matching settings"; details=2, spaced=true)
-    if detail.height > 0 && !isempty(menu.visible)
+    hint = isempty(menu.input.buffer) ? shortcuts : "↑↓ Move   PgUp/PgDn Jump   Enter Edit   Esc Close"
+    inner = preferencepanel(buffer, area, "Settings", textwidth(shortcuts), max(1, length(menu.kind.visible)) + 6)
+    detail, footer = drawfiltered!(buffer, inner, menu.input, menu.list, "No matching settings"; details=2, spaced=true)
+    if detail.height > 0 && !isempty(menu.kind.visible)
         description = isempty(menu.message) ? selected(menu).detail : menu.message
         style = tstyle(isempty(menu.message) ? :text : :warning)
         render(Paragraph(description; style, wrap=word_wrap), detail, buffer)
@@ -401,14 +389,14 @@ function drawsettings!(menu, area, buffer, input::TextInput)
     row = selected(menu)
     hint = "Enter Apply   Esc Back"
     title = "Settings / $(row.label)"
-    inner = preferencepanel(buffer, area, title, max(textwidth(title), textwidth(row.detail), textwidth(hint) + intrinsic_size(menu.apply)[1] + 2), 5)
+    inner = preferencepanel(buffer, area, title, max(textwidth(title), textwidth(row.detail), textwidth(hint) + intrinsic_size(menu.kind.apply)[1] + 2), 5)
     field = Rect(inner.x, inner.y, inner.width, min(inner.height, 2))
     draw!(input, field, buffer)
     footer = anchor(inner, inner.width, Int(inner.height > field.height); v=:bottom)
     detail = margin(inner; top=field.height, bottom=footer.height)
     muted = tstyle(:text_dim)
     render(Paragraph(row.detail; style=muted, wrap=word_wrap), detail, buffer)
-    preferencefooter!(buffer, footer, hint, menu.apply)
+    preferencefooter!(buffer, footer, hint, menu.kind.apply)
 end
 
 drawsettings!(menu, area, buffer, list::SelectableList) = draw!(list, area, buffer, "Settings / $(selected(menu).label)", "↑↓ Move   Enter Apply   Esc Back")

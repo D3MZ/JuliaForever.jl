@@ -85,14 +85,6 @@ function prepare!(monitor::Performance, phase::RenderPhase)
     nothing
 end
 
-function drawperf!(draw, monitor::Performance, area)
-    monitor.size = (area.width, area.height)
-    monitor.view = time_ns()
-    result = draw()
-    monitor.output = time_ns()
-    result
-end
-
 frameindex(monitor, frame) = mod1(frame, length(monitor.frames))
 slower(interval, budget) = interval > 2budget
 severe(interval, budget) = interval > 4budget
@@ -150,19 +142,23 @@ function framestage(frame, budget)
     times[index] > budget ? (:prepare, :draw, :output, :post)[index] : :schedule
 end
 
+function trigger(monitor, duration, count)
+    severe(duration, monitor.budget) ? :stall : sustained(count, monitor.sustained_frames) ? :sustained : nothing
+end
+
 function observe!(monitor::Performance, tick=0; loading=false)
     frame = sample!(monitor, time_ns(), loading)
     inline = frame.inline > monitor.budget && 2frame.inline >= frame.view
     latency = max(frame.interval, frame.input)
     monitor.streak = inline ? 0 : streak(monitor.streak, latency, monitor.budget)
-    stalled = severe(latency, monitor.budget)
-    detected = monitor.enabled && !inline && (stalled || sustained(monitor.streak, monitor.sustained_frames))
+    cause = trigger(monitor, latency, monitor.streak)
+    detected = monitor.enabled && !inline && cause !== nothing
     if detected
         stage = framestage(frame, monitor.budget)
         key = (frame.phase, stage)
         if key ∉ monitor.reported
             push!(monitor.reported, key)
-            response = send!(monitor, trace(monitor, frame.phase, :none, tick; stage, trigger=stalled ? :stall : :sustained))
+            response = send!(monitor, trace(monitor, frame.phase, :none, tick; stage, trigger=cause))
             frame.phase === ChatFrames && stage === :prepare && (monitor.advice = response)
         end
     end
@@ -180,10 +176,10 @@ end
 function observe!(monitor::Performance, duration::UInt64, figure, previous)
     monitor.inline += duration
     count = streak(previous, duration, monitor.budget)
-    stalled = severe(duration, monitor.budget)
-    if monitor.enabled && (stalled || sustained(count, monitor.sustained_frames))
+    cause = trigger(monitor, duration, count)
+    if monitor.enabled && cause !== nothing
         mark = FrameTiming(monitor.frame + 1, InlineFrames, 0, 0, 0, 0, 0, 0, duration, 0, false)
-        return count, send!(monitor, trace(monitor, InlineFrames, figure, 0; stage=:draw, trigger=stalled ? :stall : :sustained, current=mark)), true
+        return count, send!(monitor, trace(monitor, InlineFrames, figure, 0; stage=:draw, trigger=cause, current=mark)), true
     end
     count, nothing, false
 end

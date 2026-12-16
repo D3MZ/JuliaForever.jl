@@ -16,7 +16,6 @@ preview(picker::ThemePicker, _) = preview(picker)
 preview(picker::ThemePicker) = themes(picker.light)[value(picker.list)]
 
 pick(theme::Theme, name) = isempty(name) ? ThemePicker(theme) : something(findtheme(name), "Unknown theme. Run /themes to choose.")
-pick(picker::ThemePicker, ::Val{:enter}) = preview(picker)
 pick(picker::ThemePicker, ::Union{Val{:tab},Val{:backtab}}) = ThemePicker(first(themes(!picker.light)))
 
 terminaltheme(callback) = theme()
