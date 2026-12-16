@@ -62,7 +62,7 @@ function controls() {
   find('#attach-file').hidden = !current.assets;
   find('#microphone').hidden = !connected || Boolean(sound.status) || !find('#live-call').hidden || (find('#dictate-button').hidden && find('#voice-button').hidden);
   const context = find('#composer-context');
-  const status = sound.status || (pending ? (pending.files.length ? 'Uploading attachments…' : 'Sending…') : '');
+  const status = sound.status || (pending?.files.length ? 'Uploading attachments…' : '');
   if (context.textContent !== status) context.textContent = status;
 }
 
@@ -233,6 +233,7 @@ async function submit(event) {
     drafts.release(staged);
     if (selected === target && session && session !== target) await select(session).catch(error => notify(error.message, true));
   } catch (error) {
+    if (anchor) book.reject(target, anchor);
     drafts.restore(target, staged);
     if (action && selected === target && !book.text.startsWith('/')) book.command(text);
     notify(error.message, true);

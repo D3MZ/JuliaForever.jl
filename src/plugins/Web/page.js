@@ -8,6 +8,7 @@ export class Page {
   seen = new Set();
   pending = [];
   turns = new Map();
+  starting = new Map();
   boundaries = new Map();
   entries = new Map();
   deletions = new Map();
@@ -58,8 +59,10 @@ export class Page {
     }
     if (edit.turn) {
       // Older clients tagged the start of a prompt just after creating its break.
-      if (edit.turn.startsWith('before:')) this.turns.set(edit.turn.slice(7), parent);
-      else this.turns.set(edit.turn, this.boundaries.get(edit.client));
+      if (edit.turn.startsWith('before:')) {
+        this.turns.set(edit.turn.slice(7), parent);
+        if (edit.client === this.client) this.starting.delete(parent);
+      } else this.turns.set(edit.turn, this.boundaries.get(edit.client));
     }
     let offset = 0;
     for (const char of edit.text) {

@@ -303,6 +303,13 @@ export function notebook(input, client, request, notify, changed, disconnected) 
         article.classList.toggle('files-only', !article.hidden);
       }
     }
+    // The server binds the run to this same break, so its marker never restarts.
+    find('#run-line').toggleAttribute('data-starting', !running.size && page.starting.size > 0);
+    for (const [anchor, prompt] of page.starting) {
+      const row = page.anchor(anchor.position - 1).row;
+      prompts.set(row.id, prompt);
+      running.add(row.id);
+    }
     const hosts = new Map([...lines.children].map(el => [el.dataset.row, el]));
     let ordinal = 0;
     for (const id of new Set([...markers.keys(), ...running, ...activity.keys()])) {
@@ -543,14 +550,19 @@ export function notebook(input, client, request, notify, changed, disconnected) 
     },
     stage(command) {
       if (command) { this.command(''); return; }
-      const { end } = target();
+      const { text, end } = target();
       draft = '';
       page.replace(input.value, end);
       const next = page.text[end] === '\n' ? page.anchor(end + 1) : null;
       const existing = next?.char === boundary;
       const anchor = existing ? next : page.edit(page.anchor(end).id, next ? [next.id] : [], boundary);
+      page.starting.set(anchor, text.trim());
       focus(existing ? end : anchor.position);
       return anchor.id;
+    },
+    reject(session, anchor) {
+      const book = pages.get(session);
+      if (book.starting.delete(book.atoms.get(anchor)) && book === page) place();
     },
     key(event) {
       if (event.key !== 'Escape') return false;

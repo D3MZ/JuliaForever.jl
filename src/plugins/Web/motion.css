@@ -75,7 +75,7 @@
     .tail{position:relative}
     .editing:focus-within #ink[data-tail] .tail:after{
       content:"";position:absolute;left:.04em;bottom:var(--baseline,.12em);width:var(--cursor,.09em);height:var(--height,1.1em);
-      background:var(--accent);animation:blink 1.24s var(--blink,ease-in-out) infinite;
+      background:var(--accent);animation:blink .55s ease-in-out infinite alternate;will-change:opacity;
     }
   }
   @media (max-width:600px),(hover:none){
@@ -89,15 +89,14 @@
 @keyframes appear{from{opacity:0;translate:0 4px}}
 @keyframes arrive{from{opacity:.4;translate:0 2px}}
 @keyframes lean{0%,40%,66%,100%{translate:0}53%{translate:2px}76%{translate:1px}}
-@keyframes blink{0%,45%,100%{opacity:1}66%,79%{opacity:.15}}
+@keyframes blink{from{opacity:1}to{opacity:.1}}
 @keyframes level{from{scale:1 .3}to{scale:1 1.14}}
 
 [data-theme=bubblegum]{
   --type:var(--mono);--weight:440;--spacing:-.028em;--button:7px;--menu:#2b1f40;
-  --bar:5px;--radius:1.5px;--cursor:.55em;--blink:steps(2);
-  #run-dot i{animation-timing-function:steps(4)}
+  --bar:5px;--radius:1.5px;--cursor:.55em;
   .activity-toggle .braille{display:block}
-  .braille circle{animation:braille .8s steps(8) infinite}
+  .braille circle{animation:braille .8s linear infinite}
   .braille circle:nth-child(2){animation-delay:-.1s}
   .braille circle:nth-child(3){animation-delay:-.2s}
   .braille circle:nth-child(4){animation-delay:-.3s}
@@ -146,7 +145,7 @@
 
 [data-theme=pocket]{
   --type:"Space Grotesk",sans-serif;--mono:"IBM Plex Mono",monospace;--weight:510;--spacing:-.021em;--menu:#f9f7ff;
-  --button:5px;--bar:6px;--radius:0;--height:.16em;--cursor:.53em;--blink:steps(1);
+  --button:5px;--bar:6px;--radius:0;--height:.16em;--cursor:.53em;
   .workspace:before{content:"";background:radial-gradient(circle,#6255b644 1px,transparent 1.1px) center/11px 11px;mask-image:linear-gradient(113deg,transparent 46%,#0007 100%)}
   #run-dot i{height:6px;animation:lift .52s steps(2) infinite alternate}
   .composer{--prompt:polygon(34% 25%,45% 25%,45% 35%,55% 35%,55% 45%,65% 45%,65% 55%,55% 55%,55% 65%,45% 65%,45% 75%,34% 75%,34% 63%,43% 63%,43% 55%,51% 55%,51% 45%,43% 45%,43% 37%,34% 37%);--motion:lean 1s steps(2) infinite}
