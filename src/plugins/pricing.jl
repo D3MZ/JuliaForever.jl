@@ -1,6 +1,8 @@
 import Dates
 
-pricecachepath(env=ENV) = joinpath(get(env, "XDG_CACHE_HOME", joinpath(homedir(), ".cache")), "jf", "prices.json")
+cachepath(name, env=ENV) = joinpath(get(env, "XDG_CACHE_HOME", joinpath(homedir(), ".cache")), "jf", name)
+pricecachepath(env=ENV) = cachepath("prices.json", env)
+expires(policy, updated, success) = updated + (success ? policy.refresh_seconds : policy.retry_seconds)
 
 @kwdef struct Pricing
     enabled::Bool = DEFAULTS.pricing.enabled
@@ -83,7 +85,7 @@ end
 PriceCache() = PriceCache(Dict{String,ModelPrice}(), -Inf)
 const PRICE_CACHES = Lockable(Dict{Tuple{String,String,Int,Int},Lockable{PriceCache,ReentrantLock}}())
 
-function priceio(operation)
+function catalogueio(operation)
     try
         operation()
     catch error
@@ -92,6 +94,9 @@ function priceio(operation)
     end
 end
 
+readcache(parse, path) = isfile(path) ? catalogueio(() -> parse(JSON.parsefile(path))) : nothing
+writecache(path, data) = atomicwrite(io -> JSON.print(io, data), path)
+
 function fetchprices(settings)
     response = HTTP.get(settings.endpoint; connect_timeout=settings.timeout_seconds, request_timeout=settings.timeout_seconds,
         cookies=false, retry=false, redirect=false, status_exception=false)
@@ -99,32 +104,32 @@ function fetchprices(settings)
 end
 
 function cachedprices(settings)
-    page = priceio(() -> JSON.parsefile(settings.cache_path))
+    page = readcache(identity, settings.cache_path)
     page isa AbstractDict && get(page, "endpoint", nothing) == settings.endpoint ? page : Dict{String,Any}()
 end
 
 function refresh!(cache::PriceCache, settings, now)
     saved = cachedprices(settings)
-    models = priceio(() -> priceindex(saved))
+    models = catalogueio(() -> priceindex(saved))
     models === nothing || (cache.models = models)
     updated = get(saved, "updated", -Inf)
-    expiry = max(updated + settings.refresh_seconds, get(saved, "checked", -Inf) + settings.retry_seconds)
+    expiry = max(expires(settings, updated, true), expires(settings, get(saved, "checked", -Inf), false))
     if models !== nothing && now < expiry
         cache.next_check = expiry
     else
-        page = priceio(() -> fetchprices(settings))
-        fresh = priceio(() -> priceindex(page))
+        page = catalogueio(() -> fetchprices(settings))
+        fresh = catalogueio(() -> priceindex(page))
         checked = time()
         succeeded = fresh !== nothing && !isempty(fresh)
         if succeeded
             cache.models = fresh
             updated = checked
         end
-        cache.next_check = checked + (succeeded ? settings.refresh_seconds : settings.retry_seconds)
+        cache.next_check = expires(settings, checked, succeeded)
         if !isempty(settings.cache_path)
             data = succeeded ? page["data"] : get(saved, "data", [])
             snapshot = Dict("endpoint" => settings.endpoint, "data" => data, "updated" => isfinite(updated) ? updated : 0, "checked" => checked)
-            priceio(() -> atomicwrite(io -> JSON.print(io, snapshot), settings.cache_path))
+            catalogueio(() -> writecache(settings.cache_path, snapshot))
         end
     end
     cache.models

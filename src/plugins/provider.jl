@@ -171,28 +171,33 @@ requesturl(::Gemini, model) = endpointpath(model, "/models/$(model.model):stream
 
 usagevalues(input, output, cached=0, reasoning=0) = (; input, output, cached, reasoning)
 usagedetail(usage, field, key) = get(asobject(get(usage, field, (;))), key, 0)
-normalizedusage(::Chat, usage) = usagevalues(get(usage, :prompt_tokens, 0), get(usage, :completion_tokens, 0), usagedetail(usage, :prompt_tokens_details, :cached_tokens), usagedetail(usage, :completion_tokens_details, :reasoning_tokens))
-normalizedusage(::Responses, usage) = usagevalues(get(usage, :input_tokens, 0), get(usage, :output_tokens, 0), usagedetail(usage, :input_tokens_details, :cached_tokens), usagedetail(usage, :output_tokens_details, :reasoning_tokens))
+usagekeys(::Chat) = (:prompt_tokens, :completion_tokens, :prompt_tokens_details, :completion_tokens_details)
+usagekeys(::Responses) = (:input_tokens, :output_tokens, :input_tokens_details, :output_tokens_details)
+function normalizedusage(protocol::Union{Chat,Responses}, usage)
+    input, output, read, written = usagekeys(protocol)
+    usagevalues(get(usage, input, 0), get(usage, output, 0), usagedetail(usage, read, :cached_tokens), usagedetail(usage, written, :reasoning_tokens))
+end
 normalizedusage(::Anthropic, usage) = usagevalues(get(usage, :input_tokens, 0) + get(usage, :cache_read_input_tokens, 0) + get(usage, :cache_creation_input_tokens, 0), get(usage, :output_tokens, 0), get(usage, :cache_read_input_tokens, 0), usagedetail(usage, :output_tokens_details, :thinking_tokens))
 normalizedusage(::Gemini, usage) = usagevalues(get(usage, :promptTokenCount, 0) + get(usage, :toolUsePromptTokenCount, 0), get(usage, :candidatesTokenCount, 0) + get(usage, :thoughtsTokenCount, 0), get(usage, :cachedContentTokenCount, 0), get(usage, :thoughtsTokenCount, 0))
 
-function billing(response, input_details)
-    reported = asobject(get(response, :usage, nothing))
-    details = asobject(get(reported, input_details, nothing))
-    (; resolved_model=get(response, :model, nothing), usd=get(reported, :cost, nothing),
+function modelreply(protocol::Union{Chat,Responses}, response, blocks, content, calls)
+    usage = asobject(get(response, :usage, nothing))
+    details = asobject(get(usage, usagekeys(protocol)[3], nothing))
+    billing = (; resolved_model=get(response, :model, nothing), usd=get(usage, :cost, nothing),
         cache_write=something(get(details, :cache_write_tokens, nothing), 0), context_window=get(response, :context_window, nothing))
+    modelreply(content, calls, normalizedusage(protocol, usage), (; protocol=protocol isa Chat ? :chat : :responses, blocks, billing...))
 end
 
 function responseevent(protocol::Chat, response)
     message = first(response.choices).message
     calls = Tuple(ToolCall(Symbol(call.id), Symbol(call.var"function".name), jsoninput(call.var"function".arguments)) for call in asitems(get(message, :tool_calls, ())))
-    modelreply(astext(get(message, :content, "")) * astext(get(message, :refusal, "")), calls, normalizedusage(protocol, asobject(get(response, :usage, (;)))), (; protocol=:chat, blocks=(message,), billing(response, :prompt_tokens_details)...))
+    modelreply(protocol, response, (message,), astext(get(message, :content, "")) * astext(get(message, :refusal, "")), calls)
 end
 
 function responseevent(protocol::Responses, response)
     calls = Tuple(ToolCall(Symbol(block.call_id), Symbol(block.name), jsoninput(block.arguments)) for block in response.output if block.type == "function_call")
     content = join(get(part, :text, get(part, :refusal, "")) for block in response.output for part in get(block, :content, ()) if get(part, :type, "") ∈ ("output_text", "refusal"))
-    modelreply(content, calls, normalizedusage(protocol, asobject(get(response, :usage, nothing))), (; protocol=:responses, blocks=response.output, billing(response, :input_tokens_details)...))
+    modelreply(protocol, response, response.output, content, calls)
 end
 
 function responseevent(protocol::Anthropic, response)
@@ -219,8 +224,7 @@ function streamdeltas(::Chat, chunk)
 end
 streamdeltas(::Responses, chunk) = responsedeltas(Val(Symbol(chunk.type)), chunk)
 responsedeltas(kind, chunk) = ()
-responsedeltas(::Val{Symbol("response.output_text.delta")}, chunk) = (StreamDelta(:text, chunk.delta),)
-responsedeltas(::Val{Symbol("response.refusal.delta")}, chunk) = (StreamDelta(:text, chunk.delta),)
+responsedeltas(::Union{Val{Symbol("response.output_text.delta")},Val{Symbol("response.refusal.delta")}}, chunk) = (StreamDelta(:text, chunk.delta),)
 responsedeltas(::Val{Symbol("response.reasoning_summary_text.delta")}, chunk) = (StreamDelta(:reasoning, chunk.delta),)
 responsedeltas(::Val{Symbol("response.function_call_arguments.delta")}, chunk) = (StreamDelta(:arguments, chunk.delta),)
 streamdeltas(::Anthropic, chunk) = claudedeltas(Val(Symbol(get(chunk, :type, ""))), chunk)
@@ -243,7 +247,7 @@ function streamresponse(::Chat, chunks)
     (choices=((message=merge((role="assistant", content=""), mergefragments(deltas)),),), usage=usage, model)
 end
 
-streamresponse(::Responses, chunks) = last(chunk.response for chunk in chunks if chunk.type ∈ ("response.completed", "response.incomplete"))
+streamresponse(::Responses, chunks) = last(chunk.response for chunk in chunks if chunk.type ∈ RESPONSE_TERMINALS)
 claudefragments(chunks, index) = Tuple(chunk.delta for chunk in chunks if get(chunk, :type, "") == "content_block_delta" && chunk.index == index)
 claudeblock(start, deltas) = claudeblock(Val(Symbol(start.type)), start, deltas)
 claudeblock(kind, start, deltas) = start
@@ -273,15 +277,17 @@ streamheaders(headers...) = ["Content-Type" => "application/json", "Accept" => "
 
 @nospecializeinfer provider(@nospecialize(request), emit) = provider(Val(request.model.protocol), request, emit)
 
+function receiver(reduce, emit)
+    event -> if event.data ∉ ("", "[DONE]")
+        foreach(emit, reduce(jsoninput(event.data)))
+    end
+end
+
 function provider(protocol, request, emit)
-    chunks = Any[]
-    function receive(event)
-        for data in filter(data -> data ∉ ("", "[DONE]"), (event.data,))
-            chunk = jsoninput(data)
-            push!(chunks, chunk)
-            foreach(emit, streamdeltas(protocol, chunk))
-        end
-        chunks
+    chunks = NamedTuple[]
+    receive = receiver(emit) do chunk
+        push!(chunks, chunk)
+        streamdeltas(protocol, chunk)
     end
     HTTP.post(requesturl(request.model); headers=streamheaders(request.headers...), body=JSON.json(requestbody(request)), sse_callback=receive, retry=false)
     responseevent(protocol, streamresponse(protocol, chunks))

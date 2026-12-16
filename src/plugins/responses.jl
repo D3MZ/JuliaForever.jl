@@ -166,12 +166,9 @@ responseinterruption(error, state) = isempty(state.terminal) && isempty(state.co
 
 function responsesattempt(url, body, headers, emit, settings::ResponseSettings=ResponseSettings(); post)
     state = (; visible=false, terminal=(;), code="")
-    function receive(event)
-        if !(event.data in ("", "[DONE]"))
-            state, deltas = responseprogress(state, jsoninput(event.data))
-            foreach(emit, deltas)
-        end
-        state
+    receive = receiver(emit) do chunk
+        state, deltas = responseprogress(state, chunk)
+        deltas
     end
     status = try
         post(url; headers, body, sse_callback=receive, cookies=false, retry=false, redirect=false, status_exception=false,

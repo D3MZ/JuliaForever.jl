@@ -27,8 +27,7 @@ end
 cataloguepolicy(settings) = catalogueconfig(get(settings, :model_catalogue, DEFAULTS.model_catalogue))
 iscurrent(::Nothing, policy) = false
 function iscurrent(catalogue::ModelCatalogue, policy)
-    ttl = isempty(catalogue.message) ? policy.refresh_seconds : policy.retry_seconds
-    !iszero(policy.refresh_seconds) && 0 <= time() - catalogue.updated < ttl
+    !iszero(policy.refresh_seconds) && catalogue.updated <= time() < expires(policy, catalogue.updated, isempty(catalogue.message))
 end
 
 modelslot(settings, ::Val{:model}) = settings.model
@@ -141,21 +140,8 @@ modelcatalogueerror(::KeyError) = ModelCatalogue("Model list unavailable. Check 
 modelcatalogueerror(::Union{HTTP.HTTPError,JSON.ParseError,ArgumentError,Base.IOError,SystemError}) = ModelCatalogue("Could not load models.")
 modelcatalogueerror(error) = throw(error)
 
-cataloguedir(env=ENV) = joinpath(get(env, "XDG_CACHE_HOME", joinpath(homedir(), ".cache")), "jf", "model-catalogues-v1")
-
-function catalogueio(operation)
-    try
-        operation()
-    catch error
-        error isa InterruptException && rethrow()
-        nothing
-    end
-end
-
 function readcatalogue(path)
-    isfile(path) || return nothing
-    catalogueio() do
-        saved = JSON.parsefile(path)
+    readcache(path) do saved
         entries = ModelEntry[ModelEntry(row["id"], modelefforts(row["efforts"]), row["default"]) for row in saved["entries"]]
         ModelCatalogue(entries, saved["message"], saved["updated"])
     end
@@ -166,13 +152,13 @@ function refreshcatalogue(load, previous, path)
     if !isempty(fresh.message) && previous !== nothing && !isempty(previous.entries)
         fresh = ModelCatalogue(previous.entries, fresh.message * " Showing cached models.")
     end
-    atomicwrite(io -> JSON.print(io, fresh), path)
+    writecache(path, fresh)
     fresh
 end
 
 function cachedcatalogue(load, policy, scope)
     iszero(policy.refresh_seconds) && return loadcatalogue(load)
-    path = joinpath(cataloguedir(), bytes2hex(sha256(JSON.json(scope))) * ".json")
+    path = joinpath(cachepath("model-catalogues-v1"), bytes2hex(sha256(JSON.json(scope))) * ".json")
     previous = readcatalogue(path)
     iscurrent(previous, policy) && return previous
     mkpath(dirname(path); mode=0o700)
