@@ -245,7 +245,9 @@ function webtimeline!(lengths, session, display, chat, asset, grouped)
             position += 1
         end
     end
-    if session.id != chat && webisrunning(session.status)
+    # The journal can publish the answer before the run finishes closing.
+    answered = !isempty(session.events) && last(session.events).type == "FinalResponse"
+    if session.id != chat && webisrunning(session.status) && !answered
         push!(items, webstream(session, chat, asset, turn))
     end
     for thread in source.threads
