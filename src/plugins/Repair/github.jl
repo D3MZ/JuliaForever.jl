@@ -9,25 +9,17 @@ struct RepairRepository{F}
     run::F
 end
 
-function commandoutput(command)
-    mktemp() do path, log
-        process, expired = shellrun(command, log, DEFAULTS.performance.request_seconds; errors=devnull)
-        !expired && success(process) ? read(path, String) : nothing
-    end
-end
+commandoutput(command) = read(command, String)
 
 function buildrevision()
-    if appbinary() !== nothing
+    if isnothing(appbinary())
+        root = packagepath()
+        dirty = commandoutput(`git -C $root status --porcelain --untracked-files=normal -- src Project.toml ext`)
+        isempty(dirty) ? String(strip(commandoutput(`git -C $root rev-parse HEAD`))) : nothing
+    else
         release = basename(dirname(Sys.BINDIR))
-        return occursin(r"\A[0-9a-f]{40}\z", release) ? release : nothing
+        occursin(r"\A[0-9a-f]{40}\z", release) ? release : nothing
     end
-    git = Sys.which("git")
-    git === nothing && return nothing
-    root = packagepath()
-    dirty = commandoutput(`$git -C $root status --porcelain --untracked-files=normal -- src Project.toml ext`)
-    dirty == "" || return nothing
-    result = commandoutput(`$git -C $root rev-parse HEAD`)
-    result === nothing ? nothing : String(strip(result))
 end
 
 api(repo::RepairRepository, method, path; body=nothing) = request(repo, method, "repos/$(repo.slug)$path", body)
@@ -42,7 +34,7 @@ function request(repo::RepairRepository, method, path, body)
             repo.run(`$command --input $file`)
         end
     end
-    result === nothing || isempty(result) ? nothing : jsoninput(result)
+    jsoninput(result)
 end
 
 proof(result::VerifiedRepair) = "Verified on attempt $(result.attempts). Independent before/after replay:"
@@ -53,85 +45,67 @@ repairbody(payload, result) = join((proof(result), jsonblock(JSON.json(result.ev
 canpush(metadata) = get(get(metadata, :permissions, (;)), :push, false)
 
 function contributor(repo::RepairRepository, metadata)
-    canpush(metadata) && return repo
-    user = request(repo, "GET", "user", nothing)
-    user === nothing && return nothing
-    fork = RepairRepository(repo.gh, "$(user.login)/$(metadata.name)", repo.run)
-    current = api(fork, "GET", "")
-    current !== nothing && canpush(current) && get(get(current, :parent, (;)), :full_name, nothing) == repo.slug ? fork : nothing
+    if canpush(metadata)
+        repo
+    else
+        user = request(repo, "GET", "user", nothing)
+        fork = RepairRepository(repo.gh, "$(user.login)/$(metadata.name)", repo.run)
+        current = api(fork, "GET", "")
+        canpush(current) && current.parent.full_name == repo.slug ? fork : nothing
+    end
 end
 
 function runtimefiles(repo, sha)
     tree = api(repo, "GET", "/git/trees/$sha")
-    tree === nothing && return nothing
     Dict(entry.path => entry.sha for entry in tree.tree if entry.path in ("src", "Project.toml", "Manifest.toml", "ext"))
 end
 
-function samebuild(repo, revision, head)
-    head == revision && return true
-    source = runtimefiles(repo, revision)
-    source !== nothing && source == runtimefiles(repo, head)
-end
+samebuild(repo, revision, head) = head == revision || runtimefiles(repo, revision) == runtimefiles(repo, head)
 
-function openrepair(repo, metadata, sha, patch::VerifiedRepair, body)
-    target = contributor(repo, metadata)
-    target === nothing && return nothing
+function openrepair(target, repo, metadata, sha, patch::VerifiedRepair, body)
     parent = api(repo, "GET", "/git/commits/$sha")
-    parent === nothing && return nothing
     entries = [(; change.path, mode="100644", type="blob", change.content) for change in patch.changes]
     tree = api(target, "POST", "/git/trees"; body=(; base_tree=parent.tree.sha, tree=entries))
-    tree === nothing && return nothing
     title = patch.title
     commit = api(target, "POST", "/git/commits"; body=(; message=title, tree=tree.sha, parents=[sha]))
-    commit === nothing && return nothing
     branch = "jf/repair-$(uuid4())"
-    api(target, "POST", "/git/refs"; body=(ref="refs/heads/$branch", sha=commit.sha)) === nothing && return nothing
+    api(target, "POST", "/git/refs"; body=(ref="refs/heads/$branch", sha=commit.sha))
     base = metadata.default_branch
     owner = first(split(target.slug, '/'))
     head = target.slug == repo.slug ? branch : "$owner:$branch"
     pull = api(repo, "POST", "/pulls"; body=(; title, body, base, head))
-    if pull === nothing
-        existing = api(repo, "GET", "/pulls?state=open&head=$(HTTP.escapeuri("$owner:$branch"))")
-        existing === nothing && return nothing
-        pull = isempty(existing) ? nothing : first(existing)
-    end
-    if pull === nothing
-        api(target, "DELETE", "/git/refs/heads/$branch")
-        nothing
-    else
-        Publication(:pull_request, pull.html_url), pull.number, commit.sha, sha
-    end
+    Publication(:pull_request, pull.html_url), pull.number, commit.sha, sha
 end
 
 branchref(repo, metadata) = api(repo, "GET", "/git/ref/heads/$(HTTP.escapeuri(metadata.default_branch))")
 
 function mergepull(repo, metadata, (opened, number, sha, base))
-    canpush(metadata) || return opened
-    current = branchref(repo, metadata)
-    current !== nothing && samebuild(repo, base, current.object.sha) || return opened
+    if canpush(metadata) && samebuild(repo, base, branchref(repo, metadata).object.sha)
+        mergepull(repo, metadata, opened, number, sha)
+    else
+        opened
+    end
+end
+
+function mergepull(repo, metadata, opened, number, sha)
     styles = ((:allow_squash_merge, "--squash"), (:allow_merge_commit, "--merge"), (:allow_rebase_merge, "--rebase"))
     strategy = findfirst(style -> get(metadata, first(style), false), styles)
     flags = strategy === nothing ? String[] : [last(styles[strategy])]
     command = `$(repo.gh) pr merge $number --repo github.com/$(repo.slug) --match-head-commit $sha $flags`
-    direct = repo.run(command)
-    automatic = direct === nothing && get(metadata, :allow_auto_merge, false) && repo.run(`$command --auto`) !== nothing
+    repo.run(command)
     current = api(repo, "GET", "/pulls/$number")
-    merged = current !== nothing && get(current, :merged, false)
-    Publication(merged ? :merged : automatic ? :auto_merge : :pull_request, opened.url)
+    Publication(current.merged ? :merged : :pull_request, opened.url)
 end
 
 function publishrepair(repo::RepairRepository, trace, payload, revision, result)
     metadata = api(repo, "GET", "")
-    ref = metadata === nothing ? nothing : branchref(repo, metadata)
-    ref === nothing && return Publication(:local, nothing)
-    sha = ref.object.sha
-    samebuild(repo, revision, sha) || return Publication(:stale, nothing)
-    publishrepair(repo, metadata, sha, trace, result, repairbody(payload, result))
+    sha = branchref(repo, metadata).object.sha
+    samebuild(repo, revision, sha) ? publishrepair(repo, metadata, sha, trace, result, repairbody(payload, result)) : Publication(:stale, nothing)
 end
 
 function publishrepair(repo, metadata, sha, trace, patch::VerifiedRepair, body)
-    pull = openrepair(repo, metadata, sha, patch, body)
-    pull === nothing ? Publication(:local, nothing) : mergepull(repo, metadata, pull)
+    target = contributor(repo, metadata)
+    isnothing(target) ? Publication(:local, nothing) : mergepull(repo, metadata, openrepair(target, repo, metadata, sha, patch, body))
 end
 
 function publishrepair(repo, metadata, sha, trace, ::Exhausted, body)

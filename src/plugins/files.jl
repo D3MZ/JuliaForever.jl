@@ -1,5 +1,4 @@
 using ImageMagick_jll: magick
-import Unicode
 
 struct FileTools
     root::String
@@ -8,12 +7,7 @@ end
 @settings ReadSettings read(max_lines, record_lines, max_bytes, image_width, image_height, image_base64_bytes)
 
 readsettings(settings::ReadSettings) = settings
-function readsettings(values::NamedTuple)
-    settings = ReadSettings(; values...)
-    all(>(0), (settings.max_lines, settings.record_lines, settings.max_bytes, settings.image_width, settings.image_height, settings.image_base64_bytes)) &&
-        settings.max_bytes < typemax(Int) || throw(ArgumentError("Read limits must be positive and leave room for a lookahead byte."))
-    settings
-end
+readsettings(values::NamedTuple) = ReadSettings(; values...)
 
 struct TextPage
     text::String
@@ -35,21 +29,7 @@ function fileuri(path)
     match === nothing ? path : HTTP.unescapeuri(only(match.captures))
 end
 
-function readpath(files, path)
-    raw = fileuri(path)
-    original = resolve(files, expanduser(raw))
-    isfile(original) ? original : readvariant(files, raw, original)
-end
-
-function readvariant(files, raw, original)
-    cleaned = replace(chopprefix(raw, "@"), r"[\u00A0\u2000-\u200A\u202F\u205F\u3000]" => " ")
-    name = resolve(files, expanduser(cleaned))
-    screenshot = replace(name, r" (AM|PM)\."i => m -> "\u202f" * chop(m; head=1, tail=0))
-    decomposed = Unicode.normalize(name, :NFD)
-    candidates = (name, screenshot, decomposed, replace(name, '\'' => '’'), replace(decomposed, '\'' => '’'))
-    index = findfirst(isfile, candidates)
-    index === nothing ? original : candidates[index]
-end
+readpath(files, path) = resolve(files, expanduser(fileuri(path)))
 
 @kwdef struct ReadFile <: Arguments
     path::String
@@ -86,17 +66,10 @@ readrows(path, settings) = isrecordfile(path) ? min(settings.max_lines, settings
 function readfile(files, request::ReadFile, settings, assets)
     offset = something(request.offset, 1)
     rows = min(something(request.limit, settings.max_lines), readrows(request.path, settings))
-    if offset < 0
-        (; error="offset must be nonnegative. The first line is 1.")
-    elseif rows < 0
-        (; error="limit must be nonnegative.")
-    else
-        readpage(readpath(files, request.path), ReadFile(request.path, max(1, offset), rows), settings, assets)
-    end
+    readpage(readpath(files, request.path), ReadFile(request.path, max(1, offset), rows), settings, assets)
 end
 
 readfile(files, request::CropImage, settings, assets) = readpage(readpath(files, request.path), request, settings, assets)
-readfile(files, request::ImageAsset, settings, ::Nothing) = (; error="Enable Attachments to publish an image.")
 readfile(files, request::ImageAsset, settings, assets::Assets) = imageasset(readpage(readpath(files, request.path), request, settings, assets))
 
 function readpage(path, request, settings, assets)
@@ -107,31 +80,12 @@ function readpage(path, request, settings, assets)
     end
 end
 
-readpage(input, ::Nothing, header, name, ::CropImage, settings, assets) = (; error="$name is not a supported image.")
-readpage(input, ::Nothing, header, name, ::ImageAsset, settings, assets) = (; error="Not a supported raster image: $name")
 function readpage(input, ::Nothing, header, name, request::ReadFile, settings, assets)
     offset, rows = request.offset, request.limit
-    if any(iszero, header)
-        (; error="$name is not text or a supported image.")
-    elseif seekline(input, offset)
-        iszero(rows) ? TextPage(eof(input) ? "" : "[More lines. Continue with offset=$offset.]") : textpage(input, offset, rows, settings)
-    else
-        (; error="Offset $offset is beyond the end of $name.")
-    end
-end
-
-function seekline(input, offset)
-    skipped = 0
-    for _ in Iterators.takewhile(_ -> !eof(input), 1:(offset - 1))
+    for _ in Iterators.takewhile(_ -> !eof(input), 1:offset-1)
         copyuntil(devnull, input, UInt8('\n'))
-        skipped += 1
     end
-    skipped == offset - 1 && (offset == 1 || !eof(input) || newlineend(input))
-end
-
-function newlineend(input)
-    skip(input, -1)
-    read(input, UInt8) == 0x0a
+    iszero(rows) ? TextPage(eof(input) ? "" : "[More lines. Continue with offset=$offset.]") : textpage(input, offset, rows, settings)
 end
 
 function textpage(input, offset, rows, settings)
@@ -158,17 +112,13 @@ utf8(text) = isvalid(text) ? text : map(c -> isvalid(c) ? c : '\ufffd', text)
 
 rastertype(mime) = uppercase(last(split(mime, '/')))
 rasterinput(mime) = rastertype(mime) * ":-[0]"
-magickread(input, args...) = read(pipeline(ignorestatus(`$(magick()) $args`); stdin=input, stderr=devnull))
+magickread(input, args...) = read(pipeline(`$(magick()) $args`; stdin=input))
 
 function dimensions(input, mime)
     fields = split(String(magickread(input, "identify", "-ping", "-format", "%w %h %[orientation]", rasterinput(mime))))
-    length(fields) == 3 ? imageextent(tryparse(Int, fields[1]), tryparse(Int, fields[2]), fields[3]) : ()
-end
-
-imageextent(width, height, orientation) = ()
-function imageextent(width::Int, height::Int, orientation)
-    extent = orientation in ("LeftTop", "RightTop", "RightBottom", "LeftBottom") ? (height, width, orientation) : (width, height, orientation)
-    min(width, height) > 0 ? extent : ()
+    width, height = parse.(Int, fields[1:2])
+    orientation = fields[3]
+    orientation in ("LeftTop", "RightTop", "RightBottom", "LeftBottom") ? (height, width, orientation) : (width, height, orientation)
 end
 
 function thumbnail(input, mime, extent, cap, region=())
@@ -192,7 +142,7 @@ animatedwebp(header) = length(header) >= 21 && signature(header, b"VP8X", 12) &&
 function readpage(input, mime::String, header, name, request, settings, assets)
     size = dimensions(input, mime)
     seekstart(input)
-    isempty(size) ? (; error="Cannot decode $name as $mime.") : readimage(input, size, mime, header, name, request, settings, assets)
+    readimage(input, size, mime, header, name, request, settings, assets)
 end
 
 function readimage(input, (width, height, orientation), mime, header, name, request, settings, assets)
@@ -203,11 +153,7 @@ end
 function readimage(input, (width, height), mime, header, name, region::CropImage, settings, assets)
     (; x, y) = region
     w, h = region.width, region.height
-    if w > 0 && h > 0 && 0 <= x <= width - w && 0 <= y <= height - h
-        imagepage(input, mime, "$name region ($x,$y)", (w, h), settings, assets; region=("-crop", "$(w)x$(h)+$x+$y", "+repage"))
-    else
-        (; error="Crop must be inside $name ($(width)×$(height)) with positive width and height.")
-    end
+    imagepage(input, mime, "$name region ($x,$y)", (w, h), settings, assets; region=("-crop", "$(w)x$(h)+$x+$y", "+repage"))
 end
 
 function imagepage(input::IO, mime, name, size, settings, assets; original=false, region=())
@@ -217,7 +163,7 @@ function imagepage(input::IO, mime, name, size, settings, assets; original=false
         imagepage(assets, name, mime, read(input), size, size)
     else
         bytes = thumbnail(input, mime, extent, cap, region)
-        isempty(bytes) ? (; error="$name could not be rendered within the inline image limits.") : imagepage(assets, name, "image/png", bytes, pngdimensions(bytes), size)
+        imagepage(assets, name, "image/png", bytes, pngdimensions(bytes), size)
     end
 end
 
@@ -231,7 +177,6 @@ function imagepage(assets, name, mime, bytes, size, original)
 end
 
 imageasset(page::ImagePage) = page.data
-imageasset(failure::NamedTuple) = failure
 
 function (files::FileTools)(::Val{:write}; path, content)
     target = resolve(files, path)
@@ -245,49 +190,23 @@ struct FileReplacement
 end
 
 function replacefiletext(source, edits)
-    replacements = foldl((planned, entry) -> planedit!(planned, source, entry), pairs(edits); init=FileReplacement[])
-    applyedits(source, replacements)
-end
-
-planedit!(failure::NamedTuple, source, entry) = failure
-function planedit!(replacements::Vector{FileReplacement}, source, (index, edit))
-    range = findfirst(edit.oldText, source)
-    if isempty(edit.oldText)
-        (; error="Edit $index needs nonempty oldText.")
-    elseif isnothing(range)
-        (; error="Edit $index did not match original text.")
-    elseif isnothing(findnext(edit.oldText, source, nextind(source, first(range))))
-        push!(replacements, FileReplacement(range, edit.newText))
-    else
-        (; error="Edit $index matched multiple times.")
-    end
-end
-
-applyedits(source, failure::NamedTuple) = failure
-function applyedits(source, replacements::Vector{FileReplacement})
-    sort!(replacements; by=edit -> first(edit.range))
-    valid = all(index -> first(replacements[index].range) >= nextind(source, last(replacements[index - 1].range)), 2:length(replacements))
-    valid ? mergefiletext(source, replacements) : (; error="Edits overlap in original text.")
-end
-
-function mergefiletext(source, replacements)
+    replacements = [FileReplacement(only(findall(edit.oldText, source; overlap=true)), edit.newText) for edit in edits]
+    input = IOBuffer(source)
     output = IOBuffer(; sizehint=ncodeunits(source))
-    offset = firstindex(source)
-    for edit in replacements
-        write(output, SubString(source, offset, prevind(source, first(edit.range))), edit.text)
-        offset = nextind(source, last(edit.range))
+    for edit in sort!(replacements; by=edit -> first(edit.range))
+        write(output, read(input, first(edit.range) - 1 - position(input)), edit.text)
+        seek(input, nextind(source, last(edit.range)) - 1)
     end
-    write(output, SubString(source, offset))
+    write(output, input)
     String(take!(output))
 end
 
 function (files::FileTools)(::Val{:edit}; path, edits)
     target = realpath(readpath(files, path))
     source = read(target, String)
-    isvalid(source) && !occursin('\0', source) ? saveedit(target, source, replacefiletext(source, edits), length(edits)) : (; error="Edit requires UTF-8 text.")
+    saveedit(target, source, replacefiletext(source, edits), length(edits))
 end
 
-saveedit(target, source, result::NamedTuple, count) = result
 function saveedit(target, source, updated::String, count)
     if updated != source
         mktemp(dirname(target)) do temporary, io
@@ -318,12 +237,11 @@ wirebound(hit::FileMatch) = sizeof(raw"""{"path":,"line":,"text":}""") + wirebou
 
 function pagebudget(cost, items, bytes)
     shown = 0
-    for item in items
-        remaining(item, bytes) < 0 && break
-        size = cost(item, shown)
-        size > bytes && break
+    size = isempty(items) ? 0 : cost(first(items), shown)
+    while shown < length(items) && size <= bytes
         bytes -= size
         shown += 1
+        shown < length(items) && (size = cost(items[shown + 1], shown))
     end
     shown, bytes
 end

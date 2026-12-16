@@ -17,10 +17,8 @@ codexprofile(; inference=true) = merge(inference ? (model=(protocol=:codex,),) :
 codexmode(settings) = get(get(settings, :codex, (;)), :enabled, DEFAULTS.codex.enabled)
 codexenabled(settings) = codexenabled(settings, codexmode(settings))
 codexenabled(settings, enabled::Bool) = enabled
-function codexenabled(settings, mode)
-    mode == "auto" || throw(ArgumentError("codex.enabled must be true, false, or \"auto\""))
-    Val(settings.model.protocol) isa Codex || Sys.which("codex") !== nothing
-end
+codexenabled(settings, mode::AbstractString) = codexenabled(settings, Val(Symbol(mode)))
+codexenabled(settings, ::Val{:auto}) = Val(settings.model.protocol) isa Codex || Sys.which("codex") !== nothing
 
 function composeagent(plugins, values; env=ENV, root=pwd(), directory=joinpath(root, ".juliaforever"), pluginbase=root, registry=PluginRegistry())
     selection = get(values, :plugins, (;))
@@ -49,12 +47,7 @@ function environmentsettings(env)
     model = (; (name => env[variable] for (name, variable) in (:protocol => "JULIAFOREVER_PROTOCOL", :model => "JULIAFOREVER_MODEL", :endpoint => "JULIAFOREVER_ENDPOINT", :thinking => "JULIAFOREVER_THINKING") if haskey(env, variable))...)
     authentication = haskey(env, "JULIAFOREVER_CREDENTIAL") ? (environment=env["JULIAFOREVER_CREDENTIAL"],) : (;)
     fast = (; (name => env[variable] for (name, variable) in (:model => "JULIAFOREVER_FAST_MODEL", :thinking => "JULIAFOREVER_FAST_THINKING") if haskey(env, variable))...)
-    codex = (;)
-    if haskey(env, "JULIAFOREVER_CODEX")
-        value = lowercase(env["JULIAFOREVER_CODEX"])
-        value in ("0", "1", "false", "true") || throw(ArgumentError("Set JULIAFOREVER_CODEX to 0 or 1"))
-        codex = (enabled=value in ("1", "true"),)
-    end
+    codex = haskey(env, "JULIAFOREVER_CODEX") ? (enabled=parse(Bool, lowercase(env["JULIAFOREVER_CODEX"])),) : (;)
     (; model, authentication, fast, codex)
 end
 
@@ -74,14 +67,11 @@ end
 
 function Agent(path::AbstractString; root=pwd(), directory=joinpath(root, ".juliaforever"), plugins=baseplugins(; root, directory), overrides=(;))
     profile = loadsettings(path)
-    requireplugins(plugins, (:settings,))
     values = plugins.settings((defaults=mergesettings(basesettings(ENV), environmentsettings(ENV)), profile, overrides))
     composeagent(plugins, values; root, directory, pluginbase=dirname(abspath(path)))
 end
 
 function resolvesettings(values)
-    bytes = resultbudget(values)
-    bytes === nothing || (bytes isa Int && bytes >= 0) || throw(ArgumentError("tool_results.inline_bytes must be a nonnegative integer or \"unlimited\"."))
     model = Model(values.model)
     authentication = Authentication(values.authentication, model.protocol)
     merge(values, (; model, authentication, mesh=meshsettings(values.mesh),

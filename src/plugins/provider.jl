@@ -7,7 +7,6 @@ const Gemini = Val{:gemini}
 const OpenAI = Val{:openai}
 const OpenRouter = Val{:openrouter}
 
-modelfailure(error::HTTP.StatusError) = RunFailure("The model request failed (HTTP $(error.status)).")
 
 
 @kwdef struct Model

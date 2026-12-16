@@ -20,7 +20,7 @@ struct Host{F,R,P}
     repair::R
 end
 
-Session(journal::Journal, id::Symbol) = lock(tail -> tail.session, journalguard(journal, id))
+Session(journal::Journal, id::Symbol) = withtail((tail, _) -> tail.session, journal, id)
 Session(journal::MemoryJournal, id::Symbol) = lock(records -> Session(id, get(records, id, nothing)), journal.records)
 Session(id::Symbol, ::Nothing) = Session(id)
 Session(id::Symbol, record::Union{Commit,CostCheckpoint}) = Session(id, restore(checkpoint(record)).history)
@@ -109,26 +109,19 @@ parsecommand(agent::Agent, text) = invokelatest(agent.plugins.commands, text)
 submit(host::Host, input; options...) = submit(host, nothing, input; options...)
 
 function submit(host::Host, selected, text::AbstractString, context...)
-    state = hoststate(host)
-    if haskey(state.sessions, target(state, selected))
-        parsed = parsecommand(state.agent, text)
-        submit(host, selected, Val(parsed.name), parsed.argument, context...)
-    else
-        InvalidCommand("Choose an existing session.")
-    end
+    parsed = parsecommand(hoststate(host).agent, text)
+    submit(host, selected, Val(parsed.name), parsed.argument, context...)
 end
 
 submit(host::Host, selected, action::Val, argument, context...) = invokelatest(dispatchcommand, host, selected, action, argument, context...)
 submit(host::Host, selected, event::Event; adapt=identity) = enqueue!(host, selected, event, adapt)
 
 function enqueue!(host::Host, selected, event, adapt; client="")
-    ScopedValues.with(RUN_INCIDENTS => repairsink(host)) do
-        lock(host.state) do value
-            state = value[]
-            chat = target(state, selected)
-            ScopedValues.with(CONVERSATION => Conversation(host, chat, client)) do
-                enqueue!(host, state, chat, adapt(projectagent(host, state, chat)), event)
-            end
+    lock(host.state) do value
+        state = value[]
+        chat = target(state, selected)
+        ScopedValues.with(CONVERSATION => Conversation(host, chat, client)) do
+            enqueue!(host, state, chat, adapt(projectagent(host, state, chat)), event)
         end
     end
 end
@@ -139,18 +132,17 @@ function enqueue!(host, state, id, agent, event)
 end
 
 dispatchcommand(host, selected, ::Val{:submit}, text, adapt=identity) = submit(host, selected, UserMessage(text); adapt)
-dispatchcommand(host, selected, ::Val{:compact}, summary) = haskey(hoststate(host).agent.plugins, :compaction) ? submit(host, selected, Compact(summary)) : InvalidCommand("Compaction is disabled.")
+dispatchcommand(host, selected, ::Val{:compact}, summary) = submit(host, selected, Compact(summary))
 
 activate!(value, ::Nothing, id) = (value[] = merge(value[], (; active=id)))
 activate!(value, ::Symbol, id) = value[]
 
 function dispatchcommand(host, selected, ::Val{:switch}, name)
     lock(host.state) do value
-        switchsession!(value, selected, get(value[].sessions, Symbol(name), nothing))
+        switchsession!(value, selected, value[].sessions[Symbol(name)])
     end
 end
 
-switchsession!(value, selected, ::Nothing) = InvalidCommand("Choose an existing session.")
 function switchsession!(value, selected, session::Session)
     activate!(value, selected, session.id)
     visible(session)
@@ -159,7 +151,7 @@ end
 function addsession!(value, selected, session, options=chatsettings(value[].desk, session.id))
     state = value[]
     if haskey(state.sessions, session.id)
-        InvalidCommand("Session $(session.id) already exists.")
+        switchsession!(value, selected, state.sessions[session.id])
     else
         registerchat!(state.desk, session.id, options)
         value[] = remember(state, session)
@@ -175,19 +167,11 @@ end
 
 function dispatchcommand(host, selected, ::Val{:fork}, argument)
     arguments = split(argument)
-    length(arguments) in (1, 2) ? forksession!(host, selected, arguments) : InvalidCommand("Usage: $(commandsyntax(:fork))")
-end
-
-function forksession!(host, selected, arguments)
     lock(host.state) do value
         parent = visible(value[].sessions[target(value[], selected)])
-        through = tryparse(Int, get(arguments, 2, string(length(parent.history))))
-        if through !== nothing && through >= 0
-            child = fork(parent, Symbol(first(arguments)); select=history -> Tuple(Iterators.take(history, through)))
-            addsession!(value, selected, child)
-        else
-            InvalidCommand("History length must be a nonnegative integer.")
-        end
+        through = parse(Int, get(arguments, 2, string(length(parent.history))))
+        child = fork(parent, Symbol(first(arguments)); select=history -> Tuple(Iterators.take(history, through)))
+        addsession!(value, selected, child)
     end
 end
 
@@ -199,9 +183,7 @@ function dispatchcommand(host, selected, ::Val{:resume}, name)
         activate!(value, selected, id)
         agent = Agent(merge(state.agent.plugins, (; policy=Returns(()))), state.agent.settings; scheduler=state.agent.scheduler)
         journal = state.agent.journal
-        ScopedValues.with(RUN_INCIDENTS => repairsink(host)) do
-            submit(agent, Restoration(source, journal); observe=notice -> observechat(host, journal, notice, Val(notice.kind)))
-        end
+        submit(agent, Restoration(source, journal); observe=notice -> observechat(host, journal, notice, Val(notice.kind)))
     end
 end
 
@@ -231,13 +213,8 @@ function patchedsettings(settings, patch)
 end
 
 function persistpreferences(host, protocol, patch, message)
-    try
-        host.savepreferences(protocol, patch)
-        message
-    catch error
-        error isa InterruptException && rethrow()
-        "$message (preferences write failed)"
-    end
+    host.savepreferences(protocol, patch)
+    message
 end
 
 dispatchcommand(host, selected, ::Val{:model}, argument) = selectmodel!(host, :model, argument)
@@ -250,7 +227,6 @@ modelmessage(slot, id) = isempty(id) ? "Fast model disabled." : "$(modellabel(sl
 function selectmodel!(host, slot, argument)
     name = String(strip(argument))
     fast = slot === :fast
-    ismodelid(name) || return "Usage: $(commandsyntax(fast ? :fastmodel : :model))"
     id = fast && name == "off" ? "" : name
     agent = hoststate(host).agent
     current = modelslot(agent.settings, Val(slot))
@@ -270,15 +246,11 @@ end
 
 function selecteffort!(host, slot, argument)
     agent = hoststate(host).agent
-    supportsreasoning(agent.settings.model) || return "Set this provider's thinking in model.options."
-    current = modelslot(agent.settings, Val(slot))
-    isempty(current.model) && return "Choose a $(lowercase(modellabel(slot))) first."
     requested = strip(argument)
     catalogue = requested == "--default" ? nothing : modelcatalogue(agent)
     label = slot === :fast ? "Fast thinking" : "Thinking"
     setpreferences!(host) do settings
         model = modelslot(settings, Val(slot))
-        isempty(model.model) && return "Choose a $(lowercase(modellabel(slot))) first."
         entry = modelentry(catalogue, model.model)
         thinking = selecteffort(entry, requested, model.thinking)
         thinking === nothing ? efforthelp(entry) : ((; slot => (; thinking)), "$label: $(thinkingcaption(thinking))")

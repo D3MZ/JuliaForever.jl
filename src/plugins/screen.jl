@@ -2,9 +2,7 @@ struct Screen <: AbstractDisplay end
 
 const SCREEN_TARGET = ScopedValues.ScopedValue{Union{Nothing,AbstractDisplay}}(nothing)
 
-Base.display(::Screen, value) = displayscreen(SCREEN_TARGET[], value)
-displayscreen(screen::AbstractDisplay, value) = display(screen, value)
-displayscreen(::Nothing, value) = (; error="This client has no active workspace display.")
+Base.display(::Screen, value) = display(SCREEN_TARGET[], value)
 
 struct Scene{I,P}
     inline::Vector{I}

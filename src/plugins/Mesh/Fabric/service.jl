@@ -16,11 +16,7 @@ writeartifact() (
     trap 'rm -f "$artifact_temporary"' EXIT
     if [ "$#" -eq 2 ]; then cat; else printf '%s' "$3"; fi > "$artifact_temporary"
     chmod "$artifact_mode" "$artifact_temporary"
-    if [ -e "$artifact_path" ]; then
-        cmp -s "$artifact_path" "$artifact_temporary" || { printf '%s\n' 'Service definition differs; explicit reconfiguration is required.' >&2; exit 1; }
-    else
-        ln "$artifact_temporary" "$artifact_path"
-    fi
+    ln "$artifact_temporary" "$artifact_path"
 )
 """
 end
@@ -97,22 +93,18 @@ end
 function artifactwriter(::Windows)
     raw"""
 function WriteArtifact([string]$Path, [string]$Content) {
-    if (Test-Path -LiteralPath $Path) {
-        if ([System.IO.File]::ReadAllText($Path) -cne $Content) { throw 'Service definition differs; explicit reconfiguration is required.' }
-    } else {
-        $stream = [System.IO.File]::Open($Path, [System.IO.FileMode]::CreateNew)
-        try {
-            $security = New-Object System.Security.AccessControl.FileSecurity
-            $security.SetAccessRuleProtection($true, $false)
-            $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
-            $rule = New-Object System.Security.AccessControl.FileSystemAccessRule($identity, 'FullControl', 'Allow')
-            $security.AddAccessRule($rule)
-            Set-Acl -LiteralPath $Path -AclObject $security
-            $bytes = (New-Object System.Text.UTF8Encoding($false)).GetBytes($Content)
-            $stream.Write($bytes, 0, $bytes.Length)
-            $stream.Flush($true)
-        } finally { $stream.Dispose() }
-    }
+    $stream = [System.IO.File]::Open($Path, [System.IO.FileMode]::CreateNew)
+    try {
+        $security = New-Object System.Security.AccessControl.FileSecurity
+        $security.SetAccessRuleProtection($true, $false)
+        $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+        $rule = New-Object System.Security.AccessControl.FileSystemAccessRule($identity, 'FullControl', 'Allow')
+        $security.AddAccessRule($rule)
+        Set-Acl -LiteralPath $Path -AclObject $security
+        $bytes = (New-Object System.Text.UTF8Encoding($false)).GetBytes($Content)
+        $stream.Write($bytes, 0, $bytes.Length)
+        $stream.Flush($true)
+    } finally { $stream.Dispose() }
 }
 """
 end

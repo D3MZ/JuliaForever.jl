@@ -48,7 +48,6 @@ componenttools(::Type{Automations}) = capabilities(
     Capability(:automations, :schedule, "List schedules and current UTC (list), inspect history, create, pause, resume, run now (run), or delete by id. Create with name, prompt and ISO UTC at (YYYY-MM-DDTHH:MM:SSZ), positive every_seconds, or event. Optional recurrence every_seconds with at. Missed: skip, latest or all. Event message.finished follows this chat; other names fire via /emit NAME. Each execution starts a new conversation while JF is open.", ScheduleAction),
 )
 
-const MISSED = ("skip", "latest", "all")
 epoch() = floor(Int, time())
 instant(seconds) = string(Dates.unix2datetime(seconds), 'Z')
 
@@ -59,7 +58,6 @@ end
 
 activate!(context, host, service, config) = (context, identity)
 function activate!(context, host, service::Automations, config)
-    config.interval_seconds > 0 && config.grace_seconds >= config.interval_seconds && config.missed in MISSED || throw(ArgumentError("Set a positive automation interval, grace >= interval and missed = skip, latest or all."))
     path = storage(Cordis.resolve(context, :journal), "automations.json")
     if service.timer === nothing || service.path != path
         service.path = path
@@ -101,20 +99,10 @@ function transaction!(operation, service)
 end
 
 function schedule(action, source, missed, now)
-    name, prompt = strip(something(action.name, "")), strip(something(action.prompt, ""))
+    name, prompt = strip(action.name), strip(action.prompt)
     event, every = strip(something(action.event, "")), something(action.every_seconds, 0)
-    at = action.at === nothing ? Dates.unix2datetime(now + every) : tryparse(Dates.DateTime, chopsuffix(action.at, "Z"))
-    if isempty(name) || isempty(prompt)
-        InvalidCommand("Provide a name and prompt.")
-    elseif action.every_seconds !== nothing && every <= 0
-        InvalidCommand("every_seconds must be positive.")
-    elseif isempty(event) == (action.at === nothing && every == 0) || at === nothing
-        InvalidCommand("Provide a UTC at and/or every_seconds, or one event name.")
-    elseif missed ∉ MISSED
-        InvalidCommand("Choose missed: $(join(MISSED, ", ")).")
-    else
-        Schedule(string(uuid4()), name, prompt, string(source), event, floor(Int, Dates.datetime2unix(at)), every, missed, true)
-    end
+    at = action.at === nothing ? Dates.unix2datetime(now + every) : parse(Dates.DateTime, chopsuffix(action.at, "Z"))
+    Schedule(string(uuid4()), name, prompt, string(source), event, floor(Int, Dates.datetime2unix(at)), every, missed, true)
 end
 
 reschedule(job; next=job.next, enabled=job.enabled) = Schedule(job.id, job.name, job.prompt, job.source, job.event, next, job.every, job.missed, enabled)
@@ -152,24 +140,20 @@ end
 launch!(host, service, ::Nothing) = nothing
 function launch!(host, service, (job, chat)::Pair)
     errormonitor(Threads.@spawn begin
-        status = "failed"
-        try
-            id = Symbol(chat)
-            lock(host.state) do value
-                desk = value[].desk
-                addsession!(value, id, Session(id), chatsettings(desk, job.source))
-            end
-            handle = submit(host, id, UserMessage(job.prompt))
-            wait(handle.task; throw=false)
-            status = string(runstate(handle))
-        finally
-            transaction!(service) do calendar
-                index = findfirst(run -> run.chat == chat, calendar.history)
-                item = calendar.history[index]
-                calendar.history[index] = Execution(item.schedule, item.name, item.due, chat, status)
-            end
-            changed!(host, Symbol(chat))
+        id = Symbol(chat)
+        lock(host.state) do value
+            desk = value[].desk
+            addsession!(value, id, Session(id), chatsettings(desk, job.source))
         end
+        handle = submit(host, id, UserMessage(job.prompt))
+        wait(handle)
+        status = string(runstate(handle))
+        transaction!(service) do calendar
+            index = findfirst(run -> run.chat == chat, calendar.history)
+            item = calendar.history[index]
+            calendar.history[index] = Execution(item.schedule, item.name, item.due, chat, status)
+        end
+        changed!(host, Symbol(chat))
     end)
     (; conversation=chat)
 end
@@ -199,10 +183,10 @@ function manage!(host, service, source, action)
     result = transaction!(service) do calendar
         if action.action == "create"
             job = schedule(action, source, something(action.missed, config.missed), epoch())
-            job isa Schedule && push!(calendar.schedules, job)
+            push!(calendar.schedules, job)
             job
         else
-            modify!(calendar, action.action, something(action.id, ""))
+            modify!(calendar, Val(Symbol(action.action)), action.id)
         end
     end
     status = result isa Pair ? launch!(host, service, result) : result
@@ -211,20 +195,14 @@ function manage!(host, service, source, action)
 end
 
 function modify!(calendar, action, id)
-    jobs = calendar.schedules
-    index = findfirst(job -> job.id == id, jobs)
-    if index === nothing
-        InvalidCommand("Choose an existing schedule id.")
-    elseif action == "delete"
-        (; deleted=popat!(jobs, index).id)
-    elseif action in ("resume", "pause")
-        jobs[index] = reschedule(jobs[index]; enabled=action == "resume")
-    elseif action == "run"
-        reserve!(calendar, jobs[index], epoch())
-    else
-        InvalidCommand(commandsyntax(:schedules))
-    end
+    index = findfirst(job -> job.id == id, calendar.schedules)
+    modify!(calendar, action, calendar.schedules, index)
 end
+
+modify!(calendar, ::Val{:delete}, jobs, index) = (; deleted=popat!(jobs, index).id)
+modify!(calendar, ::Val{:resume}, jobs, index) = jobs[index] = reschedule(jobs[index]; enabled=true)
+modify!(calendar, ::Val{:pause}, jobs, index) = jobs[index] = reschedule(jobs[index]; enabled=false)
+modify!(calendar, ::Val{:run}, jobs, index) = reserve!(calendar, jobs[index], epoch())
 
 scheduleview(job) = (; job.id, job.name, job.prompt, job.source, job.event, next=isempty(job.event) ? instant(job.next) : nothing, job.every, job.missed, job.enabled)
 executionview(run) = (; run.schedule, run.name, due=instant(run.due), run.chat, run.status)
@@ -243,16 +221,14 @@ function (service::Automations)(request)
         action.action == "list" ? (; now=instant(epoch()), schedules=Tuple(list.schedules)) : (; history=Tuple(filter(run -> action.id === nothing || action.id == run.schedule, list.history)))
     else
         result = manage!(host, service, chat, action)
-        result isa Schedule ? scheduleview(result) : result isa InvalidCommand ? (; error=result.message) : result
+        result isa Schedule ? scheduleview(result) : result
     end
 end
 
 function dispatchcommand(host, selected, ::Val{:schedules}, argument)
-    service = get(pluginprofile(host.registry).plugins, :automations, nothing)
+    service = pluginprofile(host.registry).plugins.automations
     parts = split(argument)
-    if !(service isa Automations)
-        InvalidCommand("Automations are disabled.")
-    elseif isempty(parts)
+    if isempty(parts)
         (; schedules, history) = agenda(service)
         jobs = map(schedules) do job
             repeat = iszero(job.every) ? "" : " · every $(job.every)s"
@@ -261,15 +237,14 @@ function dispatchcommand(host, selected, ::Val{:schedules}, argument)
         end
         runs = ["$(run.due) · $(run.name) · $(run.status) · $(run.chat)" for run in history]
         join([commandsyntax(:schedules); jobs; runs], "\n\n")
-    elseif length(parts) == 2 && first(parts) in ("run", "pause", "resume", "delete")
-        result = manage!(host, service, target(hoststate(host), selected), ScheduleAction(action=first(parts), id=last(parts)))
-        result isa InvalidCommand ? result : "Schedule updated."
     else
-        InvalidCommand(commandsyntax(:schedules))
+        action, id = parts
+        manage!(host, service, target(hoststate(host), selected), ScheduleAction(; action, id))
+        "Schedule updated."
     end
 end
 
 function dispatchcommand(host, selected, ::Val{:emit}, name)
-    service = get(pluginprofile(host.registry).plugins, :automations, nothing)
-    service isa Automations && !isempty(strip(name)) && name != "message.finished" ? "Triggered $(emit!(host, service, strip(name))) runs." : InvalidCommand("Choose a custom event with automations enabled.")
+    service = pluginprofile(host.registry).plugins.automations
+    "Triggered $(emit!(host, service, strip(name))) runs."
 end

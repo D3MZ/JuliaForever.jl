@@ -22,13 +22,10 @@ end
 
 # Claims scope the local cache only; the provider still authorizes requests.
 function cataloguesubject(access)
-    subject = catalogueio() do
-        parts = split(access, '.'; limit=3)
-        payload = rpad(replace(parts[2], '-' => '+', '_' => '/'), 4 * cld(ncodeunits(parts[2]), 4), '=')
-        claims = JSON.parse(base64decode(payload))
-        (claims["iss"], claims["sub"], get(claims, "scope", nothing))
-    end
-    something(subject, access)
+    parts = split(access, '.'; limit=3)
+    payload = rpad(replace(parts[2], '-' => '+', '_' => '/'), 4 * cld(ncodeunits(parts[2]), 4), '=')
+    claims = JSON.parse(base64decode(payload))
+    (claims["iss"], claims["sub"], get(claims, "scope", nothing))
 end
 
 function modelcatalogue(protocol::ChatGPT, agent)
@@ -42,21 +39,7 @@ function modelcatalogue(protocol::ChatGPT, agent)
     end
 end
 
-@nospecializeinfer provider(::ChatGPT, @nospecialize(request), emit; options...) = isempty(getfield(request, :model).endpoint) ? chatgptresponse(request, emit; options...) : ChatGPTFailure("Custom endpoints are not supported in ChatGPT subscription mode.")
-
-@nospecializeinfer function chatgptresponse(@nospecialize(request), emit; authpath=chatgptauthpath(), post=HTTP.post, stream=HTTP.post)
-    try
-        credential = chatgptcredential(authpath; post)
-        reply = responsesstream(request, emit, bearerheaders(credential.access); post=stream)
-        if reply === :unauthorized
-            fresh = chatgptcredential(authpath; rejected=credential.access, post)
-            reply = responsesstream(request, emit, bearerheaders(fresh.access); post=stream)
-        end
-        reply === :unauthorized ? ChatGPTFailure("ChatGPT authorization failed. Run `jf login` to sign in again.") : reply
-    catch error
-        error isa ChatGPTAuthError || rethrow()
-        ChatGPTFailure(error.message)
-    end
+@nospecializeinfer function provider(::ChatGPT, @nospecialize(request), emit; authpath=chatgptauthpath(), post=HTTP.post, stream=HTTP.post)
+    credential = chatgptcredential(authpath; post)
+    responsesstream(request, emit, bearerheaders(credential.access); post=stream)
 end
-
-modelcatalogueerror(error::ChatGPTAuthError) = ModelCatalogue(error.message)

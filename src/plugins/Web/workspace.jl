@@ -42,7 +42,7 @@ function publishscreen(screen::WebScreen, output)
         attached && push!(get!(WebScene, scenes, sceneslot(screen, output)), output)
         attached
     end
-    updated ? (screen.notify(screen.session); "Updated workspace.") : (; error="This turn's workspace has been reset.")
+    updated ? (screen.notify(screen.session); "Updated workspace.") : :detached
 end
 
 browsercontent(::Assets, text::AbstractString) = String(text)

@@ -70,7 +70,6 @@ end
     lock(registry.snapshot) do state
         plan = state[]
         roles = Tuple(union(setdiff(plan.roles, remove), keys(additions)))
-        requireplugins(roles, dependencies(typeof(plan.host)))
         entries = copy(registry.loader.entries)
         foreach(name -> delete!(entries, name), remove)
         for (name, callback) in pairs(additions)
@@ -87,7 +86,6 @@ unregistered(registry, agent) = isempty(registry.loader.entries) ? agent.plugins
 configuration(::Nothing, host) = ((), (;), Dict{Symbol,NamedTuple}())
 function configuration(registry::PluginRegistry, host)
     lock(registry.snapshot) do state
-        isnothing(state[].host) || state[].host === host || throw(ArgumentError("Plugin registry already belongs to a host."))
         state[].roles, state[].tools, copy(registry.loader.entries)
     end
 end
@@ -98,7 +96,6 @@ function configure!(registry, plugins, settings; host=nothing, agent=merge(setti
     disabled = map(Symbol, get(selection, :disabled, ()))
     definitions = componententries(settings)
     roles = Tuple(union(roles, keys(plugins)))
-    requireplugins(setdiff(roles, disabled), dependencies(Host))
     for (name, callback) in pairs(plugins)
         entries[name] = pluginentry(name, callback, definitions; disabled=name in disabled)
     end
@@ -119,18 +116,15 @@ end
 Cordis.reload!(registry::PluginRegistry, path::AbstractString) = Cordis.reload!(registry, (path,))
 function Cordis.reload!(registry::PluginRegistry, paths)
     lock(registry.snapshot) do state
-        try
-            Cordis.reload!(registry.loader, Set(realpath(path) for path in paths))
-        finally
-            publish!(registry, state, state[], nothing)
-        end
+        stale = Cordis.reload!(registry.loader, Set(realpath(path) for path in paths))
+        publish!(registry, state, state[], nothing)
+        stale
     end
 end
 
 function setplugin!(registry, name, enabled)
     lock(registry.snapshot) do state
         entries = registry.loader.entries
-        name in state[].roles || throw(KeyError(name))
         replacement = merge(entries[name], (; disabled=!enabled))
         desired = (entry.id === name ? replacement : entry for entry in values(entries))
         reconcileplugins!(registry, state, desired, state[])

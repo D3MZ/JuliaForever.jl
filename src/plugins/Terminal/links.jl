@@ -47,6 +47,6 @@ function activate!(model, url::String)
         attach!(model, "Open the link with your terminal's link shortcut.")
         model
     else
-        run(pipeline(ignorestatus(`$opener $url`); stdin=devnull, stdout=devnull, stderr=devnull); wait=false)
+        run(pipeline(`$opener $url`; stdin=devnull, stdout=devnull, stderr=devnull); wait=false)
     end
 end

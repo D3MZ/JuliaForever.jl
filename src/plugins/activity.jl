@@ -37,9 +37,8 @@ function transcript(session)
                 pending[call.id] = row
             end
         elseif event isa ToolsCompleted
-            for result in event.results
-                row = pop!(pending, result.id, 0)
-                iszero(row) && continue
+            for result in Iterators.filter(result -> haskey(pending, result.id), event.results)
+                row = pop!(pending, result.id)
                 card = cards[row]
                 cards[row] = ToolCard(card.key, card.call, result)
             end
@@ -75,17 +74,14 @@ function activitycommit!(snapshot, commit, at_ns)
 end
 
 function activityfinish!(snapshot, run, at_ns)
-    for (key, clock) in snapshot.clocks
-        clock.run === run && clock.stopped === nothing || continue
+    ticking(pair) = last(pair).run === run && isnothing(last(pair).stopped)
+    for (key, clock) in Iterators.filter(ticking, snapshot.clocks)
         snapshot.clocks[key] = merge(clock, (; stopped=at_ns))
     end
     snapshot
 end
 
-function activitygrouped(style)
-    style in (:grouped, :flat) || throw(ArgumentError("Activity must be :grouped or :flat."))
-    style === :grouped
-end
+activitygrouped(style) = (; grouped=true, flat=false)[style]
 
 iscode(call::ToolCall) = call.name === :julia && call.arguments isa NamedTuple && get(call.arguments, :code, nothing) isa AbstractString
 payload(card::ToolCard) = iscode(card.call) ? card.call.arguments.code : tooloutput(card.call.arguments)
@@ -123,10 +119,9 @@ queuelabels!(send, ::Nothing, slots, notice) = nothing
 function queuelabels!(send, describe, slots, notice)
     commit = notice.value
     index = length(visible(commit.previous).history)
-    for event in commit.events
-        index += !(event isa MessageRef)
-        event isa ToolRequests || continue
-        for call in event.calls
+    for event in Iterators.filter(event -> !(event isa MessageRef), commit.events)
+        index += 1
+        for call in eventcalls(event)
             errormonitor(Threads.@spawn let index = $index
                 label = Base.acquire(() -> invokelatest(describe, call), slots)
                 if label isa AbstractString && !isempty(label)

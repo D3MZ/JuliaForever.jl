@@ -1,13 +1,5 @@
 const LIVE_AUDIO_RATE = 24_000
 
-struct VoiceError <: Exception
-    message::String
-end
-
-Base.showerror(io::IO, error::VoiceError) = print(io, error.message)
-voicemessage(error, fallback) = fallback
-voicemessage(error::Union{CodexError,VoiceError}, fallback) = error.message
-
 struct LiveVoice
     token::String
     model::String

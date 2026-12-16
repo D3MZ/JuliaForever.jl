@@ -73,9 +73,9 @@ function selectedmodel(model, slot)
     modelentry(catalog, id)
 end
 
-function savemodel!(model, kind, id)
-    host = agenthost(model.submit)
-    host === nothing || return selectmodel!(host, kind.slot, id, get(model.catalogues, kind.route, nothing))
+savemodel!(model, kind, id) = savemodel!(model, kind, id, agenthost(model.submit))
+savemodel!(model, kind, id, host::Host) = selectmodel!(host, kind.slot, id, get(model.catalogues, kind.route, nothing))
+function savemodel!(model, kind, id, ::Nothing)
     command = kind.slot === :fast ? :fastmodel : :model
     argument = isempty(id) ? "off" : id
     submit(model.submit, model, Val(command), argument, "/$command $argument")

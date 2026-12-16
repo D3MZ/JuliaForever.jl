@@ -22,17 +22,10 @@ tools(name::Symbol; arguments...) = tools(TOOL_SCOPE[], name, (; arguments...))
 
 function tools(scope::ToolScope, name, arguments)
     call = ToolCall(gensym(name), name, arguments)
-    result = execute(scope, call, isactive(scope.run))
+    result = executetool(scope.run, scope.session, call)
     put!(scope.run, ActionResult(call.id, ToolExecution(scope.parent, call, result)))
     read(scope.run.agent.objects, result.value)
 end
-
-execute(scope::ToolScope, call, running::Bool) = execute(scope, call, Val(running))
-execute(scope::ToolScope, call, ::Val{true}) = executetool(scope.run, scope.session, call, performchild)
-execute(scope::ToolScope, call, ::Val{false}) = ToolResult(scope.run, call, ToolFailure("Run stopped.", String[]))
-
-performchild(run, session, invocation, id) = perform(run, session, invocation, id)
-performchild(run, session, ::Invocation{:code}, id) = ToolFailure("Evaluate Julia directly in the current cell.", String[])
 
 eventtext(event::ActionResult{<:ToolExecution}) = string(event.value.call.name, " (", event.value.call.id, ") inside ", event.value.parent)
 

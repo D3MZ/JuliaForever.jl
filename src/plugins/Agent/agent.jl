@@ -35,4 +35,3 @@ function (agent::Agent)(::Type{T}, prompt::AbstractString) where T
 end
 
 Base.parse(::Type{T}, response::FinalResponse) where T = decode(T, jsoninput(response.content))
-Base.parse(::Type{T}, failure::Failure) where T = throw(ErrorException(eventtext(failure)))

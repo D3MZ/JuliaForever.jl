@@ -64,20 +64,17 @@ end
 function (store::Keychain)(request)
     (; name, body) = request.arguments
     entries = connections(store)
-    item = get(entries, something(name, ""), nothing)
-    if name === nothing
-        (; connections=Tuple((; item.name, item.method, item.url) for item in values(entries)))
-    elseif item === nothing || !destination(item) || !Sys.isapple()
-        (; error="Choose a saved macOS Keychain operation.")
-    elseif body !== nothing && !(item.method in ("POST", "PUT", "PATCH"))
-        (; error="Only POST, PUT or PATCH accepts a JSON body.")
+    if isnothing(name)
+        (; connections=Tuple(values(entries)))
     else
+        item = entries[name]
         payload = body === nothing ? nothing : JSON.json(JSON.parse(body))
         prompt = "Keychain · $(item.name)\n$(item.method) $(item.url)\n$(something(payload, ""))"
-        if permission(CONVERSATION[], request.run, prompt)
+        allowed = Sys.isapple() && destination(item) && (isnothing(body) || item.method in ("POST", "PUT", "PATCH"))
+        if allowed && permission(CONVERSATION[], request.run, prompt)
             sendcredential(item, payload, request.run.agent.settings.keychain.timeout_seconds)
         else
-            (; error="Connection use denied.")
+            (; approved=false)
         end
     end
 end
@@ -85,23 +82,17 @@ end
 function sendcredential(item, body, timeout)
     # The secret is never an argv, environment, callback, object store or HTTP log value.
     reader = `$(security(item, "find-generic-password")) -w`
-    secret = read(pipeline(ignorestatus(reader); stderr=devnull))
+    secret = read(reader)
     try
-        !isempty(secret) && last(secret) == UInt8('\n') && pop!(secret)
-        if isempty(secret) || !all(byte -> 0x21 <= byte <= 0x7e, secret)
-            (; error="Keychain access failed or token is invalid.")
-        else
-            payload = body === nothing ? String[] : ["--json", body]
-            command = `/usr/bin/curl -q --silent --globoff --proto =https --noproxy '*' --max-time $timeout --request $(item.method) --header @- $payload --output /dev/null --write-out '%{http_code}' --url $(item.url)`
-            input = IOBuffer()
-            write(input, "Authorization: Bearer ", secret, '\n')
-            headers = take!(input)
-            try
-                status = read(pipeline(ignorestatus(setenv(command, String[])); stdin=IOBuffer(headers), stderr=devnull), String)
-                occursin(r"^[1-5]\d\d$", status) ? (; status=parse(Int, status)) : (; error="HTTPS operation failed.")
-            finally
-                fill!(headers, 0)
-            end
+        token = view(secret, 1:findfirst(in((0x0d, 0x0a)), secret)-1)
+        payload = isnothing(body) ? String[] : ["--json", body]
+        command = `/usr/bin/curl -q --silent --globoff --proto =https --noproxy '*' --max-time $timeout --request $(item.method) --header @- $payload --output /dev/null --write-out '%{http_code}' --url $(item.url)`
+        headers = [codeunits("Authorization: Bearer "); token; 0x0a]
+        try
+            status = read(pipeline(setenv(command, String[]); stdin=IOBuffer(headers)), String)
+            (; status=parse(Int, status))
+        finally
+            fill!(headers, 0)
         end
     finally
         fill!(secret, 0)

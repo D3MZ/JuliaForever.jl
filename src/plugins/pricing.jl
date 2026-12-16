@@ -2,22 +2,17 @@ import Dates
 
 cachepath(name, env=ENV) = joinpath(get(env, "XDG_CACHE_HOME", joinpath(homedir(), ".cache")), "jf", name)
 pricecachepath(env=ENV) = cachepath("prices.json", env)
-expires(policy, updated, success) = updated + (success ? policy.refresh_seconds : policy.retry_seconds)
 
 @kwdef struct Pricing
     enabled::Bool = DEFAULTS.pricing.enabled
     endpoint::String = DEFAULTS.pricing.endpoint
     refresh_seconds::Int = DEFAULTS.pricing.refresh_seconds
-    retry_seconds::Int = DEFAULTS.pricing.retry_seconds
     timeout_seconds::Int = DEFAULTS.pricing.timeout_seconds
     cache_path::String = pricecachepath()
 end
 
-pricing(values::NamedTuple) = pricing(Pricing(; values...))
-function pricing(settings::Pricing)
-    min(settings.refresh_seconds, settings.retry_seconds, settings.timeout_seconds) > 0 || throw(ArgumentError("Pricing intervals and timeout must be positive seconds."))
-    settings
-end
+pricing(values::NamedTuple) = Pricing(; values...)
+pricing(settings::Pricing) = settings
 
 const Rate = Union{Nothing,USD}
 const RATE_KEYS = ("prompt", "input_cache_read", "input_cache_write", "completion")
@@ -34,25 +29,23 @@ struct ModelPrice
     tiers::Vector{RateTier}
 end
 
-rate(value) = nothing
-rate(value::AbstractString) = rate(tryparse(USD, value))
-rate(value::Real) = isfinite(value) && value >= 0 ? USD(value) : nothing
-rate(value::Bool) = nothing
+rate(::Nothing) = nothing
+rate(value::AbstractString) = rate(parse(USD, value))
+rate(value::Real) = value < 0 ? nothing : USD(value)
 rates(row) = map(key -> rate(get(row, key, nothing)), RATE_KEYS)
 RateTier(row) = RateTier(get(row, "min_prompt_tokens", -1), get(row, "utc_start", 0), get(row, "utc_end", 2400), get(row, "utc_days", String[]), rates(row))
 ModelPrice(row) = ModelPrice(rates(row), RateTier[RateTier(tier) for tier in get(row, "overrides", ())])
 
 function priceindex(page)
     models = Dict{String,ModelPrice}()
-    for row in page["data"]
-        id = get(row, "id", nothing)
-        data = get(row, "pricing", nothing)
-        ismodelid(id) && data isa AbstractDict || continue
-        prices = ModelPrice(data)
-        (isnothing(first(prices.rates)) || isnothing(last(prices.rates))) && continue
-        models[id] = prices
-        slug = get(row, "canonical_slug", nothing)
-        ismodelid(slug) && get!(models, slug, prices)
+    priced = Iterators.filter(row -> ismodelid(row["id"]) && get(row, "pricing", nothing) isa AbstractDict, page["data"])
+    for row in priced
+        prices = ModelPrice(row["pricing"])
+        if !isnothing(first(prices.rates)) && !isnothing(last(prices.rates))
+            models[row["id"]] = prices
+            slug = get(row, "canonical_slug", nothing)
+            ismodelid(slug) && get!(models, slug, prices)
+        end
     end
     models
 end
@@ -83,60 +76,40 @@ mutable struct PriceCache
 end
 
 PriceCache() = PriceCache(Dict{String,ModelPrice}(), -Inf)
-const PRICE_CACHES = Lockable(Dict{Tuple{String,String,Int,Int},Lockable{PriceCache,ReentrantLock}}())
+const PRICE_CACHES = Lockable(Dict{Tuple{String,String,Int},Lockable{PriceCache,ReentrantLock}}())
 
-function catalogueio(operation)
-    try
-        operation()
-    catch error
-        error isa InterruptException && rethrow()
-        nothing
-    end
-end
-
-readcache(parse, path) = isfile(path) ? catalogueio(() -> parse(JSON.parsefile(path))) : nothing
+readcache(parse, path) = isfile(path) ? parse(JSON.parsefile(path)) : nothing
 writecache(path, data) = atomicwrite(io -> JSON.print(io, data), path)
 
 function fetchprices(settings)
     response = HTTP.get(settings.endpoint; connect_timeout=settings.timeout_seconds, request_timeout=settings.timeout_seconds,
-        cookies=false, retry=false, redirect=false, status_exception=false)
-    response.status == 200 ? JSON.parse(response.body) : nothing
+        cookies=false, retry=false, redirect=false)
+    JSON.parse(String(response.body))
 end
 
 function cachedprices(settings)
     page = readcache(identity, settings.cache_path)
-    page isa AbstractDict && get(page, "endpoint", nothing) == settings.endpoint ? page : Dict{String,Any}()
+    page !== nothing && page["endpoint"] == settings.endpoint ? page : nothing
 end
 
 function refresh!(cache::PriceCache, settings, now)
     saved = cachedprices(settings)
-    models = catalogueio(() -> priceindex(saved))
-    models === nothing || (cache.models = models)
-    updated = get(saved, "updated", -Inf)
-    expiry = max(expires(settings, updated, true), expires(settings, get(saved, "checked", -Inf), false))
-    if models !== nothing && now < expiry
-        cache.next_check = expiry
+    if !isnothing(saved) && now < saved["updated"] + settings.refresh_seconds
+        cache.models = priceindex(saved)
+        cache.next_check = saved["updated"] + settings.refresh_seconds
     else
-        page = catalogueio(() -> fetchprices(settings))
-        fresh = catalogueio(() -> priceindex(page))
-        checked = time()
-        succeeded = fresh !== nothing && !isempty(fresh)
-        if succeeded
-            cache.models = fresh
-            updated = checked
-        end
-        cache.next_check = expires(settings, checked, succeeded)
+        page = fetchprices(settings)
+        cache.models = priceindex(page)
+        cache.next_check = now + settings.refresh_seconds
         if !isempty(settings.cache_path)
-            data = succeeded ? page["data"] : get(saved, "data", [])
-            snapshot = Dict("endpoint" => settings.endpoint, "data" => data, "updated" => isfinite(updated) ? updated : 0, "checked" => checked)
-            catalogueio(() -> writecache(settings.cache_path, snapshot))
+            writecache(settings.cache_path, (; endpoint=settings.endpoint, data=page["data"], updated=now))
         end
     end
     cache.models
 end
 
 function priceindex(settings::Pricing)
-    key = (settings.endpoint, settings.cache_path, settings.refresh_seconds, settings.retry_seconds)
+    key = (settings.endpoint, settings.cache_path, settings.refresh_seconds)
     cache = lock(caches -> get!(() -> Lockable(PriceCache()), caches, key), PRICE_CACHES)
     lock(cache) do entry
         now = time()

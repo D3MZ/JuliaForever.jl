@@ -171,12 +171,13 @@ function pump!(model::Terminal)
     monitor = model.performance
     resizeterminal!(model.reports, model.terminal)
 
-    for _ in 1:64
-        isready(model.inbox) || break
+    sliced = monitor.slice_events && !iszero(monitor.budget)
+    count = 0
+    while count < 64 && isready(model.inbox) && (iszero(count) || !sliced || time_ns() - monitor.start < monitor.budget ÷ 2)
         update!(model, take!(model.inbox))
-        monitor.notices += 1
-        monitor.slice_events && !iszero(monitor.budget) && time_ns() - monitor.start >= monitor.budget ÷ 2 && break
+        count += 1
     end
+    monitor.notices += count
     model
 end
 
@@ -295,7 +296,7 @@ function drawterminalchat(model, frame, area)
     else
         drawworkspace!(model, decoration, panel, frame, transcript)
     end
-    status = decoration === nothing || isempty(decoration.notice) ? terminalstatus(snapshot) : decoration.notice
+    status = terminalstatus(snapshot)
     separator && divider.width >= 4 && drawdivider!(frame.buffer, divider, status, muted)
     isempty(banner) || drawscreenlines!(frame.buffer, decision, banner, tstyle(:accent))
     if !voice

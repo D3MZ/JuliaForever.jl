@@ -3,7 +3,6 @@ terminalplugins(callback::HostSubmission) = pluginprofile(callback.x.registry).p
 
 function appterminal(host; launch=nothing, options...)
     agent = hoststate(host).agent
-    requireplugins(agent.plugins, (:terminal, :keybindings))
     bindings = agent.plugins.keybindings(agent.settings.keys)
     initial = terminalview(activesession(host))
     frontend = something(launch, agent.plugins.terminal)
@@ -22,7 +21,7 @@ end
 appintro(load, settings) = Intro(() -> appterminal(load(); launch=Terminal), settings)
 
 function appterminal(; path=apppreferences(), options...)
-    saved = loadapppreferences(path)
+    saved = loadpreferences(path)
     intro = introsettings(get(saved, :intro, (;)))
     load = () -> apphost(; path, saved)
     fps = get(get(saved, :terminal, (;)), :fps, DEFAULTS.terminal.fps)

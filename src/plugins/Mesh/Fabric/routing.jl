@@ -8,11 +8,6 @@ struct Capabilities
     tags::Vector{String}
     project::String
     workspace::String
-    function Capabilities(os, architecture, threads, memory, free_memory, runtimes, tags, project, workspace)
-        threads > 0 && min(memory, free_memory) >= 0 || throw(ArgumentError("Machine capacity must have positive threads and nonnegative memory."))
-        all(!isempty, (os, architecture)) || throw(ArgumentError("Machine operating system and architecture are required."))
-        new(os, architecture, threads, memory, free_memory, runtimes, tags, project, workspace)
-    end
 end
 
 runtime(::Val{Name}) where Name = Sys.which(string(Name))
@@ -43,9 +38,6 @@ struct Peer{T<:AbstractFloat}
     reachable::Bool
     blocks::Set{String}
     function Peer(id, endpoint, capabilities, slots, free_memory, latency::T, cost::Union{Missing,T}, observed::T, reachable, blocks) where {T<:AbstractFloat}
-        !isempty(id) && slots >= 0 && free_memory >= 0 || throw(ArgumentError("A peer needs an identity and nonnegative available capacity."))
-        isfinite(latency) && latency >= zero(latency) && isfinite(observed) || throw(ArgumentError("Peer observations must be finite; latency must be nonnegative."))
-        ismissing(cost) || isfinite(cost) && cost >= zero(cost) || throw(ArgumentError("Peer cost must be unknown or finite and nonnegative."))
         new{T}(id, endpoint, capabilities, slots, free_memory, latency, cost, observed, reachable, blockset(blocks))
     end
 end
@@ -56,11 +48,6 @@ struct Snapshot{T<:AbstractFloat}
     peers::Vector{Peer{T}}
     at::T
     freshness::T
-    function Snapshot(peers::Vector{Peer{T}}, at::T, freshness::T) where {T<:AbstractFloat}
-        isfinite(at) && isfinite(freshness) && freshness >= zero(freshness) || throw(ArgumentError("Snapshot time and freshness must be finite; freshness must be nonnegative."))
-        length(unique(peer.id for peer in peers)) == length(peers) || throw(ArgumentError("Snapshot peer identities must be unique."))
-        new{T}(peers, at, freshness)
-    end
 end
 
 struct Requirements{T<:AbstractFloat}
@@ -76,8 +63,6 @@ struct Requirements{T<:AbstractFloat}
 end
 
 function Requirements(; capabilities=String[], os="", architecture="", threads=1, memory=0, data=String[], maxcost=missing, workspace="", project="")
-    threads >= 0 && memory >= 0 || throw(ArgumentError("Task threads and memory must be nonnegative."))
-    ismissing(maxcost) || isfinite(maxcost) && maxcost >= zero(maxcost) || throw(ArgumentError("Maximum cost must be finite and nonnegative."))
     measure = float(coalesce(maxcost, zero(time())))
     Requirements{typeof(measure)}(String.(collect(capabilities)), String(os), String(architecture), Int(threads), Int64(memory), String.(collect(data)), ismissing(maxcost) ? missing : measure, String(workspace), String(project))
 end
@@ -91,7 +76,6 @@ end
 
 function Weights(; capacity, latency, locality, cost)
     values = promote(float(capacity), float(latency), float(locality), float(cost))
-    all(value -> isfinite(value) && value >= zero(value), values) && sum(values) > zero(first(values)) || throw(ArgumentError("Routing weights must be finite, nonnegative, and not all zero."))
     Weights(values...)
 end
 

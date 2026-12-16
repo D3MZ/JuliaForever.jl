@@ -72,11 +72,7 @@ function paint!(repair::InlineRepair, draw, frame, area, rows)
     end
     work = repair.work
     if work !== nothing && istaskdone(work)
-        if istaskfailed(work)
-            repair.mode = HoldInline()
-        else
-            repair.last = fetch(work)::InlineFrame
-        end
+        repair.last = fetch(work)::InlineFrame
         repair.work = nothing
     end
     image = repair.last

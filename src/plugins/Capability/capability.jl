@@ -3,10 +3,6 @@ abstract type Arguments end
 struct ParallelTools end
 struct SequentialTools end
 
-struct UnknownCapability
-    name::Symbol
-end
-
 struct Capability{I,F,E}
     name::Symbol
     description::String

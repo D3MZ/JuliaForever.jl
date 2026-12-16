@@ -30,7 +30,6 @@ function declarations(loader, cache, path)
         else
             result = getfield(scope, Cordis.sourceresult)
             entries = result isa Plugin ? (; result.role => result) : declarations(scope)
-            isempty(entries) && throw(ArgumentError("$path must declare a Component or return a Plugin."))
             Core.declare_const(scope, PLUGINS, entries)
             entries
         end
@@ -38,27 +37,19 @@ function declarations(loader, cache, path)
 end
 
 function discoverplugins(loader, roots, base, options)
-    sources = Dict{Symbol,PluginSource{typeof(options)}}()
-    tools = Set(name for entry in BUILTINENTRIES for name in keys(entry.tools))
-    for root in roots, source in readdir(abspath(base, root); join=true)
-        endswith(source, ".jl") && isfile(source) || continue
+    sources = PluginSource{typeof(options)}[]
+    isplugin(path) = endswith(path, ".jl") && isfile(path)
+    for root in roots, source in Iterators.filter(isplugin, readdir(abspath(base, root); join=true))
         path = realpath(source)
         for (role, entry) in pairs(declarations(loader, loader.cache, path))
-            (haskey(BUILTINENTRIES, role) || haskey(sources, role)) && throw(ArgumentError("Duplicate plugin role $role in $path."))
-            duplicate = intersect(tools, keys(entry.tools))
-            isempty(duplicate) || throw(ArgumentError("Duplicate tools in $path: $(join(sort!(collect(duplicate)), ", "))."))
-            union!(tools, keys(entry.tools))
-            sources[role] = PluginSource(path, role, keys(entry.tools), options)
+            push!(sources, PluginSource(path, role, keys(entry.tools), options))
         end
     end
-    (; (role => sources[role] for role in sort!(collect(keys(sources))))...)
+    entries = Tuple(sort!(sources; by=source -> source.role))
+    NamedTuple{map(source -> source.role, entries)}(entries)
 end
 
-function declaration(loader, cache, source)
-    entry = declarations(loader, cache, source.path)[source.role]
-    keys(entry.tools) == source.tools || throw(ArgumentError("Changing tool names in $(source.path) requires a new profile."))
-    entry
-end
+declaration(loader, cache, source) = declarations(loader, cache, source.path)[source.role]
 
 function Cordis.entrycomponent(loader, cache, path::String, source::PluginSource)
     entry = declaration(loader, cache, source)
@@ -72,11 +63,4 @@ end
 function Cordis.entrycomponent(loader, cache, path::String, (name, source)::Pair{Symbol,<:PluginSource})
     entry = declaration(loader, cache, source)
     toolentry(name, entry.tools[name], (; entry.role => entry)).config
-end
-
-requireplugins(plugins::NamedTuple, required) = requireplugins(keys(plugins), required)
-function requireplugins(plugins, required)
-    missing = setdiff(required, plugins)
-    isempty(missing) || throw(ArgumentError("Missing plugin roles: $(join(missing, ", "))."))
-    plugins
 end

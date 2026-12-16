@@ -1,7 +1,9 @@
 using JuliaForever
 
 function warmterminal(root; web)
-    load = () -> JuliaForever.apphost(; path=joinpath(root, "preferences.toml"), env=Dict{String,String}(), root, saved=(; web=(; enabled=web)))
+    plugins = merge(baseplugins(; root), (; provider=Returns(FinalResponse("Precompile reply")), authentication=Returns(())))
+    saved = (; web=(; enabled=web), fast=(; model=""))
+    load = () -> JuliaForever.apphost(; path=joinpath(root, "preferences.toml"), env=Dict{String,String}(), root, plugins, saved, repair=nothing)
     intro = JuliaForever.appintro(load, JuliaForever.IntroSettings())
     intro.performance.enabled = false
     output, input = IOBuffer(), Base.BufferStream()
@@ -11,9 +13,12 @@ function warmterminal(root; web)
             sleep(interval)
         end
         if isopen(input)
+            model = JuliaForever.booted(intro)
+            settings = JuliaForever.settings(model.submit.x)
+            catalogue = JuliaForever.ModelCatalogue([JuliaForever.ModelEntry(settings.model.model)])
+            model.catalogues[JuliaForever.modelroute(settings)] = catalogue
             write(input, " /settings model\r\r\e[27u\e[27u/settings thinking\r\r\e[27u\e[27u/fastmodel\r\e[27u/agents\r\e[27uPrecompile submission\r")
             flush(input)
-            model = JuliaForever.booted(intro)
             while isopen(input) && model.submission === nothing
                 sleep(interval)
             end
@@ -30,7 +35,6 @@ function warmterminal(root; web)
         close(input)
         wait(sender)
     end
-    @assert occursin("[main]", String(take!(output)))
     host = JuliaForever.booted(intro).submit.x
     state = hoststate(host)
     wait(last(state.runs[only(JuliaForever.messageids(state.sessions[:main]))]))

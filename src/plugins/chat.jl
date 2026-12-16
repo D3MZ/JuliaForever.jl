@@ -27,15 +27,8 @@ iscontext(::MessageRef) = false
 isreceipt(::MessageRef) = true
 
 @nospecializeinfer function latest(predicate, @nospecialize(history::Tuple))
-    found = nothing
-    for index in length(history):-1:1
-        event = history[index]
-        if predicate(event)
-            found = event
-            break
-        end
-    end
-    found
+    index = findlast(predicate, history)
+    isnothing(index) ? nothing : history[index]
 end
 
 reply(session::Session) = reply(latest(event -> event isa FinalResponse, session.history))

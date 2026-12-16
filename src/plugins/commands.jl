@@ -36,12 +36,6 @@ const SLASHCOMMANDS = Dict("/$name" => name for name in keys(COMMANDS))
 commandsyntax(name) = rstrip("/$name $(something(COMMANDS[name].argument, ""))")
 commandhelp() = join((commandsyntax(name) for name in keys(COMMANDS) if name ∉ (:help, :pair)), " · ")
 
-struct InvalidCommand
-    message::String
-end
-
-Base.show(io::IO, failure::InvalidCommand) = print(io, failure.message)
-
 function command(text)
     words = split(text; limit=2)
     name = get(SLASHCOMMANDS, get(words, 1, ""), :submit)

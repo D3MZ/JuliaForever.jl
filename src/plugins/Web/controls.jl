@@ -1,5 +1,5 @@
 const WEB_CLIENT = ScopedValues.ScopedValue("")
-webclient(id) = tryparse(UUID, id) === nothing ? "" : "web:$id"
+webclient(id) = isempty(id) ? "" : "web:$(UUID(id))"
 
 function webcontrols(interface, selected, offset, cursor)
     if haskey(interface.targeted, :host)
@@ -19,7 +19,6 @@ function webcontrols(interface, selected, offset, cursor)
 end
 
 function respond(interface, ::Val{:GET}, ::Val{:models}, request, path)
-    haskey(interface.targeted, :host) || return webmissing()
     agent = hoststate(interface.targeted.host).agent
     slot = get(path, 2, "") == "fast" ? :fast : :model
     selection = modelselection(agent.settings, slot)
@@ -31,12 +30,10 @@ function respond(interface, ::Val{:GET}, ::Val{:models}, request, path)
 end
 
 function respond(interface, ::Val{:GET}, ::Val{:skills}, request, path)
-    haskey(interface.targeted, :host) || return webmissing()
     webjson(200, skillchoices(hoststate(interface.targeted.host).agent.settings.skills))
 end
 
 function respond(interface, ::Val{:GET}, ::Val{:agents}, request, path)
-    haskey(interface.targeted, :host) || return webmissing()
     state = hoststate(interface.targeted.host)
     items = map(agents(state)) do run
         value = string(owner(state, run.session))
@@ -48,7 +45,6 @@ function respond(interface, ::Val{:GET}, ::Val{:agents}, request, path)
 end
 
 function respond(interface, ::Val{:GET}, ::Val{:controls}, request, path)
-    haskey(interface.targeted, :host) || return webmissing()
     host = interface.targeted.host
     plugins = pluginprofile(host.registry).plugins
     jobs = agenda(get(plugins, :automations, nothing))
@@ -58,18 +54,13 @@ function respond(interface, ::Val{:GET}, ::Val{:controls}, request, path)
 end
 
 function respond(interface, ::Val{:POST}, ::Val{:screen}, request, path)
-    client = WEB_CLIENT[]
-    if isempty(client) || !haskey(interface.targeted, :host)
-        failure(400, "Missing display identifier.")
-    else
-        answer = answer!(interface.targeted.host, get(path, 2, ""), String(request.body); client)
-        answer isa InvalidCommand ? failure(409, answer.message) : webjson(200, (; received=true))
-    end
+    client = "web:$(UUID(HTTP.header(request, "X-JF-Client")))"
+    answer!(interface.targeted.host, path[2], String(request.body); client)
+    webjson(200, (; received=true))
 end
 
 function respond(interface, ::Val{:POST}, ::Val{:invitation}, request, path)
     access = interface.service(:access)
-    access isa WebAccess || return webmissing()
     link = weblink(issue!(access))
-    link === nothing ? failure(409, "No HTTPS origin connected.") : webjson(200, (; link.url))
+    webjson(200, (; link.url))
 end

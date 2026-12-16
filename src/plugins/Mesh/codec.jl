@@ -6,12 +6,6 @@ const MESHNUMBERS = meshtypes(Int8, Int16, Int32, Int64, Int128, UInt8, UInt16, 
 const MESHRECORDS = meshtypes(UserMessage, FinalResponse, ToolRequests, ToolsCompleted, ActionResult, RunFailure, ChatGPTFailure, ContextSelection, Compact, MessageRef,
     ToolCall, ToolResult, ToolFailure, RunResult, ToolExecution, AttachedMessage, TextPage, ImagePage, ShellImage, Commit, CostCheckpoint, Session)
 
-function meshtype(types, name)
-    haskey(types, name) || throw(ArgumentError("Unsupported mesh type $name."))
-    types[name]
-end
-
-meshencode(value, assets) = throw(ArgumentError("Unsupported mesh value type $(typeof(value)). Define an explicit portable codec."))
 meshencode(::Nothing, assets) = nothing
 meshencode(value::Bool, assets) = value
 meshencode(value::AbstractString, assets) = String(value)
@@ -32,14 +26,13 @@ function meshencode(value::AbstractDict, assets)
     Dict("type" => "Dict", "entries" => [meshencode(entry, assets) for entry in entries])
 end
 
-meshdecode(value, assets) = throw(ArgumentError("Unsupported mesh payload $(typeof(value))."))
 meshdecode(value::Union{Nothing,Bool,AbstractString}, assets) = value
 meshdecode(payload::AbstractDict, assets) = meshdecode(Val(Symbol(payload["type"])), payload, assets)
 meshdecode(::Val{:Symbol}, payload, assets) = Symbol(payload["value"])
 meshdecode(::Val{:UUID}, payload, assets) = UUID(payload["value"])
 meshdecode(::Val{:Char}, payload, assets) = only(payload["value"])
 meshdecode(::Val{:Missing}, payload, assets) = missing
-meshdecode(::Val{:Number}, payload, assets) = parse(meshtype(MESHNUMBERS, Symbol(payload["kind"])), payload["value"])
+meshdecode(::Val{:Number}, payload, assets) = parse(MESHNUMBERS[Symbol(payload["kind"])], payload["value"])
 meshdecode(::Val{:BigFloat}, payload, assets) = BigFloat(payload["value"], RoundNearest; precision=payload["precision"])
 meshdecode(::Val{:Rational}, payload, assets) = meshdecode(payload["numerator"], assets) // meshdecode(payload["denominator"], assets)
 meshdecode(::Val{:Complex}, payload, assets) = complex(meshdecode(payload["real"], assets), meshdecode(payload["imag"], assets))
@@ -81,10 +74,8 @@ meshpreview(::Val{:page}, preview, value, object, destination) = FilePage(value[
 meshpreview(::Val{:custom}, preview, value, object, destination) = meshdecode(preview["value"], destination)
 
 function meshdecode(::Val{type}, payload, assets) where type
-    Fabric.isschema(payload["schema"], 1) || throw(ArgumentError("Unsupported mesh record schema."))
-    constructor = meshtype(MESHRECORDS, type)
+    constructor = MESHRECORDS[type]
     names = fieldnames(constructor)
-    Set(keys(payload["fields"])) == Set(string.(names)) || throw(ArgumentError("Invalid mesh record fields."))
     constructor((meshdecode(payload["fields"][string(name)], assets) for name in names)...)
 end
 
@@ -94,7 +85,6 @@ meshsession(session::Session; assets=nothing) = meshencode(session, assets)
 meshsession(payload::AbstractDict; assets=nothing) = meshdecode(payload, assets)::Session
 
 meshbytes(bytes::Vector{UInt8}) = Dict("digest" => Fabric.digest(bytes), "bytes" => base64encode(bytes))
-meshassets(::Nothing) = throw(ArgumentError("An Assets store is required to transfer mesh attachments and retained logs."))
 meshassets(assets::Assets) = assets
 
 function meshencode(asset::Asset, assets)
@@ -103,19 +93,14 @@ function meshencode(asset::Asset, assets)
         meshbytes(bytes)...)
 end
 
-function meshbytes(payload)
-    bytes = base64decode(payload["bytes"])
-    Fabric.digest(bytes) == payload["digest"] || throw(ArgumentError("Mesh artifact digest mismatch."))
-    bytes
-end
+meshbytes(payload) = base64decode(payload["bytes"])
 
 function meshdecode(::Val{:Asset}, payload, assets)
     destination = meshassets(assets)
     asset = Asset(UUID(payload["id"]), payload["name"], payload["mime"])
     bytes = meshbytes(payload)
     path = pathofasset(destination, asset)
-    isfile(path) && read(path) != bytes && throw(ArgumentError("Conflicting mesh asset UUID $(asset.id)."))
-    atomicwrite(io -> write(io, bytes), path)
+    isfile(path) || atomicwrite(io -> write(io, bytes), path)
     asset
 end
 

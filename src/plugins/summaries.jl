@@ -7,14 +7,9 @@ function requestfastreply(agent, instructions, input)
     settings, plugins = agent.settings, agent.plugins
     fast = fastsettings(settings)
     model = Model(; settingsfields(settings.model)..., fast.model, fast.thinking, options=(;), cache_affinity=false)
-    try
-        headers = plugins.authentication(settings.authentication)
-        request = (; model, history=(UserMessage(input),), system=instructions, tools=(), headers, options=(;), responses=get(settings, :responses, ResponseSettings()))
-        fasttext(plugins.provider(request, identity))
-    catch error
-        error isa InterruptException && rethrow()
-        ""
-    end
+    headers = plugins.authentication(settings.authentication)
+    request = (; model, history=(UserMessage(input),), system=instructions, tools=(), headers, options=(;), responses=get(settings, :responses, ResponseSettings()))
+    fasttext(plugins.provider(request, identity))
 end
 
 fasttext(response) = ""
@@ -29,13 +24,7 @@ describecall(agent, call::ToolCall) = fastenabled(agent.settings) ? describecall
 
 function describecall(agent, call, instructions)
     reply = fastreply(agent, instructions.tool_label, "$(call.name): $(first(tooloutput(call.arguments), instructions.tool_label_chars))")
-    entry = isempty(reply) ? (;) : try
-        JSON.parse(reply)
-    catch error
-        error isa ArgumentError || rethrow()
-        (;)
-    end
-    calllabel(entry)
+    isempty(reply) ? "" : calllabel(JSON.parse(reply))
 end
 
 calllabel(entry) = ""

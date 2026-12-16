@@ -14,8 +14,6 @@ struct Settings{T,W}
     freshness_seconds::T
     wait_seconds::T
     max_body_bytes::Int
-    max_attempts::Int
-    retry_seconds::T
     restart_seconds::T
     restart_attempts::Int
     allow_plaintext::Bool
@@ -32,17 +30,12 @@ struct Settings{T,W}
 end
 
 function Settings(values)
-    intervals = float.((values.interval_seconds, values.timeout_seconds, values.freshness_seconds, values.wait_seconds, values.retry_seconds, values.restart_seconds, values.scrub_seconds))
-    all(value -> isfinite(value) && value > zero(value), intervals) || throw(ArgumentError("Mesh intervals must be positive and finite."))
-    min(values.replicas, values.fanout, values.sync_batch, values.max_body_bytes, values.max_attempts, values.restart_attempts) > 0 || throw(ArgumentError("Mesh redundancy and limits must be positive."))
-    0 <= values.port <= 65535 || throw(ArgumentError("Invalid mesh port."))
-    all(role -> role in ("files", "shell"), values.auto_tools) || throw(ArgumentError("Automatic tool routing supports files and shell; stateful roles retain their native owner."))
-    values.allow_plaintext || values.bind in ("127.0.0.1", "::1", "localhost") || throw(ArgumentError("Bind to loopback behind TLS, or explicitly enable plaintext for an encrypted private overlay."))
+    intervals = promote(float(values.scrub_seconds), float(values.interval_seconds), float(values.timeout_seconds), float(values.freshness_seconds), float(values.wait_seconds), float(values.restart_seconds))
     weights = Weights(; values.weights...)
     price = values.cost == "unknown" ? missing : float(values.cost)
-    ismissing(price) || isfinite(price) && price >= zero(price) || throw(ArgumentError("Mesh cost must be nonnegative or unknown."))
-    Settings(values.enabled, String(values.bind), values.port, String(values.advertise), String[values.seeds...], String(values.token_file),
-        values.replicas, values.fanout, values.sync_batch, intervals[7], intervals[1], intervals[2], intervals[3], intervals[4], values.max_body_bytes, values.max_attempts, intervals[5], intervals[6], values.restart_attempts,
+    bind = values.allow_plaintext ? values.bind : loopback(values.bind)
+    Settings(values.enabled, bind, values.port, String(values.advertise), String[values.seeds...], String(values.token_file),
+        values.replicas, values.fanout, values.sync_batch, intervals[1:5]..., values.max_body_bytes, last(intervals), values.restart_attempts,
         values.allow_plaintext, String[values.runtimes...], String[values.tags...], String(values.workspace), price,
         String[values.auto_tools...], values.auto_agents, values.auto_inference, String(values.ssh_config), String[values.ssh_hosts...], weights)
 end
@@ -65,13 +58,9 @@ function wire(work::Work)
 end
 
 function Work(value::AbstractDict)
-    Set(keys(value)) == Set(("schema", "owner", "target", "kind", "payload", "requirements", "replayable", "created", "nonce")) || throw(ArgumentError("Invalid work fields."))
-    isschema(value["schema"], 1) || throw(ArgumentError("Unsupported work schema."))
-    value["replayable"] isa Bool || throw(ArgumentError("A work replay policy must be Boolean."))
-    all(key -> value[key] isa AbstractString && !isempty(value[key]), ("owner", "target", "kind", "nonce")) || throw(ArgumentError("A work request needs an owner, target, kind, and nonce."))
     data = canonical(value)
     Work(digest(data), String(value["owner"]), String(value["target"]), String(value["kind"]), canonical(value["payload"]),
-        Requirements(value["requirements"]), Bool(value["replayable"]), float(value["created"]), String(value["nonce"]))
+        Requirements(value["requirements"]), value["replayable"]::Bool, float(value["created"]), String(value["nonce"]))
 end
 
 mutable struct Replica
@@ -100,7 +89,6 @@ mutable struct State{T}
     active::Dict{String,Requirements{T}}
     tasks::Dict{String,Task}
     progress::Dict{String,Progress}
-    failures::Dict{String,String}
     endpoint::String
 end
 
@@ -134,37 +122,30 @@ end
 
 function secret(path, create)
     isfile(path) || persist(path, collect(codeunits(create())))
-    String(strip(read(path, String)))
+    String(only(split(read(path, String))))
 end
+
+loopback(name) = only(filter(==(name), ("127.0.0.1", "localhost", "::1")))
 
 function endpoint(address, settings)
     uri = HTTP.URI(address)
-    uri.scheme in ("https", "http") && !isempty(uri.host) && isempty(uri.userinfo) && isempty(uri.query) && isempty(uri.fragment) && uri.path in ("", "/") ||
-        throw(ArgumentError("Mesh endpoints must be HTTP(S) origins without credentials."))
-    uri.scheme == "https" || settings.allow_plaintext || uri.host in ("127.0.0.1", "localhost", "::1") ||
-        throw(ArgumentError("Remote mesh HTTP requires an explicitly trusted encrypted overlay; use HTTPS otherwise."))
-    String(rstrip(String(address), '/'))
+    plaintext = uri.scheme == "http" && (settings.allow_plaintext || uri.host in ("127.0.0.1", "localhost", "::1"))
+    string(HTTP.URI(; scheme=plaintext ? "http" : "https", host=uri.host, port=uri.port))
 end
 
 function Node(root, directory, settings::Settings, execute)
     rootdirectory = mkpath(abspath(directory); mode=0o700)
-    lease = Lease(joinpath(rootdirectory, "daemon.lock"))
-    try
-        store = Store(rootdirectory)
-        id = secret(joinpath(store.directory, "identity"), () -> string(uuid4()))
-        tokenpath = isempty(settings.token_file) ? joinpath(store.directory, "token") : abspath(expanduser(settings.token_file))
-        token = secret(tokenpath, () -> bytes2hex(rand(RandomDevice(), UInt8, 32)))
-        ncodeunits(token) >= 32 || throw(ArgumentError("Mesh credentials must contain at least 32 bytes."))
-        knownpath = joinpath(store.directory, "peers.json")
-        known = isfile(knownpath) ? String[JSON.parse(read(knownpath, String))...] : String[]
-        addresses = Set(endpoint(value, settings) for value in union(settings.seeds, known))
-        measure = zero(clock())
-        state = State(Dict{String,Peer{typeof(measure)}}(), addresses, Dict{String,Replica}(), store.index[].epoch, 1, Dict{String,Requirements{typeof(measure)}}(), Dict{String,Task}(), Dict{String,Progress}(), Dict{String,String}(), "")
-        Node(id, abspath(root), store, settings, token, execute, Base.Lockable(state), ReentrantLock(), Threads.Atomic{Bool}(false), Ref{HTTP.Server}(), Ref{Task}(), lease)
-    catch
-        close(lease)
-        rethrow()
-    end
+    store = Store(rootdirectory)
+    id = secret(joinpath(store.directory, "identity"), () -> string(uuid4()))
+    tokenpath = isempty(settings.token_file) ? joinpath(store.directory, "token") : abspath(expanduser(settings.token_file))
+    token = secret(tokenpath, () -> bytes2hex(rand(RandomDevice(), UInt8, 32)))
+    knownpath = joinpath(store.directory, "peers.json")
+    known = isfile(knownpath) ? String[JSON.parse(read(knownpath, String))...] : String[]
+    addresses = Set(endpoint(value, settings) for value in union(settings.seeds, known))
+    measure = zero(clock())
+    state = State(Dict{String,Peer{typeof(measure)}}(), addresses, Dict{String,Replica}(), store.index[].epoch, 1, Dict{String,Requirements{typeof(measure)}}(), Dict{String,Task}(), Dict{String,Progress}(), "")
+    lease = mkpidlock(joinpath(rootdirectory, "daemon.pid"); wait=false, mode=0o600)
+    Node(id, abspath(root), store, settings, token, execute, Base.Lockable(state), ReentrantLock(), Threads.Atomic{Bool}(false), Ref{HTTP.Server}(), Ref{Task}(), lease)
 end
 
 struct Inventory
@@ -209,13 +190,9 @@ struct SyncPage
     offset::Int
     total::Int
     changes::Vector{Change}
-    function SyncPage(epoch, offset, total, changes)
-        0 <= offset <= offset + length(changes) <= total || throw(ArgumentError("Invalid mesh delta range."))
-        new(epoch, offset, total, changes)
-    end
 end
 
-Change(value::AbstractVector) = Change(checkedhash(value[1]), value[2]::Bool)
+Change(value::AbstractVector) = Change(address(value[1]), value[2]::Bool)
 SyncPage(value::AbstractDict) = SyncPage(String(value["epoch"]), Int(value["offset"]), Int(value["total"]), Change[Change(change) for change in value["changes"]])
 through(page::SyncPage) = page.offset + length(page.changes)
 blockids(page::SyncPage) = String[change.id for change in page.changes if !change.version]
@@ -225,7 +202,6 @@ wire(page::SyncPage) = Dict("epoch" => page.epoch, "offset" => page.offset, "tot
 function page(index::Index, cursor::SyncCursor, limit)
     offset = cursor.epoch == index.epoch ? cursor.offset : 0
     total = length(index.changes)
-    0 <= offset <= total || throw(ArgumentError("Mesh cursor exceeds its inventory."))
     SyncPage(index.epoch, offset, total, index.changes[(offset + 1):min(total, offset + limit)])
 end
 
@@ -246,17 +222,15 @@ function learn!(node, state, addresses)
 end
 
 function remember!(node, state, value, elapsed, epoch)
-    value["schema"] == 2 || throw(ArgumentError("Incompatible mesh protocol."))
     remote = value["peer"]
     address = endpoint(String(remote["endpoint"]), node.settings)
     id = String(remote["id"])
-    id != node.id || throw(ArgumentError("Peer identity is duplicated; each machine needs its own state directory."))
     replica = replica!(state, address, epoch)
     peer = Peer(id, address, Capabilities(remote["capabilities"]), Int(remote["slots"]), Int64(remote["free_memory"]),
         float(elapsed), restorecost(remote["cost"]), clock(), true, replica.blocks)
     state.peers[peer.id] = peer
+    delete!(state.peers, node.id)
     learn!(node, state, [address; String.(value["endpoints"])])
-    delete!(state.failures, address)
     peer
 end
 
@@ -269,11 +243,8 @@ function manifest(node::Node, state, address)
 end
 
 function manifest(node::Node, state, request::AbstractDict)
-    request["schema"] == 2 || throw(ArgumentError("Incompatible mesh protocol."))
-    request["id"] != node.id || throw(ArgumentError("Duplicate peer identity."))
     address = endpoint(String(request["endpoint"]), node.settings)
     limit = min(node.settings.sync_batch, Int(request["limit"]))
-    limit > 0 || throw(ArgumentError("Mesh delta limit must be positive."))
     learn!(node, state, [address; String.(request["endpoints"])])
     replica = replica!(state, address, String(request["epoch"]))
     delta = page(node.store.index[], SyncCursor(request["cursor"]), limit)
@@ -281,55 +252,39 @@ function manifest(node::Node, state, request::AbstractDict)
 end
 
 function apply!(node, state, address, delta::SyncPage)
-    replica = state.replicas[address]
-    replica.epoch == delta.epoch && delta.offset <= replica.offset || throw(ArgumentError("Mesh delta cursor changed; reconcile again."))
-    length(delta.changes) <= node.settings.sync_batch || throw(ArgumentError("Mesh delta exceeds the configured batch."))
-    blocks = blockids(delta)
-    versions = versionids(delta)
-    all(id -> haskey(node.store, id), blocks) || throw(ArgumentError("Mesh delta has missing blocks."))
-    merge!(node.store, versions)
-    all(in(node.store.index[].complete), versions) || throw(ArgumentError("Mesh delta has incomplete version dependencies."))
-    union!(replica.blocks, blocks)
-    union!(replica.versions, versions)
-    replica.offset = max(replica.offset, through(delta))
+    replica = replica!(state, address, delta.epoch)
+    merge!(node.store, versionids(delta))
+    content = inventory(node, state)
+    present(change) = change.id in (change.version ? content.versions : content.blocks)
+    start = replica.offset - delta.offset
+    accepted = Iterators.takewhile(present, Iterators.drop(delta.changes, max(start, 0)))
+    if start >= 0
+        for change in accepted
+            push!(change.version ? replica.versions : replica.blocks, change.id)
+            replica.offset += 1
+        end
+    end
     SyncCursor(replica)
 end
 
 function acknowledge!(state, address, delta, reply)
     cursor = SyncCursor(reply["cursor"])
-    cursor.epoch == delta.epoch && cursor.offset >= through(delta) || throw(ArgumentError("Peer did not acknowledge the mesh delta."))
     replica = replica!(state, address, String(reply["epoch"]))
-    union!(replica.blocks, blockids(delta))
-    union!(replica.versions, versionids(delta))
+    count = cursor.epoch == delta.epoch ? max(0, cursor.offset - delta.offset) : 0
+    for change in Iterators.take(delta.changes, count)
+        push!(change.version ? replica.versions : replica.blocks, change.id)
+    end
     replica
 end
 
-struct LimitedBuffer <: IO
-    io::IOBuffer
-    limit::Int
-end
-
-function Base.unsafe_write(buffer::LimitedBuffer, pointer::Ptr{UInt8}, count::UInt)
-    count <= buffer.limit - position(buffer.io) || throw(ArgumentError("Mesh response exceeds the configured byte limit."))
-    unsafe_write(buffer.io, pointer, count)
-end
-
-function Base.write(buffer::LimitedBuffer, value::UInt8)
-    position(buffer.io) < buffer.limit || throw(ArgumentError("Mesh response exceeds the configured byte limit."))
-    write(buffer.io, value)
-end
-
 function request(node, address, method, path, body=UInt8[])
-    length(body) <= node.settings.max_body_bytes || throw(ArgumentError("Mesh request exceeds the configured byte limit."))
-    output = LimitedBuffer(IOBuffer(), node.settings.max_body_bytes)
-    response = HTTP.request(method, endpoint(address, node.settings) * path,
+    output = IOBuffer(; maxsize=node.settings.max_body_bytes)
+    HTTP.request(method, endpoint(address, node.settings) * path,
         ["Authorization" => "Bearer " * node.token, "Content-Type" => "application/json"], body;
         connect_timeout=node.settings.timeout_seconds, request_timeout=node.settings.timeout_seconds,
         response_stream=output, max_decompressed_size=node.settings.max_body_bytes,
-        retry=false, redirect=false, cookies=false, status_exception=false)
-    payload = take!(output.io)
-    200 <= response.status < 300 || throw(ErrorException("Mesh peer returned HTTP $(response.status): $(String(payload))"))
-    payload
+        retry=false, redirect=false, cookies=false)
+    take!(output)
 end
 
 post(node, address, path, data) = JSON.parse(String(request(node, address, "POST", path, bytes(data))))
@@ -343,15 +298,14 @@ function exchange!(node::Node, address)
     missing = access(_ -> filter(id -> !haskey(node.store, id), blockids(incoming)), node)
     for id in missing
         payload = request(node, address, "GET", "/blocks/" * id)
-        access(_ -> put!(node.store, id, payload), node)
+        access(_ -> put!(node.store, payload), node)
     end
     access(state -> apply!(node, state, peer.endpoint, incoming), node)
     outgoing = access(_ -> page(node.store.index[], SyncCursor(remote["cursor"]), Int(remote["limit"])), node)
     if !isempty(outgoing.changes)
         offered = blockids(outgoing)
         missing = String.(post(node, address, "/missing", offered))
-        issubset(missing, offered) || throw(ArgumentError("Peer requested unadvertised blocks."))
-        for id in missing
+        for id in intersect(offered, missing)
             payload = access(_ -> read(node.store, id), node)
             request(node, address, "PUT", "/blocks/" * id, payload)
         end
@@ -360,18 +314,6 @@ function exchange!(node::Node, address)
     end
     (through(incoming) < incoming.total || through(outgoing) < outgoing.total) && notify(node.store.changed)
     peer
-end
-
-function failure!(node, address, error)
-    access(node) do state
-        state.failures[address] = sprint(showerror, error)
-        for (id, peer) in state.peers
-            if peer.endpoint == address
-                state.peers[id] = Peer(peer.id, peer.endpoint, peer.capabilities, peer.slots, peer.free_memory, peer.latency, peer.cost, peer.observed, false, peer.blocks)
-            end
-        end
-        state.failures[address]
-    end
 end
 
 function neighbors!(state, fanout, target)
@@ -388,12 +330,7 @@ function repair!(node::Node; target="")
     lock(node.exchanges) do
         addresses = access(state -> neighbors!(state, node.settings.fanout, target), node)
         @sync for address in addresses
-            Threads.@spawn try
-                exchange!(node, address)
-            catch error
-                error isa InterruptException && rethrow()
-                failure!(node, address, error)
-            end
+            Threads.@spawn exchange!(node, address)
         end
     end
     node
@@ -413,7 +350,7 @@ function status(node::Node)
     view = snapshot(node)
     access(node) do state
         Dict("id" => node.id, "endpoint" => state.endpoint, "snapshot" => wire(view), "active" => sort!(collect(keys(state.active))),
-            "failures" => merge(node.store.index[].failures, state.failures), "versions" => length(node.store.index[].registered), "blocks" => length(node.store.index[].blocks),
+            "versions" => length(node.store.index[].registered), "blocks" => length(node.store.index[].blocks),
             "desired_replicas" => node.settings.replicas)
     end
 end
@@ -448,7 +385,6 @@ function resultrecords(node, id, content)
 end
 
 function outcome(node::Node, id)
-    checkedhash(id)
     access(node) do state
         content = inventory(node, state)
         tasks = records(node, state, "task/" * id, content)
@@ -472,16 +408,8 @@ function outcome(node::Node, id)
             "unknown"
         elseif isempty(logs)
             "pending"
-        elseif !Work(only(requests)).replayable
-            "indeterminate"
-        elseif !isempty(cancellations) && all(value -> value["status"] != "running", logs)
-            "cancelled"
-        elseif length(logs) >= node.settings.max_attempts
-            "exhausted"
-        elseif any(value -> value["status"] == "running", logs)
-            "indeterminate"
         else
-            "retrying"
+            "indeterminate"
         end
         Dict("id" => id, "status" => status, "work" => requests, "cancellation_requested" => !isempty(cancellations), "results" => isempty(pending) ? data : Any[], "pending_results" => pending, "attempts" => logs)
     end
@@ -520,13 +448,10 @@ function reserve!(node, work)
         content = inventory(node, state)
         peer = localpeer(node, state, content)
         view = snapshot(node, state, content)
-        attempts = [JSON.parse(String(value.bytes)) for value in records(node, state, "attempt/" * work.id * "/", content)]
-        localattempts = filter(value -> value["peer"] == node.id, attempts)
-        retry = work.replayable && length(attempts) < node.settings.max_attempts &&
-            all(value -> time() - value["at"] >= node.settings.retry_seconds, localattempts)
+        attempts = records(node, state, "attempt/" * work.id * "/", content)
         iscomplete = length(content.versions) == length(node.store.index[].registered)
         isavailable = node.running[] && selected(node, work, view) == node.id && !haskey(state.active, work.id) && isempty(reasons(peer, work.requirements, view)) &&
-            (work.replayable || iscomplete) && (isempty(attempts) || retry) && isempty(resultrecords(node, work.id, content)) &&
+            (work.replayable || iscomplete) && isempty(attempts) && isempty(resultrecords(node, work.id, content)) &&
             isempty(records(node, state, "cancel/" * work.id, content)) && all(in(content.blocks), work.requirements.data)
         if isavailable
             attempt = string(uuid4())
@@ -543,19 +468,12 @@ end
 
 function execute!(node, work, attempt)
     try
-        try
-            before = access(state -> Set(inventory(node, state).versions), node)
-            value = node.execute(node, work)
-            access(node) do state
-                required = sort!(collect(setdiff(inventory(node, state).versions, before)))
-                commit!(node.store, "result/" * work.id, bytes(Dict("attempt" => attempt, "peer" => node.id, "value" => value, "dependencies" => required)); parents=String[], author=node.id)
-                commit!(node.store, "attempt/" * work.id * "/" * attempt, bytes(Dict("attempt" => attempt, "peer" => node.id, "status" => "complete", "at" => time())); author=node.id)
-            end
-        catch error
-            access(node) do _
-                commit!(node.store, "attempt/" * work.id * "/" * attempt,
-                    bytes(Dict("attempt" => attempt, "peer" => node.id, "status" => "failed", "at" => time(), "error" => sprint(showerror, error))); author=node.id)
-            end
+        before = access(state -> Set(inventory(node, state).versions), node)
+        value = node.execute(node, work)
+        access(node) do state
+            required = sort!(collect(setdiff(inventory(node, state).versions, before)))
+            commit!(node.store, "result/" * work.id, bytes(Dict("attempt" => attempt, "peer" => node.id, "value" => value, "dependencies" => required)); parents=String[], author=node.id)
+            commit!(node.store, "attempt/" * work.id * "/" * attempt, bytes(Dict("attempt" => attempt, "peer" => node.id, "status" => "complete", "at" => time())); author=node.id)
         end
         repair!(node)
     finally
@@ -565,20 +483,16 @@ function execute!(node, work, attempt)
 end
 
 function step!(node::Node)
-    access(state -> filter!(entry -> !istaskdone(last(entry)), state.tasks), node)
-    access(state -> prune!(node, state), node)
+    finished = access(node) do state
+        prune!(node, state)
+        ids = [id for (id, task) in state.tasks if istaskdone(task)]
+        [pop!(state.tasks, id) for id in ids]
+    end
+    foreach(wait, finished)
     jobs = access(_ -> collect(node.store.index[].jobs), node)
-    for id in jobs
-        try
-            for value in records(node, "task/" * id)
-                work = Work(JSON.parse(String(value.bytes)))
-                value.version.key == "task/" * work.id || throw(ArgumentError("Task address mismatch."))
-                reserve!(node, work)
-            end
-        catch error
-            error isa InterruptException && rethrow()
-            access(state -> state.failures["task/" * id] = sprint(showerror, error), node)
-        end
+    for id in jobs, value in records(node, "task/" * id)
+        work = Work(JSON.parse(value.bytes))
+        reserve!(node, work)
     end
     node
 end
@@ -587,18 +501,13 @@ function maintain!(node)
     timer = Timer(_ -> notify(node.store.changed), node.settings.interval_seconds; interval=node.settings.interval_seconds)
     lastscrub = clock()
     try
-        for _ in Iterators.takewhile(_ -> node.running[], Iterators.repeated(node))
-            try
-                if clock() - lastscrub >= node.settings.scrub_seconds
-                    access(_ -> scrub!(node.store), node)
-                    lastscrub = clock()
-                end
-                repair!(node)
-                step!(node)
-            catch error
-                error isa InterruptException && rethrow()
-                access(state -> state.failures["maintenance"] = sprint(showerror, error), node)
+        while node.running[]
+            if clock() - lastscrub >= node.settings.scrub_seconds
+                access(_ -> scrub!(node.store), node)
+                lastscrub = clock()
             end
+            repair!(node)
+            step!(node)
             wait(node.store.changed)
         end
     finally
@@ -608,44 +517,32 @@ function maintain!(node)
 end
 
 function start!(node::Node)
+    server = HTTP.serve!(request -> respond(node, request), node.settings.bind, node.settings.port;
+        max_body_bytes=node.settings.max_body_bytes, read_header_timeout=node.settings.timeout_seconds,
+        read_timeout=node.settings.timeout_seconds, write_timeout=node.settings.timeout_seconds, idle_timeout=node.settings.timeout_seconds, invokelatest=true)
+    node.server[] = server
+    address = isempty(node.settings.advertise) ? string(HTTP.URI(; scheme="http", host=node.settings.bind, port=string(HTTP.port(server)))) : node.settings.advertise
+    access(state -> state.endpoint = endpoint(address, node.settings), node)
     node.running[] = true
-    try
-        server = HTTP.serve!(request -> respond(node, request), node.settings.bind, node.settings.port;
-            max_body_bytes=node.settings.max_body_bytes, read_header_timeout=node.settings.timeout_seconds,
-            read_timeout=node.settings.timeout_seconds, write_timeout=node.settings.timeout_seconds, idle_timeout=node.settings.timeout_seconds, invokelatest=true)
-        node.server[] = server
-        address = isempty(node.settings.advertise) ? string(HTTP.URI(; scheme="http", host=node.settings.bind, port=string(HTTP.port(server)))) : node.settings.advertise
-        access(state -> state.endpoint = endpoint(address, node.settings), node)
-        node.maintenance[] = Threads.@spawn maintain!(node)
-    catch
-        stop!(node)
-        rethrow()
-    end
+    node.maintenance[] = Threads.@spawn maintain!(node)
     node
-end
-
-function settle!(node, task, key)
-    try
-        wait(task)
-    catch error
-        access(state -> state.failures[key] = sprint(showerror, error), node)
-    end
-    task
 end
 
 function stop!(node::Node)
     node.running[] = false
     notify(node.store.changed)
     isassigned(node.server) && HTTP.forceclose(node.server[])
-    isassigned(node.maintenance) && settle!(node, node.maintenance[], "maintenance")
-    tasks = access(state -> collect(state.tasks), node)
-    foreach(pair -> settle!(node, last(pair), "task/" * first(pair)), tasks)
+    isassigned(node.maintenance) && wait(node.maintenance[])
+    foreach(wait, access(state -> collect(values(state.tasks)), node))
     node
 end
 
 function Base.close(node::Node)
-    node.running[] && stop!(node)
-    close(node.lease)
+    try
+        node.running[] && stop!(node)
+    finally
+        close(node.lease)
+    end
     node
 end
 
@@ -657,11 +554,7 @@ function respond(node, request::HTTP.Request)
     if expected != actual
         HTTP.Response(401)
     else
-        try
-            dispatch(node, Val(Symbol(request.method)), split(HTTP.URI(request.target).path, '/'; keepempty=false), Vector{UInt8}(request.body))
-        catch error
-            HTTP.Response(400, ["Content-Type" => "application/json"], canonical(Dict("error" => sprint(showerror, error))))
-        end
+        dispatch(node, Val(Symbol(request.method)), split(HTTP.URI(request.target).path, '/'; keepempty=false), Vector{UInt8}(request.body))
     end
 end
 
@@ -672,8 +565,8 @@ end
 
 dispatch(node, method, path::Val, body) = HTTP.Response(404)
 dispatch(node, ::Val{:GET}, ::Val{:snapshot}, body) = response(status(node))
-dispatch(node, ::Val{:GET}, ::Val{:block}, id, body) = HTTP.Response(200, access(_ -> read(node.store, checkedhash(id)), node))
-dispatch(node, ::Val{:PUT}, ::Val{:block}, id, body) = response(Dict("hash" => access(_ -> put!(node.store, checkedhash(id), body), node)))
+dispatch(node, ::Val{:GET}, ::Val{:block}, id, body) = HTTP.Response(200, access(_ -> read(node.store, id), node))
+dispatch(node, ::Val{:PUT}, ::Val{:block}, id, body) = response(Dict("hash" => access(_ -> put!(node.store, body), node)))
 
 function dispatch(node, ::Val{:POST}, ::Val{:exchange}, body)
     value = JSON.parse(String(body))
@@ -681,8 +574,7 @@ function dispatch(node, ::Val{:POST}, ::Val{:exchange}, body)
 end
 
 function dispatch(node, ::Val{:POST}, ::Val{:missing}, body)
-    ids = checkedhash.(JSON.parse(String(body)))
-    length(ids) <= node.settings.sync_batch || throw(ArgumentError("Mesh delta exceeds the configured batch."))
+    ids = Base.first(address.(JSON.parse(body)), node.settings.sync_batch)
     response(access(_ -> filter(id -> !haskey(node.store, id), ids), node))
 end
 

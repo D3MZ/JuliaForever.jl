@@ -1,31 +1,10 @@
 const CODEX_MEDIA_ROOT = "https://chatgpt.com/backend-api"
 
-function codexauthorized(send; credential=codexcredential)
-    token = credential(; refreshToken=false)
-    response = send(token)
-    if response.status == 401
-        token = credential(; refreshToken=true)
-        response = send(token)
-    end
-    (; response, token)
-end
-
 function codexmedia(url, body, contenttype)
-    function send(token)
-        headers = [bearerheaders(token)..., "Content-Type" => contenttype,
-            "Accept" => "application/json", "originator" => "julia_forever"]
-        HTTP.post(url; headers, body, retry=false, redirect=false, status_exception=false,
-            connect_timeout=10, request_timeout=90)
-    end
-    try
-        response = codexauthorized(send).response
-        response.status in (401, 403) && throw(CodexError("Codex media authorization failed. Check `codex login status`."))
-        response.status == 200 || throw(CodexError("Codex media returned HTTP $(response.status). Retry the request."))
-        jsoninput(String(response.body))
-    catch error
-        error isa Union{CodexError,InterruptException} && rethrow()
-        throw(CodexError("Codex media request failed."))
-    end
+    headers = [bearerheaders(codexcredential())..., "Content-Type" => contenttype,
+        "Accept" => "application/json", "originator" => "julia_forever"]
+    response = HTTP.post(url; headers, body, retry=false, redirect=false, connect_timeout=10, request_timeout=90)
+    jsoninput(String(response.body))
 end
 
 struct CodexImages
@@ -35,14 +14,12 @@ end
 function (images::CodexImages)(request)
     prompt = strip(request.arguments.prompt)
     assets = assetsource(get(request.run.agent.plugins, :assets, nothing))
-    isempty(prompt) ? (; error="Enter an image prompt.") : generated(assets, images, generateimage(prompt))
+    generated(assets, images, generateimage(prompt))
 end
 
 function generateimage(prompt)
     response = codexmedia("$CODEX_MEDIA_ROOT/codex/images/generations", JSON.json((; prompt)), "application/json")
-    bytes = base64decode(only(response.data).b64_json)
-    imagemime(bytes) == "image/png" || throw(CodexError("Codex returned an invalid PNG."))
-    bytes
+    base64decode(only(response.data).b64_json)
 end
 
 generated(assets::Assets, images, bytes) = store(assets, "generated.png", "image/png", bytes)

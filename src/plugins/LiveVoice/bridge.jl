@@ -49,20 +49,15 @@ function delegatevoice!(respond, id, prompt, active)
         bridge.delegated = isempty(bridge.transcript) ? strip(prompt) : ""
         bridge.transcript = ""
         errormonitor(Threads.@spawn begin
-            answer = try
-                voiceanswer(bridge, prompt)
-            catch error
-                error isa InterruptException && rethrow()
-                "Agent submission failed. Check the text conversation."
-            end
+            answer = voiceanswer(bridge, prompt)
             active() && respond(answer)
         end)
     end
 end
 
 function voicesender(socket)
-    guard = ReentrantLock()
-    packet -> lock(() -> HTTP.WebSockets.send(socket, JSON.json(packet)), guard)
+    gate = ReentrantLock()
+    packet -> lock(() -> HTTP.WebSockets.send(socket, JSON.json(packet)), gate)
 end
 
 function voiceevents(handle, socket, active, ready; starts=("session.updated",), deadline=Inf, stop=close)
@@ -70,11 +65,9 @@ function voiceevents(handle, socket, active, ready; starts=("session.updated",),
     connected() = active() && !HTTP.WebSockets.isclosed(socket)
     timer = Timer(_ -> (!active() || (!started && time() >= deadline)) && stop(socket), 0.05; interval=0.05)
     try
-        for message in socket
-            active() || break
-            event = jsoninput(message)
-            kind = get(event, :type, "")
-            kind == "session.closed" && break
+        events = (jsoninput(message) for message in socket)
+        for event in Iterators.takewhile(event -> active() && event.type != "session.closed", events)
+            kind = event.type
             if !started && kind in starts
                 started = true
                 ready()

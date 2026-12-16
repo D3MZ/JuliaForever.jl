@@ -104,10 +104,6 @@ end
 @kwdef struct HistoryInput <: Arguments
     offset::Int
     limit::Int
-    function HistoryInput(offset, limit)
-        offset > 0 && limit > 0 || throw(ArgumentError("History offset and limit must be positive."))
-        new(offset, limit)
-    end
 end
 
 excerpt(value, bytes) = string(nameof(typeof(value)))

@@ -13,11 +13,9 @@ end
 terminalassets(model) = assetsource(get(terminalplugins(model.submit), :assets, nothing))
 
 function thumbnail!(model, id)
-    store = terminalassets(model)
-    for slot in slots(model.views[model.selected]), asset in model.views[slot].assets
-        asset.id == id && return thumbnail!(model, store, asset)
-    end
-    missing
+    assets = (asset for slot in slots(model.views[model.selected]) for asset in model.views[slot].assets)
+    found = iterate(Iterators.filter(asset -> asset.id == id, assets))
+    isnothing(found) ? missing : thumbnail!(model, terminalassets(model), first(found))
 end
 
 thumbnail!(model, ::Nothing, asset) = missing
@@ -42,17 +40,15 @@ function primethumbnails!(model, notice)
 end
 
 function terminalimage(path, mime, size)
-    bytes = isfile(path) ? open(path; lock=false) do io
+    bytes = open(path; lock=false) do io
         magickread(io, rasterinput(mime), "-auto-orient", "-thumbnail", "$(size)x$(size)>", "-colorspace", "sRGB", "-depth", "8", "-format", "%w %h\n", "-write", "info:-", "rgba:-")
-    end : UInt8[]
-    isempty(bytes) && return Matrix{ColorRGBA}(undef, 0, 0)
+    end
     input = IOBuffer(bytes)
     width, height = parse.(Int, split(readline(input)))
     permutedims(reshape(reinterpret(ColorRGBA, read(input)), width, height))
 end
 
 function appendreply!(lines, figures, layout, text; live=false)
-    !live && !hasvisual(text) && return append!(lines, replyrows(layout.activity, text, layout.width))
     parts, tail = replyparts(text; live)
     for part in parts
         appendvisual!(lines, figures, layout, part)
@@ -62,6 +58,8 @@ function appendreply!(lines, figures, layout, text; live=false)
             for row in eachsplit(tail, '\n')
                 visualrow!(lines, layout.width, [Span(row, tstyle(:text))])
             end
+        elseif isempty(parts)
+            append!(lines, replyrows(layout.activity, text, layout.width))
         else
             appendvisual!(lines, figures, layout, tail)
         end
@@ -83,10 +81,6 @@ function visualrow!(lines, width, parts)
         push!(lines, width > 2 ? [visualrail(); row] : row)
     end
     lines
-end
-
-function appendvisual!(lines, figures, layout, problem::VisualProblem)
-    visualrow!(lines, layout.width, [Span(problem.message, tstyle(:warning))])
 end
 
 sourceline(::Nothing) = Span[]
@@ -129,7 +123,8 @@ end
 
 function drawfigure!(monitor, figure::GalleryFigure, frame, area, rows)
     started = time_ns()
-    for image in figure.images
+    visible(image) = bottom(image.rect) >= first(rows) && image.rect.y <= last(rows)
+    for image in Iterators.filter(visible, figure.images)
         drawphoto!(frame, area, rows, image)
     end
     monitor.inline += time_ns() - started
@@ -139,7 +134,6 @@ end
 function drawphoto!(frame, area, rows, image)
     rect, pixels, cached = image.rect, image.pixels, image.cached
     top, stop = max(rect.y, first(rows)), min(bottom(rect), last(rows))
-    top > stop && return nothing
     visible = (top - rect.y + 1):(stop - rect.y + 1)
     if cached[] === nothing || first(cached[]) != visible
         widget = PixelImage(rect.width, length(visible); bg=TRANSPARENT)

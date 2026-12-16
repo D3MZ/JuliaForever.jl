@@ -46,7 +46,6 @@ function componentcatalog(controller::ComponentController)
 end
 
 function setcomponent!(controller::ComponentController, name::Symbol, enabled::Bool)
-    enabled || name ∉ dependencies(ComponentController) || throw(ArgumentError("Required by the active harness."))
     setplugin!(controller.host.registry, name, enabled)
     componentcatalog(controller)
 end
@@ -123,8 +122,8 @@ end
 
 function webstate(controller::ComponentController, selected::Symbol; workspace=nothing)
     snapshot = webstate(controller; workspace)
-    any(session -> session.id == string(selected), snapshot.sessions) || throw(ArgumentError("Choose an existing session."))
-    merge(snapshot, (; active=string(selected)))
+    session = only(session for session in snapshot.sessions if session.id == string(selected))
+    merge(snapshot, (; active=session.id))
 end
 
 dispatchcommand(host, selected, action, argument, workspace::WebWorkspace, signal) = dispatchcommand(host, selected, action, argument)
@@ -164,13 +163,11 @@ function webprompt(host, selected, message, workspace, signal)
         submit(host, session, input; client=WEB_CLIENT[], adapt)
     else
         targets = webconversation(state, state.sessions[session], nothing).targets
-        matches = filter(item -> lowercase(item.name) == lowercase("@$(address[1])"), targets)
-        if length(matches) != 1
-            InvalidCommand("Choose a unique thread or connected computer with @.")
-        elseif only(matches).peer
-            enqueue!(host, session, PeerMessage(only(matches).id, ChatMessage(input)), identity; client=WEB_CLIENT[])
+        recipient = only(item for item in targets if lowercase(item.name) == lowercase("@$(address[1])"))
+        if recipient.peer
+            enqueue!(host, session, PeerMessage(recipient.id, ChatMessage(input)), identity; client=WEB_CLIENT[])
         else
-            enqueue!(host, session, WebReply(Symbol(only(matches).id), input), adapt; client=WEB_CLIENT[])
+            enqueue!(host, session, WebReply(Symbol(recipient.id), input), adapt; client=WEB_CLIENT[])
         end
     end
 end
@@ -197,7 +194,6 @@ webservice(harness, ::Val{:access}) = harness.state.value[].access
 webservice(harness, ::Val{:theme}) = palette(hoststate(harness).agent.settings)
 
 function serveweb(harness::Host; controller=ComponentController(harness), events=nothing, options...)
-    requireplugins(hoststate(harness).agent.plugins, dependencies(ComponentController))
     activity!(harness)
     stream = events === nothing ? subscribe(harness) : events
     workspace = WebWorkspace()

@@ -55,9 +55,8 @@ end
 const WebInterface = Web
 websnapshot() = (active="main", sessions=(), model=(id="", protocol=""), tools=())
 webcatalogue() = (components=(), generation=0)
-webunconfigured(name, enabled) = throw(ArgumentError("Component mergesettings is unavailable."))
 
-function Web(submit; events=nothing, snapshot=websnapshot, catalogue=webcatalogue, configure=webunconfigured, targeted=nothing, service=Returns(nothing), on_incident=nothing)
+function Web(submit; events=nothing, snapshot=websnapshot, catalogue=webcatalogue, configure=nothing, targeted=nothing, service=Returns(nothing), on_incident=nothing)
     fallback = (; voice=(open, session, client) -> open(), submit=(session, text) -> submit(text), snapshot=session -> snapshot(), asset=(session, id) -> nothing, exists=Returns(true), chat=identity)
     scoped = merge(fallback, something(targeted, (;)))
     Web(submit, events, snapshot, catalogue, configure, scoped, service, on_incident, Dict{String,NamedTuple}(), NamedTuple[], Dict{Symbol,NamedTuple}(), Dict{String,Notebook}(), Threads.Condition(), uuid4())
@@ -87,12 +86,7 @@ webrecord(interface, notice, ::Val) = webappend(interface, noticeview(notice), n
 
 function webobserve(interface, events::Channel)
     Threads.@spawn for notice in events
-        try
-            webrecord(interface, notice)
-        catch error
-            report!(interface.incidents, :web, :projection, error, catch_backtrace())
-            rethrow()
-        end
+        webrecord(interface, notice)
     end
 end
 
@@ -121,11 +115,9 @@ function webaccepted(interface, value, session, request)
     anchor!(interface, session, request, result.run)
     webjson(202, result)
 end
-webaccepted(interface, invalid::InvalidCommand, session, request) = failure(400, invalid.message)
 webheaders(mime, cache="no-store", extra...) = ["Content-Type" => mime, "Cache-Control" => cache, "X-Content-Type-Options" => "nosniff", extra...]
 webjson(status, value) = HTTP.Response(status, webheaders("application/json"), JSON.json(value))
-failure(status, message) = webjson(status, (; error=message))
-webmissing() = failure(404, "Not found.")
+webmissing() = HTTP.Response(404)
 
 function webasset(name, request; remote=false, sockets="ws: wss:", theme=DEFAULT_THEME)
     if name in ("index", "index.html")
@@ -194,84 +186,58 @@ end
 
 function respond(interface, ::Val{:POST}, ::Val{:runs}, request, path)
     id = websessionid(request)
-    selected = isempty(id) ? nothing : Symbol(id)
-    if selected !== nothing && !interface.targeted.exists(selected)
-        failure(400, "Choose an existing session.")
-    elseif !hasanchor(interface, id, request)
-        failure(400, "Save the notebook before submitting this passage.")
-    else
-        payload = submission(request, assetsource(interface.service(:assets)))
-        if payload isa AbstractString && isempty(strip(payload))
-            failure(400, "Enter a message or attach a file.")
-        else
-            value = selected === nothing ? invokelatest(interface.submit, payload) : invokelatest(interface.targeted.submit, selected, payload)
-            webaccepted(interface, value, id, request)
-        end
-    end
+    payload = submission(request, assetsource(interface.service(:assets)))
+    value = isempty(id) ? invokelatest(interface.submit, payload) : invokelatest(interface.targeted.submit, Symbol(id), payload)
+    webaccepted(interface, value, id, request)
 end
 
 function respond(interface, ::Val{:GET}, ::Val{:runs}, request, path)
-    if length(path) == 2
-        lock(interface.condition) do
-            id = HTTP.unescapeuri(path[2])
-            haskey(interface.runs, id) ? webjson(200, interface.runs[id]) : webmissing()
-        end
-    else
-        webmissing()
+    id = HTTP.unescapeuri(path[2])
+    lock(interface.condition) do
+        webjson(200, interface.runs[id])
     end
 end
 
 function respond(interface, ::Val{:POST}, ::Val{:components}, request, path)
-    name = HTTP.unescapeuri(get(path, 2, ""))
-    entries = Dict(entry.id => entry for entry in interface.catalogue().components)
-    length(path) == 2 && haskey(entries, name) ? webconfigure(interface, entries[name], JSON.parse(String(request.body))) : webmissing()
-end
-
-function webconfigure(interface, entry, payload)
-    if !(payload isa AbstractDict && get(payload, "enabled", nothing) isa Bool)
-        failure(400, "Expected an enabled boolean.")
-    elseif entry.required && !payload["enabled"]
-        failure(409, entry.reason)
-    else
-        interface.configure(Symbol(entry.id), payload["enabled"])
-        result = interface.catalogue()
-        webappend(interface, (; kind="components", value=result))
-        webjson(200, result)
-    end
+    name = HTTP.unescapeuri(path[2])
+    entries = Dict(entry.id => entry for entry in interface.catalogue().components if !entry.required)
+    entry = entries[name]
+    enabled = JSON.parse(String(request.body))["enabled"]::Bool
+    interface.configure(Symbol(entry.id), enabled)
+    result = interface.catalogue()
+    webappend(interface, (; kind="components", value=result))
+    webjson(200, result)
 end
 
 function webwait(interface, offset, waiting)
-    isvalid = 0 <= offset <= length(interface.feed)
-    if isvalid && waiting && offset == length(interface.feed)
+    if waiting && offset == length(interface.feed)
         timer = Timer(_ -> lock(() -> notify(interface.condition; all=true), interface.condition), 25)
         try wait(interface.condition) finally close(timer) end
     end
-    isvalid
 end
 
-webbatch(interface, ::Nothing, waiting) = failure(400, "Invalid event cursor.")
 function webbatch(interface, offset::Int, waiting, session="", revision=0)
     lock(interface.condition) do
         changed = haskey(interface.books, session) && length(interface.books[session].edits) != revision
-        webwait(interface, offset, waiting && !changed) ? (; cursor=length(interface.feed), events=interface.feed[offset + 1:end]) : webbatch(interface, nothing, waiting)
+        webwait(interface, offset, waiting && !changed)
+        (; cursor=length(interface.feed), events=interface.feed[offset + 1:end])
     end
 end
 
 function respond(interface, ::Val{:GET}, ::Val{:events}, request, path)
-    batch = webbatch(interface, tryparse(Int, get(path, 2, "0")), occursin("wait=true", request.target))
-    batch isa HTTP.Response ? batch : webjson(200, (; next=batch.cursor, batch.events))
+    batch = webbatch(interface, parse(Int, get(path, 2, "0")), occursin("wait=true", request.target))
+    webjson(200, (; next=batch.cursor, batch.events))
 end
 
 function respond(interface, ::Val{:GET}, ::Val{:view}, request, path)
     selected = websessionid(request)
     loadwebviews!()
     query = HTTP.URIs.queryparams(HTTP.URI(request.target))
-    offset = tryparse(Int, get(path, 2, string(lock(() -> length(interface.feed), interface.condition))))
-    waiting = get(query, "wait", "false") == "true"
     instance = HTTP.header(request, "X-JF-Instance", "")
-    isempty(instance) || instance == string(interface.instance) || return failure(409, "Server restarted.")
-    revision = tryparse(Int, get(query, "revision", "0"))
-    (offset === nothing || revision === nothing) && return failure(400, "Invalid view cursor.")
+    current = isempty(instance) || instance == string(interface.instance)
+    offset = current ? parse(Int, get(path, 2, string(lock(() -> length(interface.feed), interface.condition)))) : 0
+    revision = current ? parse(Int, get(query, "revision", "0")) : 0
+    waiting = current && get(query, "wait", "false") == "true"
     batch = webbatch(interface, offset, waiting, selected, revision)
     started = time_ns()
     response = webviewresponse(interface, batch, selected, query, offset, waiting, revision)
@@ -279,21 +245,26 @@ function respond(interface, ::Val{:GET}, ::Val{:view}, request, path)
     response
 end
 
-webviewresponse(interface, batch::HTTP.Response, selected, query, offset, waiting, revision) = batch
 function webviewresponse(interface, batch, selected, query, offset, waiting, revision)
-    if waiting && !isempty(selected) && all(event -> event.kind in ("delta", "account"), batch.events)
+    delta = waiting && !isempty(selected) && all(event -> event.kind in ("delta", "account"), batch.events)
+    if delta
         text = [event for event in batch.events if event.kind == "delta" && event.chat == selected && event.value.kind == "text"]
         drafts = lock(interface.condition) do
             batch.cursor == length(interface.feed) ?
                 Dict(id => draft for id in unique(event.session for event in text) for draft in (interface.projections[Symbol(id)].streaming,) if hasvisual(draft)) : nothing
         end
-        drafts === nothing || return webdeltaview(interface, selected, batch.cursor, text, drafts, revision)
+        isnothing(drafts) ? webfullview(interface, selected, query, offset, revision) : webdeltaview(interface, selected, batch.cursor, text, drafts, revision)
+    else
+        webfullview(interface, selected, query, offset, revision)
     end
+end
+
+function webfullview(interface, selected, query, offset, revision)
     snapshot = websnapshot(interface, selected; render=true)
     view = invokelatest(webviews, snapshot; componentquery=get(query, "components", ""), componentfilter=get(query, "filter", "All"), asset=interface.targeted.asset)
     controls = webcontrols(interface, snapshot.active, offset, snapshot.cursor)
-    page = pagechanges(interface, snapshot.active, revision, view.entries)
-    webjson(200, merge(Base.structdiff(view, NamedTuple{(:entries,)}), controls, page, (; instance=string(interface.instance), snapshot.cursor, theme=webtheme(interface).name, notices=webnotices(interface, offset, snapshot.cursor))))
+    page = pagechanges(interface, snapshot.active, revision)
+    webjson(200, merge(view, controls, page, (; instance=string(interface.instance), snapshot.cursor, theme=webtheme(interface).name, notices=webnotices(interface, offset, snapshot.cursor))))
 end
 
 function webdeltaview(interface, selected, cursor, events, drafts, revision)
@@ -311,35 +282,29 @@ function webnotices(interface, offset, cursor)
     end
 end
 
-function webdenial(request, loopback; upgrade=false)
+function webauthorized(request::HTTP.Request, loopback::Bool; upgrade=false)
     origin = HTTP.header(request, "Origin", "")
     authority = HTTP.header(request, "Host", "")
 
     localhost = occursin(r"^(127\.0\.0\.1|localhost|\[::1\])(:[0-9]{1,5})?$"i, authority)
     sameorigin = origin in ("http://$authority", "https://$authority")
-    if loopback && !localhost
-        (failure(403, "A loopback Host is required."),)
-    elseif !sameorigin && (upgrade || (request.method == "POST" && !isempty(origin)))
-        (failure(403, "A same-origin request is required."),)
-    else
-        ()
-    end
+    (!loopback || localhost) && (sameorigin || (!upgrade && (request.method != "POST" || isempty(origin))))
 end
 
 webpath(request) = first(eachsplit(request.target, '?'; limit=2))
 
 function respond(interface, request; loopback=false)
-    denied = webdenial(request, loopback)
-    isempty(denied) || return only(denied)
+    webauthorized(request, loopback) ? webroute(interface, request) : HTTP.Response(403)
+end
+
+function webroute(interface, request)
     path = split(webpath(request), '/'; keepempty=false)
     route = Symbol(get(path, 1, "index"))
     area = route in (:index, :state, :view, :events, :runs, :components) ? route : :request
     waiting = area in (:events, :view) && occursin("wait=true", request.target)
     started = time_ns()
-    response = webcatch(interface.incidents, area) do
-        ScopedValues.with(WEB_CLIENT => webclient(HTTP.header(request, "X-JF-Client", ""))) do
-            respond(interface, Val(Symbol(request.method)), Val(route), request, path)
-        end
+    response = ScopedValues.with(WEB_CLIENT => webclient(HTTP.header(request, "X-JF-Client", ""))) do
+        respond(interface, Val(Symbol(request.method)), Val(route), request, path)
     end
     waiting || observeweb!(interface.incidents, area, response, time_ns() - started)
     response
@@ -351,31 +316,14 @@ function observeweb!(sink, area, response, duration)
     nothing
 end
 
-const InvalidWebRequest = Union{ArgumentError,KeyError,BoundsError,JSON.ParseError}
-function webcatch(operation, sink, area)
-    try
-        operation()
-    catch error
-        error isa InvalidWebRequest || report!(sink, :web, area, error, catch_backtrace())
-        webrequesterror(error)
-    end
-end
-
-webrequesterror(error::ArgumentError) = failure(400, error.msg)
-webrequesterror(::Union{KeyError,BoundsError,JSON.ParseError}) = failure(400, "Invalid request.")
-function webrequesterror(error)
-    @error "Web request failed" exception=(error, catch_backtrace())
-    failure(500, "The request failed.")
-end
-
 function webupgrade(interface, stream, loopback, access)
     request = stream.message
     uri = HTTP.URI(request.target)
     launcher = interface.service(:live_voice)
-    denial = webdenial(request, loopback; upgrade=true)
+    authorized = webauthorized(request, loopback; upgrade=true)
     session = Symbol(get(HTTP.URIs.queryparams(uri), "session", ""))
-    if !isempty(denial) || uri.path != "/live-voice" || !(launcher isa SessionLauncher) || !interface.targeted.exists(session)
-        HTTP.setstatus(stream, isempty(denial) ? 404 : only(denial).status)
+    if !authorized || uri.path != "/live-voice" || !(launcher isa SessionLauncher) || !interface.targeted.exists(session)
+        HTTP.setstatus(stream, authorized ? 404 : 403)
         HTTP.startwrite(stream)
     else
         client = webclient(get(HTTP.URIs.queryparams(uri), "client", ""))
@@ -453,35 +401,22 @@ function webpublish(interface, server, publish, announce; options...)
     access === nothing && (access = WebAccess())
     port = publish isa WebProxy ? publish.port : 0
     origin = weblisten(interface, "127.0.0.1", port; access, options...)
-    tunnel = try
-        publish(weburl(origin), (url, status) -> begin
-            publish!(access, url)
-            announce(Val(:remote), WebPublication(weblink(access), status))
-        end)
-    catch
-        HTTP.forceclose(origin)
-        rethrow()
+    function update(url, status)
+        publish!(access, url)
+        announce(Val(:remote), WebPublication(weblink(access), status))
     end
-    if tunnel isa Union{Nothing,WebPublication}
-        HTTP.forceclose(origin)
-        server
-    else
-        PublishedWeb(server, origin, tunnel, access)
-    end
+    update(status) = update("", status)
+    tunnel = publish(weburl(origin), update)
+    PublishedWeb(server, origin, tunnel, access)
 end
 
-function serveweb(submit; host="127.0.0.1", port=DEFAULTS.web.standalone_port, events=nothing, snapshot=websnapshot, catalogue=webcatalogue, configure=webunconfigured, targeted=nothing, service=Returns(nothing), on_incident=nothing, publisher=nothing, announce=(kind, link) -> link, options...)
+function serveweb(submit; host="127.0.0.1", port=DEFAULTS.web.standalone_port, events=nothing, snapshot=websnapshot, catalogue=webcatalogue, configure=nothing, targeted=nothing, service=Returns(nothing), on_incident=nothing, publisher=nothing, announce=(kind, link) -> link, options...)
     loadwebviews!()
     interface = Web(submit; events, snapshot, catalogue, configure, targeted, service, on_incident)
     server = weblisten(interface, host, port; options...)
-    try
-        webobserve(interface, events)
-        announce(Val(:local), WebLink(weburl(server, host)))
-        webpublish(interface, server, publisher, announce; options...)
-    catch
-        HTTP.forceclose(server)
-        rethrow()
-    end
+    webobserve(interface, events)
+    announce(Val(:local), WebLink(weburl(server, host)))
+    webpublish(interface, server, publisher, announce; options...)
 end
 
 component(::Type{Web}, options) = serveweb

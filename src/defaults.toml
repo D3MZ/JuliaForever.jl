@@ -25,8 +25,6 @@ timeout_seconds = 10
 freshness_seconds = 30
 wait_seconds = 300
 max_body_bytes = 16777216
-max_attempts = 3
-retry_seconds = 5
 restart_seconds = 60
 restart_attempts = 3
 allow_plaintext = false
@@ -97,7 +95,6 @@ request_timeout_seconds = 0
 
 [model_catalogue]
 refresh_seconds = 86400
-retry_seconds = 300
 connect_timeout_seconds = 5
 request_timeout_seconds = 15
 
@@ -105,7 +102,6 @@ request_timeout_seconds = 15
 enabled = true
 endpoint = "https://openrouter.ai/api/v1/models"
 refresh_seconds = 86400
-retry_seconds = 300
 timeout_seconds = 5
 
 [read]
@@ -154,7 +150,6 @@ slice_events = false
 [performance]
 repository = "D3MZ/JuliaForever.jl"
 request_seconds = 120
-repair_attempts = 3
 repair_turns = 24
 repair_seconds = 600
 benchmark_samples = 3
@@ -162,7 +157,6 @@ julia = "julia"
 web_response_ms = 500
 sustained_frames = 3
 trace_frames = 60
-stack_frames = 12
 diagnosis_bytes = 2048
 
 [questions]

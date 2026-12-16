@@ -22,17 +22,12 @@ voicekeys(bindings, plugins) = merge(bindings,
     Dict{Tuple{Symbol,Char},Symbol}(key => action for (key, action, role) in (((:ctrl, 'g'), :dictate, :dictation), ((:ctrl, 't'), :voice, :live_voice))
         if haskey(plugins, role) && !haskey(bindings, key)))
 
+microphone(::Val{:Darwin}) = ("avfoundation", ":default")
+microphone(::Val{:Linux}) = ("pulse", "default")
+
 function microphone(rate)
-    ffmpeg = Sys.which("ffmpeg")
-    ffmpeg === nothing && throw(CodexError("Install FFmpeg to use the microphone."))
-    format, device = if Sys.isapple()
-        "avfoundation", ":default"
-    elseif Sys.islinux()
-        "pulse", "default"
-    else
-        throw(CodexError("Microphone capture is supported on macOS and Linux."))
-    end
-    open(pipeline(ignorestatus(`$ffmpeg -nostdin -v error -f $format -i $device -ac 1 -ar $rate -f s16le pipe:1`); stderr=devnull), "r")
+    format, device = microphone(Val(Sys.KERNEL))
+    open(pipeline(`ffmpeg -nostdin -v error -f $format -i $device -ac 1 -ar $rate -f s16le pipe:1`; stderr=devnull), "r")
 end
 
 function dictationlevel(samples)
@@ -54,10 +49,9 @@ end
 
 function capture(mic, voice, update)
     io = IOBuffer()
-    while !voice.stop[] && !eof(mic)
-        chunk = read(mic, 1280)
+    chunks = (read(mic, 1280) for _ in Iterators.takewhile(_ -> !voice.stop[] && !eof(mic), Iterators.repeated(mic)))
+    for chunk in Iterators.takewhile(chunk -> length(chunk) > 1, chunks)
         resize!(chunk, length(chunk) & ~1)
-        isempty(chunk) && break
         iszero(position(io)) && update(:listening, true)
         write(io, chunk)
         update(:level, dictationlevel(reinterpret(Int16, chunk)))
@@ -69,46 +63,35 @@ function recorddictation(voice, plugin, update)
     audio = voicecapture(voice, microphone(DICTATION_RATE)) do mic
         capture(mic, voice, update)
     end
-    if isempty(audio) && (voice.send[] || !voice.stop[])
-        update(:error, "No audio recorded. Check your microphone permissions.")
-    elseif voice.send[]
-        update(:done, plugin(wave(audio, DICTATION_RATE)))
-    elseif !voice.stop[]
-        update(:error, "Microphone capture stopped before dictation was submitted.")
-    end
+    voice.send[] && update(:done, plugin(wave(audio, DICTATION_RATE)))
     voice
 end
 
 readaudio(::Nothing, voice) = UInt8[]
 function readaudio(mic, voice)
     audio = read(mic, 1920)
-    isempty(audio) && !voice.stop[] && throw(CodexError("Microphone stopped. Check your microphone permissions."))
     resize!(audio, length(audio) & ~1)
 end
 
 voicecaption(update) = (role, text) -> update(:caption, "$role: $text")
 
 function recordlivevoice(voice, plugin, update)
-    ffplay = Sys.which("ffplay")
-    ffplay === nothing && throw(CodexError("Install FFplay (part of FFmpeg) to hear live voice."))
     speaker = mic = nothing
     try
         ready = () -> begin
             if !voice.stop[]
-                speaker = open(pipeline(ignorestatus(`$ffplay -loglevel error -nodisp -autoexit -analyzeduration 0 -probesize 32 -f s16le -ar $LIVE_AUDIO_RATE -ch_layout mono -i pipe:0`); stdout=devnull, stderr=devnull), "w")
+                speaker = open(pipeline(`ffplay -loglevel error -nodisp -autoexit -analyzeduration 0 -probesize 32 -f s16le -ar $LIVE_AUDIO_RATE -ch_layout mono -i pipe:0`; stdout=devnull, stderr=devnull), "w")
                 mic = microphone(LIVE_AUDIO_RATE)
                 update(:listening, true)
             end
             voice
         end
         play = audio -> begin
-            audio.sampleRate == LIVE_AUDIO_RATE && audio.numChannels == 1 || throw(CodexError("OpenAI sent an unsupported live audio format."))
             speaker === nothing || write(speaker, base64decode(audio.data))
         end
         plugin(() -> readaudio(mic, voice), play, voicecaption(update), ready, voice.stop)
     finally
-        for process in (mic, speaker)
-            process === nothing && continue
+        for process in Iterators.filter(!isnothing, (mic, speaker))
             killprocess(process)
             close(process)
         end
@@ -131,15 +114,10 @@ end
 
 function startvoice!(model, mode, plugin)
     voice = model.voice = TerminalVoice(mode, model.selected)
-    Threads.@spawn begin
-        update = (kind, value) -> (!voice.stop[] || kind ∈ (:done, :error)) ? queue!(model, Notice(voice.session, :voice, :terminal_voice, (voice, kind, value))) : voice
-        try
-            record!(model, voice, plugin, update, Val(mode))
-        catch error
-            error isa InterruptException && rethrow()
-            update(:error, voicemessage(error, "Voice session could not finish."))
-        end
-    end
+    errormonitor(Threads.@spawn begin
+        update = (kind, value) -> (!voice.stop[] || kind === :done) ? queue!(model, Notice(voice.session, :voice, :terminal_voice, (voice, kind, value))) : voice
+        record!(model, voice, plugin, update, Val(mode))
+    end)
     voice
 end
 
@@ -175,10 +153,8 @@ end
 
 function acceptvoice!(model, voice, kind, value)
     model.voice = nothing
-    if kind isa Val{:error}
-        attach!(model, value)
-    elseif voice.mode === :dictate
-        value === nothing || isempty(strip(value)) ? attach!(model, "No speech recognized.") : insertdictation!(model.input, value)
+    if voice.mode === :dictate
+        insertdictation!(model.input, value)
     else
         attach!(model, "Live voice ended.")
     end

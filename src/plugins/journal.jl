@@ -36,24 +36,18 @@ end
 
 JournalTail(id) = JournalTail(nothing, nothing, Session(id), Session(id), Event[], 0)
 
-struct JournalConflict <: Exception
-    session::Symbol
-end
-
-Base.showerror(io::IO, error::JournalConflict) = print(io, "Session history changed before commit: ", error.session)
-
-const JournalGuard = Lockable{JournalTail,ReentrantLock}
+const SessionTail = Lockable{JournalTail,ReentrantLock}
 
 abstract type AbstractJournal end
 
 struct Journal{B} <: AbstractJournal
     directory::String
     objects::ObjectStore
-    guards::Lockable{Dict{Symbol,JournalGuard},ReentrantLock}
+    tails::Lockable{Dict{Symbol,SessionTail},ReentrantLock}
     books::B
 end
 
-Journal(directory::AbstractString) = Journal(abspath(mkpath(directory)), ObjectStore(joinpath(directory, "objects")), Lockable(Dict{Symbol,JournalGuard}()), costbooks())
+Journal(directory::AbstractString) = Journal(abspath(mkpath(directory)), ObjectStore(joinpath(directory, "objects")), Lockable(Dict{Symbol,SessionTail}()), costbooks())
 journalpath(journal, id) = joinpath(journal.directory, bytes2hex(sha256(string(id))) * ".jls")
 @nospecializeinfer (journal::AbstractJournal)(operation::Symbol, @nospecialize(value)) = journaloperation(journal, Val(operation), value)
 
@@ -64,32 +58,22 @@ end
 Base.read(stream::IO, ::Type{Object{T}}) where T = Object{T}(ntuple(_ -> read(stream, UInt8), 32), Int(ntoh(read(stream, UInt64))))
 journalentries(stream, ::Type{T}) where T = (read(stream, Object{T}) for _ in Iterators.takewhile(!eof, Iterators.repeated(stream)))
 
-function Base.read(journal::Journal, stream::IO, id::Symbol)
-    seekstart(stream)
-    tail = JournalTail(id)
-    history = Event[]
+function restore!(tail::JournalTail, objects, stream::IO)
+    history = collect(Event, tail.session.history)
     for object in journalentries(stream, JournalRecord)
-        restore!(tail, journal.objects, object, read(journal.objects, object), history)
+        restore!(tail, objects, object, read(objects, object), history)
     end
+    id = tail.session.id
     tail.previous = Session(id, Tuple(Iterators.take(history, length(history) - length(tail.events))))
     tail.session = Session(id, Tuple(history))
     tail.offset = position(stream)
     tail
 end
 
-function journalguard(journal, id)
-    lock(journal.guards) do guards
-        get!(guards, id) do
-            open(stream -> Lockable(read(journal, stream, id)), journalpath(journal, id), "a+")
-        end
-    end
-end
-
 restore!(history::Vector{Event}, objects, record::JournalRecord, ::Nothing) = append!(history, read(objects, record.base))
 restore!(history::Vector{Event}, objects, record::JournalRecord, ::Object{JournalRecord}) = history
 
 function restore!(tail::JournalTail, objects, object, record::JournalRecord, history)
-    record.session == tail.session.id && record.parent == tail.head || throw(JournalConflict(tail.session.id))
     restore!(history, objects, record, tail.head)
     tail.events = read(objects, record.events)
     append!(history, tail.events)
@@ -109,38 +93,42 @@ checkpoint(commit::Commit, account::JournalAccount) = CostCheckpoint(commit, Tup
 
 journalcheckpoint(journal, id) = journal(:load, id)
 
-function journalcheckpoint(journal::Journal, id)
-    lock(journalguard(journal, id)) do tail
-        filesize(journalpath(journal, id)) == tail.offset || throw(JournalConflict(id))
-        checkpoint(journal, tail)
+function withtail(f, journal, id)
+    path = journalpath(journal, id)
+    slot = lock(journal.tails) do tails
+        get!(() -> Lockable(JournalTail(id)), tails, id)
+    end
+    lock(slot) do tail
+        mkpidlock(path * ".pid") do
+            open(path, "a+") do stream
+                seek(stream, tail.offset)
+                eof(stream) || restore!(tail, journal.objects, stream)
+                f(tail, stream)
+            end
+        end
     end
 end
 
-base(journal, tail, previous::Session, ::Nothing) = write(journal.objects, collect(Event, previous.history))
+journalcheckpoint(journal::Journal, id) = withtail((tail, _) -> checkpoint(journal, tail), journal, id)
 
-function base(journal, tail, previous::Session, ::Object{JournalRecord})
-    tail.session === previous || throw(JournalConflict(previous.id))
-    tail.base::Object{Vector{Event}}
-end
+base(journal, tail, previous::Session, ::Nothing) = previous, write(journal.objects, collect(Event, previous.history))
+base(journal, tail, previous::Session, ::Object{JournalRecord}) = tail.session, tail.base::Object{Vector{Event}}
 
 @nospecializeinfer function journaloperation(journal::Journal, ::Val{:append}, @nospecialize(record))
     commit = checkpoint(record)::Commit
-    run, previous, session = commit.run, commit.previous, restore(commit)
+    run, previous = commit.run, commit.previous
     events, usage = collect(Event, commit.events), account(record)
     id = previous.id
-    lock(journalguard(journal, id)) do tail
-        open(journalpath(journal, id), "a") do stream
-            position(seekend(stream)) == tail.offset || throw(JournalConflict(id))
-            inherited = base(journal, tail, previous, tail.head)
-            entry = JournalRecord(run, id, tail.head, inherited, write(journal.objects, events), usage)
-            object = write(journal.objects, entry)
-            write(stream, object)
-            flush(stream)
-            tail.head, tail.base = object, inherited
-            tail.previous, tail.session = previous, session
-            tail.events = events
-            tail.offset = position(stream)
-        end
+    withtail(journal, id) do tail, stream
+        parent, inherited = base(journal, tail, previous, tail.head)
+        entry = JournalRecord(run, id, tail.head, inherited, write(journal.objects, events), usage)
+        object = write(journal.objects, entry)
+        write(stream, object)
+        flush(stream)
+        tail.head, tail.base = object, inherited
+        tail.previous, tail.session = parent, appendhistory(parent, commit.events)
+        tail.events = events
+        tail.offset = position(stream)
     end
     record
 end

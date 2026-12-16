@@ -13,13 +13,13 @@ end
 struct Notebook
     path::Union{Nothing,String}
     edits::Vector{Inscription}
-    sizes::Dict{String,Int}
+    ids::Set{UUID}
 end
 
 function Notebook(journal, session)
     path = journal === nothing ? nothing : storage(journal, "notebook-$(bytes2hex(sha256(session))).jsonl")
     edits = path !== nothing && isfile(path) ? [JSON.parse(line, Inscription) for line in eachline(path)] : Inscription[]
-    Notebook(path, edits, Dict(string(edit.id) => length(edit.text) for edit in edits))
+    Notebook(path, edits, Set(edit.id for edit in edits))
 end
 
 function notebook!(interface, session)
@@ -28,48 +28,19 @@ function notebook!(interface, session)
     end
 end
 
-function knownatom(book, batch, name)
-    parts = rsplit(name, ':'; limit=2)
-    source = first(parts)
-    offset = tryparse(Int, get(parts, 2, ""))
-    size = get(batch, source, get(book.sizes, source, 0))
-    offset !== nothing && 0 <= offset < size && name == "$source:$offset"
-end
-
 function appendpage!(book, edits)
-    fresh = unique(edit -> edit.id, filter(edit -> !haskey(book.sizes, string(edit.id)), edits))
-    sizes = Dict{String,Int}()
-    for edit in fresh
-        (isempty(edit.after) || knownatom(book, sizes, edit.after)) && all(name -> knownatom(book, sizes, name), edit.erase) ||
-            throw(ArgumentError("Unknown notebook character. Reopen the notebook before editing."))
-        if !isnothing(edit.restore)
-            source = string(edit.restore)
-            previous = haskey(sizes, source) ? fresh : book.edits
-            any(prior -> prior.id == edit.restore && !isempty(prior.erase), previous) ||
-                throw(ArgumentError("Unknown notebook deletion."))
-        end
-        0 < edit.clock <= length(book.edits) + length(sizes) + 1 || throw(ArgumentError("Invalid notebook clock."))
-        sizes[string(edit.id)] = length(edit.text)
-    end
+    fresh = unique(edit -> edit.id, filter(edit -> edit.id ∉ book.ids, edits))
     if book.path !== nothing && !isempty(fresh)
         open(book.path, "a") do io
             foreach(edit -> println(io, JSON.json(edit)), fresh)
         end
     end
     append!(book.edits, fresh)
-    merge!(book.sizes, sizes)
+    union!(book.ids, (edit.id for edit in fresh))
     length(book.edits)
 end
 
 webanchor(request) = HTTP.unescapeuri(HTTP.header(request, "X-JF-Anchor", ""))
-
-function hasanchor(interface, session, request)
-    after = webanchor(request)
-    isempty(after) || (!isempty(session) && !isempty(WEB_CLIENT[]) && lock(interface.condition) do
-        book = notebook!(interface, session)
-        knownatom(book, book.sizes, after)
-    end)
-end
 
 function anchor!(interface, session, request, run)
     after = webanchor(request)
@@ -87,10 +58,8 @@ end
 function respond(interface, ::Val{:POST}, ::Val{:notebook}, request, path)
     session = websessionid(request)
     edits = JSON.parse(String(request.body), Vector{Inscription})
-    if isempty(session) || !interface.targeted.exists(Symbol(session))
-        failure(400, "Choose an existing notebook.")
-    elseif !all(edit -> webclient(string(edit.client)) == WEB_CLIENT[], edits)
-        failure(400, "Invalid notebook edit.")
+    if !interface.targeted.exists(Symbol(session)) || !all(edit -> webclient(string(edit.client)) == WEB_CLIENT[], edits)
+        HTTP.Response(403)
     else
         lock(interface.condition) do
             revision = appendpage!(notebook!(interface, session), edits)
@@ -100,12 +69,10 @@ function respond(interface, ::Val{:POST}, ::Val{:notebook}, request, path)
     end
 end
 
-function pagechanges(interface, session, since, entries=nothing)
+function pagechanges(interface, session, since)
     lock(interface.condition) do
         book = notebook!(interface, session)
-        isnothing(entries) || merge!(book.sizes, entries)
         edits = book.edits
-        start = 0 <= since <= length(edits) ? since : 0
-        (; revision=length(edits), edits=edits[start+1:end])
+        (; revision=length(edits), edits=edits[since+1:end])
     end
 end

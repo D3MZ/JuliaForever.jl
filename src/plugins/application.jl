@@ -22,17 +22,7 @@ function saveapppreferences(path, protocol, patch)
     saved
 end
 
-function loadapppreferences(path)
-    try
-        loadpreferences(path)
-    catch error
-        error isa TOML.ParserError || rethrow()
-        @warn "Ignoring invalid Julia Forever preferences" path
-        (;)
-    end
-end
-
-function appagent(; registry=PluginRegistry(), path=apppreferences(), saved=loadapppreferences(path), env=ENV, root=pwd(), directory=joinpath(root, ".juliaforever"),
+function appagent(; registry=PluginRegistry(), path=apppreferences(), saved=loadpreferences(path), env=ENV, root=pwd(), directory=joinpath(root, ".juliaforever"),
                   plugins=merge(baseplugins(; root, directory), (; logging=RunLog(joinpath(directory, "events.jsonl")))))
     overrides = environmentsettings(env)
     globalmodel = get(saved, :model, (;))
@@ -69,13 +59,8 @@ function modeldescription(model)
     "($route$mode) $(model.model)$effort"
 end
 
-websettings(options) = websettings(WebSettings(; options...))
-function websettings(settings::WebSettings)
-    all(port -> 0 <= port <= 65535, (settings.port, settings.standalone_port, settings.proxy_port)) || throw(ArgumentError("Set web ports to 0–65535."))
-    settings.device_seconds > 0 && settings.invitation_seconds > 0 || throw(ArgumentError("Device and invitation lifetimes must be positive."))
-    isempty(settings.https_origin) || occursin(r"^https://[a-z0-9.-]+(:[0-9]+)?$", settings.https_origin) || throw(ArgumentError("Set web.https_origin to an HTTPS origin without a trailing slash."))
-    settings
-end
+websettings(options) = WebSettings(; options...)
+websettings(settings::WebSettings) = settings
 
 settingsfields(settings) = NamedTuple{fieldnames(typeof(settings))}(ntuple(index -> getfield(settings, index), fieldcount(typeof(settings))))
 
@@ -95,7 +80,6 @@ end
 
 function startweb(harness, port, announce)
     plugins = hoststate(harness).agent.plugins
-    requireplugins(plugins, dependencies(ComponentController))
     if plugins.web === serveweb
         web = settings(harness).web
         publisher = isempty(web.https_origin) ? get(plugins, :cloudflare, nothing) : WebProxy(web.https_origin, web.proxy_port)
@@ -128,20 +112,14 @@ end
 
 const APP_USAGE = "Usage: jf [web [PORT] | mesh CONFIG | keychain add NAME METHOD HTTPS_URL | keychain remove NAME | login | logout | --help | --version | --settings]\n`jf login`: sign in. `jf web`: browser. `jf mesh CONFIG`: peer daemon. No arguments: terminal."
 
-function appauth(operation, success; output=stdout, errors=stderr)::Cint
-    try
-        operation()
-        println(output, success)
-        0
-    catch error
-        error isa Union{InterruptException,ChatGPTAuthError} || rethrow()
-        println(errors, error isa InterruptException ? "ChatGPT sign-in cancelled." : error.message)
-        error isa InterruptException ? 130 : 1
-    end
+function appauth(operation, success; output=stdout)::Cint
+    operation()
+    println(output, success)
+    0
 end
 
-function applogin(; output=stdout, errors=stderr, options...)
-    appauth("Signed in with ChatGPT for jf."; output, errors) do
+function applogin(; output=stdout, options...)
+    appauth("Signed in with ChatGPT for jf."; output) do
         chatgptlogin(; options..., notify=url -> begin
             println(output, "Open in your browser to sign in with ChatGPT:\n\n", url, "\n\nWaiting (Ctrl-C cancels)…")
             flush(output)
@@ -173,18 +151,14 @@ function appcommand(::Val{Symbol("--replay-chat")}, arguments::NTuple{5,Abstract
     0
 end
 appcommand(::Val{:web}, ::Tuple{}) = appwebport()
-appcommand(::Val{:web}, arguments::Tuple{AbstractString}) = appwebport(tryparse(Int, only(arguments)))
+appcommand(::Val{:web}, arguments::Tuple{AbstractString}) = appwebport(parse(UInt16, only(arguments)))
 
 function appwebport(port=missing)
-    if ismissing(port) || (port isa Int && 0 <= port <= 65535)
-        Base.exit_on_sigint(true)
-        server = ismissing(port) ? appweb() : appweb(; port)
-        atexit(() -> stopweb(server))
-        wait(server)
-        0
-    else
-        appprint("Usage: jf web [PORT] (0–65535; 0 picks a free port)", stderr, 2)
-    end
+    Base.exit_on_sigint(true)
+    server = ismissing(port) ? appweb() : appweb(; port=Int(port))
+    atexit(() -> stopweb(server))
+    wait(server)
+    0
 end
 
 function appcommand()

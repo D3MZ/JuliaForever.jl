@@ -27,48 +27,35 @@ function repairrun()
     save!("response.json", (; result.status, result.error, diagnosis=astext(result.response)))
 end
 
-function propose(agent, trace, payload, feedback, runtime, work, directory, attempt, settings)
+function propose(agent, trace, payload, runtime, work, directory, settings)
     current = agent.settings
     limits = (; turns=min(current.limits.turns, settings.repair_turns))
     isfinite(current.limits.tokens) && (limits = merge(limits, (; current.limits.tokens)))
     responses = merge(settingsfields(current.responses), (; request_timeout_seconds=settings.request_seconds))
     shell = merge(settingsfields(current.shell), (; timeout_seconds=settings.request_seconds))
     profile = (; model=settingsfields(current.model), current.options, system=repairprompt(trace, settings), limits, responses, shell, pricing=(enabled=false,))
-    message = "Attempt $attempt of $(settings.repair_attempts), starting from clean source.\n$payload\n$feedback"
+    message = payload
     save!(joinpath(work, "request.json"), (; settings=profile, message))
     token = repairtoken(Val(current.model.protocol), current.authentication)
     runisolated(runtime, work, "using JuliaForever; JuliaForever.repairrun()", settings.repair_seconds; credentials=Dict("JF_REPAIR_TOKEN" => token))
-    cp(joinpath(work, "events.jsonl"), joinpath(directory, "events-$attempt.jsonl"); force=true)
+    cp(joinpath(work, "events.jsonl"), joinpath(directory, "events.jsonl"); force=true)
     result = jsoninput(read(joinpath(work, "response.json"), String))
-    result.status == "failed" && error(result.error)
     prefixbytes(result.diagnosis, settings.diagnosis_bytes)
 end
 
 function repair(agent, trace, payload, directory, settings; source=buildsource())
     runtime = RepairRuntime(settings)
-    failures = Symbol[]
-    feedback = ""
-    for attempt in 1:settings.repair_attempts
-        result = mktempdir() do work
-            snapshot(source, work)
-            diagnosis = propose(agent, trace, payload, feedback, runtime, work, directory, attempt, settings)
-            checked = try
-                verify(runtime, source, work, trace, payload, settings, attempt)
-            catch error
-                error isa InterruptException && rethrow()
-                (; reason=:verification_failed, detail=prefixbytes(sprint(showerror, error), settings.diagnosis_bytes))
-            end
-            report = checked isa VerifiedRepair ? (; checked.evidence) : checked
-            save!(joinpath(directory, "attempt-$attempt.json"), (; diagnosis, report))
-            if checked isa VerifiedRepair
-                cp(joinpath(work, "reproduce.jl"), joinpath(directory, "reproduce.jl"); force=true)
-            else
-                push!(failures, checked.reason)
-                feedback = "Prior diagnosis and independent verification: " * JSON.json((; diagnosis, report))
-            end
-            checked
+    mktempdir() do work
+        snapshot(source, work)
+        diagnosis = propose(agent, trace, payload, runtime, work, directory, settings)
+        result = verify(runtime, source, work, trace, payload, settings, 1)
+        report = result isa VerifiedRepair ? (; result.evidence) : result
+        save!(joinpath(directory, "attempt-1.json"), (; diagnosis, report))
+        if result isa VerifiedRepair
+            cp(joinpath(work, "reproduce.jl"), joinpath(directory, "reproduce.jl"); force=true)
+            result
+        else
+            Exhausted(1, [result.reason])
         end
-        result isa VerifiedRepair && return result
     end
-    Exhausted(length(failures), failures)
 end

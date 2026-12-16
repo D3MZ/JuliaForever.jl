@@ -25,8 +25,8 @@ function tunneloutput(output, publish)
     origin = nothing
     announced = false
     try
-        for line in eachline(output)
-            announced && continue
+        while !announced && !eof(output)
+            line = readline(output)
             address = match(r"\|\s+(https://[a-z0-9-]+\.trycloudflare\.com)\s+\|", line)
             address === nothing || (origin = String(only(address.captures)))
             if origin !== nothing && occursin("Registered tunnel connection", line)
@@ -34,29 +34,22 @@ function tunneloutput(output, publish)
                 announced = true
             end
         end
+        foreach(identity, eachline(output))
     finally
         close(output)
-        publish(nothing, announced ? "Cloudflare disconnected" : "Cloudflare unavailable")
+        publish("Cloudflare disconnected")
     end
     (; origin, announced)
 end
 
 function (plugin::Cloudflare)(target, publish)
-    publish(nothing, "Cloudflare detected")
     config = Sys.iswindows() ? "NUL" : "/dev/null"
     command = `$(plugin.executable) tunnel --config $config --no-autoupdate --protocol http2 --grace-period 0s --loglevel info --url $target`
     output = Pipe()
-    publish(nothing, "Cloudflare detected · Setting up…")
-    try
-        process = run(pipeline(ignorestatus(command); stdin=devnull, stdout=output, stderr=output); wait=false)
-        close(output.in)
-        QuickTunnel(process, Threads.@spawn tunneloutput(output, publish))
-    catch error
-        close(output)
-        error isa Union{Base.IOError,SystemError} || rethrow()
-        publish(nothing, "Cloudflare unavailable")
-        WebPublication(nothing, "Cloudflare unavailable")
-    end
+    publish("Cloudflare detected · Setting up…")
+    process = run(pipeline(command; stdin=devnull, stdout=output, stderr=output); wait=false)
+    close(output.in)
+    QuickTunnel(process, Threads.@spawn tunneloutput(output, publish))
 end
 
 component(::Type{Cloudflare}, options) = Cloudflare(options.executable)

@@ -31,7 +31,7 @@ function meshpeers(mesh::Mesh)
 end
 
 dispatchcommand(host, selected, ::Val{:mesh}, _) = connectpeers(computer(hoststate(host).agent))
-connectpeers(::LocalCompute) = InvalidCommand("Enable Mesh and configure trusted seeds in [mesh] before connecting computers.")
+connectpeers(::LocalCompute) = "Local compute"
 function connectpeers(mesh::Mesh)
     Fabric.repair!(mesh.node)
     peers = meshpeers(mesh)
@@ -125,8 +125,7 @@ function meshprofile(agent)
 end
 
 function meshmodel(agent::Agent, profile; overrides...)
-    model = Model(symbolkeys(profile["model"]))
-    modeltag(model) == modeltag(agent.settings.model) || throw(ArgumentError("This peer's inference profile does not match the delegated model."))
+    model = agent.settings.model
     skills = Tuple(Skill(value["name"], value["path"], value["content"]) for value in profile["skills"])
     settings = merge(agent.settings, (; model, system=String(profile["system"]), options=meshdecode(profile["options"]),
         tool_results=meshdecode(profile["tool_results"]), prices=meshdecode(profile["prices"]),
@@ -141,7 +140,6 @@ function meshprofile(agent, profile)
 end
 
 function meshcapability(tool, value)
-    Fabric.canonical(schema(tool).parameters) == Fabric.canonical(value["parameters"]) || throw(ArgumentError("Incompatible schema for $(tool.name)."))
     Capability(tool, tool.callback; description=value["description"])
 end
 
@@ -224,7 +222,7 @@ receipt(operation, result, object) = result
 function receipt(::Val{:status}, result, object)
     peers = [(; id=p["id"], endpoint=p["endpoint"], reachable=p["reachable"], slots=p["slots"],
         os=p["capabilities"]["os"], architecture=p["capabilities"]["architecture"]) for p in result["snapshot"]["peers"]]
-    (; id=result["id"], peers, active=result["active"], failures=result["failures"], ref=string(object))
+    (; id=result["id"], peers, active=result["active"], ref=string(object))
 end
 receipt(::Val{:route}, result, object) = (; result.route, ref=string(object))
 receipt(::Union{Val{:submit},Val{:retry}}, result, object) = (; status=result["status"], id=get(result, "id", nothing), peer=result["route"]["selected"],
@@ -248,7 +246,7 @@ function meshcall(mesh, ::Val{:retry}, arguments)
 end
 
 function meshcall(mesh, ::Val{:cancel}, arguments)
-    id = Fabric.checkedhash(arguments.id)
+    id = Fabric.address(arguments.id)
     record = Fabric.access(_ -> Fabric.commit!(mesh.node.store, "cancel/" * id, Fabric.bytes((; requested_by=mesh.node.id)); author=mesh.node.id), mesh.node)
     Fabric.repair!(mesh.node)
     (; outcome=Fabric.outcome(mesh.node, id), durability=Fabric.receipt(mesh.node, record))
@@ -290,24 +288,19 @@ end
 meshcall(mesh, ::Val{:write}, arguments) = meshwrite(mesh, arguments, false)
 meshcall(mesh, ::Val{:delete}, arguments) = meshwrite(mesh, merge(arguments, (; value=nothing)), true)
 
-function meshcall(mesh, ::Val{:resolve}, arguments)
-    haskey(arguments, :parents) || throw(ArgumentError("A resolution must name the observed conflicting parent versions."))
-    meshresolve(mesh, Val(Symbol(get(arguments, :namespace, "memory"))), arguments)
-end
+meshcall(mesh, ::Val{:resolve}, arguments) = meshresolve(mesh, Val(Symbol(get(arguments, :namespace, "memory"))), arguments)
 
 meshresolve(mesh, ::Val{:memory}, arguments) = meshwrite(mesh, arguments, false)
 
-function meshkey(arguments)
-    namespace = get(arguments, :namespace, "memory")
-    namespace in ("memory", "session", "result") || throw(ArgumentError("Unsupported memory namespace."))
-    namespace * "/" * arguments.key
-end
+meshkey(arguments) = meshkey(Val(Symbol(get(arguments, :namespace, "memory"))), arguments.key)
+meshkey(::Val{:memory}, key) = "memory/" * key
+meshkey(::Val{:session}, key) = meshkey(key)
+meshkey(::Val{:result}, key) = "result/" * key
 
 function meshresolve(mesh, ::Union{Val{:session},Val{:result}}, arguments)
     record = Fabric.access(mesh.node) do _
         key = meshkey(arguments)
-        chosen = Fabric.version(mesh.node.store, arguments.version)
-        chosen.key == key && chosen.id in arguments.parents || throw(ArgumentError("Choose a version among the observed parents of this key."))
+        chosen = only(record for record in Fabric.entries(mesh.node.store, key) if record.id == arguments.version && record.id in arguments.parents)
         Fabric.commit!(mesh.node.store, key, read(mesh.node.store, chosen.value); parents=arguments.parents, author=mesh.node.id)
     end
     Fabric.repair!(mesh.node)
@@ -317,9 +310,10 @@ end
 function meshwrite(mesh, arguments, deleted)
     record = Fabric.access(mesh.node) do _
         key = "memory/" * arguments.key
-        current = Fabric.heads(mesh.node.store, key)
-        length(current) <= 1 || haskey(arguments, :parents) || throw(ArgumentError("Memory has concurrent values; resolve the observed parent versions explicitly."))
-        parents = get(arguments, :parents, [value.id for value in current])
+        parents = get(arguments, :parents) do
+            current = Fabric.heads(mesh.node.store, key)
+            isempty(current) ? String[] : [only(current).id]
+        end
         Fabric.commit!(mesh.node.store, key, Fabric.bytes(arguments.value); parents, author=mesh.node.id, deleted)
     end
     Fabric.repair!(mesh.node)
@@ -344,7 +338,6 @@ end
 
 function meshcall(mesh, ::Val{:bootstrap}, arguments)
     configuration = TOML.parse(arguments.configuration)
-    configuration["mesh"]["enabled"] == true || throw(ArgumentError("Remote mesh must be enabled."))
     address = Fabric.endpoint(arguments.endpoint, mesh.node.settings)
     plan = meshplan(mesh, arguments)
     configuration["mesh"]["token_file"] = plan.config * ".token"
@@ -382,12 +375,8 @@ function compute(mesh::Mesh, run, session, invocation::Invocation{Role}, id, ::V
 end
 
 function meshresult(mesh, submitted, decode; control=(), emit=identity)
-    if haskey(submitted, "id")
-        result = meshwait(mesh, submitted["id"], control, emit)
-        length(result["results"]) == 1 ? decode(only(result["results"])["value"]["value"]) : (; mesh=result)
-    else
-        (; mesh=submitted)
-    end
+    result = meshwait(mesh, submitted["id"], control, emit)
+    decode(only(result["results"])["value"]["value"])
 end
 
 function meshwait(mesh, id, control, emit)
@@ -415,12 +404,9 @@ function inference(mesh::Mesh, run, session, ::Val{true})
     payload = Dict(meshmodel(run.agent.settings, run.skills)..., "session" => meshsession(session; assets=run.agent),
         "tools" => meshvalue(toolcatalog(run.agent.capabilities)), meshaccount(run.account)...)
     submitted = Fabric.submit!(mesh.node, :infer, payload; requirements=meshrequirements(mesh, run, :infer), replayable=false)
-    response = meshresult(mesh, submitted, value -> meshevent(value; assets=run.agent); control=run.handle.control, emit=delta -> publish!(run, session, :delta, delta))
-    inferresult(response)
+    meshresult(mesh, submitted, value -> meshevent(value; assets=run.agent); control=run.handle.control, emit=delta -> publish!(run, session, :delta, delta))
 end
 
-inferresult(event::Event) = event
-inferresult(value) = RunFailure("Mesh inference requires attention: " * JSON.json(value))
 childdriver(mesh::Mesh, agent) = mesh.node.settings.auto_agents && portable(mesh, agent) ? MeshDriver(mesh) : drive
 
 function portable(mesh, agent)
@@ -452,32 +438,25 @@ function (driver::MeshDriver)(run::Run)
     mesh = driver.mesh
     payload = Dict("session" => meshsession(initial; assets=agent), "input" => meshvalue(input; assets=agent), "run" => string(id), meshaccount(run.account)...)
     submitted = delegateagent(mesh, agent, payload, driver.target)
-    response = meshresult(mesh, submitted, value -> meshsession(value; assets=agent); control, emit=delta -> publish!(run, initial, :delta, delta))
-    completed = meshcompletion(response, initial)
+    completed = meshresult(mesh, submitted, value -> meshsession(value; assets=agent); control, emit=delta -> publish!(run, initial, :delta, delta))
     events = Tuple(Iterators.drop(completed.history, length(initial.history)))
-    meshcomplete!(agent.journal, response, run.account)
+    meshcomplete!(agent.journal, completed, run.account)
     publish!(run, completed, Commit(id, initial, events))
 end
 
-meshcompletion(session::Session, initial) = session
-meshcompletion(value, initial) = appendhistory(initial, (RunFailure("Mesh agent requires attention: " * JSON.json(value)),))
 function meshcomplete!(journal, session::Session, account)
     record = meshadopt!(journal, session)
     costbook(journal, first(account.path))
     record
 end
-# A timed-out worker may still commit. Only its own checkpoints belong in that session.
-meshcomplete!(journal, response, account) = nothing
 
 function meshdaemon(path)
     configuration = TOML.parsefile(path)
     if haskey(configuration, "mesh_join")
         credential = configuration["mesh_join"]["token"]
         target = configuration["mesh"]["token_file"]
-        existing = Fabric.secret(target, () -> credential)
-        existing == credential || throw(ArgumentError("The remote node belongs to a different mesh."))
+        Fabric.secret(target, () -> credential)
     end
-    get(get(configuration, "mesh", Dict()), "enabled", false) === true || throw(ArgumentError("Set mesh.enabled = true in the peer configuration."))
     agent = Agent(path)
     mesh = agent.plugins.mesh
     atexit(() -> Cordis.reconcile!(agent.settings.pluginregistry.loader, ()))

@@ -8,7 +8,6 @@ end
 ReplayScore(frames::Vector{FrameTiming}, budget) = ReplayScore([max(frame.interval, frame.input) for frame in frames if frame.frame > 1], budget)
 
 function ReplayScore(gaps::Vector{UInt64}, budget)
-    isempty(gaps) && return nothing
     runs = accumulate((previous, gap) -> streak(previous, gap, budget), gaps; init=0)
     sorted = sort(gaps)
     lagged = any(sustained, runs) || severe(last(sorted), budget)
@@ -48,7 +47,7 @@ function replayintro(load, settings, size, fps; options...)
     intro = appintro(load, settings)
     last = settled(settings) + 1
     replayterminal(intro, size, fps; capacity=last, options...) do model, monitor, input
-        waitframe(monitor, input, last, fps) || return nothing
+        waitframe(monitor, input, last, fps)
         frames = trace(monitor, IntroFrames, :none, model.tick).frames
         ReplayScore(filter(frame -> frame.frame <= last, frames), monitor.budget)
     end
@@ -80,14 +79,14 @@ function replaychat(sliced, size, fps, batch)
     pre_render!(terminal)
     terminalbuffer(terminal; width=first(size), height=last(size))
     replayterminal(terminal, size, fps; capacity=count + 3) do model, monitor, input
-        waitframe(monitor, input, 2, fps) || return nothing
+        waitframe(monitor, input, 2, fps)
         first = monitor.frame + 1
         foreach(notice -> queue!(model, notice), notices)
         while isopen(input) && isready(model.inbox)
             sleep(inv(fps))
         end
-        waitframe(monitor, input, monitor.frame + 1, fps) || return nothing
+        waitframe(monitor, input, monitor.frame + 1, fps)
         frames = filter(frame -> frame.frame >= first, trace(monitor, ChatFrames, :none, 0).frames)
-        sum(frame -> frame.notices, frames; init=0) == count ? ReplayScore([frame.prepare for frame in frames if frame.notices > 0], monitor.budget) : nothing
+        ReplayScore([frame.prepare for frame in frames if frame.notices > 0], monitor.budget)
     end
 end

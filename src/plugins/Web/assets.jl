@@ -3,10 +3,6 @@ function submission(request, assets)
     startswith(type, "multipart/form-data") ? submission(assets, HTTP.parse_multipart_form(request)) : String(request.body)
 end
 
-submission(assets, ::Nothing) = ""
-submission(::Nothing, parts) = ""
-submission(::Nothing, ::Nothing) = ""
-
 function submission(assets::Assets, parts::AbstractVector)
     text = join(String(read(part.data)) for part in parts if part.name == "text" && part.filename === nothing)
     files = Asset[store(assets, basename(part.filename), read(part.data)) for part in parts if part.name == "file" && part.filename !== nothing]
@@ -39,9 +35,9 @@ function respond(interface, ::Val{:GET}, ::Val{:assets}, request, path)
     if assets === nothing || length(path) != 3
         webmissing()
     else
-        id = tryparse(UUID, path[3])
+        id = UUID(path[3])
         session = Symbol(HTTP.unescapeuri(path[2]))
-        asset = id === nothing ? nothing : interface.targeted.asset(session, id)
+        asset = interface.targeted.asset(session, id)
         asset === nothing ? webmissing() : assetresponse(assets, asset)
     end
 end

@@ -41,46 +41,38 @@ function operate(control, context, request, ::Val{:conversations}, value)
 end
 
 function operate(control, context, request, ::Val{:screen}, value)
-    if isempty(context.client)
-        (; error="This run has no attached display.")
-    else
-        screen = inquire(context, request.run, :screen, "", String[]; client=context.client)
-        isempty(screen) ? (; error="Display did not respond.") : screen
-    end
+    inquire(context, request.run, :screen, "", String[]; client=context.client)
 end
 
 function operate(control, context, request, action::Val{name}, value) where name
     (; host, chat, client) = context
     if name in NAVIGATION
         session = dispatchcommand(host, chat, action, value)
-        if session isa InvalidCommand
-            (; error=session.message)
-        else
+        if session isa Session
             publishhost!(host, Notice(session.id, :controls, :navigate, client))
             (; conversation=session.id, navigation=!isempty(client))
+        else
+            session
         end
     elseif name in PREFERENCES || name === :schedules
         result = dispatchcommand(host, chat, action, value)
         changed!(host, chat)
         string(result)
-    else
-        (; error="Unknown operation. Use help.")
     end
 end
 
 function dispatchcommand(host, selected, ::Val{:project}, argument)
-    name = String(strip(argument))
+    name = String(match(r"^[\p{L}\p{N}_-][\p{L}\p{N}_. -]*\z", strip(argument)).match)
     lock(host.state) do value
         state = value[]
-        control = get(state.agent.plugins, :controls, nothing)
-        if !(control isa Controls)
-            InvalidCommand("Application controls are disabled.")
-        elseif !occursin(r"^[\p{L}\p{N}_-][\p{L}\p{N}_. -]*$", name) || ispath(joinpath(control.root, name)) || haskey(state.sessions, Symbol(name))
-            InvalidCommand("Choose a new project name, not a path or existing chat.")
+        control = state.agent.plugins.controls
+        id = Symbol(name)
+        if haskey(state.sessions, id)
+            switchsession!(value, selected, state.sessions[id])
         else
             mkdir(joinpath(control.root, name))
             options = ChatSettings(chatsettings(state.desk, target(state, selected)).policy, name)
-            addsession!(value, selected, Session(Symbol(name)), options)
+            addsession!(value, selected, Session(id), options)
         end
     end
 end
@@ -93,10 +85,7 @@ function projectagent(host, state, chat)
     if isempty(name)
         agent
     else
-        control = get(agent.plugins, :controls, nothing)
-        control isa Controls || throw(ArgumentError("Enable application controls to open project $name."))
-        root = joinpath(control.root, name)
-        isdir(root) || throw(ArgumentError("Missing project: $name"))
+        root = realpath(joinpath(agent.plugins.controls.root, name))
         context = Cordis.Context(host.registry.runtime)
         scoped = foldl((scope, role) -> Cordis.intercept(scope, role, (; root)), (:files, :shell); init=context)
         plugins = merge(agent.plugins, bindings(scoped, (:files, :shell)))

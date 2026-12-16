@@ -24,36 +24,7 @@ platform(::Val{:macos}) = MacOS()
 platform(::Val{:windows}) = Windows()
 
 function SSH(; host, system, executable, project, config, install, timeout, restart_seconds, restart_attempts)
-    occursin(r"^[A-Za-z0-9][A-Za-z0-9_.:@%+\[\]-]*$", host) || throw(ArgumentError("An SSH target must be a literal host or configured alias."))
-    timeout > 0 || throw(ArgumentError("SSH timeout must be positive."))
-    all(!isempty, (executable, project, config)) || throw(ArgumentError("Remote Julia executable, project, and configuration paths are required."))
-    all(value -> !any(iscntrl, value), (executable, project, config)) || throw(ArgumentError("Remote paths must not contain control characters."))
-    isinteger(restart_seconds) && restart_seconds > 0 && isinteger(restart_attempts) && restart_attempts > 0 || throw(ArgumentError("Service restart seconds and attempts must be positive integers."))
-    target = platform(Val(Symbol(system)))
-    validate(target, (executable, project, config))
-    restartpolicy(target, restart_seconds)
-    SSH(String(host), target, String(executable), String(project), String(config), String[install...], Int(timeout), Int(restart_seconds), Int(restart_attempts))
-end
-
-isabsolute(path, ::UnixPlatform) = startswith(path, '/')
-isabsolute(path, ::Windows) = occursin(r"^(?:[A-Za-z]:[\\/]|[\\/]{2}[^\\/]+[\\/][^\\/]+(?:[\\/]|$))", path)
-
-function validate(system::Posix, paths)
-    executable, project, config = paths
-    all(path -> isabsolute(path, system), (project, config)) && (isabsolute(executable, system) || !occursin('/', executable)) ||
-        throw(ArgumentError("POSIX requires absolute project/config paths and an absolute executable or PATH command name."))
-    paths
-end
-
-function validate(system::Union{Linux,MacOS,Windows}, paths)
-    all(path -> isabsolute(path, system), paths) || throw(ArgumentError("Supervised peers require native absolute executable, project and configuration paths."))
-    paths
-end
-
-restartpolicy(::UnixPlatform, seconds) = seconds
-function restartpolicy(::Windows, seconds)
-    60 <= seconds <= 31 * 24 * 60 * 60 || throw(ArgumentError("Windows Task Scheduler requires restart_seconds from 60 seconds to 31 days."))
-    seconds
+    SSH(String(host), platform(Val(Symbol(system))), String(executable), String(project), String(config), String[install...], Int(timeout), Int(restart_seconds), Int(restart_attempts))
 end
 
 function discover(path; hosts=String[])
@@ -62,9 +33,8 @@ function discover(path; hosts=String[])
     visited = Set{String}()
     for config in paths
         push!(visited, config)
-        for line in eachline(config)
-            fields = split(strip(first(split(line, '#'; limit=2))))
-            isempty(fields) && continue
+        directives = (split(strip(first(split(line, '#'; limit=2)))) for line in eachline(config))
+        for fields in Iterators.filter(!isempty, directives)
             directive = lowercase(first(fields))
             for value in Iterators.drop(fields, 1)
                 literal = !occursin(r"[*?!\[\]]", value)
@@ -102,7 +72,7 @@ end
 
 function execute(plan::SSH, operation, script; input=devnull)
     output = IOBuffer()
-    process = run(pipeline(ignorestatus(command(plan, script)); stdin=input, stdout=output, stderr=output); wait=false)
+    process = run(pipeline(command(plan, script); stdin=input, stdout=output, stderr=output); wait=false)
     expired = Ref(false)
     timer = Timer(plan.timeout) do _
         expired[] = process_running(process)

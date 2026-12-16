@@ -179,9 +179,10 @@ function observe!(monitor::Performance, duration::UInt64, figure, previous)
     cause = trigger(monitor, duration, count)
     if monitor.enabled && cause !== nothing
         mark = FrameTiming(monitor.frame + 1, InlineFrames, 0, 0, 0, 0, 0, 0, duration, 0, false)
-        return count, send!(monitor, trace(monitor, InlineFrames, figure, 0; stage=:draw, trigger=cause, current=mark)), true
+        count, send!(monitor, trace(monitor, InlineFrames, figure, 0; stage=:draw, trigger=cause, current=mark)), true
+    else
+        count, nothing, false
     end
-    count, nothing, false
 end
 
 phase(::Val{IntroFrames}) = :intro

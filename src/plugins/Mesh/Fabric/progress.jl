@@ -1,10 +1,6 @@
 struct Cursor
     epoch::String
     sequence::Int
-    function Cursor(epoch, sequence)
-        sequence >= 0 || throw(ArgumentError("Progress sequence must be nonnegative."))
-        new(String(epoch), Int(sequence))
-    end
 end
 
 Cursor() = Cursor("", 0)
@@ -42,7 +38,7 @@ Cursor(value::AbstractDict) = Cursor(value["epoch"], value["sequence"])
 
 function Batch(value::AbstractDict)
     events = ProgressEvent[ProgressEvent(Int(event["sequence"]), String(event["kind"]), String(event["text"])) for event in value["events"]]
-    Batch(checkedhash(value["id"]), String(value["owner"]), Cursor(value["cursor"]), events, Int(value["dropped"]), Bool(value["known"]))
+    Batch(address(value["id"]), String(value["owner"]), Cursor(value["cursor"]), events, Int(value["dropped"]), Bool(value["known"]))
 end
 
 function batch(id, owner, history::Progress, cursor)
@@ -64,7 +60,6 @@ function discard!(history::Progress)
 end
 
 function publish!(node, id, kind, text)
-    checkedhash(id)
     access(node) do state
         history = get!(Progress, state.progress, String(id))
         history.sequence += 1
@@ -84,25 +79,18 @@ function publish!(node, id, kind, text)
 end
 
 function progress(node, id, cursor=Cursor())
-    checkedhash(id)
     access(node) do state
         haskey(state.progress, id) ? batch(String(id), node.id, state.progress[id], cursor) : Batch(String(id), node.id, cursor, ProgressEvent[], 0, false)
     end
 end
 
 function progress!(node, id, cursor=Cursor())
-    checkedhash(id)
-    try
-        work = Work(JSON.parse(String(only(records(node, "task/" * id)).bytes)))
-        if work.owner == node.id
-            progress(node, id, cursor)
-        else
-            address = access(state -> state.peers[work.owner].endpoint, node)
-            Batch(post(node, address, "/progress", (; id, cursor=wire(cursor))))
-        end
-    catch error
-        access(state -> state.failures["progress/" * id] = sprint(showerror, error), node)
-        Batch(String(id), "", cursor, ProgressEvent[], 0, false)
+    work = Work(JSON.parse(String(only(records(node, "task/" * id)).bytes)))
+    if work.owner == node.id
+        progress(node, id, cursor)
+    else
+        address = access(state -> state.peers[work.owner].endpoint, node)
+        Batch(post(node, address, "/progress", (; id, cursor=wire(cursor))))
     end
 end
 

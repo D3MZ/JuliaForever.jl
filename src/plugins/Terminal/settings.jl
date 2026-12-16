@@ -140,8 +140,6 @@ end
 
 savepreference(callback::HostSubmission, row, value) = setpreferences!(callback.x, (; row.section => (; row.key => value)), "")
 
-applypreference!(model, menu, result::InvalidCommand) = menu.kind.editor.error_msg = result.message
-
 function applypreference!(model, menu, value)
     row = selected(menu)
     message = isequal(value, row.value) ? "" : savepreference(model.submit, row, value)
@@ -159,7 +157,11 @@ edit!(model, menu, ::Val, value) = menu.kind.editor = TextInput(; text=value ===
 
 function thinkingoptions(model, row)
     entry = selectedmodel(model, row.section)
-    entry.efforts === nothing && return TextInput(; text=row.value)
+    thinkingoptions(row, entry, entry.efforts)
+end
+
+thinkingoptions(row, entry, ::Nothing) = TextInput(; text=row.value)
+function thinkingoptions(row, entry, efforts)
     levels = thinkinglevels(entry)
     levels[1] = isempty(entry.default) ? "Provider default" : "Provider default ($(entry.default))"
     preferenceoptions(levels, isempty(row.value) ? first(levels) : row.value)
@@ -198,33 +200,17 @@ end
 parsepreference(row, text) = parsepreference(Val(row.key), row.value, text)
 parsepreference(::Val, value, text) = String(text)
 function parsepreference(::Val{:thinking}, current::String, text)
-    (isempty(text) || startswith(text, "Provider default")) && return ""
-    ismodelid(text) ? String(text) : InvalidCommand("Enter a thinking effort or leave blank for the provider default.")
+    startswith(text, "Provider default") ? "" : String(text)
 end
 parsepreference(::Val{:enabled}, current::String, text) = text == "Auto" ? "auto" : text == "On"
-parsepreference(::Val{:executable}, current::String, text) = isempty(text) ? InvalidCommand("Enter the cloudflared command or path.") : String(text)
-function parsepreference(::Val{:roots}, current::String, text)
-    roots = Tuple(unique(expanduser.(strip.(split(text, skillseparator(); keepempty=false)))))
-    invalid = findfirst(!isdir, roots)
-    invalid === nothing ? roots : InvalidCommand("Not a directory: $(roots[invalid])")
-end
-
-preferencebounds(::Val) = 1:typemax(Int)
-preferencebounds(::Val{:port}) = 0:65535
-preferencebounds(::Val{:max_bytes}) = 1:(typemax(Int) - 1)
-preferencebounds(::Union{Val{:inline_bytes},Val{:turns},Val{:tokens}}) = 0:typemax(Int)
+parsepreference(::Val{:roots}, current::String, text) = Tuple(unique(expanduser.(strip.(split(text, skillseparator(); keepempty=false)))))
 parsepreference(key::Val, current::Union{Int,Nothing}, text) = parsecount(key, text)
 parsepreference(key::Union{Val{:turns},Val{:tokens}}, current::String, text) = parsecount(key, text)
 unbounded(text) = isempty(text) || lowercase(text) == "unlimited"
 
-parsecount(key::Val, text) = parsecount(preferencebounds(key), text)
-parsecount(key::Union{Val{:turns},Val{:tokens}}, text) = unbounded(text) ? Inf : parsecount(preferencebounds(key), text)
-parsecount(key::Val{:inline_bytes}, text) = unbounded(text) ? "unlimited" : parsecount(preferencebounds(key), text)
-function parsecount(bounds::AbstractUnitRange, text)
-    value = tryparse(Int, text)
-    requirement = last(bounds) == typemax(Int) ? "at least $(first(bounds))" : "between $(first(bounds)) and $(last(bounds))"
-    value !== nothing && value in bounds ? value : InvalidCommand("Enter an integer $requirement.")
-end
+parsecount(key::Val, text) = parse(Int, text)
+parsecount(key::Union{Val{:turns},Val{:tokens}}, text) = unbounded(text) ? Inf : parse(Int, text)
+parsecount(key::Val{:inline_bytes}, text) = unbounded(text) ? "unlimited" : parse(Int, text)
 
 editor(menu::ChoicePicker) = menu
 editor(menu::SettingsPicker) = something(menu.kind.editor, menu)

@@ -24,9 +24,7 @@ function codexvoicehost(executable=Sys.which("codex"))
     paths = ((helper=joinpath(directory, "bin", name), manifest=joinpath(directory, "manifest.json")) for directory in directories)
     available = Iterators.filter(path -> isfile(path.helper) && isfile(path.manifest), paths)
     candidates = ((; path.helper, commit=get(jsoninput(read(path.manifest, String)), :buildCommit, "")) for path in available)
-    selected = iterate(Iterators.filter(candidate -> occursin(r"^[0-9a-f]{40}$", candidate.commit), candidates))
-    selected === nothing && throw(CodexError("Install Codex CLI with native voice support, or use live voice in the browser."))
-    first(selected)
+    first(candidates)
 end
 
 function codexvoiceenv(env=ENV)
@@ -40,20 +38,14 @@ function codexvoiceenv(env=ENV)
     merge!(settings, Dict("GST_REGISTRY" => (Sys.iswindows() ? "NUL" : "/dev/null"), "GST_REGISTRY_UPDATE" => "no", "GST_REGISTRY_FORK" => "no"))
 end
 
-function voiceexchange(process, request, expected; timeout=20)
+function voiceexchange(process, request; timeout=20)
     timer = Timer(_ -> killprocess(process), timeout)
     try
         bytes = JSON.json(request)
         write(process, hton(UInt32(ncodeunits(bytes))), bytes)
         flush(process)
         count = Int(ntoh(read(process, UInt32)))
-        0 < count <= 128 * 1024 || throw(CodexError("Codex returned an invalid response from the audio helper."))
-        message = jsoninput(String(read(process, count)))
-        message.type == expected || throw(CodexError("Codex audio could not reach the $expected stage."))
-        message
-    catch error
-        error isa Union{CodexError,InterruptException} && rethrow()
-        throw(CodexError("Codex audio stopped during $(request.type). Check audio devices and Codex CLI."))
+        jsoninput(String(read(process, count)))
     finally
         close(timer)
     end
@@ -62,25 +54,23 @@ end
 function recordlivevoice(voice, launcher::SessionLauncher{CodexVoice}, update)
     (; helper, commit) = codexvoicehost()
     command = setenv(`$helper`, codexvoiceenv())
-    voicecapture(voice, open(pipeline(ignorestatus(command); stderr=devnull), "r+")) do process
+    voicecapture(voice, open(pipeline(command; stderr=devnull), "r+")) do process
         active() = !voice.stop[] && process_running(process)
-        voiceexchange(process, (type="hello", protocol=1, buildCommit=commit), "ready"; timeout=30)
-        voiceexchange(process, (type="initializeRuntime",), "runtimeReady"; timeout=30)
-        offer = voiceexchange(process, (type="startTransport",), "offer").sdp
+        voiceexchange(process, (type="hello", protocol=1, buildCommit=commit); timeout=30)
+        voiceexchange(process, (type="initializeRuntime",); timeout=30)
+        offer = voiceexchange(process, (type="startTransport",)).sdp
         function answer(sdp)
-            voiceexchange(process, (type="applyAnswer", sdp=sdp), "transportReady")
-            voiceexchange(process, (type="openDevices", selection=(;)), "devicesOpened"; timeout=5)
+            voiceexchange(process, (type="applyAnswer", sdp=sdp))
+            voiceexchange(process, (type="openDevices", selection=(;)); timeout=5)
         end
         function ready()
             controls = (microphoneMuted=false, speakerSuppressed=false)
-            voiceexchange(process, (type="setAudioControls", controls=controls), "audioControlsApplied"; timeout=5)
+            voiceexchange(process, (type="setAudioControls", controls=controls); timeout=5)
             update(:listening, true)
         end
         launcher(offer, answer, voicecaption(update), ready, active)
         if active()
-            voiceexchange(process, (type="close",), "closed"; timeout=3)
-        elseif !voice.stop[]
-            throw(CodexError("Codex audio stopped. Check your microphone and speakers."))
+            voiceexchange(process, (type="close",); timeout=3)
         end
     end
     voice

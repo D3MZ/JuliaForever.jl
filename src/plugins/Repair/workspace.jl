@@ -24,32 +24,24 @@ struct SourceChange
     content::String
 end
 
-function sourcepath(root, name)
-    path = abspath(root, name)
-    for (directory, folders, files) in walkdir(path)
-        if islink(directory) || any(item -> islink(joinpath(directory, item)), Iterators.flatten((folders, files)))
-            error("Source links are not allowed.")
-        end
-    end
-    path
+function sources(root)
+    tree = Iterators.flatmap(name -> walkdir(joinpath(root, name)), ("src", "ext"))
+    files = (joinpath(directory, name) for (directory, _, files) in tree for name in files)
+    (relpath(file, root) for file in files if isfile(file) && realpath(file) == file)
+end
+
+function editable(path)
+    path == "src/defaults.toml" || occursin(r"\A(?:src|ext)/(?!plugins/Repair/)(?:[\w-]+/)*[\w-]+\.(?:jl|js|css|html)\z", path)
 end
 
 function changes(source, work)
+    root = realpath(work)
+    paths = Iterators.filter(editable, sources(root))
     patch = SourceChange[]
-    for name in ("src", "ext")
-        before, after = sourcepath(source, name), sourcepath(work, name)
-        diff = `git diff --no-index --no-ext-diff --no-textconv --no-renames --name-status -z -- $before $after`
-        output = IOBuffer()
-        process = run(pipeline(ignorestatus(diff); stdout=output))
-        process.exitcode in (0, 1) && iszero(process.termsignal) || error("Could not compare repair sources.")
-        fields = split(String(take!(output)), '\0'; keepempty=false)
-        for (status, file) in Iterators.partition(fields, 2)
-            status in ("A", "M") || error("Repair cannot remove or change the type of source files.")
-            path = relpath(file, status == "A" ? work : source)
-            allowed = occursin(r"\A(?:src|ext)/(?:[\w-]+/)*[\w-]+\.(?:jl|js|css|html)\z", path) || path == "src/defaults.toml"
-            startswith(path, "src/plugins/Repair/") && error("A repair cannot change its own verifier or publisher.")
-            content = read(joinpath(work, path), String)
-            allowed && isvalid(content) && !occursin('\0', content) || error("Not a runtime text file: $path")
+    for path in paths
+        original = joinpath(source, path)
+        content = read(joinpath(root, path), String)
+        if isvalid(content) && !occursin('\0', content) && (!isfile(original) || content != read(original, String))
             push!(patch, SourceChange(path, content))
         end
     end
@@ -96,9 +88,12 @@ function runisolated(runtime, directory, code, seconds; credentials=Dict{String,
         "JULIA_DEPOT_PATH" => depot, "JULIA_LOAD_PATH" => "@:@stdlib", "JF_REPAIR" => "1")
     command = `$(runtime.julia) --startup-file=no --project=. -e $code`
     isolated = isolate(Val(Sys.KERNEL), command, runtime, root, !isempty(credentials))
-    mktemp() do file, log
-        process, expired = shellrun(setenv(isolated, merge(env, credentials); dir=root), log, seconds)
-        expired && error("Repair process exceeded $seconds seconds.")
-        success(process) || error(first(tail(log, ShellSettings())))
+    process = run(setenv(Cmd(isolated; detach=Sys.isunix()), merge(env, credentials); dir=root); wait=false)
+    timer = Timer(_ -> process_running(process) && killshell(process, Val(Sys.isunix())), seconds)
+    try
+        wait(process)
+        process
+    finally
+        close(timer)
     end
 end

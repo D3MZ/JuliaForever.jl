@@ -8,12 +8,7 @@ workdir(shell::ShellTools) = abspath(shell.root)
 @settings ShellSettings shell(executable, max_lines, max_bytes, timeout_seconds)
 
 shellsettings(settings::ShellSettings) = settings
-function shellsettings(values::NamedTuple)
-    settings = ShellSettings(; values...)
-    min(settings.max_lines, settings.max_bytes) > 0 || throw(ArgumentError("Shell output limits must be positive."))
-    settings.timeout_seconds >= 0 || throw(ArgumentError("shell.timeout_seconds must be nonnegative."))
-    settings
-end
+shellsettings(values::NamedTuple) = ShellSettings(; values...)
 
 struct ShellOutput
     text::String
@@ -44,9 +39,7 @@ function (shell::ShellTools)(request)
     command = Cmd(Cmd([settings.executable, "-c", request.arguments.command]); dir=shell.root)
     timeout = something(request.arguments.timeout, settings.timeout_seconds)
     paths = isnothing(request.arguments.images) ? request.arguments.image : request.arguments.images
-    timeout isa Real && 0 <= timeout <= typemax(Int) ÷ 1000 ?
-        preview(capture(command, settings, timeout), shell, paths, request) :
-        (; error="Shell timeout must be nonnegative seconds.")
+    preview(capture(command, settings, timeout), shell, paths, request)
 end
 
 function capture(command, settings::ShellSettings, timeout)
@@ -66,18 +59,14 @@ function capture(command, settings::ShellSettings, timeout)
 end
 
 preview(output::ShellOutput, shell, ::Nothing, request) = output
-preview(output::ShellOutput, shell, path::AbstractString, request) = qualify(preview(output, imagefile(shell, path, request)))
-preview(output::ShellOutput, shell, paths::AbstractVector, request) = qualify(previews(output, shell, paths, request))
-
-qualify(output::ShellOutput) = output
-qualify(result::ShellImage) = success(result) ? result :
-    ShellImage(previewerror(result.output, "Command failed; attached files may be from an earlier run."), result.image)
+preview(output::ShellOutput, shell, path::AbstractString, request) = preview(output, imagefile(shell, path, request))
+preview(output::ShellOutput, shell, paths::AbstractVector, request) = previews(output, shell, paths, request)
 
 function imagefile(shell, path, request)
     settings = request.run.agent.settings.read
     files = FileTools(shell.root)
     target = readpath(files, path)
-    isfile(target) ? files(Val(:read); path=target, limit=0, settings, assets=assetsource(get(request.run.agent.plugins, :assets, nothing))) : (; error="Image not found: $path")
+    files(Val(:read); path=target, limit=0, settings, assets=assetsource(get(request.run.agent.plugins, :assets, nothing)))
 end
 
 function previews(output, shell, paths, request)
@@ -86,17 +75,17 @@ function previews(output, shell, paths, request)
 end
 
 preview(output::ShellOutput, image::ImagePage) = ShellImage(output, image)
-preview(output::ShellOutput, page::TextPage) = previewerror(output, "Output is not a supported image.")
-preview(output::ShellOutput, failed::NamedTuple) = previewerror(output, failed.error)
 preview(batch::ShellImage, image::ImagePage) = ShellImage(batch.output, (imagepages(batch)..., image))
-preview(batch::ShellImage, failure::Union{TextPage,NamedTuple}) = ShellImage(preview(batch.output, failure), batch.image)
-previewerror(output::ShellOutput, message) = ShellOutput(join(filter(!isempty, (output.text, message)), "\n\n"), output.path, output.exitcode, output.signal)
 
-shellexec(command, log; wait, errors=log) = run(pipeline(ignorestatus(command); stdin=devnull, stdout=log, stderr=errors); wait)
-shellrun(command, log, ::Nothing; errors=log) = (shellexec(command, log; wait=true, errors), false)
+shellexec(command, log) = run(pipeline(command; stdin=devnull, stdout=log, stderr=log); wait=false)
+function shellrun(command, log, ::Nothing)
+    process = shellexec(command, log)
+    wait(process)
+    process, false
+end
 
-function shellrun(command, log, timeout::Real; errors=log)
-    process = shellexec(Cmd(command; detach=Sys.isunix()), log; wait=false, errors)
+function shellrun(command, log, timeout::Real)
+    process = shellexec(Cmd(command; detach=Sys.isunix()), log)
     expired = Ref(false)
     timer = Timer(timeout) do _
         expired[] = process_running(process)
@@ -116,15 +105,7 @@ function killshell(process, ::Val{false})
     process
 end
 function killshell(process, ::Val{true})
-    pids = try
-        (getpid(process),)
-    catch error
-        process_exited(process) || rethrow()
-        ()
-    end
-    for pid in pids
-        ccall(:kill, Cint, (Cint, Cint), -pid, Base.SIGKILL)
-    end
+    ccall(:kill, Cint, (Cint, Cint), -getpid(process), Base.SIGKILL)
     process
 end
 
@@ -136,14 +117,13 @@ function tail(log::IO, settings::ShellSettings)
     bytes = read(log, size - offset)
     stop = length(bytes)
     lastline = stop - (stop > 0 && bytes[stop] == UInt8('\n'))
-    lines, start = 0, 1
-    for index in lastline:-1:1
+    lines = 0
+    index = lastline
+    while index > 0 && lines < settings.max_lines
         lines += bytes[index] == UInt8('\n')
-        if lines == settings.max_lines
-            start = index + 1
-            break
-        end
+        index -= 1
     end
+    start = lines == settings.max_lines ? index + 2 : 1
     if partial && start == 1
         newline = findfirst(==(UInt8('\n')), bytes)
         start = isnothing(newline) || newline == stop ? something(findfirst(byte -> byte & 0xc0 != 0x80, bytes), stop + 1) : newline + 1

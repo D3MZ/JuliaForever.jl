@@ -16,7 +16,6 @@ function declarations(scope::Module)
         if value isa Union{DataType,UnionAll} && !isabstracttype(value) && hasmethod(component, Tuple{Type{value},NamedTuple}))
     ordered = sort!(collect(types); by=componentname)
     roles = Tuple(componentname.(ordered))
-    length(unique(roles)) == length(roles) || throw(ArgumentError("Each component must provide a distinct role."))
     NamedTuple{roles}(Tuple(componententry(type) for type in ordered))
 end
 

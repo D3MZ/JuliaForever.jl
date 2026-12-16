@@ -10,29 +10,15 @@ function transcode(bytes, format, ffmpeg)
 end
 
 function dictation(action::DraftAction, bytes, format, ffmpeg)
-    try
-        audio = transcode(bytes, format, ffmpeg)
-        isempty(audio) ? failure(422, "No audio was recorded.") : webjson(200, (; text=invokelatest(action, wave(audio, DICTATION_RATE))))
-    catch error
-        error isa InterruptException && rethrow()
-        failure(422, voicemessage(error, "Could not transcribe this recording."))
-    end
+    audio = transcode(bytes, format, ffmpeg)
+    webjson(200, (; text=invokelatest(action, wave(audio, DICTATION_RATE))))
 end
 
 function respond(interface, ::Val{:POST}, ::Val{:dictation}, request, path)
     action = interface.service(:dictation)
     mime = lowercase(strip(first(split(HTTP.header(request, "Content-Type", ""), ';'))))
-    format = get(WEB_AUDIO_FORMATS, mime, "")
-    ffmpeg = Sys.which("ffmpeg")
-    if !(action isa DraftAction)
-        webmissing()
-    elseif isempty(format)
-        failure(415, "This recording format is not supported.")
-    elseif ffmpeg === nothing
-        failure(503, "Install FFmpeg on the Julia host to use browser dictation.")
-    else
-        fetch(Threads.@spawn dictation(action, convert(Vector{UInt8}, request.body), format, ffmpeg))
-    end
+    format = WEB_AUDIO_FORMATS[mime]
+    fetch(Threads.@spawn dictation(action, convert(Vector{UInt8}, request.body), format, "ffmpeg"))
 end
 
 const WS = HTTP.WebSockets
@@ -44,13 +30,8 @@ end
 
 function webvoice(socket, launcher::SessionLauncher)
     send = voicesender(socket)
-    try
-        caption = (role, text) -> send((; kind="caption", role, text))
-        invokelatest(webvoice, socket, launcher.open, send, caption)
-    catch error
-        error isa InterruptException && rethrow()
-        WS.isclosed(socket) || send((; kind="error", text=voicemessage(error, "Live voice connection ended.")))
-    end
+    caption = (role, text) -> send((; kind="caption", role, text))
+    invokelatest(webvoice, socket, launcher.open, send, caption)
     socket
 end
 
@@ -67,15 +48,9 @@ function webvoice(socket, voice, send, caption)
 end
 
 function webvoice(socket, voice::CodexVoice, send, caption)
-    timedwait(() -> WS.isready(socket) || WS.isclosed(socket), 10) === :ok ||
-        throw(CodexError("Live voice did not receive a microphone offer."))
-    if !WS.isclosed(socket)
-        message = WS.receive(socket)
-        message isa String || throw(CodexError("Invalid live voice offer."))
-        sdp = get(jsoninput(message), :sdp, "")
-        voice(sdp, answer -> send((; kind="answer", sdp=answer)),
-            caption, () -> send((; kind="ready")),
-            () -> !WS.isclosed(socket))
-    end
+    sdp = jsoninput(WS.receive(socket)).sdp
+    voice(sdp, answer -> send((; kind="answer", sdp=answer)),
+        caption, () -> send((; kind="ready")),
+        () -> !WS.isclosed(socket))
     socket
 end

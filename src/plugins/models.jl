@@ -15,19 +15,15 @@ end
 ModelCatalogue(entries::Vector{ModelEntry}, message="") = ModelCatalogue(entries, message, time())
 ModelCatalogue(message::String) = ModelCatalogue(ModelEntry[], message)
 
-@settings ModelCachePolicy model_catalogue(refresh_seconds, retry_seconds, connect_timeout_seconds, request_timeout_seconds)
+@settings ModelCachePolicy model_catalogue(refresh_seconds, connect_timeout_seconds, request_timeout_seconds)
 
-catalogueconfig(options::NamedTuple) = catalogueconfig(ModelCachePolicy(; options...))
-function catalogueconfig(policy::ModelCachePolicy)
-    min(policy.refresh_seconds, policy.retry_seconds, policy.connect_timeout_seconds, policy.request_timeout_seconds) >= 0 ||
-        throw(ArgumentError("Model catalogue intervals and timeouts must be nonnegative seconds."))
-    policy
-end
+catalogueconfig(options::NamedTuple) = ModelCachePolicy(; options...)
+catalogueconfig(policy::ModelCachePolicy) = policy
 
 cataloguepolicy(settings) = catalogueconfig(get(settings, :model_catalogue, DEFAULTS.model_catalogue))
 iscurrent(::Nothing, policy) = false
 function iscurrent(catalogue::ModelCatalogue, policy)
-    !iszero(policy.refresh_seconds) && catalogue.updated <= time() < expires(policy, catalogue.updated, isempty(catalogue.message))
+    !iszero(policy.refresh_seconds) && catalogue.updated <= time() < catalogue.updated + policy.refresh_seconds
 end
 
 modelslot(settings, ::Val{:model}) = settings.model
@@ -71,16 +67,19 @@ modellist(kind, catalogue) = unique!([kind.slot === :fast ? [""] : String[]; fil
 
 function selecteffort(entry::ModelEntry, argument, current)
     levels = something(entry.efforts, ())
-    argument == "--default" && return ""
-    argument in levels && argument != "--next" && return String(argument)
-    argument == "default" && return ""
-    if argument in ("next", "--next")
-        isempty(levels) && return nothing
+    if argument == "--default"
+        ""
+    elseif argument != "--next" && argument in levels
+        String(argument)
+    elseif argument == "default"
+        ""
+    elseif argument in ("next", "--next")
         choices = thinkinglevels(entry)
         previous = something(findfirst(==(current), choices), 0)
-        return choices[mod1(previous + 1, length(choices))]
+        isempty(levels) ? nothing : choices[mod1(previous + 1, length(choices))]
+    else
+        entry.efforts === nothing && ismodelid(argument) ? String(argument) : nothing
     end
-    entry.efforts === nothing && ismodelid(argument) ? String(argument) : nothing
 end
 
 efforthelp(entry::ModelEntry) = efforthelp(entry.id, entry.efforts)
@@ -106,11 +105,9 @@ modelefforts(values, extract=identity) = nothing
 modelefforts(values::Union{AbstractVector,Tuple}, extract=identity) = unique!(String[level for value in values for level in (extract(value),) if ismodelid(level)])
 advertisedeffort(value) = ismodelid(value) ? String(value) : ""
 
-function modelentry(::OpenRouter, row, id)
-    reasoning = get(row, "reasoning", nothing)
-    if reasoning isa AbstractDict
-        return ModelEntry(id, modelefforts(get(reasoning, "supported_efforts", nothing)), advertisedeffort(get(reasoning, "default_effort", nothing)))
-    end
+modelentry(protocol::OpenRouter, row, id) = modelentry(protocol, row, id, get(row, "reasoning", nothing))
+modelentry(::OpenRouter, row, id, reasoning::AbstractDict) = ModelEntry(id, modelefforts(get(reasoning, "supported_efforts", nothing)), advertisedeffort(get(reasoning, "default_effort", nothing)))
+function modelentry(::OpenRouter, row, id, reasoning)
     parameters = get(row, "supported_parameters", nothing)
     absent = parameters isa AbstractVector && !any(in(parameters), ("reasoning", "reasoning_effort"))
     ModelEntry(id, absent ? String[] : nothing, "")
@@ -119,52 +116,30 @@ end
 function modelentry(::Anthropic, row, id)
     capabilities = get(row, "capabilities", nothing)
     effort = capabilities isa AbstractDict ? get(capabilities, "effort", nothing) : nothing
-    effort isa AbstractDict || return ModelEntry(id)
+    anthropicentry(id, effort)
+end
+
+anthropicentry(id, effort) = ModelEntry(id)
+function anthropicentry(id, effort::AbstractDict)
     levels = String[level for (level, flag) in effort if flag isa AbstractDict && get(flag, "supported", false) === true && ismodelid(level)]
     ModelEntry(id, get(effort, "supported", true) === true ? levels : String[], "")
 end
 
 function httpmodels(protocol, url, headers; policy=ModelCachePolicy(), get=HTTP.get)
     entries = ModelEntry[]
-    queries, message = ((;),), ""
-    while !isempty(queries) && isempty(message)
-        response = get(url; headers=collect(headers), query=only(queries), cookies=false, retry=false, redirect=false, status_exception=false,
+    queries = ((;),)
+    while !isempty(queries)
+        response = get(url; headers=collect(headers), query=only(queries), cookies=false, retry=false, redirect=false,
             connect_timeout=policy.connect_timeout_seconds, request_timeout=policy.request_timeout_seconds)
-        page = modelpage(protocol, response)
-        append!(entries, page.entries)
-        queries, message = page.queries, page.message
+        page = JSON.parse(String(response.body))
+        append!(entries, modelpage(protocol, page))
+        queries = nextmodelpage(protocol, page)
     end
-    unique!(entry -> entry.id, entries)
-    ModelCatalogue(entries, isempty(message) && isempty(entries) ? "No models advertised by the provider." : message)
+    ModelCatalogue(unique!(entry -> entry.id, entries))
 end
-
-function modelpage(protocol, response)
-    if response.status == 200
-        page = JSON.parse(response.body)
-        rows = page isa AbstractDict ? modelentries(protocol, page) : ()
-        modelpage(protocol, page, rows)
-    else
-        (; entries=ModelEntry[], queries=(), message="Model list unavailable (HTTP $(response.status)).")
-    end
+function modelpage(protocol, page)
+    ModelEntry[modelentry(protocol, row, modelid(protocol, row)) for row in modelentries(protocol, page) if listmodel(protocol, row) && ismodelid(modelid(protocol, row))]
 end
-
-modelpage(protocol, page, rows) = (; entries=ModelEntry[], queries=(), message="The provider did not return a model list.")
-function modelpage(protocol, page, rows::AbstractVector)
-    entries = ModelEntry[modelentry(protocol, row, modelid(protocol, row)) for row in rows if row isa AbstractDict && listmodel(protocol, row) && ismodelid(modelid(protocol, row))]
-    (; entries, queries=nextmodelpage(protocol, page), message="")
-end
-
-function loadcatalogue(load)
-    try
-        load()
-    catch error
-        modelcatalogueerror(error)
-    end
-end
-
-modelcatalogueerror(::KeyError) = ModelCatalogue("Model list unavailable. Check the provider credential and endpoint.")
-modelcatalogueerror(::Union{HTTP.HTTPError,JSON.ParseError,ArgumentError,Base.IOError,SystemError}) = ModelCatalogue("Could not load models.")
-modelcatalogueerror(error) = throw(error)
 
 function readcatalogue(path)
     readcache(path) do saved
@@ -173,24 +148,27 @@ function readcatalogue(path)
     end
 end
 
-function refreshcatalogue(load, previous, path)
-    fresh = loadcatalogue(load)
-    if !isempty(fresh.message) && previous !== nothing && !isempty(previous.entries)
-        fresh = ModelCatalogue(previous.entries, fresh.message * " Showing cached models.")
+function cachedcatalogue(load, policy, scope)
+    if iszero(policy.refresh_seconds)
+        load()
+    else
+        path = joinpath(cachepath("model-catalogues-v1"), bytes2hex(sha256(JSON.json(scope))) * ".json")
+        previous = readcatalogue(path)
+        iscurrent(previous, policy) ? previous : refreshcatalogue(load, policy, path)
     end
-    writecache(path, fresh)
-    fresh
 end
 
-function cachedcatalogue(load, policy, scope)
-    iszero(policy.refresh_seconds) && return loadcatalogue(load)
-    path = joinpath(cachepath("model-catalogues-v1"), bytes2hex(sha256(JSON.json(scope))) * ".json")
-    previous = readcatalogue(path)
-    iscurrent(previous, policy) && return previous
+function refreshcatalogue(load, policy, path)
     mkpath(dirname(path); mode=0o700)
-    mkpidlock(path * ".lock"; stale_age=max(policy.retry_seconds, policy.request_timeout_seconds)) do
+    mkpidlock(path * ".lock"; stale_age=policy.request_timeout_seconds) do
         latest = readcatalogue(path)
-        iscurrent(latest, policy) ? latest : refreshcatalogue(load, latest, path)
+        if iscurrent(latest, policy)
+            latest
+        else
+            fresh = load()
+            writecache(path, fresh)
+            fresh
+        end
     end
 end
 
@@ -201,4 +179,4 @@ function modelcatalogue(protocol, agent)
     cachedcatalogue(() -> httpmodels(protocol, url, headers; policy), policy, (agent.settings.model.protocol, url, sort(headers; by=first)))
 end
 
-modelcatalogue(agent) = loadcatalogue(() -> modelcatalogue(Val(agent.settings.model.protocol), agent))
+modelcatalogue(agent) = modelcatalogue(Val(agent.settings.model.protocol), agent)

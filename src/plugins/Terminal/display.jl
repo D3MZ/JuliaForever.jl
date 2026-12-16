@@ -1,8 +1,7 @@
-mutable struct TerminalFigure
+struct TerminalFigure
     anchor::Int
     rows::Int
     draw::Function
-    failed::Bool
     repair::InlineRepair
 end
 
@@ -17,9 +16,8 @@ TerminalPanel(layout, draw) = TerminalPanel(layout, draw, InlineRepair(true))
 mutable struct TerminalDecoration
     scene::Scene{TerminalFigure,TerminalPanel}
     theme::Union{Nothing,Theme}
-    notice::String
 end
-TerminalDecoration() = TerminalDecoration(Scene{TerminalFigure,TerminalPanel}(), nothing, "")
+TerminalDecoration() = TerminalDecoration(Scene{TerminalFigure,TerminalPanel}(), nothing)
 
 displaytheme(::Nothing) = nothing
 displaytheme(decoration::TerminalDecoration) = decoration.theme
@@ -45,12 +43,7 @@ displaytype(::Theme) = :theme
 function tracedrender(draw, trace, kind)
     drawn = false
     function (args...)
-        result = try
-            draw(args...)
-        catch error
-            trace(:display_failed, (; display_type=kind, failurefields(error, catch_backtrace())...))
-            rethrow()
-        end
+        result = draw(args...)
         if !drawn
             drawn = true
             trace(:display_drawn, (; display_type=kind))
@@ -60,7 +53,7 @@ function tracedrender(draw, trace, kind)
 end
 
 traceddisplay(trace, update) = update
-traceddisplay(trace, figure::TerminalFigure) = TerminalFigure(figure.anchor, figure.rows, tracedrender(figure.draw, trace, :inline), figure.failed, figure.repair)
+traceddisplay(trace, figure::TerminalFigure) = TerminalFigure(figure.anchor, figure.rows, tracedrender(figure.draw, trace, :inline), figure.repair)
 traceddisplay(trace, (name, panel)::Pair{Symbol,TerminalPanel}) = name => TerminalPanel(panel.layout, tracedrender(panel.draw, trace, :panel), panel.repair)
 
 function acceptdisplay!(model, notice)
@@ -82,40 +75,13 @@ end
 applydisplay!(decoration, update) = push!(decoration.scene, update)
 applydisplay!(decoration, theme::Theme) = decoration.theme = theme
 
-function fitsdisplay(outer, inner)
-    inner.width >= 0 && inner.height >= 0 && (Tachikoma.area(inner) == 0 ||
-        (contains(outer, inner.x, inner.y) && contains(outer, right(inner), bottom(inner))))
-end
-
-function overlapdisplay(a, b)
-    Tachikoma.area(a) > 0 && Tachikoma.area(b) > 0 &&
-        max(a.x, b.x) <= min(right(a), right(b)) &&
-        max(a.y, b.y) <= min(bottom(a), bottom(b))
-end
-
 decoratedterminal(drawchat, model, frame, ::Nothing) = drawchat(model, frame, frame.area)
 function decoratedterminal(drawchat, model, frame, decoration::TerminalDecoration)
     chat = frame.area
-    for (name, panel) in Iterators.reverse(decoration.scene.panels)
-        name === :workspace && continue
-        Tachikoma.area(chat) == 0 && break
-        try
-            next, area = invokelatest(panel.layout, chat)
-            fitsdisplay(chat, next) && fitsdisplay(chat, area) && !overlapdisplay(next, area) && next.height >= min(chat.height, 4) ||
-                throw(ArgumentError("panel and chat must fit without hiding the composer"))
-            Tachikoma.area(area) == 0 || drawpanel!(model.performance, panel, frame, area)
-            chat = next
-        catch error
-            error isa InterruptException && rethrow()
-            report!(incidents(model.performance), :terminal, :panel, error, catch_backtrace(); session=true)
-            empty!(frame.gfx_regions)
-            empty!(frame.pixel_snapshots)
-            Tachikoma.reset!(frame.buffer)
-            applydisplay!(decoration, name => nothing)
-            decoration.notice = "Panel :$name stopped; restored chat."
-            chat = frame.area
-            break
-        end
+    panels = Iterators.filter(pair -> first(pair) !== :workspace, Iterators.reverse(decoration.scene.panels))
+    for (_, panel) in Iterators.takewhile(_ -> Tachikoma.area(chat) > 0, panels)
+        chat, area = invokelatest(panel.layout, chat)
+        Tachikoma.area(area) > 0 && drawpanel!(model.performance, panel, frame, area)
     end
     Tachikoma.area(chat) == 0 ? frame : drawchat(model, frame, chat)
 end
@@ -129,14 +95,7 @@ end
 
 function drawworkspace!(model, decoration, panel, frame, area)
     reset!(model.pointer)
-    try
-        Tachikoma.area(area) > 0 && drawpanel!(model.performance, panel, frame, area)
-    catch error
-        error isa InterruptException && rethrow()
-        report!(incidents(model.performance), :terminal, :panel, error, catch_backtrace(); session=true)
-        applydisplay!(decoration, :workspace => nothing)
-        decoration.notice = "Workspace view stopped; restored chat."
-    end
+    Tachikoma.area(area) > 0 && drawpanel!(model.performance, panel, frame, area)
     frame
 end
 
@@ -144,14 +103,15 @@ function drawpanel!(monitor, panel, frame, area)
     repair = panel.repair
     rows = 1:area.height
     if repair.mode isa HoldInline
-        return paint!(repair, panel.draw, frame, area, rows)
-    end
-    firstpixel = length(frame.pixel_snapshots) + 1
-    started = time_ns()
-    Base.invokelatest(panel.draw, frame, area)
-    if !iszero(monitor.budget)
-        repair.streak, answer, stalled = observe!(monitor, time_ns() - started, :panel, repair.streak)
-        stalled && recover!(repair, frame, area, rows, firstpixel, answer)
+        paint!(repair, panel.draw, frame, area, rows)
+    else
+        firstpixel = length(frame.pixel_snapshots) + 1
+        started = time_ns()
+        Base.invokelatest(panel.draw, frame, area)
+        if !iszero(monitor.budget)
+            repair.streak, answer, stalled = observe!(monitor, time_ns() - started, :panel, repair.streak)
+            stalled && recover!(repair, frame, area, rows, firstpixel, answer)
+        end
     end
     nothing
 end
@@ -299,35 +259,27 @@ function drawfigure!(monitor, figure::TerminalFigure, frame, area, rows)
         start = time_ns()
         paint!(repair, figure.draw, frame, area, rows)
         monitor.inline += time_ns() - start
-    elseif !figure.failed
-        regions, pixels = length(frame.gfx_regions), length(frame.pixel_snapshots)
+    else
+        pixels = length(frame.pixel_snapshots)
         start = time_ns()
-        try
-            invokelatest(figure.draw, frame, area, rows)
-        catch error
-            error isa InterruptException && rethrow()
-            report!(incidents(monitor), :terminal, :inline, error, catch_backtrace(); session=true)
-            resize!(frame.gfx_regions, regions)
-            resize!(frame.pixel_snapshots, pixels)
-            figure.failed = true
-        end
-        if !figure.failed && !iszero(monitor.budget)
+        invokelatest(figure.draw, frame, area, rows)
+        if !iszero(monitor.budget)
             duration = time_ns() - start
             kind = repair.native ? :graphics : :cells
             repair.streak, advice, stalled = observe!(monitor, duration, kind, repair.streak)
             stalled && recover!(repair, frame, area, rows, pixels + 1, advice)
         end
     end
-    figure.failed && set_string!(frame.buffer, area.x, area.y, "[Inline view failed]", tstyle(:text_dim); max_x=right(area))
     frame
 end
 
 function drawactivity!(pointer, buffer, buttons, views)
     (; area, offset) = pointer.viewport
     now = time_ns()
-    for i in searchsortedfirst(buttons, offset + 1; by=first):lastindex(buttons)
+    start = searchsortedfirst(buttons, offset + 1; by=first)
+    stop = searchsortedlast(buttons, offset + area.height; by=first)
+    for i in start:stop
         row, control = buttons[i]
-        row > offset + area.height && break
         y = area.y + row - offset - 1
         clock = activityclock(views, control.key)
         elapsed = clock === nothing ? "" : activitytime(clock, now)
@@ -343,10 +295,10 @@ function drawactivity!(pointer, buffer, buttons, views)
 end
 
 function drawfigures!(monitor, frame, rect, offset, figures)
-    for (rows, figure) in figures
+    visible(pair) = last(first(pair)) > offset && first(first(pair)) <= offset + rect.height
+    for (rows, figure) in Iterators.filter(visible, figures)
         top = max(first(rows), offset + 1)
         bottom = min(last(rows), offset + rect.height)
-        top > bottom && continue
         slot = Rect(rect.x, rect.y + top - offset - 1, rect.width, bottom - top + 1)
         drawfigure!(monitor, figure, frame, slot, (top - first(rows) + 1):(bottom - first(rows) + 1))
     end

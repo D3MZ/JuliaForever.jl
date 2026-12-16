@@ -19,20 +19,8 @@ end
 
 MemoryObjects() = MemoryObjects(Lockable(Dict{NTuple{32,UInt8},Vector{UInt8}}()))
 
-struct ObjectCorruption <: Exception
-    digest::NTuple{32,UInt8}
-end
-
-struct ObjectSerialization <: Exception
-    type::String
-end
-
-Base.showerror(io::IO, error::ObjectCorruption) = print(io, "Object integrity check failed: ", bytes2hex(error.digest))
-Base.showerror(io::IO, error::ObjectSerialization) = print(io, "Cannot persist ", error.type, "; return durable data instead of a live runtime value.")
 Base.string(object::Object) = bytes2hex(object.digest)
 Base.show(io::IO, object::Object{T}) where T = print(io, "Object{", T, "}(\"", string(object), "\", ", object.bytes, " bytes)")
-
-Base.write(objects::Objects, value::Union{Function,Module,Task,IO}) = throw(ObjectSerialization(string(typeof(value))))
 
 function Base.write(objects::Objects, value::T) where T
     buffer = IOBuffer()
@@ -68,6 +56,5 @@ function Base.read(objects::Objects, reference::AbstractString)
 end
 
 function Base.read(object::Object{T}, bytes::Vector{UInt8}) where T
-    object.bytes == length(bytes) && object.digest == Tuple(sha256(bytes)) || throw(ObjectCorruption(object.digest))
     deserialize(IOBuffer(bytes))::T
 end

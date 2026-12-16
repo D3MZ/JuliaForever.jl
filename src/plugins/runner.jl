@@ -18,10 +18,10 @@ struct RunWake end
 struct ActionInbox
     events::Channel{Union{ActionResult,PendingReply,RunWake}}
     pending::Set{Symbol}
-    waits::Lockable{Dict{UUID,Channel{String}},ReentrantLock}
+    waits::Lockable{Set{Base.Event},ReentrantLock}
 end
 
-ActionInbox() = ActionInbox(Channel{Union{ActionResult,PendingReply,RunWake}}(Inf), Set{Symbol}(), Lockable(Dict{UUID,Channel{String}}()))
+ActionInbox() = ActionInbox(Channel{Union{ActionResult,PendingReply,RunWake}}(Inf), Set{Symbol}(), Lockable(Set{Base.Event}()))
 Base.isempty(inbox::ActionInbox) = !isready(inbox.events)
 Base.put!(inbox::ActionInbox, event) = put!(inbox.events, event)
 receive!(inbox::ActionInbox, event::ActionResult) = (event,)
@@ -110,9 +110,7 @@ Base.put!(run::Run, result::ActionResult) = put!(run.handle, result)
 function stop!(handle::RunHandle)
     last(handle.control)[] = false
     put!(handle.inbox, RunWake())
-    lock(handle.inbox.waits) do waits
-        foreach(channel -> isready(channel) || put!(channel, ""), values(waits))
-    end
+    lock(waits -> foreach(notify, waits), handle.inbox.waits)
     foreach(stop!, lock(children -> Tuple(values(children)), handle.children))
     handle
 end
@@ -199,7 +197,6 @@ end
 tracepoint(run, session, kind, fields=(;)) = rundiagnostic(logging(run.agent), session.id, run.handle.id, kind, fields)
 providerend(::Event) = :provider_finished
 providerend(::Failure) = :provider_failed
-modelfailure(error) = RunFailure(sprint(showerror, error))
 
 execute(run, session, ::Infer) = inference(computer(run.agent), run, session)
 
@@ -209,34 +206,25 @@ function inferlocal(run, session, tools=toolcatalog(run.agent.capabilities))
     fields = (; model=model.model, protocol=model.protocol, thinking=model.thinking)
     started = time_ns()
     tracepoint(run, session, :provider_started, fields)
-    try
-        headers = plugins.authentication(settings.authentication)
-        conversation_id = last(run.account.path)
-        directory = workdir(get(plugins, :shell, nothing))
-        input = InferenceRequest(collect(Event, session.history), model, settings.system, tools, run.skills, headers, settings.options, resultbudget(settings), conversation_id, directory, settings.responses)
-        request = run.agent.context(input)
-        received = false
-        requested_at = time()
-        trace = (status, code) -> tracepoint(run, session, :provider_rejected, (; status, code))
-        assets = assetsource(get(plugins, :assets, nothing))
-        response = ScopedValues.with(RESPONSE_TRACE => trace, ASSET_SOURCE => assets) do
-            plugins.provider(request, delta -> begin
-                if !received
-                    received = true
-                    tracepoint(run, session, :provider_first_delta, (; duration_ms=elapsedms(started), kind=delta.kind))
-                end
-                publish!(run, session, :delta, delta)
-            end)
-        end
-        tracepoint(run, session, providerend(response), (; duration_ms=elapsedms(started), result_type=string(nameof(typeof(response)))))
-        settings.prices === nothing ? priced(response, model, get(settings, :pricing, nothing), requested_at) : response
-    catch error
-        backtrace = catch_backtrace()
-        tracepoint(run, session, :provider_failed, (; duration_ms=elapsedms(started), failurefields(error, backtrace)...))
-        error isa InterruptException && rethrow()
-        error isa Union{MethodError,UndefVarError,TypeError,BoundsError} && report!(RUN_INCIDENTS[], :runner, :inference, error, backtrace)
-        modelfailure(error)
+    headers = plugins.authentication(settings.authentication)
+    conversation_id = last(run.account.path)
+    directory = workdir(get(plugins, :shell, nothing))
+    input = InferenceRequest(collect(Event, session.history), model, settings.system, tools, run.skills, headers, settings.options, resultbudget(settings), conversation_id, directory, settings.responses)
+    request = run.agent.context(input)
+    received = false
+    requested_at = time()
+    assets = assetsource(get(plugins, :assets, nothing))
+    response = ScopedValues.with(ASSET_SOURCE => assets) do
+        plugins.provider(request, delta -> begin
+            if !received
+                received = true
+                tracepoint(run, session, :provider_first_delta, (; duration_ms=elapsedms(started), kind=delta.kind))
+            end
+            publish!(run, session, :delta, delta)
+        end)
     end
+    tracepoint(run, session, providerend(response), (; duration_ms=elapsedms(started), result_type=string(nameof(typeof(response)))))
+    settings.prices === nothing ? priced(response, model, get(settings, :pricing, nothing), requested_at) : response
 end
 
 @nospecializeinfer function execute(run, session, @nospecialize(action::ExecuteTools))
@@ -245,13 +233,12 @@ end
     tasks = Vector{Task}(undef, length(calls))
     for index in eachindex(tasks)
         call = calls[index]
-        tasks[index] = execute!(pending, get(run.agent.capabilities, call.name, UnknownCapability(call.name)), run, session, call)
+        tasks[index] = execute!(pending, run.agent.capabilities[call.name], run, session, call)
     end
     ToolsCompleted(ntuple(index -> fetch(tasks[index]), length(tasks)))
 end
 
 execute!(pending, capability::Capability, run, session, call) = execute!(pending, execution(capability), run, session, call)
-execute!(pending, capability::UnknownCapability, run, session, call) = submit(run.agent.scheduler, Job(executetool, run, session, call))
 
 function execute!(pending, ::ParallelTools, run, session, call)
     task = submit(run.agent.scheduler, Job(executetool, run, session, call))
@@ -268,42 +255,26 @@ end
 
 ToolResult(run::Run, call, value) = ToolResult(call.id, Output(run.agent.objects, value, resultbudget(run.agent.settings)))
 
-function executetool(run, session, call, operation=perform)
+function executetool(run, session, call)
     fields = (; call_id=call.id, tool=call.name)
     started = time_ns()
     tracepoint(run, session, :tool_started, fields)
-    try
-        invocation = parse(run.agent.capabilities[call.name], call.arguments)
-        logger, sessionid, runid = logging(run.agent), session.id, run.handle.id
-        trace = (kind, extra) -> rundiagnostic(logger, sessionid, runid, kind, (; fields..., extra...))
-        value = ScopedValues.with(TOOL_TRACE => trace) do
-            decision = authorize(CONVERSATION[], run, call)
-            decision === nothing ? operation(run, session, invocation, call.id) : decision
-        end
-        status, outcome = toolstatus(value, call)
-        tracepoint(run, session, status, (; fields..., duration_ms=elapsedms(started), outcome...))
-        ToolResult(run, call, value)
-    catch error
-        tracepoint(run, session, :tool_failed, (; fields..., duration_ms=elapsedms(started), failurefields(error, catch_backtrace())...))
-        error isa InterruptException && rethrow()
-        failure = ToolFailure(sprint(showerror, error; context=:limit => true), [string(frame.func, " at ", frame.file, ":", frame.line) for frame in stacktrace(catch_backtrace()) if !frame.from_c])
-        ToolResult(run, call, failure)
+    invocation = parse(run.agent.capabilities[call.name], call.arguments)
+    logger, sessionid, runid = logging(run.agent), session.id, run.handle.id
+    trace = (kind, extra) -> rundiagnostic(logger, sessionid, runid, kind, (; fields..., extra...))
+    value = ScopedValues.with(TOOL_TRACE => trace) do
+        decision = authorize(CONVERSATION[], run, call)
+        decision === nothing ? perform(run, session, invocation, call.id) : decision
     end
+    status, outcome = toolstatus(value, call)
+    tracepoint(run, session, status, (; fields..., duration_ms=elapsedms(started), outcome...))
+    ToolResult(run, call, value)
 end
 
 toolstatus(value, call) = (:tool_finished, (;))
 toolstatus(value::Output, call) = toolstatus(value.preview, call)
 toolstatus(value::Output{Object{ToolFailure}}, call) = (:tool_failed, (; ref=string(value.object)))
 toolstatus(value::ToolFailure, call) = (:tool_failed, (; error=value.error))
-function toolstatus(value::NamedTuple, call)
-    if haskey(value, :error)
-        details = call.name === :shell && get(value, :exitcode, nothing) isa Integer ? (; value.exitcode, signal=get(value, :signal, 0)) : (;)
-        :tool_failed, details
-    else
-        :tool_finished, (;)
-    end
-end
-
 perform(run, session, invocation::Invocation, call_id::Symbol) = compute(computer(run.agent), run, session, invocation, call_id)
 
 function performlocal(run, session, invocation, call_id)
@@ -347,13 +318,10 @@ drive(run::Run) = foldl((_, session) -> session, run; init=run.initial)
 origin(source) = source
 origin(restoration::Restoration) = restoration.source
 predecessor(::Session) = (; predecessor=nothing, predecessor_failed=false)
-predecessor(handle::RunHandle) = (; predecessor=handle.id, predecessor_failed=istaskfailed(handle.task))
+predecessor(handle::RunHandle) = (; predecessor=handle.id)
 
 initialsession(session::Session) = session
-function initialsession(handle::RunHandle)
-    wait(handle.task; throw=false)
-    handle.checkpoint[]
-end
+initialsession(handle::RunHandle) = fetch(handle)
 
 initialsession(session::Session, agent, ::Nothing) = session, costaccount(agent.journal)
 initialsession(source, agent, account) = initialsession(source), account[]
@@ -392,15 +360,6 @@ end
 function drive!(handle, agent, source, account, observe, onresult, driver)
     session = try
         execute!(handle, agent, source, account, observe, driver)
-    catch error
-        backtrace = catch_backtrace()
-        exception = failurefields(error, backtrace)
-        rundiagnostic(logging(agent), handle.session, handle.id, :run_failed, (; duration_ms=elapsedms(handle.clock.scheduled), exception...))
-        report!(RUN_INCIDENTS[], :runner, :run, error, backtrace)
-        failure = modelfailure(error)
-        complete!(handle, onresult, failure)
-        emit!(handle, observe, Notice(handle.session, handle.id, :failed, failure.message))
-        rethrow()
     finally
         handle.clock.finished[] = time_ns()
     end

@@ -65,7 +65,7 @@ end
 
 function publish!(access::WebAccess, origin)
     lock(access.invitation) do invite
-        invite.origin = something(origin, "")
+        invite.origin = origin
         invite.token = ""
         issue!(access)
     end
@@ -74,7 +74,7 @@ end
 const WEB_COOKIE = "__Host-jf"
 
 sametoken(a, b) = ncodeunits(a) == ncodeunits(b) && iszero(mapreduce(xor, |, codeunits(a), codeunits(b); init=0x00))
-webunauthorized() = failure(401, "Open a fresh HTTPS link from jf.")
+webunauthorized() = HTTP.Response(401)
 
 function devices(access)
     lock(access.invitation) do _
@@ -85,13 +85,9 @@ end
 function revoke!(access, id)
     lock(access.invitation) do _
         index = findfirst(device -> device.id == id, access.devices)
-        if index === nothing
-            InvalidCommand("Choose a paired device.")
-        else
-            deleteat!(access.devices, index)
-            save!(access.path, access.devices)
-            "Revoked."
-        end
+        deleteat!(access.devices, index)
+        save!(access.path, access.devices)
+        "Revoked."
     end
 end
 
@@ -100,14 +96,15 @@ function dispatchcommand(host, selected, ::Val{:devices}, argument)
     parts = split(argument)
     if isempty(parts)
         join([commandsyntax(:devices); ["$(d.label) · $(d.origin)\n$(d.id) · expires $(d.expires)" for d in devices(access)]], "\n\n")
-    elseif length(parts) == 2 && first(parts) == "revoke"
-        result = revoke!(access, last(parts))
+    else
+        command, id = parts
+        result = dispatchcommand(access, Val(Symbol(command)), id)
         changed!(host, target(hoststate(host), selected))
         result
-    else
-        InvalidCommand(commandsyntax(:devices))
     end
 end
+
+dispatchcommand(access::WebAccess, ::Val{:revoke}, id) = revoke!(access, id)
 
 function webredeem(access, request)
     lock(access.invitation) do invite
@@ -133,13 +130,10 @@ function webdevice(access, request)
     prefix = "$WEB_COOKIE="
     lock(access.invitation) do invite
         cookies = (strip(part) for part in eachsplit(HTTP.header(request, "Cookie", ""), ';'))
-        for cookie in cookies
-            if startswith(cookie, prefix)
-                digest = bytes2hex(sha256(chopprefix(cookie, prefix)))
-                index = findfirst(d -> d.expires > epoch() && d.origin == invite.origin && sametoken(d.digest, digest), access.devices)
-                return index === nothing ? nothing : access.devices[index]
-            end
-        end
+        tokens = (chopprefix(cookie, prefix) for cookie in cookies if startswith(cookie, prefix))
+        digest = bytes2hex(sha256(join(Iterators.take(tokens, 1))))
+        index = findfirst(d -> d.expires > epoch() && d.origin == invite.origin && sametoken(d.digest, digest), access.devices)
+        isnothing(index) ? nothing : access.devices[index]
     end
 end
 
@@ -171,7 +165,7 @@ function webgate(interface, stream, access, handler, redeem)
     reading = request.method == "GET" && !upgrade
     name = chopprefix(webpath(request), "/")
     if isempty(origin) || lowercase(HTTP.header(request, "Host", "")) != authority || !(source == origin || (reading && isempty(source)))
-        webwrite(stream, failure(403, "A same-origin HTTPS request is required."))
+        webwrite(stream, HTTP.Response(403))
     elseif reading && (name in ("", "index", "index.html") || (haskey(WEBASSETS, name) && !endswith(name, ".jl")))
         asset = isempty(name) ? "index" : name
         webwrite(stream, webasset(asset, request; remote=true, sockets="wss://$authority", theme=webtheme(interface)))

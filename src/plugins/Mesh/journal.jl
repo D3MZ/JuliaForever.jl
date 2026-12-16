@@ -60,14 +60,10 @@ end
 
 function MeshCheckpoint(journal, version::Fabric.Version)
     payload = JSON.parse(String(read(journal.node.store, version.value)))
-    Fabric.isschema(payload["schema"], 1) && payload["kind"] == "session" || throw(ArgumentError("Unsupported mesh journal envelope."))
     encoded = payload["record"]
     restored = meshrestored(encoded)
     previous = meshfingerprint(meshcommit(encoded)["fields"]["previous"])
     session = meshfingerprint(restored)
-    previous == payload["previous"] && session == payload["session"] || throw(ArgumentError("Mesh checkpoint identity mismatch."))
-    id = meshdecode(restored["fields"]["id"])
-    id isa Symbol && meshkey(id) == version.key || throw(ArgumentError("Mesh checkpoint belongs to another session."))
     MeshCheckpoint(version.id, previous, session, meshfingerprint(encoded), Fabric.canonical(encoded))
 end
 
@@ -101,14 +97,11 @@ function meshparents(journal, previous, entries, fingerprint)
     candidates = meshmaximal(journal, filter(entry -> entry.session == fingerprint, entries))
     if haskey(journal.origins, previous)
         origin = journal.origins[previous]
-        only(filter(entry -> entry.version == origin, entries)).session == fingerprint || throw(ArgumentError("A committed session was mutated after its checkpoint."))
-        [origin]
+        [only(entry.version for entry in entries if entry.version == origin && entry.session == fingerprint)]
     elseif isempty(candidates) && (isempty(entries) || isempty(previous.history))
         String[]
-    elseif length(candidates) == 1
-        [only(candidates).version]
     else
-        throw(ArgumentError("Session $(previous.id) has no unique known predecessor; load or explicitly resolve its mesh history before appending."))
+        [only(candidates).version]
     end
 end
 
@@ -122,10 +115,8 @@ function journaloperation(journal::MeshJournal, ::Val{:append}, record)
         id = if isempty(identical)
             parents = meshparents(journal, commit.previous, entries, payload["previous"])
             Fabric.commit!(journal.node.store, meshkey(commit.previous.id), Fabric.bytes(payload); parents, author=journal.node.id).id
-        elseif length(identical) == 1
-            only(identical).version
         else
-            throw(ArgumentError("Equivalent session checkpoints have conflicting origins; resolve the named versions explicitly."))
+            only(identical).version
         end
         remember!(journal, restore(commit), id)
     end
@@ -139,7 +130,6 @@ function meshrestore!(journal, entry::MeshCheckpoint)
 end
 
 function meshcheckpoint!(journal, id, records)
-    length(records) == 1 || throw(ArgumentError("Session $id has $(length(records)) causal heads; resolve its named mesh versions before resuming."))
     meshrestore!(journal, MeshCheckpoint(journal, only(records)))
 end
 
@@ -153,7 +143,6 @@ function meshadopt!(journal::MeshJournal, session::Session)
     fingerprint = meshfingerprint(meshsession(session; assets=journal))
     Fabric.access(journal.node) do _
         records = meshmaximal(journal, filter(entry -> entry.session == fingerprint, meshentries(journal, session.id)))
-        length(records) == 1 || throw(ArgumentError("Completed session $(session.id) has $(length(records)) matching mesh checkpoints; reconcile its history before adoption."))
         record = meshrestore!(journal, only(records))
         remember!(journal, session, only(records).version)
         record
@@ -168,11 +157,8 @@ function meshconflicts(journal::MeshJournal, id)
 end
 
 function meshresolve!(journal::MeshJournal, id, selected::AbstractString, parents::AbstractVector{<:AbstractString})
-    selected in parents || throw(ArgumentError("The selected session version must be among the explicitly named parents."))
     Fabric.access(journal.node) do _
-        source = Fabric.version(journal.node.store, selected)
-        source.key == meshkey(id) || throw(ArgumentError("The selected checkpoint belongs to another session."))
-        MeshCheckpoint(journal, source)
+        source = only(record for record in Fabric.entries(journal.node.store, meshkey(id)) if record.id == selected && record.id in parents)
         payload = JSON.parse(String(read(journal.node.store, source.value)))
         version = Fabric.commit!(journal.node.store, meshkey(id), Fabric.bytes(payload); parents, author=journal.node.id)
         record = meshrestore!(journal, MeshCheckpoint(journal, version))
@@ -188,26 +174,18 @@ function meshseed!(journal, root::UUID)
     key = "costbase/" * string(root)
     known = Fabric.readmemory(journal.node.store, key)
     legacy = lock(copy, costbook(journal.localjournal, root).totals)
-    if !isempty(legacy)
-        data = Fabric.bytes(meshvalue(legacy))
-        if isempty(known)
-            Fabric.commit!(journal.node.store, key, data; parents=String[], author=journal.node.id)
-        else
-            all(value -> value.bytes == data, known) || throw(ArgumentError("Conflicting legacy cost baselines for $root."))
-        end
+    if isempty(known) && !isempty(legacy)
+        Fabric.commit!(journal.node.store, key, Fabric.bytes(meshvalue(legacy)); parents=String[], author=journal.node.id)
     end
     journal
 end
 
 function meshcounter(store, key, root)
     records = Fabric.readmemory(store, key)
-    length(records) <= 1 || throw(ArgumentError("Conflicting mesh cost counter $key."))
     map(records) do record
         data = JSON.parse(String(record.bytes))
         amount = meshdecode(data["total"])
-        amount isa Real && isfinite(amount) || throw(ArgumentError("Invalid mesh cost total."))
         path = UUID.(data["path"])
-        first(path) == root && allunique(path) || throw(ArgumentError("Invalid mesh cost ancestry."))
         CostEntry(path, amount)
     end
 end
@@ -215,14 +193,10 @@ end
 function meshbook!(journal, root)
     store = journal.node.store
     baseline = unique(value.bytes for value in Fabric.readmemory(store, "costbase/$root"))
-    length(baseline) <= 1 || throw(ArgumentError("Conflicting mesh cost baselines for $root."))
     totals = Dict{UUID,USD}()
-    for bytes in baseline
-        merge!(totals, meshdecode(JSON.parse(String(bytes))))
-    end
+    isempty(baseline) || merge!(totals, meshdecode(JSON.parse(String(only(baseline)))))
     prefix = "cost/$root/"
-    for key in keys(store)
-        startswith(key, prefix) || continue
+    for key in Iterators.filter(startswith(prefix), keys(store))
         entry = only(meshcounter(store, key, root))
         charge!(totals, entry.path, entry.amount)
     end
@@ -244,12 +218,12 @@ function costbook(journal::MeshJournal, root)
 end
 
 function charge!(journal::MeshJournal, account::CostAccount, amount::Real)
-    isfinite(amount) || throw(ArgumentError("Mesh charges must be finite."))
     root = first(account.path)
     Fabric.access(journal.node) do _
         meshseed!(journal, root)
         key = "cost/$(root)/$(journal.node.id)/$(last(account.path))"
-        prior = sum(entry -> entry.amount, meshcounter(journal.node.store, key, root); init=zero(amount))
+        entries = meshcounter(journal.node.store, key, root)
+        prior = isempty(entries) ? zero(amount) : only(entries).amount
         payload = Dict("path" => string.(account.path), "total" => meshvalue(prior + amount))
         Fabric.commit!(journal.node.store, key, Fabric.bytes(payload); author=journal.node.id)
         book = meshbook!(journal, root)

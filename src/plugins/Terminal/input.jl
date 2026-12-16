@@ -40,11 +40,7 @@ function restoreinput!(model)
     if terminal !== nothing
         model.terminal = nothing
         model.rawcapture || disable_raw_capture!()
-        try
-            restoreinput(terminal)
-        catch error
-            error isa Base.IOError || error isa SystemError || rethrow()
-        end
+        restoreinput(terminal)
     end
     model
 end
@@ -155,7 +151,7 @@ end
 terminalkey(key, ::Nothing) = key
 function terminalkey(key, chord::RegexMatch)
     code, modifier, text, final = chord.captures
-    modifiers = (something(tryparse(Int, modifier), 1) - 1) & 0x3f
+    modifiers = (parse(Int, modifier) - 1) & 0x3f
     enter = (final == "u" && key[1] in (:enter, :kp_enter)) || (final == "~" && code == "27" && text == "13")
     if enter && modifiers != 0
         (modifiers == 1 ? :shift_enter : :unknown, '\0')

@@ -8,7 +8,6 @@ function screentarget(screen, update, message)
 end
 
 function screendraw(spec)
-    haskey(spec, :draw) != haskey(spec, :draw_frame) || throw(ArgumentError("Supply exactly one of draw or draw_frame."))
     if haskey(spec, :draw)
         (frame, area, rows) -> spec.draw(frame.buffer, area)
     else
@@ -20,7 +19,7 @@ function Base.display(screen::TerminalScreen, spec::NamedTuple)
     rows = get(spec, :rows, 6)
     draw = screendraw(spec)
     native = haskey(spec, :draw_frame)
-    rows isa Integer && rows > 0 ? screentarget(screen, anchor -> TerminalFigure(anchor, Int(rows), draw, false, InlineRepair(native)), "Queued inline view.") : (; error="Supply a positive number of rows.")
+    screentarget(screen, anchor -> TerminalFigure(anchor, Int(rows), draw, InlineRepair(native)), "Queued inline view.")
 end
 
 function Base.display(screen::TerminalScreen, (name, spec)::Pair{Symbol,<:NamedTuple})
@@ -58,7 +57,6 @@ Base.display(screen::TerminalScreen, (name, value)::Pair{Symbol}) = display(scre
 Base.display(screen::TerminalScreen, value) = display(screen, sprint(show, MIME"text/plain"(), value))
 
 function Base.display(screen::TerminalScreen, pixels::AbstractMatrix{ColorRGBA})
-    isempty(pixels) && throw(ArgumentError("The pixel matrix must not be empty."))
     image = Matrix(pixels)
     map!(pixel -> iszero(pixel.a) ? TRANSPARENT : pixel, image, image)
     cell = cell_pixels()
@@ -96,7 +94,7 @@ function withscreen(operation, model, generation, session)
             queue!(model, Notice(session.id, :display, :terminal_display, (generation, update, trace)))
             :queued
         else
-            (; error="This turn's terminal display is no longer active.")
+            :detached
         end
     end)
     try
@@ -121,7 +119,7 @@ parsecommand(callback::HostSubmission, text) = parsecommand(hoststate(callback.x
 terminalswitch(::HostSubmission, session) = session
 
 drain(::Nothing) = nothing
-drain(task::Task) = wait(task; throw=false)
+drain(task::Task) = wait(task)
 
 function submit(callback::HostSubmission, model, action, argument, draft)
     drain(model.submission)
@@ -145,12 +143,6 @@ function send!(model, callback::HostSubmission, ::Val{:submit}, text, _)
 end
 
 function submit!(model::Terminal, host, chat, message, generation)
-    try
-        handle = submit(host, chat, message; client="terminal", adapt=agent -> terminalagent(agent, model, generation))
-        attach!(model, handle, model.events)
-    catch error
-        error isa InterruptException && rethrow()
-        queue!(model, Notice(message.id, message.id, :failed, sprint(showerror, error), time_ns(), chat))
-        report!(repairsink(host), :terminal, :submit, error, catch_backtrace())
-    end
+    handle = submit(host, chat, message; client="terminal", adapt=agent -> terminalagent(agent, model, generation))
+    attach!(model, handle, model.events)
 end

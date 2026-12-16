@@ -25,7 +25,8 @@ end
 
 function cliwait(output, inputs, events::Channel)
     condition = Threads.Condition()
-    started, finished, submitted = Set{Symbol}(), Set{Symbol}(), Set{Symbol}()
+    started, finished = Set{Symbol}(), Set{Symbol}()
+    submitted = RunHandle[]
     Threads.@spawn for notice in events
         cliprint(output, notice)
         lock(condition) do
@@ -35,10 +36,11 @@ function cliwait(output, inputs, events::Channel)
         end
     end
     for value in inputs
-        value isa RunHandle ? push!(submitted, value.id) : cliprint(output, value)
+        value isa RunHandle ? push!(submitted, value) : cliprint(output, value)
     end
+    foreach(wait, submitted)
     lock(condition) do
-        while !(submitted ⊆ finished && started ⊆ finished)
+        while !(all(handle -> handle.id in finished, submitted) && started ⊆ finished)
             wait(condition)
         end
     end

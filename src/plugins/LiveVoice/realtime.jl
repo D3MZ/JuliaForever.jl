@@ -1,15 +1,9 @@
 function livevoice(voice::LiveVoice, readaudio, play, caption, ready, stopped; connect=HTTP.WebSockets.open)
     (; token, model) = voice
     url = "wss://api.openai.com/v1/realtime"
-    try
-        connect(url; query=(; model), headers=collect(bearerheaders(token)), redirect=false,
-            connect_timeout=10, response_header_timeout=15, write_idle_timeout=10, suppress_close_error=true) do socket
-            realtimevoice(socket, voice, readaudio, play, caption, ready, stopped)
-        end
-    catch error
-        error isa InterruptException && rethrow()
-        stopped[] || throw(error isa VoiceError ? error : VoiceError("Could not connect to OpenAI live voice. Check OPENAI_API_KEY and Realtime access."))
-        voice
+    connect(url; query=(; model), headers=collect(bearerheaders(token)), redirect=false,
+        connect_timeout=10, response_header_timeout=15, write_idle_timeout=10) do socket
+        realtimevoice(socket, voice, readaudio, play, caption, ready, stopped)
     end
 end
 
@@ -19,17 +13,13 @@ function realtimevoice(socket, voice::LiveVoice, readaudio, play, caption, ready
     format = (type="audio/pcm", rate=LIVE_AUDIO_RATE)
     audio = (input=(; format, transcription=(model=voice.transcription,), turn_detection=(type="server_vad",)),
         output=(; format, voice=voice.speaker))
-    failure = Ref{Union{Nothing,VoiceError}}(nothing)
     function listen()
         ready()
         @async try
-            while !stopped[]
-                data = readaudio()
-                isempty(data) && break
+            chunks = (readaudio() for _ in Iterators.takewhile(_ -> !stopped[], Iterators.repeated(voice)))
+            for data in Iterators.takewhile(!isempty, chunks)
                 send((type="input_audio_buffer.append", audio=base64encode(data)))
             end
-        catch error
-            stopped[] || (failure[] = error isa VoiceError ? error : VoiceError("Live voice audio could not be sent."))
         finally
             stopped[] || close(socket)
         end
@@ -53,10 +43,7 @@ function realtimevoice(socket, voice::LiveVoice, readaudio, play, caption, ready
                     Threads.atomic_sub!(remaining, 1) == 1 && send((type="response.create",))
                 end
             end
-        elseif kind == "error"
-            throw(VoiceError("OpenAI rejected a live voice request. Check that your Realtime model supports audio."))
         end
     end
-    failure[] === nothing || throw(failure[])
     voice
 end
