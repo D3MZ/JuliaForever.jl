@@ -77,35 +77,19 @@ end
 
 function codexvoicestream(socket, caption, ready, active)
     send = voicesender(socket)
-    started = Ref(false)
-    deadline = time() + 20
-    timer = Timer(0.05; interval=0.05) do _
-        if !active() || (!started[] && time() >= deadline)
-            try
-                HTTP.WebSockets.isclosed(socket) || send((type="session.close",))
-            catch error
-                error isa InterruptException && rethrow()
-            finally
-                close(socket)
-            end
+    function stop(socket)
+        try
+            HTTP.WebSockets.isclosed(socket) || send((type="session.close",))
+        catch error
+            error isa InterruptException && rethrow()
+        finally
+            close(socket)
         end
     end
-    try
-        for message in socket
-            active() || break
-            event = jsoninput(message)
-            kind = get(event, :type, "")
-            kind == "session.closed" && break
-            if kind in ("session.started", "session.updated") && !started[]
-                started[] = true
-                ready()
-            end
-            codexvoiceevent(event, send, caption, () -> active() && !HTTP.WebSockets.isclosed(socket))
-        end
-        started[] || !active() || throw(CodexError("Codex voice did not start. Try reconnecting."))
-    finally
-        close(timer)
+    started = voiceevents(socket, active, ready; starts=("session.started", "session.updated"), deadline=time() + 20, stop) do event, connected
+        codexvoiceevent(event, send, caption, connected)
     end
+    started || !active() || throw(CodexError("Codex voice did not start. Try reconnecting."))
     socket
 end
 

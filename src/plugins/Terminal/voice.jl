@@ -36,8 +36,7 @@ function dictationlevel(samples)
     round(UInt8, clamp((10log10(power) + 60) / 6, 0, length(BARS_V)))
 end
 
-function voicecapture(f, voice, rate)
-    process = microphone(rate)
+function voicecapture(f, voice, process)
     timer = Timer(_ -> voice.stop[] && killprocess(process), 0.05; interval=0.05)
     try
         f(process)
@@ -62,7 +61,7 @@ function capture(mic, voice, update)
 end
 
 function recorddictation(voice, plugin, update)
-    audio = voicecapture(voice, DICTATION_RATE) do mic
+    audio = voicecapture(voice, microphone(DICTATION_RATE)) do mic
         capture(mic, voice, update)
     end
     if isempty(audio) && (voice.send[] || !voice.stop[])
@@ -82,6 +81,8 @@ function readaudio(mic, voice)
     resize!(audio, length(audio) & ~1)
 end
 
+voicecaption(update) = (role, text) -> update(:caption, "$role: $text")
+
 function recordlivevoice(voice, plugin, update)
     ffplay = Sys.which("ffplay")
     ffplay === nothing && throw(CodexError("Install FFplay (part of FFmpeg) to hear live voice."))
@@ -99,7 +100,7 @@ function recordlivevoice(voice, plugin, update)
             audio.sampleRate == LIVE_AUDIO_RATE && audio.numChannels == 1 || throw(CodexError("OpenAI sent an unsupported live audio format."))
             speaker === nothing || write(speaker, base64decode(audio.data))
         end
-        plugin(() -> readaudio(mic, voice), play, (role, text) -> update(:caption, "$role: $text"), ready, voice.stop)
+        plugin(() -> readaudio(mic, voice), play, voicecaption(update), ready, voice.stop)
     finally
         for process in (mic, speaker)
             process === nothing && continue
@@ -128,20 +129,21 @@ function startvoice!(model, mode, plugin)
     Threads.@spawn begin
         update = (kind, value) -> (!voice.stop[] || kind ∈ (:done, :error)) ? queue!(model, Notice(voice.session, :voice, :terminal_voice, (voice, kind, value))) : voice
         try
-            if mode === :voice
-                generation = model.display.generation[]
-                withvoice(agenthost(model.submit), voice.session, "terminal", agent -> terminalagent(agent, model, generation)) do
-                    update(:done, recordlivevoice(voice, plugin, update))
-                end
-            else
-                recorddictation(voice, plugin, update)
-            end
+            record!(model, voice, plugin, update, Val(mode))
         catch error
             error isa InterruptException && rethrow()
             update(:error, voicemessage(error, "Voice session could not finish."))
         end
     end
     voice
+end
+
+record!(model, voice, plugin, update, ::Val{:dictate}) = recorddictation(voice, plugin, update)
+function record!(model, voice, plugin, update, ::Val{:voice})
+    generation = model.display.generation[]
+    withvoice(agenthost(model.submit), voice.session, "terminal", agent -> terminalagent(agent, model, generation)) do
+        update(:done, recordlivevoice(voice, plugin, update))
+    end
 end
 
 stopvoice!(model; send=false) = stopvoice!(model, model.voice, send)

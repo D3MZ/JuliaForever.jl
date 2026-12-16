@@ -62,10 +62,8 @@ end
 function recordlivevoice(voice, launcher::SessionLauncher{CodexVoice}, update)
     (; helper, commit) = codexvoicehost()
     command = setenv(`$helper`, codexvoiceenv())
-    process = open(pipeline(ignorestatus(command); stderr=devnull), "r+")
-    timer = Timer(_ -> voice.stop[] && killprocess(process), 0.05; interval=0.05)
-    active() = !voice.stop[] && process_running(process)
-    try
+    voicecapture(voice, open(pipeline(ignorestatus(command); stderr=devnull), "r+")) do process
+        active() = !voice.stop[] && process_running(process)
         voiceexchange(process, (type="hello", protocol=1, buildCommit=commit), "ready"; timeout=30)
         voiceexchange(process, (type="initializeRuntime",), "runtimeReady"; timeout=30)
         offer = voiceexchange(process, (type="startTransport",), "offer").sdp
@@ -78,16 +76,12 @@ function recordlivevoice(voice, launcher::SessionLauncher{CodexVoice}, update)
             voiceexchange(process, (type="setAudioControls", controls=controls), "audioControlsApplied"; timeout=5)
             update(:listening, true)
         end
-        launcher(offer, answer, (role, text) -> update(:caption, "$role: $text"), ready, active)
+        launcher(offer, answer, voicecaption(update), ready, active)
         if active()
             voiceexchange(process, (type="close",), "closed"; timeout=3)
         elseif !voice.stop[]
             throw(CodexError("Codex audio stopped. Check your microphone and speakers."))
         end
-    finally
-        close(timer)
-        killprocess(process)
-        close(process)
     end
     voice
 end

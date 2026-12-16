@@ -64,3 +64,25 @@ function voicesender(socket)
     guard = ReentrantLock()
     packet -> lock(() -> HTTP.WebSockets.send(socket, JSON.json(packet)), guard)
 end
+
+function voiceevents(handle, socket, active, ready; starts=("session.updated",), deadline=Inf, stop=close)
+    started = false
+    connected() = active() && !HTTP.WebSockets.isclosed(socket)
+    timer = Timer(_ -> (!active() || (!started && time() >= deadline)) && stop(socket), 0.05; interval=0.05)
+    try
+        for message in socket
+            active() || break
+            event = jsoninput(message)
+            kind = get(event, :type, "")
+            kind == "session.closed" && break
+            if !started && kind in starts
+                started = true
+                ready()
+            end
+            handle(event, connected)
+        end
+    finally
+        close(timer)
+    end
+    started
+end
