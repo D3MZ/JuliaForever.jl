@@ -102,15 +102,15 @@ const RESPONSE_TERMINALS = ("response.completed", "response.done", "response.inc
     headers = streamheaders(auth..., affinity...)
     body = JSON.json(merge(requestbody(request), (stream=true, store=false)))
     settings = getfield(request, :responses)
-    terminal = Ref{NamedTuple}()
+    completed = NamedTuple[]
     receive = receiver(emit) do chunk
         kind = chunk.type
-        kind in RESPONSE_TERMINALS && (terminal[] = chunk.response)
+        (kind == "response.output_item.done" || kind in RESPONSE_TERMINALS) && push!(completed, chunk)
         responsedeltas(Val(Symbol(kind)), chunk)
     end
     post(url; headers, body, sse_callback=receive, cookies=false, retry=false, redirect=false,
         connect_timeout=settings.connect_timeout_seconds, request_timeout=settings.request_timeout_seconds, read_idle_timeout=settings.read_idle_timeout_seconds)
-    responsesreply(model, terminal[])
+    responsesreply(model, streamresponse(Responses(), completed))
 end
 
 provider(::Union{OpenAI,OpenRouter}, request, emit) = responsesstream(request, emit)

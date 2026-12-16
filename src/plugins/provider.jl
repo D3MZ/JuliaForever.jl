@@ -240,7 +240,12 @@ function streamresponse(::Chat, chunks)
     (choices=((message=merge((role="assistant", content=""), mergefragments(deltas)),),), usage=usage, model)
 end
 
-streamresponse(::Responses, chunks) = last(chunk.response for chunk in chunks if chunk.type ∈ RESPONSE_TERMINALS)
+function streamresponse(::Responses, chunks)
+    response = last(chunk.response for chunk in chunks if chunk.type ∈ RESPONSE_TERMINALS)
+    items = Dict{Int,NamedTuple}(chunk.output_index + 1 => chunk.item for chunk in chunks if chunk.type == "response.output_item.done")
+    merge!(items, pairs(response.output))
+    merge(response, (; output=Tuple(items[index] for index in sort!(collect(keys(items))))))
+end
 claudefragments(chunks, index) = Tuple(chunk.delta for chunk in chunks if get(chunk, :type, "") == "content_block_delta" && chunk.index == index)
 claudeblock(start, deltas) = claudeblock(Val(Symbol(start.type)), start, deltas)
 claudeblock(kind, start, deltas) = start
