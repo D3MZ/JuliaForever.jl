@@ -63,6 +63,11 @@ finished!(login, text) = login.outcome[] = text
 
 include("oauth.jl")
 
+function needslogin(agent::Agent)
+    plugins = agent.plugins
+    get(plugins, :provider, nothing) isa Union{Provider,typeof(provider)} && plugins.authentication === authheaders && needslogin(agent.settings)
+end
+
 function needslogin(settings)
     auth = settings.authentication
     auth.stored && haskey(ACCOUNTS, auth.protocol) && isnothing(auth.token) && !haskey(ENV, auth.environment) && !hassaved(Val(auth.protocol))
@@ -88,7 +93,8 @@ function accounts!(login, host, action, argument)
             accounts!(login, host, action, id)
         end
     else
-        account = ACCOUNTS[Symbol(argument)]
+        query = lowercase(argument)
+        account = only(item for item in ACCOUNT_LIST if query == string(item.id) || query == lowercase(item.name))
         method!(login, host, action, account)
     end
 end
@@ -119,6 +125,7 @@ function method!(login, host, ::Val{:logout}, account)
     ask!(login, LoginPage(; kind=:options, title=account.name, items)) do answer
         if answer == "logout" && hassaved(route)
             forgetaccount(route)
+            accountchanged!(host, account.id)
             finished!(login, "Signed out of $(account.name)")
         end
     end
@@ -143,9 +150,12 @@ function keyform!(login, host, route, ::Tuple{}, values)
     end
 end
 
+accountchanged!(host, protocol) = publishhost!(host, Notice(hoststate(host).active, :provider, :provider, protocol))
+
 function connected!(login, host, route, key)
     if isopen(login)
         saveaccount(route, key)
+        accountchanged!(host, account(route).id)
         connect!(login, host, route, Val(:use))
     end
 end
@@ -181,6 +191,6 @@ function activate!(host::Host, account::Account, id)
         profile = merge(agent.settings, (; model, fast, authentication=Authentication(; protocol)))
         host.savepreferences(protocol, patch)
         value[] = merge(state, (; agent=Agent(agent.plugins, profile; scheduler=agent.scheduler)))
-        publishhost!(host, Notice(state.active, :provider, :provider, protocol))
+        accountchanged!(host, protocol)
     end
 end

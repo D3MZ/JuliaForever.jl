@@ -21,7 +21,7 @@ end
 function respond(interface, ::Val{:GET}, ::Val{:models}, request, path)
     agent = hoststate(interface.targeted.host).agent
     slot = get(path, 2, "") == "fast" ? :fast : :model
-    needslogin(agent.settings) ? webjson(200, (; login=true)) : webmodels(agent, slot)
+    needslogin(agent) ? webjson(200, (; login=true)) : webmodels(agent, slot)
 end
 
 function webmodels(agent, slot)

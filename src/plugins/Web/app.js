@@ -214,13 +214,14 @@ async function submit(event) {
   if (find('#send-button').disabled) return;
   palette.hide();
   const target = selected, text = book.text;
-  const account = text.trim().match(/^(\/log(?:in|out))\s+(\S+)$/);
+  const account = text.trim().match(/^(\/log(?:in|out))\s+(.+)$/);
   if (account) {
     book.command('');
     return login(account[1], account[2]);
   }
   if (!drafts.value().files.length && current.commands.some(item => item.name === text.trim())) return command(text.trim());
   const action = !drafts.value().files.length && current.commands.some(item => item.name === text.trim().split(/\s/)[0]);
+  if (!action && current.model.login) return login('/login');
   const staged = drafts.stage(target, text);
   const anchor = book.stage(action, staged.files.length);
   outbox.set(target, staged);

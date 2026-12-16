@@ -325,7 +325,7 @@ function webviews(snapshot; componentquery="", componentfilter="All")
     selected = get(() -> emptywebsession(snapshot.active), snapshot.sessions, index)
     title = webtitle(selected)
     subtitle = title == selected.id || startswith(selected.id, "session-") ? "" : selected.id
-    modelname = isempty(snapshot.model.id) ? "Choose model" : snapshot.model.id
+    modelname = get(snapshot.model, :login, false) ? "Sign in" : isempty(snapshot.model.id) ? "Choose model" : snapshot.model.id
     display = webdisplay(selected)
     grouped = get(snapshot, :grouped, activitygrouped(Symbol(DEFAULTS.terminal.activity_style)))
     timeline = webtimeline(selected, display, selected.id, grouped)

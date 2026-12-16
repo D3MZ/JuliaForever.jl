@@ -48,8 +48,7 @@ function loadmodels!(model, host)
 end
 
 function pickmodel!(model, slot, menu=nothing)
-    settings = terminalsettings(model.submit)
-    if settings !== nothing && needslogin(settings)
+    if needslogin(model)
         signin!(model, Val(:login))
     elseif menu === nothing
         picker!(model, modelpicker(model, slot))

@@ -83,6 +83,7 @@ include("input.jl")
 
 performance(model::TerminalInterface) = model.performance
 repairsink(model::Terminal) = repairsink(agenthost(model.submit))
+needslogin(model::Terminal) = model.submit isa HostSubmission && needslogin(hoststate(model.submit.x).agent)
 should_quit(model::Terminal) = model.quit
 function cleanup!(model::Terminal)
     restoreinput!(model)

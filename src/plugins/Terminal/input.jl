@@ -332,22 +332,29 @@ end
 function act!(model, ::Val{:submit}, event)
     draft = Tachikoma.text(model.input)
     text = strip(draft)
-    isempty(text) || submitdraft!(model, event, draft, text)
+    if !isempty(text)
+        parsed = parsecommand(model.submit, draft)
+        if parsed.name === :submit && needslogin(model)
+            signin!(model, Val(:login))
+        else
+            submitdraft!(model, event, draft, text, parsed)
+        end
+    end
     model
 end
 
-function submitdraft!(model, event, draft, text)
+function submitdraft!(model, event, draft, text, parsed)
     viewport!(model.pointer, nothing)
     if text == "/hotkeys"
         act!(model, Val(:hotkeys), event)
     elseif text == "/reset-ui"
         attach!(model, resetdisplay!(model))
-    elseif (parsed = parsecommand(model.submit, draft)).name === :themes
+    elseif parsed.name === :themes
         applytheme!(model, pick(palette(model), parsed.argument))
     elseif parsed.name in (:login, :logout) && agenthost(model.submit) !== nothing
         signin!(model, Val(parsed.name), parsed.argument)
     elseif parsed.name === :settings && (settings = terminalsettings(model.submit)) !== nothing
-        needslogin(settings) || loadmodels!(model)
+        needslogin(model) || loadmodels!(model)
         picker!(model, SettingsPicker(settings, parsed.argument))
     elseif parsed.name in (:model, :fastmodel) && isempty(strip(parsed.argument))
         pickmodel!(model, parsed.name === :model ? :model : :fast)

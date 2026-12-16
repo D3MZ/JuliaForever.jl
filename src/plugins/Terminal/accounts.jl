@@ -10,6 +10,9 @@ const LoginPicker = ChoicePicker{SignIn,LoginItem}
 function LoginPicker(login, page)
     kind = SignIn(login, page, LoginItem[], TextInput(; label=page.label * "  "), Button("Continue"))
     picker = ChoicePicker(kind, page.items)
+    for index in eachindex(page.items)
+        page.items[index].checked && set_value!(picker.list, index)
+    end
     isempty(page.label) || (picker.input.label = kind.field.label)
     picker
 end
