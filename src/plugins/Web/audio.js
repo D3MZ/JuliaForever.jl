@@ -27,6 +27,7 @@ export function audio(request, drafts, notify, changed, client) {
     dictate.title = recording?.stage === 'Recording' ? 'Transcribe recording' : dictation?.label ?? 'Dictate';
     dictate.setAttribute('aria-label', dictate.title);
     cancel.hidden = !recording;
+    document.querySelector('.wave').hidden = recording?.stage !== 'Recording';
     voice.hidden = !call && !live;
     voice.disabled = !call && (!connected || Boolean(recording));
     voice.ariaPressed = String(Boolean(call));

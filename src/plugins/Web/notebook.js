@@ -36,6 +36,15 @@ function* fragments(el, source) {
 }
 
 export function paint(el, source, spans) {
+  // Color addresses in the display layer only. Keep textarea offsets and copy text literal.
+  if (source.includes('@')) {
+    const mentions = [];
+    for (const match of source.matchAll(/^@\S+(?=[ \t])/gm)) {
+      const start = match.index, end = start + match[0].length;
+      if (!spans.some(span => span.start < end && span.end > start)) mentions.push({ start, end, mention: true });
+    }
+    if (mentions.length) spans = spans.concat(mentions).sort((a, b) => a.start - b.start);
+  }
   if (!spans.length) return;
   for (const { node, start, end } of [...fragments(el, source)]) {
     let rest = node, at = start;
@@ -44,8 +53,8 @@ export function paint(el, source, spans) {
       if (span.start > at) { rest = rest.splitText(span.start - at); at = span.start; }
       const part = rest;
       if (span.end < end) rest = rest.splitText(span.end - at);
-      const color = document.createElement('span');
-      color.className = 'agent';
+      const color = document.createElement(span.mention ? 'mark' : 'span');
+      if (!span.mention) color.className = 'agent';
       part.replaceWith(color);
       color.append(part);
       at = span.end;
@@ -92,23 +101,41 @@ export function notebook(input, client, request, notify, changed, disconnected) 
   }
 
   const ink = find('#ink'), messages = find('#messages');
+  const tail = document.createElement('span'), toolbar = find('.composer-toolbar');
+  tail.className = 'tail';
   let first, last, draft = '', offset = 0;
+
+  function caret() {
+    ink.toggleAttribute('data-tail', input.selectionStart === input.selectionEnd && input.selectionEnd === last.end + draft.length);
+  }
+
+  function reflow() {
+    resize();
+    align();
+  }
 
   // The native textarea always contains the whole notebook. Only its selected
   // rows are exposed; the other rows can render Markdown, galleries and tools.
   function resize() {
     if (!first) return;
-    mirror.style.width = input.offsetWidth + 'px';
+    mirror.removeAttribute('style');
+    const style = getComputedStyle(input);
+    mirror.style.width = style.width;
     mirror.textContent = first.start ? input.value.slice(0, first.start - 1) + '\u200b' : '';
     input.style.top = first.start ? `-${mirror.getBoundingClientRect().height}px` : '0';
     input.style.height = 'auto';
     input.style.height = `${input.scrollHeight}px`;
     input.scrollTop = 0;
+    editor.classList.toggle('stacked', tail.offsetLeft + toolbar.offsetWidth + parseFloat(style.lineHeight) > ink.offsetWidth);
   }
-  editor.querySelector('.composer-toolbar').onpointerdown = event => {
-    if (document.activeElement === input) event.preventDefault();
+  editor.onpointerdown = event => {
+    if (document.activeElement === input && event.target.closest('.composer-toolbar,.composer-caption')) event.preventDefault();
   };
-  window.addEventListener('resize', () => { resize(); align(); });
+  const layout = new ResizeObserver(reflow);
+  layout.observe(ink);
+  layout.observe(toolbar);
+  document.documentElement.addEventListener('themechange', reflow);
+  document.fonts.addEventListener('loadingdone', reflow);
 
   // A row can begin with blank lines or earlier paragraphs. Measure the first
   // glyph of the submitted passage in the visible Markdown or editor surface.
@@ -199,6 +226,7 @@ export function notebook(input, client, request, notify, changed, disconnected) 
   input.addEventListener('focus', () => { preview.hidden = true; resize(); align(); });
   input.addEventListener('selectionchange', () => {
     if (!page || composing || document.activeElement !== input) return;
+    caret();
     const [start, end] = selection();
     if (draft && input.selectionStart === input.selectionEnd && (input.selectionStart < offset || input.selectionEnd > offset + draft.length)) {
       const a = position(input.selectionStart), b = position(input.selectionEnd);
@@ -217,17 +245,26 @@ export function notebook(input, client, request, notify, changed, disconnected) 
       const el = old.get(row.id) ?? document.createElement('div');
       old.delete(row.id);
       el.dataset.row = row.id;
-      el.className = 'writing content-body';
+      el.classList.add('writing', 'content-body');
+      el.classList.toggle('passage', row.order > 1 && !row.chars[0]?.agent);
+      if (!el.parentNode && row.chars[0]?.agent) {
+        const entry = page.entries.get(row.chars[0].entry);
+        if (markers.get(page.turns.get(entry.turn)?.prompt.id)?.disabled) el.classList.add('arriving');
+      }
       el.style.order = row.order * 2;
       render(el, row);
       if (!el.parentNode) lines.append(el);
     }
     for (const el of old.values()) el.remove();
     editor.style.order = first.order * 2;
+    editor.classList.toggle('passage', first.order > 1 && !first.chars[0]?.agent);
     find('#live-call').style.order = editor.style.order;
+    ink.toggleAttribute('data-empty', !input.value);
     ink.source = input.value.slice(first.start, last.end + draft.length);
     ink.textContent = ink.source;
     paint(ink, ink.source, authors(active));
+    ink.append(tail);
+    caret();
     if (document.activeElement !== input) read();
     resize();
     place();
@@ -259,14 +296,16 @@ export function notebook(input, client, request, notify, changed, disconnected) 
       }
     }
     const hosts = new Map([...lines.children].map(el => [el.dataset.row, el]));
+    let ordinal = 0;
     for (const id of new Set([...markers.keys(), ...running, ...activity.keys()])) {
       const items = activity.get(id);
-      const fold = items && complete.has(id) && !running.has(id);
+      const active = running.has(id);
+      const fold = items && complete.has(id) && !active;
       const atom = page.atoms.get(id);
       const open = expanded.has(atom);
       for (const item of items ?? []) item.hidden = fold && !open;
       let marker = markers.get(id);
-      if (!fold && !running.has(id)) {
+      if (!fold && !active) {
         marker?.remove();
         markers.delete(id);
         continue;
@@ -280,7 +319,12 @@ export function notebook(input, client, request, notify, changed, disconnected) 
       const host = hosts.get(id) ?? editor;
       if (marker.parentElement !== host) host.append(marker);
       marker.prompt = prompts.get(id);
-      marker.disabled = !fold;
+      if (marker.disabled !== active) {
+        marker.disabled = active;
+        if (active) marker.append(find('#spinner').content.cloneNode(true));
+        else marker.replaceChildren();
+      }
+      marker.classList.toggle('alternate', active && ordinal++ % 2 === 1);
       marker.title = fold ? items.map(item => item.querySelector('summary > span')?.textContent).join(' · ') : 'Running';
       marker.setAttribute('aria-label', marker.title);
       marker.setAttribute('aria-expanded', String(open));
@@ -331,6 +375,8 @@ export function notebook(input, client, request, notify, changed, disconnected) 
   function edit(event) {
     if (composing) {
       ink.textContent = input.value.slice(first.start, last.end + input.value.length - page.text.length);
+      ink.append(tail);
+      ink.removeAttribute('data-tail');
       resize();
       return;
     }

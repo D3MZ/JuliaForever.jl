@@ -62,7 +62,7 @@ function basesettings(env)
     defaults = Base.structdiff(DEFAULTS, NamedTuple{(:app, :providers, :keybindings)})
     pricing = merge(defaults.pricing, (; cache_path=pricecachepath(env)))
     merge(defaults, (; pricing, authentication=(;), tools=basetools(),
-        prices=nothing, options=(;), keys=(), theme=theme().name))
+        prices=nothing, options=(;), keys=()))
 end
 
 defaultsettings(env=ENV) = resolvesettings(mergesettings(basesettings(env), environmentsettings(env)))

@@ -422,6 +422,7 @@ async function cached(id) {
     if (connected || closing || selected !== id) return;
     selected = entry.active;
     drafts.select(selected);
+    if (entry.theme) appearance.sync(entry.theme);
     preview(entry, chats, id => { sidebar(false); select(id); });
     if (entry.expires) expireAt(entry.expires);
     showAuthorized();

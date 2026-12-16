@@ -11,6 +11,7 @@
   <link rel="stylesheet" href="/mobile.css">
   <link rel="stylesheet" href="/themes.css">
   <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/motion.css">
   <link rel="modulepreload" href="/themes.js">
   <link rel="modulepreload" href="/composer.js">
   <link rel="modulepreload" href="/workspace.js">
@@ -20,6 +21,26 @@
 {{body}}
   <a class="skip-link" href="#message">Skip to message</a>
   <main class="access-required" id="access-required" hidden><h1>Sign-in link required</h1><p role="status" id="access-message"></p></main>
+  <template id="spinner">
+    <svg aria-hidden="true" viewBox="0 0 24 24">
+      <g class="braille">
+        <circle cx="8" cy="3" r="2.45"/><circle cx="16" cy="3" r="2.45"/>
+        <circle cx="16" cy="9" r="2.45"/><circle cx="16" cy="15" r="2.45"/>
+        <circle cx="16" cy="21" r="2.45"/><circle cx="8" cy="21" r="2.45"/>
+        <circle cx="8" cy="15" r="2.45"/><circle cx="8" cy="9" r="2.45"/>
+      </g>
+      <path class="spark" d="M10 3C9 10 8 11 1 13c7 1 8 3 9 10 2-7 3-9 10-10-7-2-8-3-10-10ZM20 0l1.2 3.3L24 5l-2.8 1.2L20 10l-1.3-3.8L15 5l3.7-1.7Z"/>
+      <g class="blossom">
+        <ellipse cx="12" cy="12" rx="3" ry="12"/><ellipse cx="12" cy="12" rx="12" ry="3"/>
+        <ellipse cx="12" cy="12" rx="3" ry="12" transform="rotate(45 12 12)"/><ellipse cx="12" cy="12" rx="3" ry="12" transform="rotate(-45 12 12)"/>
+        <circle cx="12" cy="12" r="4" fill="#ffc041"/>
+      </g>
+      <g class="hourglass">
+        <path fill-rule="evenodd" d="M3 1h18v3h-2v4h-2v2h-2v4h2v2h2v4h2v3H3v-3h2v-4h2v-2h2v-4H7V8H5V4H3ZM7 4h10v3h-2v2h-2v6h2v2h2v3H7v-3h2v-2h2V9H9V7H7Z"/>
+        <path d="M11 10h2v2h-2z"/><path opacity=".5" d="M7 5h10v2H7zm2 2h6v2H9zM9 18h6v2H9Z"/>
+      </g>
+    </svg>
+  </template>
   <div class="app-shell">
     <aside class="sidebar" id="sidebar" aria-label="Sessions" inert>
       <div class="brand"><span class="brand-mark" aria-hidden="true">jf<span>_</span></span><span>Julia Forever</span><button id='close-sidebar' class='icon-button' aria-label='Close sessions'><svg viewBox='0 0 18 18' aria-hidden='true'><use href="/icons.svg#close"></use></svg></button></div>
@@ -72,7 +93,7 @@
             <div class="send-controls"><button id='stop-button' class='stop-button' type='button' aria-label='Stop run' hidden=''><svg viewBox='0 0 18 18' aria-hidden='true'><use href="/icons.svg#stop"></use></svg></button><button id='send-button' class='send-button' type='submit' aria-label='Run' title='Run (⌘ Enter)' disabled=''><svg viewBox='0 0 18 18' aria-hidden='true'><use href="/icons.svg#up"></use></svg></button></div>
           </div>
         </form>
-        <div class="composer-caption"><span id="composer-context" role="status"></span><button id='cancel-dictation' class='icon-button' type='button' aria-label='Cancel dictation' title='Cancel dictation' hidden=''><svg viewBox='0 0 18 18' aria-hidden='true'><use href="/icons.svg#close"></use></svg></button></div>
+        <div class="composer-caption"><span class="wave" aria-hidden="true" hidden><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><span id="composer-context" role="status"></span><button id='cancel-dictation' class='icon-button' type='button' aria-label='Cancel dictation' title='Cancel dictation' hidden=''><svg viewBox='0 0 18 18' aria-hidden='true'><use href="/icons.svg#close"></use></svg></button></div>
       </div>
       </section>
       <button id="jump-bottom" class="jump-bottom" aria-label="Jump to latest message" title="Jump to latest message" hidden><svg viewBox="0 0 18 18" aria-hidden="true"><use href="/icons.svg#down"></use></svg></button>

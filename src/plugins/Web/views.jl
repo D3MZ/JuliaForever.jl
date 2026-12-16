@@ -322,7 +322,7 @@ end
 function webrunline(session)
     active = length(get(session, :pending, ()))
     label = session.status == "Running" ? runlabel(session.status, active) : session.status
-    @htl("<span class='run-state'><span class='status-dot' id='run-dot' data-status=$(session.status)></span><span id='run-status'>$label</span></span><span id='usage' class='usage'>$(webusage(get(session, :usage, nothing)))</span>")
+    @htl("<span class='run-state'><span class='status-dot' id='run-dot' data-status=$(session.status)><i></i><i></i><i></i><i></i><i></i></span><span id='run-status'>$label</span></span><span id='usage' class='usage'>$(webusage(get(session, :usage, nothing)))</span>")
 end
 
 webdisplay(session) = @something get(session, :display, nothing) WebScene()
@@ -360,10 +360,10 @@ function webthemegroup(light, current)
     @htl("<optgroup label=$(themegroup(light))>$options</optgroup>")
 end
 
-function webpage(remote=false; theme=first(ALL_THEMES))
+function webpage(remote=false; theme=DEFAULT_THEME)
     replace(WEBASSETS["index.html"].content,
         "{{theme}}" => html(@htl("<html lang='en' data-theme=$(theme.name)>")),
-        "{{color}}" => html(@htl("<meta name='theme-color' content=$(webcolor(theme.bg))>")),
+        "{{color}}" => html(@htl("<meta name='theme-color' content=$(webcolor(theme, :bg))>")),
         "{{icon}}" => html(@htl("<link rel='icon' href=$(webfavicon(theme))>")),
         "{{body}}" => html(@htl("<body data-remote=$(remote ? "true" : nothing)>")),
         "{{stream}}" => html(webstream("streaming", nothing, "", true)),

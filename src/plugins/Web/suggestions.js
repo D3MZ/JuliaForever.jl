@@ -35,7 +35,7 @@ export function suggestions(input, run, view) {
     menu.dataset.align = align;
     menu.hidden = false;
     menu.scrollTop = 0;
-    const rect = input.getBoundingClientRect();
+    const rect = input.form.getBoundingClientRect();
     const below = visualViewport.height + visualViewport.offsetTop - rect.bottom;
     menu.classList.toggle('above', below < menu.offsetHeight && rect.top > below);
     choose(0);
@@ -51,9 +51,11 @@ export function suggestions(input, run, view) {
       show(commands.filter(item => `${item.name} ${item.description}`.toLowerCase().includes(query))
         .sort((a, b) => Number(b.name.startsWith(line)) - Number(a.name.startsWith(line))), run);
     } else if (token) {
-      const start = left.length - token[1].length - 1;
       show(targets.filter(item => item.name.toLowerCase().includes(token[1].toLowerCase())), value => {
-        input.setRangeText(value + ' ', start, left.length, 'end');
+        // A reply above this line can move the caret while the menu is open.
+        const end = input.selectionStart, start = end - token[0].length;
+        if (end !== input.selectionEnd || input.value.slice(start, end) !== token[0]) return;
+        input.setRangeText(value + ' ', start, end, 'end');
         input.dispatchEvent(new Event('input'));
         input.focus();
       });

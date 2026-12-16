@@ -47,7 +47,7 @@ export async function remember(view, expires, rows, switched) {
     order: article.parentElement.style.order,
   })).filter(message => message.text);
   const cache = await caches.open(store);
-  await cache.put(key(active), Response.json({ active, title, messages, rows, expires }));
+  await cache.put(key(active), Response.json({ active, title, theme: view.theme, messages, rows, expires }));
   if (switched) await cache.put('/last', Response.json(active));
 }
 export async function lastChat() {
@@ -91,6 +91,7 @@ export function preview(entry, chats, select) {
   for (const { text, order, spans } of recovery(entry.active, entry.expires)?.rows ?? entry.rows ?? []) {
     const el = document.createElement('div');
     el.className = 'writing';
+    el.classList.toggle('passage', order > 2 && spans?.[0]?.start !== 0);
     el.textContent = text;
     if (spans) paint(el, text, spans);
     el.style.order = order;

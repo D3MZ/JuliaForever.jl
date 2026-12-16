@@ -18,6 +18,7 @@ export function themes(open, save, notify) {
   function paint(theme) {
     if (root.dataset.theme === theme) return;
     root.dataset.theme = theme;
+    root.dispatchEvent(new Event('themechange'));
     meta.content = getComputedStyle(root).getPropertyValue('--bg').trim();
     document.querySelectorAll('iframe.agent-view').forEach(syncFrame);
   }

@@ -5,12 +5,13 @@ include("voice.jl")
 include("themes.jl")
 
 webassetdata(content) = (; content, etag="\"$(bytes2hex(sha256(content)))\"")
-const WEBMIMES = Dict(".css" => "text/css", ".js" => "text/javascript", ".svg" => "image/svg+xml", ".webmanifest" => "application/manifest+json", ".png" => "image/png")
+const WEBMIMES = Dict(".css" => "text/css", ".js" => "text/javascript", ".svg" => "image/svg+xml", ".webmanifest" => "application/manifest+json", ".png" => "image/png", ".woff2" => "font/woff2", ".license" => "text/plain")
+webbinary(name) = endswith(name, ".png") || endswith(name, ".woff2")
 include_dependency(@__DIR__)
 const WEBASSETS = merge(Dict(name => begin
     path = joinpath(@__DIR__, name)
     include_dependency(path)
-    webassetdata(endswith(name, ".png") ? read(path) : read(path, String))
+    webassetdata(webbinary(name) ? read(path) : read(path, String))
 end for name in readdir(@__DIR__) if name == "views.jl" || endswith(name, ".html") || haskey(WEBMIMES, splitext(name)[2])), Dict("themes.css" => webassetdata(webthemesheet())))
 const WEBVIEWS = Lockable(Ref(false))
 
@@ -126,7 +127,7 @@ webjson(status, value) = HTTP.Response(status, webheaders("application/json"), J
 failure(status, message) = webjson(status, (; error=message))
 webmissing() = failure(404, "Not found.")
 
-function webasset(name, request; remote=false, sockets="ws: wss:", theme=first(ALL_THEMES))
+function webasset(name, request; remote=false, sockets="ws: wss:", theme=DEFAULT_THEME)
     if name in ("index", "index.html")
         headers = webheaders("text/html; charset=utf-8", "no-store",
             "Content-Security-Policy" => "default-src 'self'; connect-src 'self' $sockets; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
@@ -140,7 +141,7 @@ function webasset(name, request; remote=false, sockets="ws: wss:", theme=first(A
     elseif haskey(WEBASSETS, name) && haskey(WEBMIMES, splitext(name)[2])
         (; content, etag) = WEBASSETS[name]
         mime = WEBMIMES[splitext(name)[2]]
-        headers = webheaders(endswith(name, ".png") ? mime : "$mime; charset=utf-8", "private, no-cache", "ETag" => etag)
+        headers = webheaders(webbinary(name) ? mime : "$mime; charset=utf-8", "private, no-cache", "ETag" => etag)
         HTTP.header(request, "If-None-Match", "") == etag ? HTTP.Response(304, headers, "") : HTTP.Response(200, headers, content)
     else
         webmissing()
