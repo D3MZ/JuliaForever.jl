@@ -85,6 +85,18 @@ protocols = ["gemini"]
 endpoint = "https://generativelanguage.googleapis.com/v1beta"
 environment = "GEMINI_API_KEY"
 
+[web_search]
+openai = { type = "web_search", external_web_access = true }
+openrouter = { type = "openrouter:web_search" }
+anthropic = { type = "web_search_20250305", name = "web_search" }
+responses = { type = "web_search" }
+gemini = { googleSearch = {} }
+interactions = { type = "google_search" }
+openai_models = '^(?:gpt-4\.1(?!-nano)|gpt-[56]|o3(?!-mini)|o4-mini)(?:[.-]|$)'
+responses_models = '^(?:grok-(?:4|build)|muse-(?:wonder|spark|ember))'
+anthropic_models = '^claude-'
+gemini_models = '^gemini-(?!.*(?:image|tts|audio|customtools))(?:[34][.-]|(?:flash|flash-lite|pro)-latest$)'
+
 [responses]
 strict_tools = true
 connect_timeout_seconds = 10

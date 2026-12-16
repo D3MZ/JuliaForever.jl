@@ -40,7 +40,8 @@ end
 function modelentry(::Copilot, row, id)
     endpoints = get(row, "supported_endpoints", ())
     wire = "/responses" in endpoints ? :responses : "/v1/messages" in endpoints ? :anthropic : :chat
-    ModelEntry(id, modelefforts(get(row["capabilities"]["supports"], "reasoning_effort", nothing)), "", wire)
+    supports = row["capabilities"]["supports"]
+    ModelEntry(id, modelefforts(get(supports, "reasoning_effort", nothing)), "", wire; web_search=get(supports, "web_search", nothing))
 end
 
 opencodepath(::Union{Chat,Responses}) = "/openai/v1"

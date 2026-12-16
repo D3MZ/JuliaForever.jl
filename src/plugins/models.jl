@@ -3,9 +3,10 @@ struct ModelEntry
     efforts::Union{Nothing,Vector{String}}
     default::String
     wire::Symbol
+    web_search::Union{Nothing,Bool}
 end
 
-ModelEntry(id, efforts, default) = ModelEntry(id, efforts, default, :native)
+ModelEntry(id, efforts, default, wire=:native; web_search=nothing) = ModelEntry(id, efforts, default, wire, web_search)
 ModelEntry(id) = ModelEntry(id, nothing, "")
 
 struct ModelCatalogue
@@ -106,15 +107,15 @@ function modelentry(::OpenRouter, row, id, reasoning)
 end
 
 function modelentry(::Anthropic, row, id)
-    capabilities = get(row, "capabilities", nothing)
-    effort = capabilities isa AbstractDict ? get(capabilities, "effort", nothing) : nothing
-    anthropicentry(id, effort)
+    capabilities = get(row, "capabilities", Dict())
+    tools = get(capabilities, "server_tools", Dict())
+    web_search = get(get(tools, "web_search", Dict()), "supported", false)
+    ModelEntry(id, anthropicefforts(get(capabilities, "effort", nothing)), ""; web_search)
 end
 
-anthropicentry(id, effort) = ModelEntry(id)
-function anthropicentry(id, effort::AbstractDict)
-    levels = String[level for (level, flag) in effort if flag isa AbstractDict && get(flag, "supported", false) === true && ismodelid(level)]
-    ModelEntry(id, get(effort, "supported", true) === true ? levels : String[], "")
+anthropicefforts(::Nothing) = nothing
+function anthropicefforts(effort::AbstractDict)
+    String[level for (level, flag) in effort if get(effort, "supported", true) && flag isa AbstractDict && get(flag, "supported", false) === true && ismodelid(level)]
 end
 
 function httpmodels(protocol, url, headers; policy=ModelCachePolicy(), get=HTTP.get)
@@ -135,7 +136,7 @@ end
 
 function readcatalogue(path)
     readcache(path) do saved
-        entries = ModelEntry[ModelEntry(row["id"], modelefforts(row["efforts"]), row["default"], Symbol(get(row, "wire", "native"))) for row in saved["entries"]]
+        entries = ModelEntry[ModelEntry(row["id"], modelefforts(row["efforts"]), row["default"], Symbol(row["wire"]), row["web_search"]) for row in saved["entries"]]
         ModelCatalogue(entries, saved["updated"])
     end
 end
@@ -144,7 +145,7 @@ function cachedcatalogue(load, policy, scope)
     if iszero(policy.refresh_seconds)
         load()
     else
-        path = joinpath(cachepath("model-catalogues-v1"), bytes2hex(sha256(JSON.json(scope))) * ".json")
+        path = joinpath(cachepath("model-catalogues-v2"), bytes2hex(sha256(JSON.json(scope))) * ".json")
         previous = readcatalogue(path)
         iscurrent(previous, policy) ? previous : refreshcatalogue(load, policy, path)
     end

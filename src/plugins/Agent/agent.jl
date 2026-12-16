@@ -13,7 +13,7 @@ function Agent(plugins, settings; scheduler::Scheduler{Local}=Scheduler(Local())
     Agent(plugins.context, capabilities, plugins.journal.objects, scheduler, plugins.journal, plugins, settings)
 end
 
-struct InferenceRequest{M,T,K,H,O,C,R}
+struct InferenceRequest{M,T,K,H,O,C,R,W}
     history::Vector{Event}
     model::M
     system::String
@@ -25,6 +25,7 @@ struct InferenceRequest{M,T,K,H,O,C,R}
     conversation_id::C
     workdir::Union{Nothing,String}
     responses::R
+    hosted::W
 end
 
 function (agent::Agent)(::Type{T}, prompt::AbstractString) where T

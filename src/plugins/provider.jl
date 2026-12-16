@@ -152,7 +152,8 @@ toolschema(tool) = (name=string(tool.name), description=tool.description, parame
 end
 
 @nospecializeinfer function payload(protocol, @nospecialize(request))
-    merge(requestbody(protocol, request), getfield(request, :model).options, getfield(request, :options))
+    body = requestbody(protocol, request)
+    merge(hosted(body, request), getfield(request, :model).options, getfield(request, :options))
 end
 requestbody(protocol::Chat, request) = (; model=request.model.model, messages=((role="system", content=request.system), historymessages(protocol, request.history)...), tools=map(tool -> (type="function", var"function"=toolschema(tool)), request.tools), stream=true, stream_options=(include_usage=true,), responseoptions(protocol, request.model.thinking)...)
 requestbody(protocol::Responses, request) = (; model=request.model.model, instructions=request.system, input=historymessages(protocol, request.history), tools=map(tool -> merge((type="function",), toolschema(tool)), request.tools), stream=true, store=false, include=("reasoning.encrypted_content",), responseoptions(protocol, request.model.thinking)...)
@@ -193,23 +194,26 @@ end
 
 function responseevent(protocol::Responses, response)
     calls = Tuple(ToolCall(Symbol(block.call_id), Symbol(block.name), jsoninput(block.arguments)) for block in response.output if block.type == "function_call")
-    content = join(get(part, :text, get(part, :refusal, "")) for block in response.output for part in get(block, :content, ()) if get(part, :type, "") ∈ ("output_text", "refusal"))
-    modelreply(protocol, response, response.output, content, calls)
+    parts = (part for block in response.output for part in get(block, :content, ()) if get(part, :type, "") ∈ ("output_text", "refusal"))
+    modelreply(protocol, response, response.output, citedtext(parts), calls)
 end
 
 function responseevent(protocol::Anthropic, response)
     calls = Tuple(ToolCall(Symbol(block.id), Symbol(block.name), block.input) for block in response.content if block.type == "tool_use")
-    content = join(block.text for block in response.content if block.type == "text")
+    content = citedtext(block for block in response.content if block.type == "text")
     usage = get(response, :usage, (;))
     native = (protocol=:anthropic, blocks=((role="assistant", content=response.content),), cache_write=get(usage, :cache_creation_input_tokens, 0))
     modelreply(content, calls, normalizedusage(protocol, usage), native)
 end
 
 function responseevent(protocol::Gemini, response)
-    content = first(response.candidates).content
+    candidate = first(response.candidates)
+    content = candidate.content
     calls = Tuple(ToolCall(Symbol(get(() -> "call_$(uuid4())", part.functionCall, :id)), Symbol(part.functionCall.name), get(part.functionCall, :args, (;))) for part in content.parts if haskey(part, :functionCall))
     text = join(get(part, :text, "") for part in content.parts if !get(part, :thought, false))
-    modelreply(text, calls, normalizedusage(protocol, get(response, :usageMetadata, (;))), (protocol=:gemini, blocks=(content,)))
+    grounding = get(candidate, :groundingMetadata, (;))
+    sources = ((; url=chunk.web.uri, chunk.web.title) for chunk in get(grounding, :groundingChunks, ()) if haskey(chunk, :web))
+    modelreply(cite(text, sources), calls, normalizedusage(protocol, get(response, :usageMetadata, (;))), (protocol=:gemini, blocks=(content,), grounding))
 end
 
 chatdeltas(chunk) = (choice.delta for choice in get(chunk, :choices, ()) if choice.index == 0)
@@ -255,13 +259,13 @@ claudeblock(start, deltas) = claudeblock(Val(Symbol(start.type)), start, deltas)
 claudeblock(kind, start, deltas) = start
 function claudeblock(::Val{:text}, start, deltas)
     text = get(start, :text, "") * join(get(delta, :text, "") for delta in deltas)
-    citations = (get(start, :citations, ())..., (delta.citation for delta in deltas if haskey(delta, :citation))...)
+    citations = (asitems(get(start, :citations, ()))..., (delta.citation for delta in deltas if haskey(delta, :citation))...)
     merge(start, (; text), (; (key => value for (key, value) in pairs((; citations)) if value ≠ ())...))
 end
 claudeblock(::Val{:thinking}, start, deltas) = merge(start, (thinking=get(start, :thinking, "") * join(get(delta, :thinking, "") for delta in deltas), signature=get(start, :signature, "") * join(get(delta, :signature, "") for delta in deltas)))
 toolinput(initial, ::Tuple{}) = initial
 toolinput(initial, fragments::Tuple) = jsoninput(join(fragments))
-claudeblock(::Val{:tool_use}, start, deltas) = merge(start, (input=toolinput(start.input, Tuple(delta.partial_json for delta in deltas if haskey(delta, :partial_json) && delta.partial_json ≠ "")),))
+claudeblock(::Union{Val{:tool_use},Val{:server_tool_use}}, start, deltas) = merge(start, (input=toolinput(start.input, Tuple(delta.partial_json for delta in deltas if haskey(delta, :partial_json) && delta.partial_json ≠ "")),))
 
 function streamresponse(::Anthropic, chunks)
     content = Tuple(claudeblock(chunk.content_block, claudefragments(chunks, chunk.index)) for chunk in chunks if chunk.type == "content_block_start")
@@ -272,7 +276,8 @@ end
 function streamresponse(::Gemini, chunks)
     parts = Tuple(part for chunk in chunks for part in geminicandidates(chunk))
     usageMetadata = merge((;), (get(chunk, :usageMetadata, (;)) for chunk in chunks)...)
-    (candidates=((content=(role="model", parts=parts),),), usageMetadata=usageMetadata)
+    grounding = merge((;), (candidate.groundingMetadata for chunk in chunks for candidate in get(chunk, :candidates, ()) if get(candidate, :index, 0) == 0 && haskey(candidate, :groundingMetadata))...)
+    (candidates=((content=(role="model", parts=parts), groundingMetadata=grounding),), usageMetadata=usageMetadata)
 end
 
 streamheaders(headers...) = ["Content-Type" => "application/json", "Accept" => "text/event-stream", headers...]

@@ -71,7 +71,7 @@ function context(request::InferenceRequest, projection=contexthistory)
     shell = shellcontext(request.workdir)
     instructions = join((request.system, shell..., (skill.content for skill in request.skills)...), "\n\n")
     system = any(event -> event isa Union{ActionResult,Failure}, history) ? instructions * "\n\n" * REPLY_INSTRUCTIONS : instructions
-    InferenceRequest(history, request.model, system, request.tools, request.skills, request.headers, request.options, request.result_bytes, request.conversation_id, request.workdir, request.responses)
+    InferenceRequest(history, request.model, system, request.tools, request.skills, request.headers, request.options, request.result_bytes, request.conversation_id, request.workdir, request.responses, request.hosted)
 end
 
 struct Context{P} <: Component

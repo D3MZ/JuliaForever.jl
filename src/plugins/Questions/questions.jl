@@ -157,8 +157,10 @@ end
 
 permission(context, run, prompt) = inquire(context, run, :approval, prompt, ["Allow once", "Deny"]) == "Allow once" && isactive(run)
 authorize(::Nothing, run, call) = isactive(run) ? nothing : (; approved=false)
+toolpolicy(context::Conversation, settings) = lock(state -> chatsettings(state[].desk, context.chat).policy, context.host.state)
+toolpolicy(::Nothing, settings) = settings.questions.policy
 function authorize(context, run, call)
-    policy = lock(state -> chatsettings(state[].desk, context.chat).policy, context.host.state)
+    policy = toolpolicy(context, run.agent.settings)
     if !isactive(run)
         (; approved=false, reason="Run stopped.")
     elseif call.name in (:ask, :approve) || policy == "allow"

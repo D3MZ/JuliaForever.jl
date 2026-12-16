@@ -72,7 +72,7 @@ function settingsdescription(settings)
     fastlabel = fastenabled(settings) ? "$(fast.model) • $(thinkingcaption(fast.thinking))" : "Off"
     bytes = resultbudget(settings)
     results = bytes === nothing ? "unlimited inline" : "up to $bytes bytes inline"
-    sections = (:web, :cloudflare, :read, :shell, :limits, :intro, :responses, :pricing, :model_catalogue, :terminal, :performance, :codex, :live_voice, :questions, :automations, :keychain, :mesh)
+    sections = (:web, :cloudflare, :read, :shell, :limits, :intro, :responses, :web_search, :pricing, :model_catalogue, :terminal, :performance, :codex, :live_voice, :questions, :automations, :keychain, :mesh)
     fields = (; (name => settingsfields(get(settings, name, get(DEFAULTS, name, (;)))) for name in sections)...)
     model = settings.model
     fields = merge(fields, (model=(; protocol=string(model.protocol), model.endpoint, model.cache_affinity),
