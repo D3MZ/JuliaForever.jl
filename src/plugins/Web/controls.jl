@@ -18,6 +18,35 @@ function webcontrols(interface, selected, offset, cursor)
     end
 end
 
+function respond(interface, ::Val{:GET}, ::Val{:models}, request, path)
+    haskey(interface.targeted, :host) || return webmissing()
+    agent = hoststate(interface.targeted.host).agent
+    slot = get(path, 2, "") == "fast" ? :fast : :model
+    selection = modelselection(agent.settings, slot)
+    catalogue = modelcatalogue(agent)
+    entry = modelentry(catalogue, selection.current)
+    provider = providerlabel(Val(agent.settings.model.protocol))
+    webjson(200, (; provider, ids=modellist(selection, catalogue), selection.current, entry.efforts, entry.default,
+        modelslot(agent.settings, Val(slot)).thinking, catalogue.message))
+end
+
+function respond(interface, ::Val{:GET}, ::Val{:skills}, request, path)
+    haskey(interface.targeted, :host) || return webmissing()
+    webjson(200, skillchoices(hoststate(interface.targeted.host).agent.settings.skills))
+end
+
+function respond(interface, ::Val{:GET}, ::Val{:agents}, request, path)
+    haskey(interface.targeted, :host) || return webmissing()
+    state = hoststate(interface.targeted.host)
+    items = map(agents(state)) do run
+        value = string(owner(state, run.session))
+        label = agentlabel(state, run)
+        name = startswith(value, "session-") ? chopprefix(label, "$value · ") : label
+        (; name, description=runcaption(runstate(run), runseconds(run)), value)
+    end
+    webjson(200, items)
+end
+
 function respond(interface, ::Val{:GET}, ::Val{:controls}, request, path)
     haskey(interface.targeted, :host) || return webmissing()
     host = interface.targeted.host

@@ -61,7 +61,7 @@ function webstate(controller::ComponentController; workspace=nothing)
     sessions = map(session -> webconversation(state, session, workspace), conversations(state))
     plugins = state.agent.plugins
     model = state.agent.settings.model
-    (; active=string(state.active), sessions, grouped=activitygrouped(Symbol(state.agent.settings.terminal.activity_style)), model=(id=model.model, protocol=string(model.protocol), thinking=model.thinking, fast=fastsettings(state.agent.settings)), tools=toolcatalog(state.agent.capabilities), screen=get(plugins, :screen, nothing) isa Screen, assets=get(plugins, :assets, nothing) isa Assets)
+    (; active=string(state.active), sessions, grouped=activitygrouped(Symbol(state.agent.settings.terminal.activity_style)), model=(id=model.model, protocol=string(model.protocol), reasoning=supportsreasoning(model), thinking=model.thinking, fast=fastsettings(state.agent.settings)), tools=toolcatalog(state.agent.capabilities), screen=get(plugins, :screen, nothing) isa Screen, assets=get(plugins, :assets, nothing) isa Assets)
 end
 
 function webslot(state, session, workspace)

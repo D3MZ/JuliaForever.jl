@@ -43,6 +43,32 @@ modellabel(slot) = slot === :fast ? "Fast model" : "Model"
 thinkingcaption(value) = isempty(value) ? "Default" : value
 thinkinglevels(entry::ModelEntry) = [""; something(entry.efforts, String[])]
 
+const ModelRoute = Tuple{Symbol,String}
+
+struct ModelSelection
+    slot::Symbol
+    route::ModelRoute
+    current::String
+    other::String
+end
+
+modelroute(::Nothing) = (:none, "")
+modelroute(settings) = (settings.model.protocol, settings.model.endpoint)
+othermodel(settings, ::Val{:model}) = fastsettings(settings).model
+othermodel(settings, ::Val{:fast}) = settings.model.model
+
+modelselection(::Nothing, slot) = ModelSelection(slot, modelroute(nothing), "", "")
+modelselection(settings, slot) = ModelSelection(slot, modelroute(settings), modelslot(settings, Val(slot)).model, othermodel(settings, Val(slot)))
+
+providerlabel(::Val{:chatgpt}) = "ChatGPT"
+providerlabel(::Val{:codex}) = "Codex"
+providerlabel(::Val{:openai}) = "OpenAI"
+providerlabel(::Val{:openrouter}) = "OpenRouter"
+providerlabel(::Val{P}) where P = uppercasefirst(string(P))
+
+modelids(catalogue::ModelCatalogue) = [entry.id for entry in catalogue.entries]
+modellist(kind, catalogue) = unique!([kind.slot === :fast ? [""] : String[]; filter(ismodelid, [kind.current; modelids(catalogue); kind.other])])
+
 function selecteffort(entry::ModelEntry, argument, current)
     levels = something(entry.efforts, ())
     argument == "--default" && return ""

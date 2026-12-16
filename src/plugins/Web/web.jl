@@ -285,7 +285,7 @@ function webviewresponse(interface, batch, selected, query, offset, waiting, rev
         drafts === nothing || return webdeltaview(interface, selected, batch.cursor, text, drafts, revision)
     end
     snapshot = websnapshot(interface, selected; render=true)
-    view = invokelatest(webviews, snapshot; sessionquery=get(query, "sessions", ""), componentquery=get(query, "components", ""), componentfilter=get(query, "filter", "All"), commandquery=get(query, "commands", ""), asset=interface.targeted.asset)
+    view = invokelatest(webviews, snapshot; componentquery=get(query, "components", ""), componentfilter=get(query, "filter", "All"), asset=interface.targeted.asset)
     controls = webcontrols(interface, snapshot.active, offset, snapshot.cursor)
     page = pagechanges(interface, snapshot.active, revision, view.entries)
     webjson(200, merge(Base.structdiff(view, NamedTuple{(:entries,)}), controls, page, (; instance=string(interface.instance), snapshot.cursor, theme=webtheme(interface).name, notices=webnotices(interface, offset, snapshot.cursor))))

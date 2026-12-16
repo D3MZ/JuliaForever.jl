@@ -2,18 +2,17 @@ using HypertextLiteral: @htl
 import Markdown
 
 const WEBCATEGORIES = ("Tools", "Extensions", "Interfaces", "Observability", "Core")
-const WEBCOMMANDS = Tuple((; name="/$name", description=specification.description,
-    value=commanddraft(name))
+const WEBCOMMANDS = Tuple((; name="/$name", description=specification.description)
     for (name, specification) in pairs(COMMANDS) if !isempty(specification.description))
 
 function webcommands(snapshot)
     commands = collect(WEBCOMMANDS)
-    push!(commands, (; name="/components", description="Manage plugins", value="/components"),
-                    (; name="/controls", description="Manage permissions and devices", value="/controls"))
-    get(snapshot, :assets, false) && push!(commands, (; name="/attach", description="Attach files", value="/attach"))
+    push!(commands, (; name="/components", description="Plugins"),
+                    (; name="/controls", description="Open controls"))
+    get(snapshot, :assets, false) && push!(commands, (; name="/attach", description="Attach files"))
     for action in get(snapshot, :interactions, ())
         name = get((dictation="/dictate", live_voice="/voice"), Symbol(action.id), nothing)
-        name === nothing || push!(commands, (; name, description=action.label, value=name))
+        name === nothing || push!(commands, (; name, description=action.label))
     end
     commands
 end
@@ -84,11 +83,6 @@ function websession(session, active)
     @htl("<button class='session-button' aria-current=$(string(session.id == active)) data-action='session' data-session=$(session.id) title=$title>$(icon(:chat))<span class='session-name'>$title<span class='session-preview'>$preview</span></span>$indicator</button>")
 end
 
-function websessions(sessions, active, query)
-    visible = filter(session -> webmatches(query, webtitle(session), session.id), sessions)
-    isempty(visible) ? @htl("<p class='no-sessions'>No sessions found.</p>") : [websession(session, active) for session in visible]
-end
-
 websource(::Nothing) = nothing
 websource(source::VisualSource) = @htl("<div class='visual-source'>$(webexternal(source.url, source.label))</div>")
 
@@ -155,11 +149,14 @@ function webdetails(id, label, body, suffix="")
     @htl("<details data-tool=$id><summary>$(icon(:chevron))<span>$label</span><span class='tool-count'>$suffix</span></summary>$body</details>")
 end
 
+function webpayload(card)
+    output = card.result === nothing ? "" : "\n\n" * resulttext(card.result)
+    @htl("<pre>$(card.call.name)\n$(payload(card))$output</pre>")
+end
+
 function webcard(view, row)
     card = view.cards[row]
-    output = card.result === nothing ? "" : "\n\n" * resulttext(card.result)
-    body = @htl("<pre>$(card.call.name)\n$(payload(card))$output</pre>")
-    webdetails(card.call.id, cardtext(view, card), body)
+    webdetails(card.call.id, cardtext(view, card), webpayload(card))
 end
 
 webtime(::Nothing) = nothing
@@ -170,7 +167,8 @@ end
 function webgroup(view, row)
     rows = view.groups[row]
     clock = get(view.clocks, groupkey(view, row), nothing)
-    webdetails("group-$row", grouplabel(view, rows), [webcard(view, i) for i in rows], (callcount(rows), webtime(clock)))
+    body = isone(length(rows)) ? webpayload(view.cards[only(rows)]) : [webcard(view, i) for i in rows]
+    webdetails("group-$row", grouplabel(view, rows), body, (callcount(rows), webtime(clock)))
 end
 
 function webmessage(event::ToolRequests, index, session, asset)
@@ -307,12 +305,6 @@ end
 
 webfilters(choice) = [@htl("<button aria-pressed=$(string(name == choice)) data-action='filter' data-filter=$name>$name</button>") for name in ("All", "Enabled", "Disabled")]
 
-function webcommands(entries, query)
-    commands = filter(command -> webmatches(query, command.name, command.description), entries)
-    buttons = [@htl("<button class='command-option' data-action='command' data-command=$(command.value)><code>$(command.name)</code><span>$(command.description)</span></button>") for command in commands]
-    isempty(buttons) ? @htl("<p class='catalogue-empty'>No commands found.</p>") : buttons
-end
-
 webusage(::Nothing) = ""
 function webusage(usage)
     cached = usage.cached > 0 ? " · $(usage.cached) cached" : ""
@@ -327,7 +319,7 @@ end
 
 webdisplay(session) = @something get(session, :display, nothing) WebScene()
 
-function webviews(snapshot; sessionquery="", componentquery="", componentfilter="All", commandquery="", asset=Returns(nothing))
+function webviews(snapshot; componentquery="", componentfilter="All", asset=Returns(nothing))
     index = something(findfirst(session -> session.id == snapshot.active, snapshot.sessions), 0)
     selected = get(() -> emptywebsession(snapshot.active), snapshot.sessions, index)
     title = webtitle(selected)
@@ -344,10 +336,9 @@ function webviews(snapshot; sessionquery="", componentquery="", componentfilter=
     streaming = webstreamcontent(selected.streaming, selected.id, asset)
     commands = webcommands(snapshot)
     patches = (
-        "sessions" => websessions(snapshot.sessions, selected.id, sessionquery),
-        "component-list" => webcomponents(snapshot.components, componentquery, componentfilter), "component-filters" => webfilters(componentfilter), "command-list" => webcommands(commands, commandquery),
+        "sessions" => [websession(session, selected.id) for session in snapshot.sessions],
+        "component-list" => webcomponents(snapshot.components, componentquery, componentfilter), "component-filters" => webfilters(componentfilter),
         "session-title" => title, "session-id" => subtitle, "model-name" => modelname, "run-line" => webrunline(selected),
-        "model-protocol" => (isempty(snapshot.model.protocol) ? "" : "Protocol: $(snapshot.model.protocol)"),
         "component-count" => length(snapshot.components), "session-count" => length(snapshot.sessions), "catalogue-total" => length(snapshot.components),
         "enabled-count" => "$(count(component -> component.enabled, snapshot.components)) enabled",
     )

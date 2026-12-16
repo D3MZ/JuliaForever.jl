@@ -305,6 +305,18 @@ function dispatchcommand(host, selected, ::Val{:skills}, names)
     setpreferences!(host, (skills=(; selected),), isempty(selected) ? "No skills selected" : join(selected, ", "))
 end
 
+function agentlabel(state, run::RunHandle)
+    chat = owner(state, run.session)
+    input = chat === run.session ? run.input : first(run.initial.history)
+    agentlabel(chat, input)
+end
+
+agentlabel(chat, input) = string(chat)
+function agentlabel(chat, input::UserMessage)
+    prompt = join(split(sanitize(eventtext(input))), ' ')
+    isempty(prompt) ? string(chat) : "$chat · $prompt"
+end
+
 function agents(state)
     runs = collect(values(state.runs))
     for queued in values(state.pending)

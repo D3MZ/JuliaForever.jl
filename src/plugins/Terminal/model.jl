@@ -1,6 +1,5 @@
 struct ModelsLoading end
 
-const ModelRoute = Tuple{Symbol,String}
 const ModelCatalogues = Dict{ModelRoute,Union{ModelsLoading,ModelCatalogue}}
 
 struct ModelLookup
@@ -13,33 +12,12 @@ struct ModelCommand
     status::String
 end
 
-struct ModelSelection
-    slot::Symbol
-    route::ModelRoute
-    current::String
-    other::String
-end
-
-modelroute(::Nothing) = (:none, "")
-modelroute(settings) = (settings.model.protocol, settings.model.endpoint)
-othermodel(settings, ::Val{:model}) = fastsettings(settings).model
-othermodel(settings, ::Val{:fast}) = settings.model.model
-
-modelselection(::Nothing, slot) = ModelSelection(slot, modelroute(nothing), "", "")
-modelselection(settings, slot) = ModelSelection(slot, modelroute(settings), modelslot(settings, Val(slot)).model, othermodel(settings, Val(slot)))
 initialchoice(kind::ModelSelection) = kind.current
 
-providerlabel(::ChatGPT) = "ChatGPT"
-providerlabel(::Codex) = "Codex"
-providerlabel(::Val{:openai}) = "OpenAI"
-providerlabel(::Val{:openrouter}) = "OpenRouter"
-providerlabel(::Val{P}) where P = uppercasefirst(string(P))
 caption(kind::ModelSelection) = first(kind.route) === :none ? modellabel(kind.slot) : "$(modellabel(kind.slot)) · $(providerlabel(Val(first(kind.route))))"
 emptychoices(::ModelSelection) = "Type a model ID to use it directly."
 
 modelids(::Union{Nothing,ModelsLoading}) = String[]
-modelids(catalogue::ModelCatalogue) = [entry.id for entry in catalogue.entries]
-modellist(kind, catalogue) = unique!([kind.slot === :fast ? [""] : String[]; filter(ismodelid, [kind.current; modelids(catalogue); kind.other])])
 modelstatus(::ModelsLoading) = "Loading models…"
 modelstatus(catalogue::ModelCatalogue) = catalogue.message
 modelcaption(id) = isempty(id) ? "Off" : id

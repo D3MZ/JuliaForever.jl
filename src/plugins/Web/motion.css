@@ -68,7 +68,7 @@
   .send-controls{margin:0}
   #suggestions{background:var(--menu,var(--bg));color:var(--text);font:500 max(14px,.75em)/1.3 var(--type);width:min(25em,100%);animation:appear .18s ease-out}
   #suggestions:not([hidden])~.composer-toolbar{display:none}
-  #suggestions span{color:var(--accent);font:500 .92em var(--mono)}
+  #suggestions .option-detail{color:var(--accent);font:500 .92em var(--mono)}
   #suggestions button{border-radius:var(--button,8px)}
   @media (pointer:fine) and (forced-colors:none){
     #ink[data-tail]+textarea{caret-color:transparent}
@@ -105,9 +105,9 @@
   .braille circle:nth-child(7){animation-delay:-.6s}
   .braille circle:nth-child(8){animation-delay:-.7s}
   .writing mark{color:var(--bg);background:var(--accent);padding:.03em .15em;margin-inline:-.15em;box-shadow:none;border-radius:.16em;font-weight:650}
-  #suggestions{border:1px solid var(--secondary);border-radius:9px}
-  #suggestions button[aria-selected=true]{color:var(--bg);background:var(--accent);font-weight:680}
-  #suggestions button[aria-selected=true] span{color:inherit}
+  :is(#suggestions,.command-dialog){border:1px solid var(--secondary);border-radius:9px}
+  :is(#suggestions,#command-list) button[aria-selected=true]{color:var(--bg);background:var(--accent);font-weight:680}
+  :is(#suggestions,#command-list) button[aria-selected=true] .option-detail,#command-list button[aria-selected=true]:after{color:inherit}
 }
 @keyframes braille{0%,34%{opacity:1}55%{opacity:.52}68%,99%{opacity:.18}}
 
@@ -138,7 +138,7 @@
   .activity-toggle .blossom{display:block;transform-origin:center;animation:twirl 6s infinite linear}
   .alternate .blossom{animation-direction:reverse}
   .writing mark{background:linear-gradient(transparent 32%,#ffc75d 32%);color:var(--text);box-shadow:none}
-  #suggestions button[aria-selected=true]{background:#ffe6bd;color:var(--text-bright)}
+  :is(#suggestions,#command-list) button[aria-selected=true]{background:#ffe6bd;color:var(--text-bright)}
 }
 @keyframes lift{to{translate:0 -4px}}
 @keyframes twirl{to{rotate:360deg}}
@@ -153,7 +153,7 @@
   .hourglass path:nth-child(2){animation:drop 2.4s steps(3) infinite}
   .send-button:before{box-shadow:2.5px 2.5px var(--text)}
   .writing mark{border-radius:2px;box-shadow:inset 0 -2px #a394ff}
-  #suggestions{border:2px solid var(--text);border-radius:6px;box-shadow:4px 4px var(--text)}
+  :is(#suggestions,.command-dialog){border:2px solid var(--text);border-radius:6px;box-shadow:4px 4px var(--text)}
 }
 @keyframes flip{0%,89%{rotate:0deg}90%{rotate:45deg}93%{rotate:90deg}96%{rotate:135deg}100%{rotate:180deg}}
 @keyframes drop{from{translate:0 -1px}to{translate:0 4px}}

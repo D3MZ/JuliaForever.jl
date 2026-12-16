@@ -111,11 +111,27 @@ export function controlsPanel(request, send, open, select, notify, refresh) {
       notify('Device link copied. Opens this notebook.');
     } catch (error) { fail(error); }
   };
-  const show = () => { open(panel); load().catch(fail); };
-  find('#controls-button').onclick = show;
+  function show(command) {
+    const section = panel.querySelector(`[data-command="${command}"]`);
+    find('#controls-title').textContent = section ? section.querySelector('h3').textContent : 'Controls';
+    policy.parentElement.hidden = Boolean(section);
+    for (const item of panel.querySelectorAll('section')) {
+      item.hidden = section && item !== section;
+      item.querySelector('h3').hidden = Boolean(section);
+    }
+    open(panel);
+    panel.scrollTop = 0;
+    load().catch(fail);
+  }
+  find('#controls-button').onclick = () => show();
   find('#close-controls').onclick = () => panel.close();
   return {
     show,
+    questions() {
+      const first = inbox.querySelector('input, button');
+      if (first) first.focus();
+      else notify('No pending requests.');
+    },
     apply(view) {
       current = view;
       const pending = view.questions ?? [];

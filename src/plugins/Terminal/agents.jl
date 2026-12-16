@@ -17,18 +17,6 @@ preview(::AgentsPanel, theme) = theme
 agenthost(callback) = nothing
 agenthost(callback::HostSubmission) = callback.x
 
-function agentlabel(state, run::RunHandle)
-    chat = owner(state, run.session)
-    input = chat === run.session ? run.input : first(run.initial.history)
-    agentlabel(chat, input)
-end
-
-agentlabel(chat, input) = string(chat)
-function agentlabel(chat, input::UserMessage)
-    prompt = join(split(sanitize(eventtext(input))), ' ')
-    isempty(prompt) ? string(chat) : "$chat · $prompt"
-end
-
 progress(::Val{:queued}) = task_pending
 progress(::Union{Val{:running},Val{:stopping}}) = task_running
 progress(::Val{:complete}) = task_done

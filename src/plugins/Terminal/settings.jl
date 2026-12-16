@@ -82,11 +82,8 @@ function choices(kind::SkillSelection, source, query)
 end
 
 function skillpicker(settings)
-    paths = skillpaths(settings.skills.roots)
-    names = Set(skillname(path) for path in paths)
-    selected = Set{String}(settings.skills.selected)
-    message = isempty(names) ? "No skills found. Set Skill roots first." : ""
-    ChoicePicker(SkillSelection(selected), sort!(collect(union(names, selected))); message)
+    (; names, selected, message) = skillchoices(settings.skills)
+    ChoicePicker(SkillSelection(selected), names; message)
 end
 
 function toggle!(picker::ChoicePicker{SkillSelection}, name::String)

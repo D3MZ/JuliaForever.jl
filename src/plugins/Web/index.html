@@ -103,10 +103,10 @@
   <dialog id="controls-dialog" aria-labelledby="controls-title">
     <header class="dialog-header"><h2 id="controls-title">Controls</h2><button id="close-controls" type="button" class="icon-button" aria-label="Close controls"><svg viewBox="0 0 18 18" aria-hidden="true"><use href="/icons.svg#close"></use></svg></button></header>
     <div class="control-list">
-      <label>Conversation tool policy <select id="approval-policy"></select></label>
-      <h3>Automations</h3><div id="schedules"></div><div id="schedule-history"></div>
-      <h3>Keychain</h3><div id="connections"></div>
-      <h3>Paired devices</h3><div id="devices"></div><button id="pair-device" hidden title="Grants device access to this workspace and opens the current notebook">Copy pairing link</button>
+      <label>Tool approvals <select id="approval-policy"></select></label>
+      <section data-command="/schedules"><h3>Automations</h3><div id="schedules"></div><div id="schedule-history"></div></section>
+      <section data-command="/connections"><h3>Keychain</h3><div id="connections"></div></section>
+      <section data-command="/devices"><h3>Paired devices</h3><div id="devices"></div><button id="pair-device" hidden title="Grants device access to this workspace and opens the current notebook">Copy pairing link</button></section>
     </div>
   </dialog>
   <dialog class="component-dialog" id="components-dialog" aria-labelledby="components-title">
@@ -116,11 +116,17 @@
     <footer class="catalogue-footer"><span class="status-dot"></span><span>Changes apply to new runs.</span><span id="enabled-count"></span></footer>
   </dialog>
   <dialog class="command-dialog" id="commands-dialog" aria-labelledby="commands-title">
-    <header class="palette-search"><span><svg viewBox='0 0 18 18' aria-hidden='true'><use href="/icons.svg#search"></use></svg></span><label class="visually-hidden" for="command-search" id="commands-title">Commands</label><input id="command-search" aria-label="Search commands" autocomplete="off"><button id='close-commands' class='icon-button' aria-label='Close commands'><svg viewBox='0 0 18 18' aria-hidden='true'><use href="/icons.svg#close"></use></svg></button></header>
-    <div class="command-list" id="command-list"></div>
+    <header class="palette-search">
+      <svg viewBox="0 0 18 18" aria-hidden="true"><use href="/icons.svg#search"></use></svg>
+      <input id="command-search" role="combobox" aria-controls="command-list" aria-expanded="true" aria-autocomplete="list" autocomplete="off" spellcheck="false" autocapitalize="off" autofocus>
+      <label for="command-search" id="commands-title">Commands</label>
+      <button id="close-commands" class="icon-button" aria-label="Close"><svg viewBox="0 0 18 18" aria-hidden="true"><use href="/icons.svg#close"></use></svg></button>
+    </header>
+    <div id="command-list" role="listbox" aria-labelledby="commands-title"></div>
+    <div id="command-status" role="status" hidden></div>
+    <button id="apply-choices" class="primary-button" hidden>Apply</button>
   </dialog>
-  <dialog class='settings-dialog' id='model-dialog' aria-labelledby='model-title'><form id='model-form'><header class='dialog-header'><h2 id='model-title'>Model</h2><button id='close-model' class='icon-button' type='button' aria-label='Close model settings'><svg viewBox='0 0 18 18' aria-hidden='true'><use href="/icons.svg#close"></use></svg></button></header><div class='settings-body'><label for='model-input'>Model ID</label><input id='model-input' name='model' autocomplete='off' required><p id='model-protocol'></p><p>Applies to new runs.</p></div><footer class='settings-footer'><button class='primary-button' type='submit'>Save model</button></footer></form></dialog>
-  <dialog class='settings-dialog' id='themes-dialog' aria-labelledby='themes-title'><form id='themes-form'><header class='dialog-header'><h2 id='themes-title'>Themes</h2><button id='close-themes' class='icon-button' type='button' aria-label='Close themes'><svg viewBox='0 0 18 18' aria-hidden='true'><use href="/icons.svg#close"></use></svg></button></header><div class='settings-body'><select id='theme-select' aria-label='Theme'>{{themes}}</select></div><footer class='settings-footer'><button class='primary-button' type='submit'>Apply</button></footer></form></dialog>
+  <select id="theme-select" hidden>{{themes}}</select>
   <dialog class="settings-dialog attachment-dialog" id="attachment-dialog" aria-labelledby="attachment-title">
     <header class='dialog-header'><h2 id='attachment-title'>Attachment</h2><button id='close-attachment' class='icon-button' type='button' aria-label='Close preview'><svg viewBox='0 0 18 18' aria-hidden='true'><use href="/icons.svg#close"></use></svg></button></header><div id="attachment-preview"></div>
   </dialog>

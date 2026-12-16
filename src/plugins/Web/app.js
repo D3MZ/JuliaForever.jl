@@ -1,6 +1,6 @@
 import { composer, submission } from './composer.js';
 import { notebook } from './notebook.js';
-import { suggestions } from './suggestions.js';
+import { suggestions, quickPick } from './suggestions.js';
 import { workspace } from './workspace.js';
 import { audio } from './audio.js';
 import { remote, claim, showAuthorized, showLocked } from './access.js';
@@ -24,9 +24,10 @@ const client = crypto.randomUUID();
 let expires, instance, expiryTimer;
 const book = notebook(message, client, request, notify, controls, disconnect);
 const sound = audio(request, book, notify, controls, client);
-const palette = suggestions(message, command, () => current);
+const pick = quickPick(open, notify);
+const palette = suggestions(message, command, line => ({ commands: menu(line), targets: current.targets }));
 const panel = controlsPanel(request, send, open, select, notify, refresh);
-const appearance = themes(open, async theme => { await send(`/themes ${theme}`); await refresh(); }, notify);
+const appearance = themes(pick, async theme => { await send(`/themes ${theme}`); await refresh(); });
 drafts.select(selected);
 
 async function request(path, options = {}, target = selected) {
@@ -125,6 +126,7 @@ function apply(view) {
     const focused = id === 'component-list' && document.activeElement?.closest('[data-component]')?.dataset.component;
     target.innerHTML = html;
     if (focused) target.querySelector(`[data-component="${CSS.escape(focused)}"] [role=switch]`)?.focus();
+    if (id === 'sessions') filterSessions();
     patches.set(id, html);
   }
   selected = view.active;
@@ -162,7 +164,7 @@ function cachePage(switched) {
 }
 
 function viewpath(waiting = false, bootstrap = false) {
-  const query = new URLSearchParams({ sessions: find('#session-search').value, components: find('#component-search').value, filter, commands: find('#command-search').value });
+  const query = new URLSearchParams({ components: find('#component-search').value, filter });
   query.set('revision', book.revision(selected));
   if (waiting) query.set('wait', 'true');
   return `/view${bootstrap ? '' : `/${cursor}`}?${query}`;
@@ -210,12 +212,7 @@ async function submit(event) {
   if (find('#send-button').disabled) return;
   palette.hide();
   const target = selected, text = book.text;
-  const local = localAction(text.trim());
-  if (local && !drafts.value().files.length) {
-    book.command('');
-    await local();
-    return;
-  }
+  if (!drafts.value().files.length && current.commands.some(item => item.name === text.trim())) return command(text.trim());
   const action = !drafts.value().files.length && current.commands.some(item => item.name === text.trim().split(/\s/)[0]);
   const staged = drafts.stage(target, text);
   const anchor = book.stage(action);
@@ -255,29 +252,113 @@ function open(dialog) {
   if (!dialog.open) dialog.showModal();
 }
 function catalogue() { open(find('#components-dialog')); find('#close-components').focus(); }
-function commands() { open(find('#commands-dialog')); find('#command-search').focus(); }
 function newSession() { sidebar(false); return send('/new'); }
-function model() { find('#model-input').value = current.model.id || ''; open(find('#model-dialog')); }
 
-function localAction(text) {
-  if (text === '/switch') return () => sidebar(true);
-  if (['/schedules', '/devices', '/connections', '/policy', '/controls'].includes(text)) return panel.show;
-  if (text === '/themes') return appearance.show;
-  if (text === '/attach' && current.assets) return () => drafts.pick();
-  if (text === '/dictate' && !find('#dictate-button').hidden) return () => sound.record(selected);
-  if (text === '/voice' && !find('#voice-button').hidden) return () => sound.start(selected);
-  if (text === '/components') return catalogue;
+function menu(line) {
+  const { model, questions, running } = current;
+  const hidden = new Set(['/answer', '/help']);
+  if (!running) hidden.add('/cancel');
+  if (!questions?.length) hidden.add('/questions');
+  if (!model.reasoning) hidden.add('/thinking');
+  if (!model.reasoning || !model.fast?.model) hidden.add('/fastthinking');
+  return (current.commands ?? []).filter(({ name }) => name === line || !hidden.has(name))
+    .map(({ name, description }) => ({ name: description, description: name, value: name }));
 }
 
-function command(value) {
-  find('#commands-dialog').close();
-  const action = localAction(value.trim());
-  if (action || !value.endsWith(' ')) {
-    if (book.text.startsWith('/')) book.command('');
-    if (action) return action();
-    return send(value).catch(error => notify(error.message, true));
+function commands() {
+  palette.hide();
+  return pick('Commands', { items: menu(), accept: command });
+}
+
+function settings() {
+  const { model, theme, policy } = current;
+  const values = {
+    '/model': model.id, '/thinking': model.thinking || 'Default',
+    '/fastmodel': model.fast.model || 'Off', '/fastthinking': model.fast.thinking || 'Default',
+    '/themes': theme, '/policy': policy, '/skills': '', '/components': '', '/controls': '',
+  };
+  const items = menu().filter(item => item.value in values).map(item => ({ ...item, description: values[item.value] }));
+  return pick('Settings', { items, accept: command });
+}
+
+function model(name = '/model') {
+  const fast = name.startsWith('/fast'), thinking = name.endsWith('thinking');
+  const title = (fast ? 'Fast ' : '') + (thinking ? 'Thinking' : 'Model');
+  return pick(title, async () => {
+    const data = await request(fast ? '/models/fast' : '/models');
+    const current = thinking ? data.thinking : data.current;
+    const choices = thinking ? ['', ...(data.efforts ?? (current ? [current] : []))] : data.ids;
+    const off = thinking ? 'Default' : 'Off';
+    const items = choices.map(value => ({
+      name: value || off, value: value || (thinking ? '--default' : 'off'), checked: value === current,
+      description: thinking && !value ? data.default : '',
+    }));
+    const custom = !thinking || data.efforts === null;
+    return {
+      title: `${title} · ${thinking ? data.current : data.provider}`, items, message: data.message,
+      extra: (value, results) => custom && !results.length && /^\S+$/.test(value) && { name: `Use “${value}”`, value },
+      accept: value => send(`${name} ${value}`),
+    };
+  });
+}
+
+function skills() {
+  return pick('Skills', async () => {
+    const { names, selected, message } = await request('/skills');
+    return { items: names.map(name => ({ name, value: name })), message, selected: new Set(selected),
+      accept: names => send(`/skills ${names.join(' ')}`) };
+  });
+}
+
+function filterSessions() {
+  const query = find('#session-search').value.toLowerCase();
+  for (const item of find('#sessions').children) {
+    item.hidden = !`${item.textContent} ${item.dataset.session}`.toLowerCase().includes(query);
   }
-  book.command(value);
+}
+
+function sessions(resume) {
+  const items = [...document.querySelectorAll('#sessions [data-session]')].map(button => ({
+    name: button.title, description: button.querySelector('.session-preview').textContent,
+    value: button.dataset.session, checked: !resume && button.dataset.session === selected,
+  }));
+  return pick(resume ? 'Restore history' : 'Switch session', {
+    items, accept: resume ? id => send(`/resume ${id}`) : select,
+    extra: (value, results) => resume && value && !results.length && { name: `Restore “${value}”`, value },
+  });
+}
+
+function argument(name, title) {
+  return pick(title, { items: [], extra: value => value && { name: `Create “${value}”`, value }, accept: value => send(`${name} ${value}`) });
+}
+
+const local = {
+  '/new': newSession, '/switch': () => sessions(false), '/resume': () => sessions(true),
+  '/fork': () => argument('/fork', 'Branch name'), '/project': () => argument('/project', 'Project name'),
+  '/emit': () => pick('Trigger event', async () => {
+    const { jobs } = await request('/controls');
+    const events = new Set(jobs?.schedules.filter(job => job.enabled && job.event).map(job => job.event));
+    return { items: Array.from(events, name => ({ name, value: name })), empty: 'No active event triggers.',
+      extra: (value, results) => value && !results.length && { name: `Trigger “${value}”`, value },
+      accept: value => send(`/emit ${value}`) };
+  }),
+  '/model': model, '/fastmodel': model, '/thinking': model, '/fastthinking': model,
+  '/settings': settings, '/skills': skills, '/themes': appearance.show, '/help': commands,
+  '/questions': panel.questions, '/answer': panel.questions,
+  '/policy': () => pick('Tool approvals', async () => ({
+    items: (await request('/controls')).policies.map(name => ({ name, value: name, checked: name === current.policy })),
+    accept: value => send(`/policy ${value}`),
+  })),
+  '/agents': () => pick('Agents', async () => ({ items: await request('/agents'), empty: 'No agent runs.', accept: select })),
+  '/schedules': panel.show, '/connections': panel.show, '/devices': panel.show, '/controls': panel.show,
+  '/components': catalogue, '/attach': () => drafts.pick(),
+  '/dictate': () => sound.record(selected), '/voice': () => sound.start(selected),
+};
+
+async function command(name) {
+  if (book.text.startsWith('/')) book.command('');
+  try { await (local[name] ?? send)(name); }
+  catch (error) { notify(error.message, true); }
 }
 
 const actions = {
@@ -303,7 +384,6 @@ const actions = {
     for (const choice of button.parentElement.children) choice.ariaPressed = String(choice === button);
     return refresh();
   },
-  command(button) { return command(button.dataset.command); },
   async copy(button) { button.setAttribute('aria-busy', 'true'); try { await navigator.clipboard.writeText(button.dataset.copy); notify('Copied.'); } finally { button.removeAttribute('aria-busy'); } },
 };
 const buttons = {
@@ -312,7 +392,7 @@ const buttons = {
   'close-sidebar': () => sidebar(false), 'sidebar-scrim': () => sidebar(false),
   'components-button': catalogue, 'close-components': () => find('#components-dialog').close(),
   'commands-button': commands, microphone: palette.microphone, 'close-commands': () => find('#commands-dialog').close(),
-  'model-button': model, 'close-model': () => find('#model-dialog').close(),
+  'model-button': () => model(),
   'attach-file': () => drafts.pick(), 'close-attachment': () => find('#attachment-dialog').close(),
   'dictate-button': () => sound.record(selected), 'voice-button': () => sound.start(selected),
   'jump-bottom': () => { following = true; scrolldown(); find('#jump-bottom').hidden = true; },
@@ -329,15 +409,8 @@ message.onkeydown = event => {
   if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); submit(); }
   else if (palette.key(event) || book.key(event)) event.preventDefault();
 };
-for (const id of ['session-search', 'component-search', 'command-search']) find(`#${id}`).oninput = () => refresh().catch(error => notify(error.message, true));
-find('#command-search').onkeydown = event => { if (['ArrowDown', 'Enter'].includes(event.key)) { event.preventDefault(); find('.command-option')?.focus(); } };
-find('#model-form').onsubmit = async event => {
-  event.preventDefault();
-  find('#model-dialog').close();
-  notify('Saving model…');
-  try { await send(`/model ${find('#model-input').value.trim()}`); }
-  catch (error) { notify(error.message, true); }
-};
+find('#session-search').oninput = filterSessions;
+find('#component-search').oninput = () => refresh().catch(error => notify(error.message, true));
 transcript.onscroll = () => { following = transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 80; find('#jump-bottom').hidden = following; };
 document.addEventListener('keydown', event => {
   const shortcut = event.metaKey || event.ctrlKey;
