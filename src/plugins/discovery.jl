@@ -11,13 +11,13 @@ componentcategory(type) = isempty(componenttools(type)) ? "Core" : "Tools"
 componenttitle(type) = titlecase(replace(string(componentname(type)), '_' => ' '))
 componententry(type) = Plugin(componentname(type), options -> component(type, options); dependencies=dependencies(type), tools=componenttools(type), name=componenttitle(type), description="", category=componentcategory(type), isdefault=componentdefault(type))
 
-function componenttypes(scope::Module)
+function declarations(scope::Module)
     types = unique(value for name in names(scope; all=true) if isdefined(scope, name) for value in (getfield(scope, name),)
         if value isa Union{DataType,UnionAll} && !isabstracttype(value) && hasmethod(component, Tuple{Type{value},NamedTuple}))
     ordered = sort!(collect(types); by=componentname)
     roles = Tuple(componentname.(ordered))
     length(unique(roles)) == length(roles) || throw(ArgumentError("Each component must provide a distinct role."))
-    NamedTuple{roles}(Tuple(ordered))
+    NamedTuple{roles}(Tuple(componententry(type) for type in ordered))
 end
 
 const LOADEDSOURCES = Set([@__FILE__, joinpath(@__DIR__, "load.jl")])

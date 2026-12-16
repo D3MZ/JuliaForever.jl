@@ -77,6 +77,5 @@ foreach(loadplugin, (
 ))
 
 loadcomponents(@__DIR__)
-const COMPONENTTYPES = componenttypes(@__MODULE__)
-const BUILTINENTRIES = map(componententry, COMPONENTTYPES)
+const BUILTINENTRIES = declarations(@__MODULE__)
 const DEFAULTENTRIES = filter(entry -> entry.isdefault, Tuple(BUILTINENTRIES))

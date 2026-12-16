@@ -20,10 +20,8 @@ function ComponentController(host::Host; metadata=(;))
     ComponentController(host, metadata)
 end
 
-function componentinfo(controller, entries, name)
-    defaults = (name=titlecase(replace(string(name), '_' => ' ')), description="Registered $name capability.", category="Extensions", tools=())
-    merge(defaults, pluginmetadata(get(entries, name, nothing)), get(controller.metadata, name, (;)))
-end
+pluginmetadata(loader, source::PluginSource, entries, name) = declaration(loader, loader.cache, source).metadata
+pluginmetadata(loader, config, entries, name) = haskey(entries, name) ? entries[name].metadata : pluginmetadata(name)
 
 dependencies(::Type{ComponentController}) = (dependencies(Host)..., :web)
 
@@ -34,9 +32,10 @@ function componentcatalog(controller::ComponentController)
         definitions = componententries(controller.host)
         requiredroles = dependencies(ComponentController)
         entries = map(state[].roles) do name
-            metadata = componentinfo(controller, definitions, name)
-            required = name ∈ requiredroles
             entry = registry.loader.entries[name]
+            info = pluginmetadata(registry.loader, entry.config, definitions, name)
+            metadata = merge(info, get(controller.metadata, name, (;)))
+            required = name ∈ requiredroles
             waiting = !entry.disabled && !haskey(plugins, name)
             missing = waiting ? setdiff(keys(registry.runtime.fibers[registry.loader.instances[name]].dependencies), keys(plugins)) : ()
             reason = required ? "Required by the active harness." : waiting ? "Waiting for: $(join(missing, ", "))." : "Changes apply to subsequent runs and interface launches."

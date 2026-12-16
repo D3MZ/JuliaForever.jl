@@ -24,8 +24,8 @@ end
 
 function composeagent(plugins, values; env=ENV, root=pwd(), directory=joinpath(root, ".juliaforever"), pluginbase=root, registry=PluginRegistry())
     selection = get(values, :plugins, (;))
-    extensions, sources = discoverplugins(registry.loader, BUILTINENTRIES, get(selection, :roots, ()), pluginbase, (; root, directory, env))
-    entries = merge(BUILTINENTRIES, extensions)
+    sources = discoverplugins(registry.loader, get(selection, :roots, ()), pluginbase, (; root, directory, env))
+    extensions = map(source -> declaration(registry.loader, registry.loader.cache, source), sources)
     settings = resolvesettings(values)
     settings = merge(settings, (; pluginentries=extensions, tools=merge(plugintools(extensions), settings.tools)))
     plugins = merge(sources, plugins)
@@ -36,10 +36,10 @@ function composeagent(plugins, values; env=ENV, root=pwd(), directory=joinpath(r
     if codexenabled(settings)
         mediadirectory = plugins.journal isa Journal ? plugins.journal.directory : directory
         options = (; directory=mediadirectory, env, root, codex=true, voice=get(settings, :live_voice, DEFAULTS.live_voice))
-        plugins = merge(instantiateplugins((entries.image_generation, entries.dictation, entries.live_voice), options), plugins)
-        settings = merge(settings, (; tools=merge(entries.image_generation.tools, settings.tools)))
+        plugins = merge(instantiateplugins((BUILTINENTRIES.image_generation, BUILTINENTRIES.dictation, BUILTINENTRIES.live_voice), options), plugins)
+        settings = merge(settings, (; tools=merge(BUILTINENTRIES.image_generation.tools, settings.tools)))
     elseif !isempty(get(env, credentialname(Val(:openai)), ""))
-        plugins = merge(instantiateplugins((entries.live_voice,), (; env, voice=get(settings, :live_voice, DEFAULTS.live_voice))), plugins)
+        plugins = merge(instantiateplugins((BUILTINENTRIES.live_voice,), (; env, voice=get(settings, :live_voice, DEFAULTS.live_voice))), plugins)
     end
     agent = configured(plugins, settings, registry)
     meshagent!(registry, agent, root, directory)
