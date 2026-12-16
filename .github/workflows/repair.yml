@@ -147,7 +147,7 @@ jobs:
           MERGED: ${{ needs.merge.outputs.sha }}
         run: |
           sha256sum jf-*.tar.gz > SHA256SUMS
-          gh release create "jf-$MERGED" --target "$MERGED" --generate-notes jf-*.tar.gz SHA256SUMS
+          gh release create "jf-$MERGED" --target "$MERGED" --prerelease --generate-notes jf-*.tar.gz SHA256SUMS
 
   rollback:
     needs: [merge, canary]

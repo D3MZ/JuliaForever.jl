@@ -1,0 +1,88 @@
+name: Release
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, platform: linux-x64 }
+          - { os: ubuntu-24.04-arm, platform: linux-arm64 }
+          - { os: macos-15-intel, platform: macos-x64 }
+          - { os: macos-15, platform: macos-arm64 }
+          - { os: windows-2025, platform: windows-x64 }
+    runs-on: ${{ matrix.os }}
+    env:
+      JF_CPU_TARGET: generic
+      JULIA_NUM_THREADS: '4,1'
+      ARCHIVE: jf-${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: julia-actions/setup-julia@da908477b5db94c10ffce8cfea9f2b3b9d5db687
+        with:
+          version: '1.14.0-beta2'
+      - name: Compile standalone app
+        shell: bash
+        run: julia --startup-file=no --project scripts/benchmark/build.jl "$RUNNER_TEMP/jf"
+      - name: Package Linux and macOS
+        if: runner.os != 'Windows'
+        working-directory: ${{ runner.temp }}
+        run: |
+          cp "$GITHUB_WORKSPACE/scripts/run-jf" jf/bin/jf
+          tar -czf "$ARCHIVE.tar.gz" jf
+          mkdir unpacked
+          tar -xzf "$ARCHIVE.tar.gz" -C unpacked
+      - name: Package Windows
+        if: runner.os == 'Windows'
+        working-directory: ${{ runner.temp }}
+        run: |
+          Copy-Item jf/bin/juliaforever.exe jf/bin/jf.exe
+          tar -caf "$env:ARCHIVE.zip" jf
+          mkdir unpacked
+          tar -xf "$env:ARCHIVE.zip" -C unpacked
+      - name: Run the extracted app
+        working-directory: ${{ runner.temp }}/unpacked
+        shell: bash
+        run: |
+          ./jf/bin/jf --version
+          ./jf/bin/jf --settings
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          path: ${{ runner.temp }}/${{ env.ARCHIVE }}.*
+          archive: false
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: jf-*
+          merge-multiple: true
+          skip-decompress: true
+      - run: sha256sum jf-*.tar.gz jf-*.zip > SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          path: SHA256SUMS
+          archive: false
+      - name: Publish tagged release
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes --prerelease=${{ contains(github.ref_name, '-') }} jf-*.tar.gz jf-*.zip SHA256SUMS
