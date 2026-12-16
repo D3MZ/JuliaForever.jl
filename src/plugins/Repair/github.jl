@@ -47,21 +47,8 @@ end
 
 proof(result::VerifiedRepair) = "Verified on attempt $(result.attempts). Independent before/after replay:"
 proof(result::Exhausted) = "Exhausted $(result.attempts) source repair attempts. Verification outcomes:"
-function repairbody(payload, result)
-    """
-    $(proof(result))
-
-    ```json
-    $(JSON.json(result.evidence))
-    ```
-
-    Diagnostic trace supplied to the repair agent:
-
-    ```json
-    $payload
-    ```
-    """
-end
+jsonblock(value) = "```json\n$value\n```"
+repairbody(payload, result) = join((proof(result), jsonblock(JSON.json(result.evidence)), "Diagnostic trace supplied to the repair agent:", jsonblock(payload)), "\n\n") * "\n"
 
 canpush(metadata) = get(get(metadata, :permissions, (;)), :push, false)
 
@@ -100,10 +87,10 @@ function openrepair(repo, metadata, sha, patch::VerifiedRepair, body)
     branch = "jf/repair-$(uuid4())"
     api(target, "POST", "/git/refs"; body=(ref="refs/heads/$branch", sha=commit.sha)) === nothing && return nothing
     base = metadata.default_branch
-    head = target.slug == repo.slug ? branch : "$(first(split(target.slug, '/'))):$branch"
+    owner = first(split(target.slug, '/'))
+    head = target.slug == repo.slug ? branch : "$owner:$branch"
     pull = api(repo, "POST", "/pulls"; body=(; title, body, base, head))
     if pull === nothing
-        owner = first(split(target.slug, '/'))
         existing = api(repo, "GET", "/pulls?state=open&head=$(HTTP.escapeuri("$owner:$branch"))")
         existing === nothing && return nothing
         pull = isempty(existing) ? nothing : first(existing)
@@ -116,9 +103,11 @@ function openrepair(repo, metadata, sha, patch::VerifiedRepair, body)
     end
 end
 
+branchref(repo, metadata) = api(repo, "GET", "/git/ref/heads/$(HTTP.escapeuri(metadata.default_branch))")
+
 function mergepull(repo, metadata, (opened, number, sha, base))
     canpush(metadata) || return opened
-    current = api(repo, "GET", "/git/ref/heads/$(HTTP.escapeuri(metadata.default_branch))")
+    current = branchref(repo, metadata)
     current !== nothing && samebuild(repo, base, current.object.sha) || return opened
     styles = ((:allow_squash_merge, "--squash"), (:allow_merge_commit, "--merge"), (:allow_rebase_merge, "--rebase"))
     strategy = findfirst(style -> get(metadata, first(style), false), styles)
@@ -133,8 +122,7 @@ end
 
 function publishrepair(repo::RepairRepository, trace, payload, revision, result)
     metadata = api(repo, "GET", "")
-    metadata === nothing && return Publication(:local, nothing)
-    ref = api(repo, "GET", "/git/ref/heads/$(HTTP.escapeuri(metadata.default_branch))")
+    ref = metadata === nothing ? nothing : branchref(repo, metadata)
     ref === nothing && return Publication(:local, nothing)
     sha = ref.object.sha
     samebuild(repo, revision, sha) || return Publication(:stale, nothing)

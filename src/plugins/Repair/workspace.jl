@@ -24,29 +24,34 @@ struct SourceChange
     content::String
 end
 
-function sourcefiles(root)
-    files = Dict{String,String}()
-    for name in ("src", "ext"), (directory, folders, entries) in walkdir(joinpath(root, name))
-        any(path -> islink(joinpath(directory, path)), Iterators.flatten((folders, entries))) && error("Source links are not allowed.")
-        for entry in entries
-            file = joinpath(directory, entry)
-            files[replace(relpath(file, root), '\\' => '/')] = file
+function sourcepath(root, name)
+    path = abspath(root, name)
+    for (directory, folders, files) in walkdir(path)
+        if islink(directory) || any(item -> islink(joinpath(directory, item)), Iterators.flatten((folders, files)))
+            error("Source links are not allowed.")
         end
     end
-    files
+    path
 end
 
 function changes(source, work)
-    original, proposed = sourcefiles(source), sourcefiles(work)
-    issubset(keys(original), keys(proposed)) || error("Repair cannot remove source files.")
     patch = SourceChange[]
-    for (path, file) in proposed
-        content = read(file, String)
-        haskey(original, path) && read(original[path], String) == content && continue
-        allowed = occursin(r"\A(?:src|ext)/(?:[\w-]+/)*[\w-]+\.(?:jl|js|css|html)\z", path) || path == "src/defaults.toml"
-        allowed && isvalid(content) && !occursin('\0', content) || error("Not a runtime text file: $path")
-        startswith(path, "src/plugins/Repair/") && error("A repair cannot change its own verifier or publisher.")
-        push!(patch, SourceChange(path, content))
+    for name in ("src", "ext")
+        before, after = sourcepath(source, name), sourcepath(work, name)
+        diff = `git diff --no-index --no-ext-diff --no-textconv --no-renames --name-status -z -- $before $after`
+        output = IOBuffer()
+        process = run(pipeline(ignorestatus(diff); stdout=output))
+        process.exitcode in (0, 1) && iszero(process.termsignal) || error("Could not compare repair sources.")
+        fields = split(String(take!(output)), '\0'; keepempty=false)
+        for (status, file) in Iterators.partition(fields, 2)
+            status in ("A", "M") || error("Repair cannot remove or change the type of source files.")
+            path = relpath(file, status == "A" ? work : source)
+            allowed = occursin(r"\A(?:src|ext)/(?:[\w-]+/)*[\w-]+\.(?:jl|js|css|html)\z", path) || path == "src/defaults.toml"
+            startswith(path, "src/plugins/Repair/") && error("A repair cannot change its own verifier or publisher.")
+            content = read(joinpath(work, path), String)
+            allowed && isvalid(content) && !occursin('\0', content) || error("Not a runtime text file: $path")
+            push!(patch, SourceChange(path, content))
+        end
     end
     patch
 end

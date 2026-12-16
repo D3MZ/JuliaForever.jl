@@ -82,11 +82,7 @@ function measurements(runtime, source, patch, script, payload, settings)
 end
 
 function reproduces(trace, before, limit)
-    all(sample -> isempty(sample.error) && sample.duration_ns > limit, before)
-end
-
-function reproduces(trace::RuntimeTrace, before, limit)
-    if trace.trigger === :failure
+    if trace isa RuntimeTrace && trace.trigger === :failure
         all(sample -> sample.error == trace.error && !isempty(sample.stack) && (isempty(trace.stack) || first(trace.stack) in sample.stack), before)
     else
         all(sample -> isempty(sample.error) && sample.duration_ns > limit, before)
