@@ -20,7 +20,7 @@ export function mobile(sidebar, scrolldown) {
   }
   let start;
   document.addEventListener('touchstart', event => {
-    start = event.touches.length === 1 && matchMedia('(max-width:760px)').matches && !event.target.closest('input,textarea,pre,.table-scroll,dialog') ? event.touches[0] : null;
+    start = event.touches.length === 1 && !event.target.closest('input,textarea,pre,.table-scroll,dialog') ? event.touches[0] : null;
   }, { passive: true });
   document.addEventListener('touchend', event => {
     if (!start || event.touches.length) return;

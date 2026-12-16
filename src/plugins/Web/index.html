@@ -22,7 +22,7 @@
   <main class="access-required" id="access-required" hidden><h1>Sign-in link required</h1><p role="status" id="access-message"></p></main>
   <div class="app-shell">
     <aside class="sidebar" id="sidebar" aria-label="Sessions" inert>
-      <div class="brand"><span class="brand-mark" aria-hidden="true">jf<span>_</span></span><span>Julia Forever</span><button id='close-sidebar' class='icon-button mobile-only' aria-label='Close sessions'><svg viewBox='0 0 18 18' aria-hidden='true'><use href="/icons.svg#close"></use></svg></button></div>
+      <div class="brand"><span class="brand-mark" aria-hidden="true">jf<span>_</span></span><span>Julia Forever</span><button id='close-sidebar' class='icon-button' aria-label='Close sessions'><svg viewBox='0 0 18 18' aria-hidden='true'><use href="/icons.svg#close"></use></svg></button></div>
       <button class="new-session" id="new-session" aria-label="New session"><span><svg viewBox='0 0 18 18' aria-hidden='true'><use href="/icons.svg#plus"></use></svg></span><span>New session</span><kbd>⌘ N</kbd></button>
       <label class="session-search"><span><svg viewBox='0 0 18 18' aria-hidden='true'><use href="/icons.svg#search"></use></svg></span><input id="session-search" type="search" aria-label="Search sessions" autocomplete="off"></label>
       <div class="section-label"><span>Sessions</span><span id="session-count">0</span></div>
@@ -37,11 +37,7 @@
     </aside>
     <button id="sidebar-scrim" class="sidebar-scrim" aria-label="Close sessions" hidden></button>
     <main class="workspace" id="main">
-      <div class="navigation">
-        <button id="open-sidebar" class="icon-button" aria-label="Open menu" aria-controls="sidebar" aria-expanded="false"><svg viewBox="0 0 18 18" aria-hidden="true"><use href="/icons.svg#sidebar"></use></svg></button>
-        <h1 class="visually-hidden" id="session-title"></h1>
-        <button id="reset-workspace" class="icon-button" type="button" aria-label="Reset view" title="Reset view" hidden><svg viewBox="0 0 18 18" aria-hidden="true"><use href="/icons.svg#reset"></use></svg></button>
-      </div>
+      <h1 class="visually-hidden" id="session-title"></h1>
       <div class="run-line" id="run-line" role="status"></div>
       <div class="notice-bar" id="notice-bar" role="status" hidden></div>
       <section class="transcript" id="transcript" aria-label="Notebook" tabindex="-1">

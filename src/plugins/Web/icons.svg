@@ -11,9 +11,6 @@
   <symbol id="components" viewBox="0 0 18 18">
     <path d="M2.5 2.5h5v5h-5zM10.5 2.5h5v5h-5zM2.5 10.5h5v5h-5zM10.5 10.5h5v5h-5z"/>
   </symbol>
-  <symbol id="sidebar" viewBox="0 0 18 18">
-    <path d="M2 3h14v12H2zM7 3v12"/>
-  </symbol>
   <symbol id="command" viewBox="0 0 18 18">
     <path d="M6 6V4a2 2 0 1 0-2 2h8a2 2 0 1 0-2-2v8a2 2 0 1 0 2-2H4a2 2 0 1 0 2 2V6"/>
   </symbol>
@@ -46,9 +43,6 @@
   </symbol>
   <symbol id="voice" viewBox="0 0 18 18">
     <path d="M2 8v2m3-5v8m4-11v14m4-11v8m3-5v2"/>
-  </symbol>
-  <symbol id="reset" viewBox="0 0 18 18">
-    <path d="M3 10a6 6 0 1 0 1-5L2 7m0-4v4h4"/>
   </symbol>
   <symbol id="muted" viewBox="0 0 18 18">
     <path d="M7 4a2 2 0 0 1 4 0v3M7 7v2a2 2 0 0 0 2 2M4 8v1a5 5 0 0 0 8 4m2-4V8M9 14v3m-3 0h6M2 2l14 14"/>

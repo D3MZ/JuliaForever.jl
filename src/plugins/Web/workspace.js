@@ -13,7 +13,6 @@ export function workspace(transcript) {
   const prefix = row => row.querySelector('[data-stream-prefix]');
   const tail = row => row.querySelector('[data-stream-tail]');
   const conversation = transcript.querySelector('#conversation-content');
-  const resetView = document.querySelector('#reset-workspace');
   let session, clockFrame, timeline = [], panelViews = [];
 
   window.addEventListener('message', event => {
@@ -83,7 +82,6 @@ export function workspace(transcript) {
     panels.hidden = !panelViews.length;
     panels.dataset.takeover = String(takeover);
     conversation.hidden = takeover || !populated;
-    resetView.hidden = !panelViews.length && !timeline.some(item => !item.id.startsWith('message-'));
     stream.hidden = !streaming;
   }
 
@@ -112,13 +110,6 @@ export function workspace(transcript) {
         row.hidden = false;
         conversation.hidden = panels.dataset.takeover === 'true';
       }
-    },
-    reset() {
-      timeline = timeline.filter(item => item.id.startsWith('message-'));
-      panelViews = [];
-      reconcile(messages, timeline);
-      reconcile(panels, panelViews);
-      visibility();
     },
   };
 }

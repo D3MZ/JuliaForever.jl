@@ -242,7 +242,6 @@ function sidebar(open) {
   find('#sidebar').dataset.open = String(open);
   find('#sidebar').inert = !open;
   find('#sidebar-scrim').hidden = !open;
-  find('#open-sidebar').setAttribute('aria-expanded', String(open));
   if (open) find('#new-session').focus();
 }
 function open(dialog) {
@@ -256,6 +255,7 @@ function newSession() { sidebar(false); return send('/new'); }
 function model() { find('#model-input').value = current.model.id || ''; open(find('#model-dialog')); }
 
 function localAction(text) {
+  if (text === '/switch') return () => sidebar(true);
   if (['/schedules', '/devices', '/connections', '/policy', '/controls'].includes(text)) return panel.show;
   if (text === '/themes') return appearance.show;
   if (text === '/attach' && current.assets) return () => drafts.pick();
@@ -304,9 +304,8 @@ const actions = {
 const buttons = {
   'new-session': newSession,
   'stop-button': () => { find('#run-status').textContent = 'Stopping'; return send('/cancel'); },
-  'reset-workspace': () => { screen.reset(); return send('/reset-ui'); },
-  'open-sidebar': () => sidebar(true), 'close-sidebar': () => sidebar(false), 'sidebar-scrim': () => sidebar(false),
-  'components-button': catalogue, 'mobile-components': catalogue, 'close-components': () => find('#components-dialog').close(),
+  'close-sidebar': () => sidebar(false), 'sidebar-scrim': () => sidebar(false),
+  'components-button': catalogue, 'close-components': () => find('#components-dialog').close(),
   'commands-button': commands, microphone: palette.microphone, 'close-commands': () => find('#commands-dialog').close(),
   'model-button': model, 'close-model': () => find('#model-dialog').close(),
   'attach-file': () => drafts.pick(), 'close-attachment': () => find('#attachment-dialog').close(),
@@ -336,15 +335,21 @@ find('#model-form').onsubmit = async event => {
 };
 transcript.onscroll = () => { following = transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 80; find('#jump-bottom').hidden = following; };
 document.addEventListener('keydown', event => {
+  const shortcut = event.metaKey || event.ctrlKey;
   if (event.key === 'Escape') {
     palette.hide();
-    if (document.activeElement === find('#microphone')) message.focus({ preventScroll: true });
     const dialog = dialogs.find(value => value.open);
     if (dialog) { event.preventDefault(); dialog.close(); return; }
+    if (document.activeElement === find('#microphone') || !find('#sidebar').inert) message.focus({ preventScroll: true });
     sidebar(false);
   }
-  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); commands(); }
-  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'n' && !event.shiftKey) { event.preventDefault(); newSession().catch(error => notify(error.message, true)); }
+  if (shortcut && event.key === '\\' && !dialogs.some(dialog => dialog.open)) {
+    event.preventDefault();
+    palette.hide();
+    sidebar(find('#sidebar').inert);
+  }
+  if (shortcut && event.key.toLowerCase() === 'k') { event.preventDefault(); commands(); }
+  if (shortcut && event.key.toLowerCase() === 'n' && !event.shiftKey) { event.preventDefault(); newSession().catch(error => notify(error.message, true)); }
 });
 dialogs.forEach(dialog => dialog.addEventListener('click', event => {
   const bounds = dialog.getBoundingClientRect();
