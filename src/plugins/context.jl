@@ -136,8 +136,7 @@ function historypage(history, input::HistoryInput, settings)
     shown, available = pagebudget((label, _) -> ncodeunits(label) + 1, labels, settings.max_bytes)
     bytes = available ÷ max(shown, 1)
     lines = (labels[index] * prefixbytes(excerpt(history[input.offset + index - 1], bytes), bytes) for index in 1:shown)
-    note = shown == 0 && rows > 0 ? "No event metadata fits read.max_bytes=$(settings.max_bytes)." : "Next offset: $(input.offset + shown)."
-    TextPage(join(lines, '\n') * "\n[Journal events: $(length(history)). $note Read exact events with recall(indices=[...]).]")
+    TextPage(join(lines, '\n') * "\n[Journal events: $(length(history)). Offset: $(input.offset). Shown: $shown.]")
 end
 
 componenttools(::Type{<:Context}) = capabilities(

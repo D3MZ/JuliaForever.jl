@@ -81,7 +81,7 @@ export function clearRecovery() {
   for (const id of Object.keys(sessionStorage)) if (id.startsWith('jf-pending:')) sessionStorage.removeItem(id);
 }
 
-export function notebook(input, client, request, notify, changed, disconnected) {
+export function notebook(input, client, request, notify, changed) {
   const pages = new Map(), lines = find('#lines'), editor = find('.composer-area');
   const peers = new Map(), mirror = document.createElement('div');
   mirror.className = 'measure';
@@ -103,14 +103,11 @@ export function notebook(input, client, request, notify, changed, disconnected) 
 
   async function save(book) {
     try {
-      while (book.pending.length && online) {
+      while (book.pending.length) {
         const batch = book.pending.slice();
         await request('/notebook', { method: 'POST', body: JSON.stringify(batch), keepalive: document.hidden }, book.session);
         acknowledge(book, batch);
       }
-    } catch (error) {
-      if (!error.status && error instanceof TypeError) disconnected();
-      else notify(`Notebook changes not saved: ${error.message}`, true);
     } finally { book.saving = false; }
   }
 
@@ -510,7 +507,6 @@ export function notebook(input, client, request, notify, changed, disconnected) 
       const headers = { ...payload.headers, 'X-JF-Anchor': encodeURIComponent(anchor) };
       if (payload.body instanceof FormData) {
         await flush(book);
-        if (book.pending.length) throw new Error('Save the notebook before submitting this passage.');
         return request('/runs', { method: 'POST', headers, body: payload.body }, session);
       }
       // Dispatch now, even if the last keystroke is still in flight. Fetch limits
@@ -569,7 +565,6 @@ export function notebook(input, client, request, notify, changed, disconnected) 
     },
     insert(session, row, pos, text) {
       const book = pages.get(session), line = book.rows.get(row);
-      if (!line) throw new Error('The insertion point was deleted.');
       const before = line.text.slice(0, pos), after = line.text.slice(pos);
       const value = (/\S$/.test(before) ? ' ' : '') + text + (/^\S/.test(after) ? ' ' : '');
       const caret = book.edit(book.anchor(line.start + pos).id, [], value);

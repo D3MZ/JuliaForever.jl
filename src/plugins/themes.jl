@@ -27,15 +27,13 @@ islight(theme) = theme in LIGHT_THEMES
 themelabel(theme) = titlecase(replace(theme.name, '_' => ' '))
 themegroup(light) = light ? "Light" : "Dark"
 
-findtheme(value) = nothing
 function findtheme(value::AbstractString)
     name = replace(lowercase(strip(value)), r"[\s-]+" => "_")
-    index = findfirst(theme -> theme.name == name, ALL_THEMES)
-    index === nothing ? nothing : ALL_THEMES[index]
+    only(theme for theme in ALL_THEMES if theme.name == name)
 end
 
-const DEFAULT_THEME = something(findtheme(DEFAULTS.theme))
-palette(settings) = something(findtheme(get(settings, :theme, DEFAULTS.theme)))
+const DEFAULT_THEME = findtheme(DEFAULTS.theme)
+palette(settings) = findtheme(get(settings, :theme, DEFAULTS.theme))
 
 themestatus(theme) = "Theme: $(themelabel(theme))"
 function settheme!(host, theme)
@@ -48,6 +46,5 @@ end
 
 themeoptions() = "Themes: " * join((theme.name for theme in ALL_THEMES), ", ")
 function dispatchcommand(host, selected, ::Val{:themes}, argument)
-    theme = findtheme(argument)
-    theme === nothing ? themeoptions() : settheme!(host, theme)
+    isempty(argument) ? themeoptions() : settheme!(host, findtheme(argument))
 end

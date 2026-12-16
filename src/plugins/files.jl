@@ -94,11 +94,10 @@ function textpage(input, offset, rows, settings)
     stop, shown = pageend(codeunits(text), min(rows, settings.max_lines), cap)
     if stop == ncodeunits(text) && eof(input)
         TextPage(stop <= cap ? text : prefixbytes(text, cap))
-    elseif iszero(stop)
-        TextPage("[Line $offset exceeds $cap bytes. Read a byte range with shell or skip with offset=$(offset + 1).]")
     else
-        content = prefixbytes(text, min(stop, cap))
-        TextPage("$(chomp(content))\n\n[Lines $(offset)–$(offset + shown - 1). Continue with offset=$(offset + shown).]")
+        content = iszero(stop) ? prefixbytes(text, cap) * "…" : chomp(prefixbytes(text, min(stop, cap)))
+        next = offset + max(shown, 1)
+        TextPage("$content\n\n[Lines $(offset)–$(next - 1). Continue with offset=$next.]")
     end
 end
 

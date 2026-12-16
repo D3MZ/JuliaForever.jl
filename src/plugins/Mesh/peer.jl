@@ -34,8 +34,7 @@ dispatchcommand(host, selected, ::Val{:mesh}, _) = connectpeers(computer(hoststa
 connectpeers(::LocalCompute) = "Local compute"
 function connectpeers(mesh::Mesh)
     Fabric.repair!(mesh.node)
-    peers = meshpeers(mesh)
-    isempty(peers) ? "No connected computers. Check the configured Mesh seeds." : join(("@$id · $endpoint" for (id, endpoint) in peers), '\n')
+    join(("@$id · $endpoint" for (id, endpoint) in meshpeers(mesh)), '\n')
 end
 
 meshsettings(values) = Fabric.Settings(values)
@@ -226,7 +225,7 @@ function receipt(::Val{:status}, result, object)
 end
 receipt(::Val{:route}, result, object) = (; result.route, ref=string(object))
 receipt(::Union{Val{:submit},Val{:retry}}, result, object) = (; status=result["status"], id=get(result, "id", nothing), peer=result["route"]["selected"],
-    reason=result["route"]["reason"], durability=get(result, "durability", nothing), ref=string(object))
+    durability=get(result, "durability", nothing), ref=string(object))
 receipt(::Val{:result}, result, object) = (; id=result["id"], status=result["status"], attempts=result["attempts"], results=result["results"], ref=string(object))
 
 

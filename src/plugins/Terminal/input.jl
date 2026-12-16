@@ -230,16 +230,16 @@ act!(model, ::Val{:model}, event) = picker!(model, modelpicker(model))
 function act!(model, ::Val{:copy}, event)
     terminal = model.terminal
     range = selection(model.pointer.gesture)
-    text, message = if range !== nothing && terminal !== nothing
-        selectiontext(previous_buf(terminal), model.pointer.viewport.area, range), "selected text"
+    if range === nothing
+        copytext!(model, model.views[model.selected].lastreply, "last assistant reply")
     else
-        get(model.views[model.selected], :lastreply, ""), "last assistant reply"
+        copytext!(model, selectiontext(previous_buf(terminal), model.pointer.viewport.area, range), "selected text")
     end
-    if isempty(text)
-        attach!(model, "No $message to copy.")
-    else
-        available = terminal !== nothing && clipboard_copy!(terminal, text) !== :none
-        attach!(model, available ? "Copied $message." : "Clipboard unavailable.")
+end
+
+function copytext!(model, text, label)
+    if !isempty(text) && clipboard_copy!(model.terminal, text) !== :none
+        attach!(model, "Copied $label.")
     end
 end
 

@@ -34,31 +34,28 @@ function security(connection, command)
     `/usr/bin/security $command -a $(connection.name) -s JuliaForever.$digest`
 end
 
-function appcommand(::Val{:keychain}, arguments)
-    store = Keychain()
+appcommand(::Val{:keychain}, arguments) = keychain(Keychain(), Val(Symbol(first(arguments))), Base.tail(arguments)...)
+
+function keychain(store, ::Val{:add}, name, method, url)
     entries = connections(store)
-    if !Sys.isapple()
-        appprint("This Keychain provider requires macOS.", stderr, 2)
-    elseif length(arguments) == 4 && first(arguments) == "add"
-        _, name, method, url = arguments
-        item = Connection(name, uppercase(method), url)
-        if haskey(entries, name) || !destination(item)
-            appprint("Choose a new name, HTTP method and fixed HTTPS URL without credentials, query or fragment.", stderr, 2)
-        else
-            # No default trusted application; macOS mediates access even from a local shell.
-            run(`$(security(item, "add-generic-password")) -l "JF: $name" -T "" -w`)
-            entries[name] = item
-            save!(store.path, entries)
-            appprint("Saved $name.")
-        end
-    elseif length(arguments) == 2 && first(arguments) == "remove" && haskey(entries, last(arguments))
-        item = pop!(entries, last(arguments))
-        run(security(item, "delete-generic-password"))
+    item = Connection(name, uppercase(method), url)
+    if !haskey(entries, name) && destination(item)
+        # No default trusted application; macOS mediates access even from a local shell.
+        run(`$(security(item, "add-generic-password")) -l "JF: $name" -T "" -w`)
+        entries[name] = item
         save!(store.path, entries)
-        appprint("Removed $(item.name).")
+        appprint("Saved $name.")
     else
-        appprint("jf keychain add NAME METHOD HTTPS_URL | jf keychain remove NAME", stderr, 2)
+        2
     end
+end
+
+function keychain(store, ::Val{:remove}, name)
+    entries = connections(store)
+    item = pop!(entries, name)
+    run(security(item, "delete-generic-password"))
+    save!(store.path, entries)
+    appprint("Removed $name.")
 end
 
 function (store::Keychain)(request)

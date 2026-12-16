@@ -128,12 +128,11 @@ function applogin(; output=stdout, options...)
     end
 end
 
-function appprint(text, output=stdout, status=0)
-    println(output, text)
-    status
+function appprint(text)
+    println(text)
+    0
 end
 
-appcommand(::Val, arguments) = appprint(APP_USAGE, stderr, 2)
 appcommand(::Val{Symbol("--version")}, ::Tuple{}) = appprint(APP_VERSION)
 appcommand(::Val{Symbol("--settings")}, ::Tuple{}) = appprint(settingsdescription(appagent().settings))
 appcommand(::Val{:login}, ::Tuple{}) = applogin()

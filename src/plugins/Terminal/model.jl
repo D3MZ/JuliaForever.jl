@@ -19,7 +19,7 @@ emptychoices(::ModelSelection) = "Type a model ID to use it directly."
 
 modelids(::Union{Nothing,ModelsLoading}) = String[]
 modelstatus(::ModelsLoading) = "Loading models…"
-modelstatus(catalogue::ModelCatalogue) = catalogue.message
+modelstatus(::ModelCatalogue) = ""
 modelcaption(id) = isempty(id) ? "Off" : id
 
 function choices(kind::ModelSelection, source, query)
@@ -30,7 +30,7 @@ function choices(kind::ModelSelection, source, query)
 end
 
 loadmodels!(model) = loadmodels!(model, agenthost(model.submit))
-loadmodels!(model, ::Nothing) = ModelCatalogue("")
+loadmodels!(model, ::Nothing) = ModelCatalogue()
 
 function loadmodels!(model, host)
     agent = hoststate(host).agent
@@ -58,7 +58,7 @@ function acceptmodels!(model, picker::ChoicePicker{ModelSelection}, lookup)
         choice = selected(picker)
         picker.source = modellist(picker.kind, lookup.catalogue)
         picker.width = choicewidth(picker.source)
-        picker.message = modelstatus(lookup.catalogue)
+        picker.message = ""
         filterchoices!(picker; selected=choice, offset=picker.list.offset)
     end
     picker

@@ -54,7 +54,6 @@ export class Page {
   apply(edit) {
     if (this.seen.has(edit.id)) return false;
     let parent = this.atoms.get(edit.after);
-    if (!parent) throw new Error('Missing notebook predecessor.');
     if (edit.erase.length) {
       const removed = edit.erase.map(id => this.atoms.get(id));
       this.deletions.set(edit.id, removed);

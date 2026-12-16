@@ -53,17 +53,8 @@ resetweb!(ui::TerminalWeb) = ui.button.last_area = Rect()
 
 webcommand!(model, ::Val, argument) = false
 function webcommand!(model, ::Union{Val{:web},Val{:pair}}, argument)
-    ui = model.web
     arg = strip(argument)
-    if ui === nothing
-        attach!(model, "Web access is disabled.")
-    elseif isempty(arg)
-        openweb!(model, ui)
-    elseif arg == "copy"
-        copyweb!(model, ui)
-    else
-        attach!(model, "Usage: /web [copy]")
-    end
+    isempty(arg) ? openweb!(model, model.web) : copyweb!(model, model.web, Val(Symbol(arg)))
     true
 end
 
@@ -83,15 +74,9 @@ openweb!(model, ui::TerminalWeb, link::WebLink) = openweb!(model, link, model.se
 openweb!(model, link::WebLink, ::Nothing) = model
 openweb!(model, link::WebLink, session::Symbol) = activate!(model, weburl(link, session))
 
-function copyweb!(model, ui)
+function copyweb!(model, ui::TerminalWeb, ::Val{:copy})
     renew!(ui)
-    remote, terminal = ui.remote, model.terminal
-    if remote === nothing
-        attach!(model, isempty(ui.status) ? "No HTTPS link available." : ui.status)
-    else
-        copied = terminal !== nothing && clipboard_copy!(terminal, weburl(remote, model.selected)) !== :none
-        attach!(model, copied ? "HTTPS sign-in link copied." : "Clipboard unavailable.")
-    end
+    ui.remote === nothing ? attach!(model, ui.status) : copytext!(model, weburl(ui.remote, model.selected), "HTTPS sign-in link")
 end
 
 webmouse!(model, ::Nothing, event) = false

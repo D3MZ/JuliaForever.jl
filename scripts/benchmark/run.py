@@ -155,27 +155,11 @@ trust_level = "trusted"
         return command + ["--no-daemon"], None
     return command, None
 
-def alarm_handler(signum, frame):
-    raise TimeoutError("version invocation exceeded 30 seconds")
-
 def cold(command, environment, workspace):
-    signal.signal(signal.SIGALRM, alarm_handler)
     start = time.perf_counter_ns()
-    process = subprocess.Popen(command + ["--version"], env=environment,
-                               cwd=workspace, stdout=subprocess.DEVNULL,
-                               stderr=subprocess.DEVNULL, start_new_session=True)
-    try:
-        signal.alarm(30)
-        status = process.wait()
-        elapsed = (time.perf_counter_ns() - start) / 1e6
-        if status != 0:
-            raise RuntimeError("version command exited " + str(status))
-        return {"milliseconds": elapsed}
-    finally:
-        signal.alarm(0)
-        if process.returncode is None:
-            os.killpg(process.pid, signal.SIGKILL)
-            process.wait()
+    subprocess.run(command + ["--version"], env=environment, cwd=workspace,
+                   stdout=subprocess.PIPE, check=True, timeout=30)
+    return {"milliseconds": (time.perf_counter_ns() - start) / 1e6}
 
 def rss(pid):
     parent = psutil.Process(pid)
@@ -242,9 +226,7 @@ def terminal(name, command, environment, workspace, screenpath):
                     idle = now
                 elif now - idle >= 2:
                     return {"first_paint_ms": first, "rss_bytes": rss(pid)}
-        return {"error": "No verified input-ready terminal", "paint_seen": first is not None, "input_seen": erased}
-    except (OSError, psutil.Error) as error:
-        return {"error": str(error)}
+        return {"paint_seen": first is not None, "input_seen": erased}
     finally:
         try:
             os.killpg(pid, signal.SIGKILL)
@@ -284,32 +266,29 @@ def run(name, app, outputdir, directory, count, source):
     workspace = root / "workspace"
     env = environment(root / "home", workspace)
     row = {"name": name}
-    try:
-        version = output([str(app / "bin/juliaforever"), "--version"]) if name == "Julia Forever" else latest(PACKAGES[name])
-        row["version"] = version
-        command = install(name, app, root, log, version, env, workspace)
-        row["version_argv"] = command + ["--version"]
-        actual = output(row["version_argv"], env=env, cwd=workspace, stderr=subprocess.STDOUT)
-        assert re.search(r"(?<![\w.-])" + re.escape(version) + r"(?![\w.-])", actual), (version, actual)
-        row["actual_version_output"] = actual
-        row["cold"] = [cold(command, env, workspace) for _ in range(count)]
-        tui, tui_version = session(name, command, env, workspace, log)
-        row["tui_argv"] = tui
+    version = output([str(app / "bin/juliaforever"), "--version"]) if name == "Julia Forever" else latest(PACKAGES[name])
+    row["version"] = version
+    command = install(name, app, root, log, version, env, workspace)
+    row["version_argv"] = command + ["--version"]
+    actual = output(row["version_argv"], env=env, cwd=workspace, stderr=subprocess.STDOUT)
+    assert re.search(r"(?<![\w.-])" + re.escape(version) + r"(?![\w.-])", actual), (version, actual)
+    row["actual_version_output"] = actual
+    row["cold"] = [cold(command, env, workspace) for _ in range(count)]
+    tui, tui_version = session(name, command, env, workspace, log)
+    row["tui_argv"] = tui
+    if tui_version:
+        row["tui_version"] = tui_version
+    warm = terminal(name, tui, env, workspace, outputdir / (root.name + ".warm.txt"))
+    row["tui_warmup"] = warm
+    if "first_paint_ms" in warm:
+        row["tui"] = [terminal(name, tui, env, workspace, outputdir / f"{root.name}.{index}.screen.txt")
+                      for index in range(count)]
+    if name == "Julia Forever":
+        row["commits"] = [commit(os.environ.get("GITHUB_REPOSITORY", "D3MZ/JuliaForever.jl"), source)]
+    else:
+        row["commits"] = [release_commit(name, version)]
         if tui_version:
-            row["tui_version"] = tui_version
-        warm = terminal(name, tui, env, workspace, outputdir / (root.name + ".warm.txt"))
-        row["tui_warmup"] = warm
-        if "error" not in warm:
-            row["tui"] = [terminal(name, tui, env, workspace, outputdir / f"{root.name}.{index}.screen.txt")
-                          for index in range(count)]
-        if name == "Julia Forever":
-            row["commits"] = [commit(os.environ.get("GITHUB_REPOSITORY", "D3MZ/JuliaForever.jl"), source)]
-        else:
-            row["commits"] = [release_commit(name, version)]
-            if tui_version:
-                row["commits"].append(release_commit("DSH TUI", tui_version))
-    except Exception as error:
-        row["error"] = str(error)
+            row["commits"].append(release_commit("DSH TUI", tui_version))
     return row
 
 def main():
@@ -319,7 +298,7 @@ def main():
     parser.add_argument("--trials", type=int, default=10)
     arguments = parser.parse_args()
     if arguments.trials < 1:
-        parser.error("--trials must be positive")
+        parser.exit(2)
     app, outputdir = arguments.app.resolve(), arguments.output.resolve()
     outputdir.mkdir(parents=True, exist_ok=True)
     metadata = {
@@ -338,14 +317,7 @@ def main():
             print(json.dumps(row), flush=True)
             (outputdir / "table.md").write_text(table(results))
             (outputdir / "results.json").write_text(json.dumps(dict(metadata, results=results), indent=2))
-        incomplete = [row["name"] for row in results
-                      if not ("error" not in row and len(row["commits"]) == (2 if row["name"] == "DSH" else 1)
-                              and len(row.get("cold", [])) == len(row.get("tui", [])) == arguments.trials
-                              and med(row["cold"], "milliseconds") is not None
-                              and med(row["tui"], "first_paint_ms") is not None
-                              and med(row["tui"], "rss_bytes") is not None)]
-        if incomplete:
-            raise SystemExit("Incomplete benchmark for " + ", ".join(incomplete) + "; see artifacts")
+        return int(any(med(row.get("tui", []), "first_paint_ms") is None for row in results))
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

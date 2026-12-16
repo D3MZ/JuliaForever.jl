@@ -85,11 +85,7 @@ jobs:
           path: ${{ runner.temp }}/benchmark-results
       - name: Update measured comparison without overwriting concurrent changes
         run: |
-          if ! test -s "$RUNNER_TEMP/benchmark-results/results.json" || ! test -s "$RUNNER_TEMP/benchmark-results/table.md"; then
-            echo "::error::No measured benchmark artifact to publish"
-            exit 1
-          fi
-          cat > "$RUNNER_TEMP/publish-benchmark.py" <<'PY'
+          python - <<'PY'
           import json
           import os
           from pathlib import Path
@@ -99,7 +95,7 @@ jobs:
           assert results["source"] == os.environ["GITHUB_SHA"]
           assert len(results["results"]) == 5
           assert all(len(row["cold"]) == len(row["tui"]) == results["trials"]
-                     for row in results["results"]), "Incomplete benchmark"
+                     for row in results["results"])
           table = (artifacts / "table.md").read_text()
           assert table.startswith("| Agent | Commit |")
           assert table.count("\n| ") == 5 and len(table) < 5000
@@ -119,20 +115,8 @@ jobs:
           PY
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          for attempt in 1 2 3 4 5; do
-            git fetch origin main
-            git reset --hard FETCH_HEAD
-            python "$RUNNER_TEMP/publish-benchmark.py"
-            git add README.md
-            if git diff --cached --quiet; then
-              exit 0
-            fi
+          git add README.md
+          if ! git diff --cached --quiet; then
             git commit -m "Publish harness benchmarks for $GITHUB_SHA"
-            if git push origin HEAD:main; then
-              exit 0
-            fi
-            echo "::warning::Benchmark publish attempt $attempt failed"
-            sleep 2
-          done
-          echo "::error::Could not publish after five non-force push attempts"
-          exit 1
+            git push origin HEAD:main
+          fi

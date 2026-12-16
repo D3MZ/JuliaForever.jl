@@ -75,7 +75,7 @@ function listbox(input, menu) {
   return { show, clear, key };
 }
 
-export function quickPick(open, notify) {
+export function quickPick(open) {
   const dialog = find('#commands-dialog'), input = find('#command-search');
   const menu = find('#command-list'), list = listbox(input, menu);
   const label = find('#commands-title'), status = find('#command-status'), apply = find('#apply-choices');
@@ -103,13 +103,13 @@ export function quickPick(open, notify) {
     try {
       const options = typeof source === 'function' ? await source() : source;
       if (!dialog.open || revision !== generation) return;
-      const { items, accept, extra, message, selected } = options;
+      const { items, accept, extra, selected } = options;
       cancel = options.cancel;
       if (options.title) label.textContent = options.title;
       function finish(value) {
         cancel = null;
         dialog.close();
-        Promise.resolve(accept(value)).catch(error => notify(error.message, true));
+        accept(value);
       }
       function choose({ value }, item) {
         if (!selected) return finish(value);
@@ -123,7 +123,7 @@ export function quickPick(open, notify) {
         if (custom) results.push(custom);
         if (selected) for (const item of results) item.checked = selected.has(item.value);
         list.show(results, choose, options.preview, !query);
-        notice(message || (!results.length && (query ? 'No matches' : options.empty)) || '');
+        notice(results.length ? '' : query ? 'No matches' : options.empty);
       }
       if (selected && items.length) {
         apply.hidden = false;

@@ -8,12 +8,10 @@ ModelEntry(id) = ModelEntry(id, nothing, "")
 
 struct ModelCatalogue
     entries::Vector{ModelEntry}
-    message::String
     updated::typeof(time())
 end
 
-ModelCatalogue(entries::Vector{ModelEntry}, message="") = ModelCatalogue(entries, message, time())
-ModelCatalogue(message::String) = ModelCatalogue(ModelEntry[], message)
+ModelCatalogue(entries=ModelEntry[]) = ModelCatalogue(entries, time())
 
 @settings ModelCachePolicy model_catalogue(refresh_seconds, connect_timeout_seconds, request_timeout_seconds)
 
@@ -66,25 +64,17 @@ modelids(catalogue::ModelCatalogue) = [entry.id for entry in catalogue.entries]
 modellist(kind, catalogue) = unique!([kind.slot === :fast ? [""] : String[]; filter(ismodelid, [kind.current; modelids(catalogue); kind.other])])
 
 function selecteffort(entry::ModelEntry, argument, current)
-    levels = something(entry.efforts, ())
-    if argument == "--default"
-        ""
-    elseif argument != "--next" && argument in levels
-        String(argument)
-    elseif argument == "default"
+    if argument in ("default", "--default")
         ""
     elseif argument in ("next", "--next")
         choices = thinkinglevels(entry)
         previous = something(findfirst(==(current), choices), 0)
-        isempty(levels) ? nothing : choices[mod1(previous + 1, length(choices))]
+        choices[mod1(previous + 1, length(choices))]
     else
-        entry.efforts === nothing && ismodelid(argument) ? String(argument) : nothing
+        levels = something(entry.efforts, (argument,))
+        only(level for level in levels if level == argument && ismodelid(level))
     end
 end
-
-efforthelp(entry::ModelEntry) = efforthelp(entry.id, entry.efforts)
-efforthelp(id, ::Nothing) = "$id does not advertise thinking levels. Enter an explicit value or --default."
-efforthelp(id, levels) = isempty(levels) ? "$id does not support a thinking effort." : "$id: $(join(levels, ", ")) · --default · --next"
 
 ismodelid(id::AbstractString) = !isempty(id) && all(c -> isprint(c) && !isspace(c), id)
 ismodelid(id) = false
@@ -144,7 +134,7 @@ end
 function readcatalogue(path)
     readcache(path) do saved
         entries = ModelEntry[ModelEntry(row["id"], modelefforts(row["efforts"]), row["default"]) for row in saved["entries"]]
-        ModelCatalogue(entries, saved["message"], saved["updated"])
+        ModelCatalogue(entries, saved["updated"])
     end
 end
 

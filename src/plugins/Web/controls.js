@@ -40,13 +40,12 @@ export function controlsPanel(request, send, open, select, notify, refresh) {
   const panel = find('#controls-dialog'), inbox = find('#questions');
   const policy = find('#approval-policy');
   let current, generation = 0;
-  const fail = error => notify(error.message, true);
   function button(label, action) {
     const button = node('button', label);
     button.type = 'button';
     button.onclick = async () => {
       button.disabled = true;
-      try { await action(); } catch (error) { fail(error); }
+      try { await action(); }
       finally { button.disabled = false; }
     };
     return button;
@@ -67,12 +66,12 @@ export function controlsPanel(request, send, open, select, notify, refresh) {
       input.required = true;
       input.autocomplete = 'off';
       card.append(input, node('button', 'Reply'));
-      card.onsubmit = event => { event.preventDefault(); submit(input.value).catch(fail); };
+      card.onsubmit = event => { event.preventDefault(); submit(input.value); };
     }
     return card;
   }
   const change = async command => { await send(command); await refresh(); await load(); };
-  policy.onchange = () => change(`/policy ${policy.value}`).catch(fail);
+  policy.onchange = () => change(`/policy ${policy.value}`);
   function row(label, detail, ...actions) {
     const article = node('article');
     article.append(node('strong', label), node('p', detail), ...actions);
@@ -103,13 +102,11 @@ export function controlsPanel(request, send, open, select, notify, refresh) {
     find('#pair-device').hidden = remote;
   }
   find('#pair-device').onclick = async () => {
-    try {
-      const { url } = await request('/invitation', { method: 'POST' });
-      const link = new URL(url);
-      link.searchParams.set('session', current.active);
-      await navigator.clipboard.writeText(link.href);
-      notify('Device link copied. Opens this notebook.');
-    } catch (error) { fail(error); }
+    const { url } = await request('/invitation', { method: 'POST' });
+    const link = new URL(url);
+    link.searchParams.set('session', current.active);
+    await navigator.clipboard.writeText(link.href);
+    notify('Device link copied. Opens this notebook.');
   };
   function show(command) {
     const section = panel.querySelector(`[data-command="${command}"]`);
@@ -121,7 +118,7 @@ export function controlsPanel(request, send, open, select, notify, refresh) {
     }
     open(panel);
     panel.scrollTop = 0;
-    load().catch(fail);
+    load();
   }
   find('#controls-button').onclick = () => show();
   find('#close-controls').onclick = () => panel.close();
@@ -138,11 +135,11 @@ export function controlsPanel(request, send, open, select, notify, refresh) {
       for (const card of [...inbox.children]) if (!pending.some(q => q.id === card.dataset.id)) card.remove();
       for (const item of pending) if (!inbox.querySelector(`[data-id="${item.id}"]`)) inbox.append(question(item));
       inbox.hidden = !pending.length;
-      if (panel.open) load().catch(fail);
+      if (panel.open) load();
       for (const id of view.screens ?? []) requestAnimationFrame(() => {
-        request(`/screen/${id}`, { method: 'POST', body: visible() }).catch(error => { if (error.status !== 409) fail(error); });
+        request(`/screen/${id}`, { method: 'POST', body: visible() });
       });
-      if (view.navigation?.length) queueMicrotask(() => select(view.navigation.at(-1)).catch(fail));
+      if (view.navigation?.length) queueMicrotask(() => select(view.navigation.at(-1)));
     },
   };
 }

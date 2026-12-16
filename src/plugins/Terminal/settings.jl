@@ -82,8 +82,8 @@ function choices(kind::SkillSelection, source, query)
 end
 
 function skillpicker(settings)
-    (; names, selected, message) = skillchoices(settings.skills)
-    ChoicePicker(SkillSelection(selected), names; message)
+    (; names, selected) = skillchoices(settings.skills)
+    ChoicePicker(SkillSelection(selected), names)
 end
 
 function toggle!(picker::ChoicePicker{SkillSelection}, name::String)

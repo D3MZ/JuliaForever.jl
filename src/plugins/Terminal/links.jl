@@ -42,11 +42,6 @@ function link(terminal::Tachikoma.Terminal, event)
 end
 
 function activate!(model, url::String)
-    opener = something(Sys.which("xdg-open"), Sys.which("open"), "")
-    if isempty(opener)
-        attach!(model, "Open the link with your terminal's link shortcut.")
-        model
-    else
-        run(pipeline(`$opener $url`; stdin=devnull, stdout=devnull, stderr=devnull); wait=false)
-    end
+    opener = Sys.isapple() ? "open" : "xdg-open"
+    run(`$opener $url`; wait=false)
 end

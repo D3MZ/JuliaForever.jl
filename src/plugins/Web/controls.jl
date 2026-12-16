@@ -26,7 +26,7 @@ function respond(interface, ::Val{:GET}, ::Val{:models}, request, path)
     entry = modelentry(catalogue, selection.current)
     provider = providerlabel(Val(agent.settings.model.protocol))
     webjson(200, (; provider, ids=modellist(selection, catalogue), selection.current, entry.efforts, entry.default,
-        modelslot(agent.settings, Val(slot)).thinking, catalogue.message))
+        modelslot(agent.settings, Val(slot)).thinking))
 end
 
 function respond(interface, ::Val{:GET}, ::Val{:skills}, request, path)

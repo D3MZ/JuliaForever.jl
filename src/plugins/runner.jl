@@ -195,8 +195,6 @@ function publish!(run::Run, session, commit::Commit)
 end
 
 tracepoint(run, session, kind, fields=(;)) = rundiagnostic(logging(run.agent), session.id, run.handle.id, kind, fields)
-providerend(::Event) = :provider_finished
-providerend(::Failure) = :provider_failed
 
 execute(run, session, ::Infer) = inference(computer(run.agent), run, session)
 
@@ -223,7 +221,7 @@ function inferlocal(run, session, tools=toolcatalog(run.agent.capabilities))
             publish!(run, session, :delta, delta)
         end)
     end
-    tracepoint(run, session, providerend(response), (; duration_ms=elapsedms(started), result_type=string(nameof(typeof(response)))))
+    tracepoint(run, session, :provider_finished, (; duration_ms=elapsedms(started), result_type=string(nameof(typeof(response)))))
     settings.prices === nothing ? priced(response, model, get(settings, :pricing, nothing), requested_at) : response
 end
 
@@ -273,8 +271,6 @@ end
 
 toolstatus(value, call) = (:tool_finished, (;))
 toolstatus(value::Output, call) = toolstatus(value.preview, call)
-toolstatus(value::Output{Object{ToolFailure}}, call) = (:tool_failed, (; ref=string(value.object)))
-toolstatus(value::ToolFailure, call) = (:tool_failed, (; error=value.error))
 perform(run, session, invocation::Invocation, call_id::Symbol) = compute(computer(run.agent), run, session, invocation, call_id)
 
 function performlocal(run, session, invocation, call_id)
@@ -307,9 +303,6 @@ end
 
 runresult(handle, event::FinalResponse) = RunResult(handle.id, handle.session, isactive(handle) ? :complete : :stopped, event.content, nothing)
 runresult(handle, ::Union{Event,Nothing}) = RunResult(handle.id, handle.session, :stopped, nothing, nothing)
-runresult(handle, event::Failure) = RunResult(handle.id, handle.session, :failed, nothing, eventtext(event))
-runend(::Union{Event,Nothing}) = :complete
-runend(::Failure) = :provider_error
 
 realize(run, ::StatusIntent, reply) = lock(children -> Tuple((; run=string(id), done=istaskdone(handle.task)) for (id, handle) in children), run.handle.children)
 
@@ -317,7 +310,7 @@ drive(run::Run) = foldl((_, session) -> session, run; init=run.initial)
 
 origin(source) = source
 origin(restoration::Restoration) = restoration.source
-predecessor(::Session) = (; predecessor=nothing, predecessor_failed=false)
+predecessor(::Session) = (; predecessor=nothing)
 predecessor(handle::RunHandle) = (; predecessor=handle.id)
 
 initialsession(session::Session) = session
@@ -345,7 +338,7 @@ function execute!(handle::RunHandle, agent, source, funding, observe, driver)
     run = Run(agent, initial, account, handle, observe, skills(agent))
     publish!(run, initial, :account, account)
     current = handle.checkpoint[] = driver(run)
-    outcome = isactive(handle) ? runend(step(current.history)) : :stopped
+    outcome = isactive(handle) ? :complete : :stopped
     tracepoint(run, current, :run_ended, (; outcome, duration_ms=elapsedms(clock.scheduled)))
     publish!(run, current, :finished, current)
     current

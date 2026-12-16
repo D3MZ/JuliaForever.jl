@@ -16,8 +16,6 @@ TerminalVoice(mode, session) = TerminalVoice(mode, session, time_ns(), Threads.A
 terminalplugins(callback) = (;)
 voiceplugin(::Val{:dictate}) = :dictation
 voiceplugin(::Val{:voice}) = :live_voice
-voiceunavailable(::Val{:dictate}) = "Dictation needs Codex media: the Codex CLI on PATH, `codex login`, and Codex media enabled."
-voiceunavailable(::Val{:voice}) = "Enable Codex media and sign in with ChatGPT through `codex login` to use live voice."
 voicekeys(bindings, plugins) = merge(bindings,
     Dict{Tuple{Symbol,Char},Symbol}(key => action for (key, action, role) in (((:ctrl, 'g'), :dictate, :dictation), ((:ctrl, 't'), :voice, :live_voice))
         if haskey(plugins, role) && !haskey(bindings, key)))
@@ -101,16 +99,7 @@ end
 
 include("codexvoice.jl")
 
-function startvoice!(model, mode)
-    action = Val(mode)
-    plugin = get(terminalplugins(model.submit), voiceplugin(action), nothing)
-    if plugin === nothing
-        attach!(model, voiceunavailable(action))
-    else
-        startvoice!(model, mode, plugin)
-    end
-    model
-end
+startvoice!(model, mode) = startvoice!(model, mode, terminalplugins(model.submit)[voiceplugin(Val(mode))])
 
 function startvoice!(model, mode, plugin)
     voice = model.voice = TerminalVoice(mode, model.selected)

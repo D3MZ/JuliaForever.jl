@@ -15,7 +15,7 @@ preview(::Nothing, theme) = theme
 preview(picker::ThemePicker, _) = preview(picker)
 preview(picker::ThemePicker) = themes(picker.light)[value(picker.list)]
 
-pick(theme::Theme, name) = isempty(name) ? ThemePicker(theme) : something(findtheme(name), "Unknown theme. Run /themes to choose.")
+pick(theme::Theme, name) = isempty(name) ? ThemePicker(theme) : findtheme(name)
 pick(picker::ThemePicker, ::Union{Val{:tab},Val{:backtab}}) = ThemePicker(first(themes(!picker.light)))
 
 terminaltheme(callback) = theme()
@@ -39,7 +39,6 @@ function picker!(model, picker)
 end
 
 applytheme!(model, picker::ThemePicker) = picker!(model, picker)
-applytheme!(model, status::AbstractString) = attach!(model, status)
 function applytheme!(model, theme::Theme)
     selecttheme!(model, theme)
     attach!(model, savetheme(model.submit, theme))

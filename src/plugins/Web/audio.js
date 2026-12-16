@@ -4,7 +4,6 @@ const formats = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm', 'audio/ogg
 const Audio = window.AudioContext ?? window.webkitAudioContext;
 const microphone = () => navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
 const release = stream => stream?.getTracks().forEach(track => track.stop());
-const browserError = error => error.name === 'NotAllowedError' ? 'Microphone permission was denied.' : error.name === 'NotFoundError' ? 'No microphone is available.' : error.message;
 
 export function audio(request, drafts, notify, changed, client) {
   const dictate = document.querySelector('#dictate-button');
@@ -58,14 +57,8 @@ export function audio(request, drafts, notify, changed, client) {
     try {
       const mime = state.recorder.mimeType || state.chunks[0]?.type;
       const body = new Blob(state.chunks, { type: mime });
-      if (!body.size) throw new Error('No audio was recorded.');
       const { text } = await request('/dictation', { method: 'POST', body, signal: state.abort.signal }, state.session);
-      if (recording === state) {
-        if (text?.trim()) { drafts.insert(state.session, state.row, state.position, text.trim()); }
-        else notify('No speech recognized.');
-      }
-    } catch (error) {
-      if (recording === state) notify(browserError(error), true);
+      if (recording === state && text.trim()) drafts.insert(state.session, state.row, state.position, text.trim());
     } finally {
       if (recording === state) stopRecording();
     }
@@ -81,10 +74,6 @@ export function audio(request, drafts, notify, changed, client) {
       } else if (recording.stage !== 'Transcribing…') stopRecording();
       return;
     }
-    if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
-      notify('Dictation needs microphone access in a secure browser.', true);
-      return;
-    }
     const state = recording = { session, row: drafts.active, position: drafts.position, stage: 'Opening microphone…', abort: new AbortController(), chunks: [] };
     render();
     try {
@@ -95,29 +84,28 @@ export function audio(request, drafts, notify, changed, client) {
       state.recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
       state.recorder.ondataavailable = event => { if (event.data.size) state.chunks.push(event.data); };
       state.recorder.onstop = () => transcribe(state);
-      state.recorder.onerror = event => { if (recording === state) { stopRecording(); notify(event.error?.message ?? 'Recording failed.', true); } };
+      state.recorder.onerror = event => { if (recording === state) { stopRecording(); notify(event.error.message, true); } };
       state.recorder.start();
       state.stage = 'Recording';
       render();
-    } catch (error) {
-      if (recording === state) { stopRecording(); notify(browserError(error), true); }
+    } finally {
+      if (recording === state && state.recorder?.state !== 'recording') stopRecording();
     }
   }
 
-  function end(message, error = false) {
+  function end(message) {
     const state = call;
     call = null;
     if (state) {
       release(state.stream);
-      clearTimeout(state.deadline);
       state.capture?.disconnect();
       state.socket?.close();
-      state.context?.close().catch(() => {});
+      state.context?.close();
       state.peer?.close();
       if (state.player) state.player.srcObject = null;
     }
     render();
-    if (message) notify(message, error);
+    if (message) notify(message, true);
   }
 
   function play(state, bytes) {
@@ -137,7 +125,6 @@ export function audio(request, drafts, notify, changed, client) {
 
   function connectedPeer(state) {
     if (call !== state || !state.started || state.peer.connectionState !== 'connected') return;
-    clearTimeout(state.deadline);
     state.stream.getAudioTracks().forEach(track => { track.enabled = !state.muted; });
     state.joined = true;
     state.stage = state.awaitingAudio ? 'Audio paused' : 'Listening';
@@ -164,7 +151,7 @@ export function audio(request, drafts, notify, changed, client) {
     } else if (packet.kind === 'caption') {
       captions.append(plainMessage(packet.text, packet.role === 'You'));
       captions.scrollTop = captions.scrollHeight;
-    } else if (packet.kind === 'error') end(packet.text, true);
+    } else if (packet.kind === 'error') end(packet.text);
   }
 
   function openSocket(state, session, sdp) {
@@ -175,10 +162,8 @@ export function audio(request, drafts, notify, changed, client) {
     const socket = state.socket = new WebSocket(url);
     socket.binaryType = 'arraybuffer';
     if (sdp) socket.onopen = () => socket.send(JSON.stringify({ sdp }));
-    socket.onmessage = event => receive(state, event).catch(error => {
-      if (call === state) end(browserError(error), true);
-    });
-    socket.onclose = event => { if (call === state) end(event.wasClean ? 'Live voice ended.' : 'Live voice disconnected.', !event.wasClean); };
+    socket.onmessage = event => receive(state, event).catch(error => { if (call === state) end(error.message); });
+    socket.onclose = event => { if (call === state) end(event.reason || (!event.wasClean && event.code)); };
   }
 
   async function resumeAudio(state) {
@@ -187,8 +172,8 @@ export function audio(request, drafts, notify, changed, client) {
         await state.player.play();
         state.awaitingAudio = false;
       } catch (error) {
-        if (error.name !== 'NotAllowedError') throw error;
-        state.awaitingAudio = true;
+        if (error.name === 'NotAllowedError') state.awaitingAudio = true;
+        else if (call === state) end(error.message);
       }
       connectedPeer(state);
     } else await state.context?.resume();
@@ -200,11 +185,11 @@ export function audio(request, drafts, notify, changed, client) {
     peer.ontrack = ({ track }) => {
       if (call !== state) return;
       state.player.srcObject = new MediaStream([track]);
-      resumeAudio(state).catch(error => { if (call === state) end(browserError(error), true); });
+      resumeAudio(state);
     };
     peer.onconnectionstatechange = () => {
       if (call !== state) return;
-      if (peer.connectionState === 'failed') end('Live voice could not connect.', true);
+      if (peer.connectionState === 'failed') end(peer.connectionState);
       else connectedPeer(state);
     };
     for (const track of state.stream.getAudioTracks()) {
@@ -226,7 +211,9 @@ export function audio(request, drafts, notify, changed, client) {
       });
     }
     if (call !== state) return;
-    state.deadline = setTimeout(() => { if (call === state) end('Live voice connection timed out.', true); }, 45000);
+    AbortSignal.timeout(45000).onabort = event => {
+      if (call === state && !state.joined) end(event.target.reason.message);
+    };
     openSocket(state, session, peer.localDescription.sdp);
   }
 
@@ -251,10 +238,6 @@ export function audio(request, drafts, notify, changed, client) {
   async function start(session) {
     if (call) { end(); return; }
     const webrtc = liveVoice()?.transport === 'webrtc';
-    if (!navigator.mediaDevices?.getUserMedia || (webrtc ? !window.RTCPeerConnection : !Audio || !window.AudioWorkletNode)) {
-      notify('Live voice needs microphone access in a supported browser.', true);
-      return;
-    }
     const state = call = { stage: 'Opening microphone…', playedUntil: 0 };
     captions.replaceChildren();
     state.session = session;
@@ -263,21 +246,21 @@ export function audio(request, drafts, notify, changed, client) {
       const stream = await microphone();
       if (call !== state) { release(stream); return; }
       state.stream = stream;
-      stream.getAudioTracks().forEach(track => track.addEventListener('ended', () => { if (call === state) end('Microphone disconnected.', true); }));
+      stream.getAudioTracks().forEach(track => track.addEventListener('ended', () => { if (call === state) end(track.readyState); }));
       state.stage = 'Connecting…';
       render();
       await (webrtc ? startPeer : startPcm)(state, session);
-    } catch (error) {
-      if (call === state) end(browserError(error), true);
+    } finally {
+      if (call === state && !state.socket) end();
     }
   }
 
-  enable.onclick = () => { if (call) resumeAudio(call).catch(error => notify(browserError(error), true)); };
+  enable.onclick = () => { if (call) resumeAudio(call); };
   mute.onclick = () => {
     if (call?.stream) {
       call.muted = !call.muted;
       call.stream.getAudioTracks().forEach(track => { track.enabled = !call.muted && (!call.peer || call.joined); });
-      if (!call.muted) resumeAudio(call).catch(error => notify(browserError(error), true));
+      if (!call.muted) resumeAudio(call);
       render();
     }
   };

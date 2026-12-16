@@ -3,7 +3,7 @@ import { clearRecovery, recovery, paint } from './notebook.js';
 const find = selector => document.querySelector(selector);
 
 export function mobile(sidebar, scrolldown) {
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/worker.js').catch(console.error);
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/worker.js');
   const viewport = window.visualViewport;
   const resize = () => {
     if (viewport.scale !== 1) return;

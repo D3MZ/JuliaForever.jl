@@ -8,7 +8,6 @@ eventtext(event::Event) = sprint(show, event)
 
 eventlabel(::UserMessage) = "You"
 eventlabel(::FinalResponse) = "Assistant"
-eventlabel(::Failure) = "Run error"
 eventlabel(::ToolRequests) = "Tool requests"
 eventlabel(::ToolsCompleted) = "Tool results"
 eventlabel(event::Event) = string(nameof(typeof(event)))

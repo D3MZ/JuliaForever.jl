@@ -94,7 +94,6 @@ end
 struct Route{T<:AbstractFloat}
     selected::String
     candidates::Vector{RouteScore{T}}
-    reason::String
 end
 
 costallowed(::Missing, ::Missing) = true
@@ -140,11 +139,7 @@ function route(snapshot::Snapshot, requirement::Requirements; target="auto", wei
     candidates = sort!([score(peer, requirement, snapshot, weights) for peer in snapshot.peers]; by=value -> (-value.total, value.peer))
     automatic = target == "auto"
     selected = findfirst(value -> value.eligible && (automatic || value.peer == target), candidates)
-    if isnothing(selected)
-        Route("", candidates, automatic ? "No eligible peer." : "Requested peer is absent or ineligible.")
-    else
-        Route(candidates[selected].peer, candidates, "")
-    end
+    Route(isnothing(selected) ? "" : candidates[selected].peer, candidates)
 end
 
 function wire(capabilities::Capabilities)
@@ -177,4 +172,4 @@ wire(peer::Peer) = merge(peerinfo(peer), Dict("blocks" => sort!(collect(peer.blo
 wire(snapshot::Snapshot) = Dict("peers" => wire.(snapshot.peers), "at" => snapshot.at, "freshness" => snapshot.freshness)
 wire(value::RouteScore) = Dict("peer" => value.peer, "capacity" => value.capacity, "latency" => value.latency, "locality" => value.locality, "cost" => value.cost,
     "total" => value.total, "costknown" => value.costknown, "eligible" => value.eligible, "reasons" => value.reasons)
-wire(value::Route) = Dict("selected" => value.selected, "candidates" => wire.(value.candidates), "reason" => value.reason)
+wire(value::Route) = Dict("selected" => value.selected, "candidates" => wire.(value.candidates))

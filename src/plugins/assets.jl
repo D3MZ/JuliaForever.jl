@@ -22,8 +22,6 @@ const ASSET_SOURCE = ScopedValues.ScopedValue{Union{Nothing,Assets}}(nothing)
 
 pathofasset(assets, asset) = joinpath(assets.directory, string(asset.id))
 Base.read(assets::Assets, asset::Asset) = read(pathofasset(assets, asset))
-assetbytes(::Nothing, asset) = nothing
-assetbytes(assets::Assets, asset) = isfile(pathofasset(assets, asset)) ? read(assets, asset) : nothing
 
 function store(assets, name, mime, bytes)
     asset = Asset(uuid4(), String(name), String(mime))

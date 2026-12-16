@@ -25,11 +25,10 @@ end
 imagepages(result::ShellImage) = imagepages(result.image)
 imagepages(page::ImagePage) = (page,)
 imagepages(pages::Tuple) = pages
-Base.show(io::IO, output::ShellOutput) = print(io, output.text)
-Base.show(io::IO, output::ShellImage) = print(io, tooloutput(output))
-tooloutput(output::ShellImage) = join(filter(!isempty, (output.output.text, map(page -> page.note, imagepages(output))...)), "\n\n")
+Base.show(io::IO, output::Union{ShellOutput,ShellImage}) = print(io, tooloutput(output))
+tooloutput(output::ShellImage) = join(filter(!isempty, (tooloutput(output.output), map(page -> page.note, imagepages(output))...)), "\n\n")
 toolstatus(output::ShellImage, call) = toolstatus(output.output, call)
-tooloutput(output::ShellOutput) = output.text
+tooloutput(output::ShellOutput) = success(output) ? output.text : JSON.json(output)
 toolstatus(output::ShellOutput, call) = success(output) ? (:tool_finished, (;)) : (:tool_failed, (; output.exitcode, output.signal))
 Base.success(output::ShellOutput) = iszero(output.exitcode) && iszero(output.signal)
 Base.success(output::ShellImage) = success(output.output)
@@ -50,8 +49,7 @@ function capture(command, settings::ShellSettings, timeout)
         text, skipped = tail(log, settings)
         kept = skipped > 0
         output = kept ? "$text\n\n[Skipped $skipped bytes. Full output: $path]" : text
-        status = expired ? "Timed out after $timeout seconds." : process.termsignal > 0 ? "Terminated by signal $(process.termsignal)." : "Exited with code $(process.exitcode)."
-        ShellOutput(success(process) && !expired ? output : isempty(output) ? status : "$output\n\n$status", kept ? path : nothing, expired ? 124 : process.exitcode, process.termsignal)
+        ShellOutput(output, kept ? path : nothing, expired ? 124 : process.exitcode, process.termsignal)
     finally
         close(log)
         kept || rm(path; force=true)

@@ -71,9 +71,8 @@ function scopedattachments()
 end
 
 function readattachment(id)
-    files = scopedattachments()
-    index = findfirst(asset -> string(asset.id) == string(id), files)
-    index === nothing ? nothing : assetbytes(ASSET_SOURCE[], files[index])
+    asset = first(asset for asset in scopedattachments() if string(asset.id) == string(id))
+    read(ASSET_SOURCE[], asset)
 end
 
 const SCREEN_ATTACHMENTS = ScopedValues.ScopedValue{Union{Nothing,Session}}(nothing)

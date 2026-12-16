@@ -66,7 +66,7 @@ function codexmodels()
             cursor = get(page, :nextCursor, nothing)
             id += 1
         end
-        ModelCatalogue(unique!(entry -> entry.id, entries), isempty(entries) ? "No models advertised by Codex." : "")
+        ModelCatalogue(unique!(entry -> entry.id, entries))
     end
 end
 

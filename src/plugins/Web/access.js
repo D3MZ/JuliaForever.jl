@@ -12,13 +12,11 @@ export async function claim() {
   if (ticket === null) return;
   const response = await fetch('/access', { method: 'POST', body: ticket });
   if (response.ok) await forget();
-  if (!response.ok && response.status !== 401) throw new Error(`Sign-in failed (${response.status}).`);
   ticket = null;
 }
 
-export function showLocked(text) {
+export function showLocked() {
   delete document.body.dataset.authorized;
-  document.querySelector('#access-message').textContent = text;
   document.querySelector('#access-required').hidden = false;
 }
 

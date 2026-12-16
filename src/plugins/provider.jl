@@ -83,18 +83,16 @@ wireimage(::Responses, mime, bytes) = (type="input_image", image_url=dataurl(mim
 wireimage(::Anthropic, mime, bytes) = (type="image", source=(type="base64", media_type=mime, data=base64encode(bytes)))
 wireimage(::Gemini, mime, bytes) = (inlineData=(mimeType=mime, data=base64encode(bytes)),)
 
-pagebytes(asset::Asset) = assetbytes(ASSET_SOURCE[], asset)
+pagebytes(asset::Asset) = read(ASSET_SOURCE[], asset)
 pagebytes(bytes::Vector{UInt8}) = bytes
-imageparts(protocol, note, mime, bytes) = (wiretext(protocol, note), wireimage(protocol, mime, bytes))
-imageparts(protocol, note, mime, ::Nothing) = (wiretext(protocol, note * " Image data is no longer available."),)
 
 toolcontent(protocol, value) = tooloutput(value)
 toolcontent(protocol, value::Output) = toolcontent(protocol, value.preview)
 assetlabel(data) = ""
 assetlabel(asset::Asset) = " Asset ID: $(asset.id)."
-toolcontent(protocol, value::ImagePage) = imageparts(protocol, value.note * assetlabel(value.data), value.mime, pagebytes(value.data))
+toolcontent(protocol, value::ImagePage) = (wiretext(protocol, value.note * assetlabel(value.data)), wireimage(protocol, value.mime, pagebytes(value.data)))
 function toolcontent(protocol, value::ShellImage)
-    text = value.output.text
+    text = tooloutput(value.output)
     images = Tuple(Iterators.flatten(toolcontent(protocol, page) for page in imagepages(value)))
     isempty(text) ? images : (wiretext(protocol, text), images...)
 end
@@ -105,22 +103,18 @@ outputimages(value::ShellImage) = imagepages(value)
 toolimages(protocol, event) = Tuple(Iterators.flatten(toolcontent(protocol, image) for result in event.results for image in outputimages(result.value)))
 
 function wireasset(protocol, asset)
-    bytes = assetbytes(ASSET_SOURCE[], asset)
     label = "Attachment: $(asset.name) ($(asset.mime), ID $(asset.id))"
-    if bytes === nothing
-        (wiretext(protocol, label),)
-    elseif isimage(asset)
-        (wiretext(protocol, label), wireimage(protocol, asset.mime, bytes))
+    if isimage(asset)
+        (wiretext(protocol, label), wireimage(protocol, asset.mime, pagebytes(asset)))
     elseif asset.mime == "text/plain"
-        (wiretext(protocol, label * "\n" * String(bytes)),)
+        (wiretext(protocol, label * "\n" * String(pagebytes(asset))),)
     else
         (wiretext(protocol, label),)
     end
 end
 
 function wireasset(protocol::Responses, asset, ::OpenAI)
-    bytes = asset.mime == "application/pdf" ? assetbytes(ASSET_SOURCE[], asset) : nothing
-    bytes === nothing ? wireasset(protocol, asset) : ((type="input_file", filename=asset.name, file_data=dataurl(asset.mime, bytes)),)
+    asset.mime == "application/pdf" ? ((type="input_file", filename=asset.name, file_data=dataurl(asset.mime, pagebytes(asset))),) : wireasset(protocol, asset)
 end
 wireasset(protocol, asset, route) = wireasset(protocol, asset)
 

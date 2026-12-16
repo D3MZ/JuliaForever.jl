@@ -195,15 +195,10 @@ setpreferences!(host, patch, message) = setpreferences!(Returns((patch, message)
 function setpreferences!(change, host)
     lock(host.state) do value
         state = value[]
-        result = change(state.agent.settings)
-        if result isa AbstractString
-            result
-        else
-            patch, message = result
-            settings = patchedsettings(state.agent.settings, patch)
-            value[] = merge(state, (; agent=Agent(state.agent.plugins, settings; scheduler=state.agent.scheduler)))
-            persistpreferences(host, state.agent.settings.model.protocol, patch, message)
-        end
+        patch, message = change(state.agent.settings)
+        settings = patchedsettings(state.agent.settings, patch)
+        value[] = merge(state, (; agent=Agent(state.agent.plugins, settings; scheduler=state.agent.scheduler)))
+        persistpreferences(host, state.agent.settings.model.protocol, patch, message)
     end
 end
 
@@ -253,7 +248,7 @@ function selecteffort!(host, slot, argument)
         model = modelslot(settings, Val(slot))
         entry = modelentry(catalogue, model.model)
         thinking = selecteffort(entry, requested, model.thinking)
-        thinking === nothing ? efforthelp(entry) : ((; slot => (; thinking)), "$label: $(thinkingcaption(thinking))")
+        (; slot => (; thinking)), "$label: $(thinkingcaption(thinking))"
     end
 end
 
@@ -281,7 +276,7 @@ end
 
 function runstate(run)
     done = istaskdone(run.task)
-    if istaskfailed(run.task) || (done && step(run.checkpoint[].history) isa Failure)
+    if istaskfailed(run.task)
         :failed
     elseif !isactive(run)
         done ? :stopped : :stopping
@@ -310,7 +305,6 @@ dispatchcommand(host, selected, ::Val{:settings}, _) = settingsdescription(hosts
 dispatchcommand(host, selected, ::Union{Val{:web},Val{:pair}}, _) = "Web links appear in the terminal."
 dispatchcommand(host, selected, ::Val{:voice}, _) = "Use your interface's live voice control."
 dispatchcommand(host, selected, ::Val{:help}, _) = commandhelp()
-dispatchcommand(host, selected, ::Val{Symbol("reset-ui")}, _) = "/reset-ui requires the interactive terminal."
 function dispatchcommand(host, selected, ::Val{:hotkeys}, _)
     agent = hoststate(host).agent
     join(bindinghelp(invokelatest(agent.plugins.keybindings, agent.settings.keys)), '\n')
@@ -321,18 +315,13 @@ function dispatchcommand(host, selected, ::Val{:cancel}, _)
     state = hoststate(host)
     session = target(state, selected)
     ids = slots(state.sessions[session])
-    running = collect(Iterators.flatmap(id -> pending(state, id), ids))
+    running = Iterators.flatmap(id -> pending(state, id), ids)
     logger = logging(state.agent)
-    if isempty(running)
-        previous = latest(state, session)
-        rundiagnostic(logger, session, previous === nothing ? :none : previous.id, :cancel_ignored,
-            (; last_run_failed=previous !== nothing && istaskfailed(previous.task)))
-        "No active run."
-    else
-        for handle in running
-            rundiagnostic(logger, handle.session, handle.id, :cancel_requested)
-            stop!(handle)
-        end
-        "Stopping at next action boundary."
+    status = ""
+    for handle in running
+        rundiagnostic(logger, handle.session, handle.id, :cancel_requested)
+        stop!(handle)
+        status = "Stopping at next action boundary."
     end
+    status
 end

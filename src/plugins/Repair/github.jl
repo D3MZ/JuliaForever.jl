@@ -37,10 +37,8 @@ function request(repo::RepairRepository, method, path, body)
     jsoninput(result)
 end
 
-proof(result::VerifiedRepair) = "Verified on attempt $(result.attempts). Independent before/after replay:"
-proof(result::Exhausted) = "Exhausted $(result.attempts) source repair attempts. Verification outcomes:"
 jsonblock(value) = "```json\n$value\n```"
-repairbody(payload, result) = join((proof(result), jsonblock(JSON.json(result.evidence)), "Diagnostic trace supplied to the repair agent:", jsonblock(payload)), "\n\n") * "\n"
+repairbody(payload, result) = jsonblock(JSON.json((; result.attempts, result.evidence))) * "\n\n" * jsonblock(payload) * "\n"
 
 canpush(metadata) = get(get(metadata, :permissions, (;)), :push, false)
 

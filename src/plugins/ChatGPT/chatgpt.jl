@@ -5,7 +5,6 @@ include("auth.jl")
 struct ChatGPTFailure <: Failure
     message::String
 end
-eventlabel(::ChatGPTFailure) = "Model error"
 
 defaultendpoint(::ChatGPT) = ""
 requesturl(::ChatGPT, _) = CHATGPT_RESOURCE * "/responses"

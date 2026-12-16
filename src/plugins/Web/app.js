@@ -23,9 +23,9 @@ const drafts = composer(find('#composer'), message, controls, notify, open);
 const screen = workspace(transcript);
 const client = crypto.randomUUID();
 let expires, instance, expiryTimer;
-const book = notebook(message, client, request, notify, controls, disconnect);
+const book = notebook(message, client, request, notify, controls);
 const sound = audio(request, book, notify, controls, client);
-const pick = quickPick(open, notify);
+const pick = quickPick(open);
 const palette = suggestions(message, command, line => ({ commands: menu(line), targets: current.targets }));
 const panel = controlsPanel(request, send, open, select, notify, refresh);
 const appearance = themes(pick, async theme => { await send(`/themes ${theme}`); await refresh(); });
@@ -33,18 +33,15 @@ drafts.select(selected);
 
 async function request(path, options = {}, target = selected) {
   const response = await fetch(path, { ...options, headers: { 'X-JuliaForever': 'web', 'X-JF-Client': client, ...(instance && path.startsWith('/view') ? { 'X-JF-Instance': instance } : {}), ...(target ? { 'X-JuliaForever-Session': encodeURIComponent(target) } : {}), ...options.headers } });
-  if (!response.ok) {
-    const result = await response.json().catch(() => ({}));
-    const text = result.error ?? `Request failed (${response.status}).`;
-    if (remote && response.status === 401) await lock(text);
-    throw Object.assign(new Error(text), { status: response.status });
-  }
-  if (remote) {
+  if (remote && response.status === 401) await lock();
+  else if (remote && response.ok) {
     const expiry = Number(response.headers.get('X-JF-Expires'));
     if (expires !== expiry) expireAt(expiry);
   }
   return response.json();
 }
+
+window.addEventListener('unhandledrejection', ({ reason }) => notify(reason.message, true));
 
 function notify(text, error = false) {
   const toast = find('#toast');
@@ -163,7 +160,7 @@ function apply(view) {
 }
 
 function cachePage(switched) {
-  if (!remote || expires) remember(current, expires, book, switched).catch(console.error);
+  if (!remote || expires) remember(current, expires, book, switched);
 }
 
 function viewpath(waiting = false, bootstrap = false) {
@@ -192,15 +189,6 @@ function refresh(bootstrap = false) {
   return refreshing;
 }
 
-async function bootstrap() {
-  try { await refresh(true); }
-  catch (error) {
-    if (error.status !== 400 || !selected) throw error;
-    selected = '';
-    await refresh(true);
-  }
-}
-
 async function select(session) {
   if (session === selected) return;
   selected = session;
@@ -210,8 +198,7 @@ async function select(session) {
   transcript.dataset.switching = '';
   message.disabled = true;
   controls();
-  try { await refresh(); }
-  catch (error) { notify(error.message, true); await bootstrap(); }
+  await refresh();
 }
 
 async function send(command) {
@@ -233,20 +220,21 @@ async function submit(event) {
   following = book.atEnd;
   controls();
   scrolldown();
+  let result;
   try {
     const payload = submission(staged);
-    const { session } = await (anchor ? book.submit(target, anchor, payload) : request('/runs', { method: 'POST', ...payload }, target));
+    result = await (anchor ? book.submit(target, anchor, payload) : request('/runs', { method: 'POST', ...payload }, target));
     drafts.release(staged);
-    if (selected === target && session && session !== target) await select(session).catch(error => notify(error.message, true));
-  } catch (error) {
-    if (anchor) book.reject(target, anchor);
-    drafts.restore(target, staged);
-    if (action && selected === target && !book.text.startsWith('/')) book.command(text);
-    notify(error.message, true);
   } finally {
+    if (!result) {
+      if (anchor) book.reject(target, anchor);
+      drafts.restore(target, staged);
+      if (action && selected === target && !book.text.startsWith('/')) book.command(text);
+    }
     outbox.delete(target);
     controls();
   }
+  if (selected === target && result.session && result.session !== target) await select(result.session);
 }
 
 function sidebar(open) {
@@ -304,7 +292,7 @@ function model(name = '/model') {
     }));
     const custom = !thinking || data.efforts === null;
     return {
-      title: `${title} · ${thinking ? data.current : data.provider}`, items, message: data.message,
+      title: `${title} · ${thinking ? data.current : data.provider}`, items,
       extra: (value, results) => custom && !results.length && /^\S+$/.test(value) && { name: `Use “${value}”`, value },
       accept: value => send(`${name} ${value}`),
     };
@@ -313,8 +301,8 @@ function model(name = '/model') {
 
 function skills() {
   return pick('Skills', async () => {
-    const { names, selected, message } = await request('/skills');
-    return { items: names.map(name => ({ name, value: name })), message, selected: new Set(selected),
+    const { names, selected } = await request('/skills');
+    return { items: names.map(name => ({ name, value: name })), selected: new Set(selected),
       accept: names => send(`/skills ${names.join(' ')}`) };
   });
 }
@@ -364,28 +352,21 @@ const local = {
   '/dictate': () => sound.record(selected), '/voice': () => sound.start(selected),
 };
 
-async function command(name) {
+function command(name) {
   if (book.text.startsWith('/')) book.command('');
-  try { await (local[name] ?? send)(name); }
-  catch (error) { notify(error.message, true); }
+  return (local[name] ?? send)(name);
 }
 
 const actions = {
   session(button) { sidebar(false); return select(button.dataset.session); },
   async component(button) {
     const row = button.closest('[data-component]');
-    const before = row.dataset.enabled;
-    row.dataset.enabled = String(before !== 'true');
-    button.setAttribute('aria-checked', row.dataset.enabled);
+    const enabled = row.dataset.enabled !== 'true';
     button.setAttribute('aria-busy', 'true');
     button.disabled = true;
     try {
-      await request(`/components/${encodeURIComponent(row.dataset.component)}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: row.dataset.enabled === 'true' }) });
+      await request(`/components/${encodeURIComponent(row.dataset.component)}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled }) });
       await refresh();
-    } catch (error) {
-      row.dataset.enabled = before;
-      button.setAttribute('aria-checked', before);
-      throw error;
     } finally { button.disabled = false; button.removeAttribute('aria-busy'); }
   },
   filter(button) {
@@ -409,8 +390,7 @@ const buttons = {
 document.addEventListener('click', async event => {
   const button = event.target.closest('button');
   if (!button || button.disabled) return;
-  try { await (actions[button.dataset.action] ?? buttons[button.id])?.(button); }
-  catch (error) { notify(error.message, true); refresh().catch(() => connect(false)); }
+  await (actions[button.dataset.action] ?? buttons[button.id])?.(button);
 });
 find('#composer').onsubmit = submit;
 function emphasis(mark) {
@@ -438,7 +418,7 @@ message.onkeydown = event => {
   }
 };
 find('#session-search').oninput = filterSessions;
-find('#component-search').oninput = () => refresh().catch(error => notify(error.message, true));
+find('#component-search').oninput = () => refresh();
 transcript.onscroll = () => { following = transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 80; find('#jump-bottom').hidden = following; };
 document.addEventListener('keydown', event => {
   const shortcut = event.metaKey || event.ctrlKey;
@@ -463,7 +443,7 @@ document.addEventListener('keydown', event => {
   }
   if (shortcut && (event.key.toLowerCase() === 'k' || (event.shiftKey && event.key.toLowerCase() === 'p'))) { event.preventDefault(); commands(); }
   if (shortcut && event.key === ',') { event.preventDefault(); settings(); }
-  if (shortcut && event.key.toLowerCase() === 'n' && !event.shiftKey) { event.preventDefault(); newSession().catch(error => notify(error.message, true)); }
+  if (shortcut && event.key.toLowerCase() === 'n' && !event.shiftKey) { event.preventDefault(); newSession(); }
 });
 dialogs.forEach(dialog => dialog.addEventListener('click', event => {
   const bounds = dialog.getBoundingClientRect();
@@ -491,29 +471,31 @@ async function follow() {
       await new Promise(resolve => window.addEventListener('online', resolve, { once: true }));
       continue;
     }
+    if (refreshing) { await refreshing; continue; }
+    if (!connected) await refresh(true);
+    const version = revision, offset = cursor;
+    subscription = new AbortController();
+    let view;
     try {
-      if (refreshing) { await refreshing; continue; }
-      if (!connected) await bootstrap();
-      const version = revision, offset = cursor;
-      subscription = new AbortController();
-      const view = await request(viewpath(true), { signal: subscription.signal });
-      if (version === revision && offset === cursor) apply(view);
-      delay = 300;
+      view = await request(viewpath(true), { signal: subscription.signal });
     } catch (error) {
       if (closing) break;
       if (error.name === 'AbortError' || !navigator.onLine) continue;
       connect(false);
       await new Promise(resolve => setTimeout(resolve, delay));
       delay = Math.min(delay * 2, 5000);
+      continue;
     }
+    if (version === revision && offset === cursor) apply(view);
+    delay = 300;
   }
 }
-async function lock(text) {
+async function lock() {
   closing = true;
   sound.stop();
   disconnect();
   book.forget();
-  showLocked(text);
+  showLocked();
   await forget();
 }
 
@@ -523,7 +505,7 @@ function expireAt(deadline) {
   const expire = () => {
     const wait = expires * 1000 - Date.now();
     if (wait > 0) expiryTimer = setTimeout(expire, Math.min(wait, 2147483647));
-    else lock('Pair this device again.');
+    else lock();
   };
   expire();
 }
@@ -543,23 +525,13 @@ async function cached(id) {
 async function start() {
   if (!navigator.onLine) {
     connect(false);
-    cached(selected).catch(console.error);
+    cached(selected);
     window.addEventListener('online', start, { once: true });
     return;
   }
-  try {
-    await claim();
-    if (!selected) selected = await lastChat().catch(() => '') || '';
-    if (!remote && selected && !find('#cached')) cached(selected).catch(console.error);
-    await bootstrap();
-    follow();
-  } catch (error) {
-    if (!closing) {
-      if (navigator.onLine) notify(error.message, true);
-      connect(false);
-      if (!find('#cached') && !error.status) cached(selected).catch(console.error);
-      setTimeout(start, 1500);
-    }
-  }
+  await claim();
+  if (!selected) selected = await lastChat() || '';
+  if (!remote && selected && !find('#cached')) cached(selected);
+  follow();
 }
 start();
