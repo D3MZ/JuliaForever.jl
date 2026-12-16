@@ -324,7 +324,8 @@ export function notebook(input, client, request, notify, changed, disconnected) 
       const open = expanded.has(atom);
       for (const item of items ?? []) item.hidden = fold && !open;
       let marker = markers.get(id);
-      if (!fold && !active) {
+      const prompt = prompts.get(id);
+      if (!active && !(fold && prompt && page.rows.get(id).text.includes(prompt))) {
         marker?.remove();
         markers.delete(id);
         continue;
@@ -337,7 +338,7 @@ export function notebook(input, client, request, notify, changed, disconnected) 
       }
       const host = hosts.get(id) ?? editor;
       if (marker.parentElement !== host) host.append(marker);
-      marker.prompt = prompts.get(id);
+      marker.prompt = prompt;
       if (marker.disabled !== active) {
         marker.disabled = active;
         if (active) marker.append(find('#spinner').content.cloneNode(true));

@@ -82,7 +82,7 @@
           <div id="reading" class="writing content-body" hidden></div>
           <div class="editing">
             <div class="writing" id="ink" aria-hidden="true"></div>
-            <textarea id="message" name="prompt" rows="1" disabled spellcheck="false" autocomplete="off" aria-autocomplete="list" aria-controls="suggestions" aria-keyshortcuts="Meta+Enter Control+Enter"></textarea>
+            <textarea id="message" name="prompt" rows="1" disabled spellcheck="false" autocomplete="off" aria-autocomplete="list" aria-controls="suggestions" enterkeyhint="send" aria-keyshortcuts="Enter Meta+Enter Control+Enter" aria-description="Enter sends. Shift+Enter inserts a line break."></textarea>
           </div>
           <div id="suggestions" role="listbox" hidden></div>
           <input id="attachment-input" type="file" multiple hidden>
@@ -92,7 +92,7 @@
             <button id='attach-file' class='composer-control' type='button' aria-label='Attach files' title='Attach files' hidden=''><svg viewBox='0 0 18 18' aria-hidden='true'><use href="/icons.svg#attach"></use></svg></button>
             <button id='dictate-button' class='composer-control' type='button' aria-label='Dictate' title='Dictate' hidden='' aria-pressed='false'><svg viewBox='0 0 18 18' aria-hidden='true'><use href="/icons.svg#mic"></use></svg></button>
             <button id='voice-button' class='composer-control' type='button' aria-label='Live voice' title='Live voice' hidden='' aria-pressed='false'><svg viewBox='0 0 18 18' aria-hidden='true'><use href="/icons.svg#voice"></use></svg></button>
-            <div class="send-controls"><button id='stop-button' class='stop-button' type='button' aria-label='Stop run' hidden=''><svg viewBox='0 0 18 18' aria-hidden='true'><use href="/icons.svg#stop"></use></svg></button><button id='send-button' class='send-button' type='submit' aria-label='Run' title='Run (⌘ Enter)' disabled=''><svg viewBox='0 0 18 18' aria-hidden='true'><use href="/icons.svg#up"></use></svg></button></div>
+            <div class="send-controls"><button id='stop-button' class='stop-button' type='button' aria-label='Stop run' hidden=''><svg viewBox='0 0 18 18' aria-hidden='true'><use href="/icons.svg#stop"></use></svg></button><button id='send-button' class='send-button' type='submit' aria-label='Run' title='Send (Enter) · New line (Shift+Enter)' disabled=''><svg viewBox='0 0 18 18' aria-hidden='true'><use href="/icons.svg#up"></use></svg></button></div>
           </div>
         </form>
         <div class="composer-caption"><span class="wave" aria-hidden="true" hidden><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><span id="composer-context" role="status"></span><button id='cancel-dictation' class='icon-button' type='button' aria-label='Cancel dictation' title='Cancel dictation' hidden=''><svg viewBox='0 0 18 18' aria-hidden='true'><use href="/icons.svg#close"></use></svg></button></div>

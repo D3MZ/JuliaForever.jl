@@ -15,7 +15,7 @@ const dialogs = [...document.querySelectorAll('dialog')];
 const patches = new Map(), outbox = new Map();
 let selected = new URLSearchParams(location.search).get('session') ?? '';
 let cursor = 0, revision = 0, filter = 'All', connected = false, closing = false, following = true, switching = false;
-let current = { running: false, model: {}, interactions: [] }, subscription, toastTimer;
+let current = { running: false, model: {}, interactions: [], targets: [] }, subscription, toastTimer;
 let streamFrame = 0, refreshing;
 const bookmark = history.state?.notebook;
 const pendingDelta = new Map();
@@ -413,10 +413,29 @@ document.addEventListener('click', async event => {
   catch (error) { notify(error.message, true); refresh().catch(() => connect(false)); }
 });
 find('#composer').onsubmit = submit;
+function emphasis(mark) {
+  const { value, selectionStart: start, selectionEnd: end, selectionDirection } = message;
+  const text = value.slice(start, end);
+  const unwrap = value.slice(0, start).endsWith(mark) && value.startsWith(mark, end);
+  const shift = unwrap ? -mark.length : mark.length;
+  if (unwrap) message.setSelectionRange(start + shift, end - shift);
+  // Keep Markdown edits in the textarea's native undo history.
+  document.execCommand('insertText', false, unwrap ? text : mark + text + mark);
+  message.setSelectionRange(start + shift, end + shift, selectionDirection);
+}
+
 message.onkeydown = event => {
-  if (event.isComposing) return;
-  if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); submit(); }
-  else if (palette.key(event) || book.key(event)) event.preventDefault();
+  if (event.isComposing || event.shiftKey || event.altKey) return;
+  const shortcut = event.ctrlKey || event.metaKey;
+  const key = event.key.toLowerCase();
+  if (!shortcut && (palette.key(event) || book.key(event))) event.preventDefault();
+  else if (key === 'enter') {
+    event.preventDefault();
+    if (!event.repeat) submit();
+  } else if (shortcut && (key === 'b' || key === 'i')) {
+    event.preventDefault();
+    emphasis(key === 'b' ? '**' : '*');
+  }
 };
 find('#session-search').oninput = filterSessions;
 find('#component-search').oninput = () => refresh().catch(error => notify(error.message, true));
@@ -442,7 +461,8 @@ document.addEventListener('keydown', event => {
     palette.hide();
     sidebar(find('#sidebar').inert);
   }
-  if (shortcut && event.key.toLowerCase() === 'k') { event.preventDefault(); commands(); }
+  if (shortcut && (event.key.toLowerCase() === 'k' || (event.shiftKey && event.key.toLowerCase() === 'p'))) { event.preventDefault(); commands(); }
+  if (shortcut && event.key === ',') { event.preventDefault(); settings(); }
   if (shortcut && event.key.toLowerCase() === 'n' && !event.shiftKey) { event.preventDefault(); newSession().catch(error => notify(error.message, true)); }
 });
 dialogs.forEach(dialog => dialog.addEventListener('click', event => {
