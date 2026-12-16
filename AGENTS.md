@@ -55,7 +55,9 @@ Prefer pure, generic, composable functions with one responsibility. Derive behav
 Good function names are verb based, easily composable, and feel natural additions to Julia's Base methods. They should work with many types, and are named such that the function name + types.. tell you what's going on, i.e. add(float, float) tells you you're adding 2 floats together. If function is composed of mulitple words, then decompose it, so instead of trade_price(price), this can be decomposed to trade(p::Price).
 Constructors should be be cased the same as the struct that they're constructing.
 
-Never push or enqueue `nothing`. Collect only actual results. Use locks, semaphores, or events for synchronization instead of placeholder messages.
+Zero runtime guards. Zero error handling. No exceptions, including HTTP. Make the normal path work directly. No conditional exits, defensive checks, assertions, explicit throws, catches, retries, fallbacks, or equivalent wrappers, macros, or dispatch tricks. Let native failures propagate. Use constructors for valid states, iterators for selection and termination, and `finally` only for resource cleanup.
+
+Never push, append, or enqueue `nothing`, directly or through an intermediate value. Collect only actual results. Use locks, semaphores, or events for synchronization instead of placeholder messages.
 
 Default to dataflow programming and have the structs and constructors do most of the heavy lifting.
 Every if/else branching needs to be provably impossible to construct without dispatch, they should only be reserved for "business logic" operations.
