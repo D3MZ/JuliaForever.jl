@@ -32,8 +32,8 @@ jsonview(session) = (; session=string(session.id), events=SessionEvents(session)
 content(source::Session) = (; source, transcript(source)..., report=usagereport(events(source)), lastreply=lastreply(source))
 activity() = (; labels=Dict{CardKey,String}(), expanded=Set{ActivityKey}(), clocks=Dict{GroupKey,ActivityClock}())
 
-function conversationview(session; draft="", status="", usage=nothing, account=nothing)
-    (; session=session.id, chat=session.id, run=nothing, content(visible(session))..., activity()...,
+function conversationview(session; chat=session.id, draft="", status="", usage=nothing, account=nothing)
+    (; session=session.id, chat, turns=Symbol[], run=nothing, content(visible(session))..., activity()...,
        streaming="", draft=String(draft), status=String(status), usage, account,
        compaction=nothing, outbox=Pair{Symbol,String}[], pending=Symbol[], running=0)
 end

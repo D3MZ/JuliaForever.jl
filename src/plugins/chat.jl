@@ -6,6 +6,9 @@ conversations(state) = sort!([session for session in values(state.sessions) if o
 
 runlabel(status, active) = active > 1 ? "$active running" : (active == 1 ? "Running" : status)
 messageids(session) = (event.id for event in events(session) if event isa MessageRef)
+messages(state, session::Session) = (state.sessions[id] for id in messageids(session))
+slots(session::Session) = Iterators.flatten(((session.id,), messageids(session)))
+slots(view::NamedTuple) = Iterators.flatten(((view.session,), view.turns))
 visible(session::Session) = visible(session, latest(event -> event isa MessageRef, session.history))
 visible(session::Session, ::Nothing) = session
 visible(session::Session, ::MessageRef) = Session(session.id, visible(session.history))

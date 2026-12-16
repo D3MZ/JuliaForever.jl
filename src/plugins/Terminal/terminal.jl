@@ -109,9 +109,10 @@ end
 
 forward!(model, ::Nothing) = model
 function attach!(model::Terminal, handle::RunHandle)
-    get!(() -> terminalview(handle.initial), model.views, handle.session)
     chat = terminalowner(model.submit, handle.session)
-    register!(model, chat, handle.session)
+    register!(model, chat)
+    project!(model.views, handle.initial, chat)
+    empty!(model.transcript.layouts)
     select!(model, chat)
     (chat !== handle.session || handle.input isa UserMessage) && handle_key!(transcriptpane(model), KeyEvent(:end_key))
     attach!(model, handle, model.events)
@@ -121,7 +122,7 @@ attach!(model::Terminal, handle::RunHandle, ::Nothing) = forward!(model, handle.
 attach!(model::Terminal, handle::RunHandle, ::Channel) = handle
 attach!(model::Terminal, ::Val{:quit}) = model.quit = true
 function attach!(model::Terminal, session::Session)
-    register!(model, session.id, session.id)
+    register!(model, session.id)
     snapshot = get(model.views, session.id, nothing)
     model.views[session.id] = snapshot === nothing ? terminalview(session) : refreshview(snapshot, session, snapshot.status; usage=nothing)
     reset!(model.pointer)
@@ -197,13 +198,11 @@ receive!(model, notice, ::Val{:web_link}) = link!(model, model.web, notice.value
 receive!(model, notice, ::Val{:theme}) = selecttheme!(model, notice.value)
 
 function receive!(model, notice, kind)
-    chat = terminalowner(model.chat, notice)
-    register!(model, chat, notice.session)
     snapshot, updated = present!(model.views, notice)
-    chat === notice.session || rememberchat!(model, chat, snapshot, updated)
-    if chat === model.selected
+    register!(model, updated.chat)
+    if updated.chat === model.selected
         (updated.lines !== snapshot.lines || kind isa Val{:tool_label}) && invalidate!(model.transcript, notice.session)
-        (updated.streaming !== snapshot.streaming || updated.outbox !== snapshot.outbox) && empty!(model.transcript.layouts)
+        (kind isa Union{Val{:started},Val{:snapshot}} || updated.streaming !== snapshot.streaming || updated.outbox !== snapshot.outbox) && empty!(model.transcript.layouts)
         primethumbnails!(model, notice, kind)
         kind isa Val{:commit} && model.activity.describe !== nothing && queuelabels!(Fix1(queue!, model), model.activity.describe, model.activity.labels, notice)
     end

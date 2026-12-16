@@ -353,7 +353,7 @@ dispatchcommand(host, selected, ::Val{:quit}, _) = Val(:quit)
 function dispatchcommand(host, selected, ::Val{:cancel}, _)
     state = hoststate(host)
     session = target(state, selected)
-    ids = Iterators.flatten(((session,), messageids(state.sessions[session])))
+    ids = slots(state.sessions[session])
     running = [handle for id in ids for handle in get(state.pending, id, ()) if !istaskdone(handle.task)]
     logger = logging(state.agent)
     if isempty(running)

@@ -3,12 +3,32 @@ noticeinitial(::Val{:started}, notice) = notice.value.initial
 noticeinitial(::Val{:snapshot}, notice) = notice.value
 noticeinitial(::Val, notice) = Session(notice.session)
 
+function project!(views, source::Session, chat=source.id; status="")
+    get!(views, source.id) do
+        if source.id !== chat
+            root = get!(() -> conversationview(Session(chat)), views, chat)
+            push!(root.turns, source.id)
+        end
+        conversationview(source; chat, status)
+    end
+end
+
+function present!(views, previous, updated)
+    views[updated.session] = updated
+    if updated.session !== updated.chat
+        root = views[updated.chat]
+        running = root.running + !isempty(updated.pending) - !isempty(previous.pending)
+        lastreply = isempty(updated.lastreply) ? root.lastreply : updated.lastreply
+        views[updated.chat] = merge(root, (; updated.status, lastreply, running))
+    end
+    previous, updated
+end
+
 function present!(views, notice)
-    snapshot = get!(() -> conversationview(noticeinitial(notice)), views, notice.session)
-    same = notice.chat === snapshot.chat && notice.run === snapshot.run
-    current = same || notice.kind === :tool_label ? snapshot : merge(snapshot, (; notice.chat, run=notice.run))
-    updated = views[notice.session] = present(current, notice, Val(notice.kind))
-    snapshot, updated
+    snapshot = get(views, notice.session, nothing)
+    current = isnothing(snapshot) ? project!(views, noticeinitial(notice), notice.chat) : snapshot
+    active = notice.run === current.run || notice.kind === :tool_label ? current : merge(current, (; run=notice.run))
+    present!(views, current, present(active, notice, Val(notice.kind)))
 end
 
 function refreshview(snapshot, session, status; usage=snapshot.usage)

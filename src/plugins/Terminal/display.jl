@@ -34,7 +34,7 @@ TerminalDisplay() = TerminalDisplay(Dict{Symbol,TerminalDecoration}(), Threads.A
 
 function resetdisplay!(model)
     Threads.atomic_add!(model.display.generation, UInt(1))
-    foreach(id -> delete!(model.display.sessions, id), terminalslots(model.chat, model.selected))
+    foreach(id -> delete!(model.display.sessions, id), slots(model.views[model.selected]))
     empty!(model.transcript)
     "Restored the default terminal view."
 end
@@ -70,7 +70,7 @@ function acceptdisplay!(model, notice)
     if generation != model.display.generation[]
         trace === nothing || invokelatest(trace, :display_dropped, (; display_type=displaytype(update), reason=:reset))
     else
-        chat = terminalowner(model.chat, notice)
+        chat = get(get(model.views, notice.session, (;)), :chat, notice.chat)
         id = update isa TerminalFigure ? notice.session : chat
         decoration = get!(TerminalDecoration, model.display.sessions, id)
         applydisplay!(decoration, update)
@@ -285,11 +285,11 @@ end
 
 function transcriptrows!(model, width)
     id = model.selected
-    if isempty(terminalturns(model.chat, id))
+    if isempty(model.views[id].turns)
         slotrows!(model, id, width)
     else
         get!(model.transcript.layouts, width) do
-            foldl((rows, slot) -> append!(rows, slotrows!(model, slot, width)), terminalslots(model.chat, id); init=TranscriptRows([], [], [], 0, "", []))
+            foldl((rows, slot) -> append!(rows, slotrows!(model, slot, width)), slots(model.views[id]); init=TranscriptRows([], [], [], 0, "", []))
         end
     end
 end

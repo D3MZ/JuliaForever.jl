@@ -110,13 +110,13 @@ end
 
 function webconversation(state, session, workspace)
     view = webslot(state, session, workspace)
-    messages = [state.sessions[id] for id in messageids(session)]
-    turns = [merge(webslot(state, message, workspace), (; threads=webthreads(state, message, workspace))) for message in messages]
+    prompts = messages(state, session)
+    turns = [merge(webslot(state, message, workspace), (; threads=webthreads(state, message, workspace))) for message in prompts]
     targets = webtargets(turns, meshpeers(computer(state.agent)))
     slots = Iterators.flatten((turns, Iterators.flatmap(descendants, turns)))
     pending = Tuple(Iterators.flatten((view.pending, (id for slot in slots for id in slot.pending))))
     status = isempty(turns) ? view.status : (isempty(pending) ? "Complete" : (any(slot -> slot.status == "Running", slots) ? "Running" : "Stopping"))
-    history = collect(Event, Iterators.flatmap(events, Iterators.flatten(((session,), messages))))
+    history = collect(Event, Iterators.flatmap(events, Iterators.flatten(((session,), prompts))))
     merge(view, (; turns, targets, pending, status, usage=usage(state.agent, history)))
 end
 
@@ -190,8 +190,7 @@ end
 function webfindasset(harness, workspace, id, uuid)
     state = hoststate(harness)
     session = get(state.sessions, id, Session(id))
-    slots = Iterators.flatten(((id,), messageids(session)))
-    assets = Iterators.flatten(Iterators.flatten((visualassets(state.sessions[slot]), attachments(state.sessions[slot]), outputassets(scene(workspace, slot))) for slot in slots if haskey(state.sessions, slot)))
+    assets = Iterators.flatten(Iterators.flatten((visualassets(state.sessions[slot]), attachments(state.sessions[slot]), outputassets(scene(workspace, slot))) for slot in slots(session) if haskey(state.sessions, slot)))
     found = Iterators.filter(asset -> asset.id == uuid, assets)
     firstitem = iterate(found)
     firstitem === nothing ? nothing : first(firstitem)

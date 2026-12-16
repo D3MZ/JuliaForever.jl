@@ -1,33 +1,21 @@
 struct TerminalChat
-    owners::Dict{Symbol,Symbol}
-    turns::Dict{Symbol,Vector{Symbol}}
     ids::Vector{Symbol}
     tabs::TabBar{BracketTabs}
 end
 
 chatlabel(id) = [Span(sanitize(string(id), isprint), RESET)]
-TerminalChat(id::Symbol) = TerminalChat(Dict{Symbol,Symbol}(), Dict(id => Symbol[]), [id], TabBar([chatlabel(id)]; focused=true))
+TerminalChat(id::Symbol) = TerminalChat([id], TabBar([chatlabel(id)]; focused=true))
 terminalowner(submit, id) = id
 terminalowner(callback::HostSubmission, id) = owner(callback.x, id)
-terminalowner(chat::TerminalChat, notice::Notice) = get(chat.owners, notice.session, notice.chat)
 terminalids(model) = model.chat.ids
-terminalturns(chat, id) = get(chat.turns, id, ())
-terminalslots(chat, id) = Iterators.flatten(((id,), terminalturns(chat, id)))
 
-function register!(model, chat, id)
+function register!(model, id)
     tabs = model.chat
-    turns = get!(tabs.turns, chat) do
-        index = searchsortedfirst(tabs.ids, chat)
-        insert!(tabs.ids, index, chat)
-        insert!(tabs.tabs.labels, index, chatlabel(chat))
+    index = searchsortedfirst(tabs.ids, id)
+    if index > length(tabs.ids) || tabs.ids[index] !== id
+        insert!(tabs.ids, index, id)
+        insert!(tabs.tabs.labels, index, chatlabel(id))
         resettabs!(tabs)
-        Symbol[]
-    end
-    if chat !== id && !haskey(model.chat.owners, id)
-        model.chat.owners[id] = chat
-        push!(turns, id)
-        get!(() -> terminalview(Session(chat)), model.views, chat)
-        empty!(model.transcript.layouts)
     end
     model
 end
@@ -36,14 +24,13 @@ restoreturns!(model, ::Nothing) = model
 function restoreturns!(model, host::Host)
     state = hoststate(host)
     for session in conversations(state)
-        chat = session.id
-        get!(() -> terminalview(session), model.views, chat)
-        register!(model, chat, chat)
-        for id in messageids(session)
-            get!(() -> terminalview(state.sessions[id]; status="Complete"), model.views, id)
-            register!(model, chat, id)
+        register!(model, session.id)
+        project!(model.views, session)
+        for message in messages(state, session)
+            project!(model.views, message, session.id; status="Complete")
         end
     end
+    empty!(model.transcript.layouts)
     refreshrequests!(model, host)
 end
 
@@ -81,21 +68,10 @@ function selecttab!(model)
     true
 end
 
-function rememberchat!(model, chat, previous, snapshot)
-    root = model.views[chat]
-    running = root.running + !isempty(snapshot.pending) - !isempty(previous.pending)
-    lastreply = isempty(snapshot.lastreply) ? root.lastreply : snapshot.lastreply
-    model.views[chat] = merge(root, (; snapshot.status, lastreply, running))
-    model
-end
-
 function terminalstatus(snapshot)
     waiting = length(snapshot.pending) - 1
     queued = waiting > 0 ? "$(snapshot.status) · $waiting queued" : snapshot.status
     runlabel(queued, snapshot.running)
 end
 
-function latestview(model, snapshot)
-    turns = terminalturns(model.chat, snapshot.session)
-    isempty(turns) ? snapshot : model.views[last(turns)]
-end
+latestview(model, snapshot) = isempty(snapshot.turns) ? snapshot : model.views[last(snapshot.turns)]

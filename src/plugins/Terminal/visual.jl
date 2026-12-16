@@ -14,7 +14,7 @@ terminalassets(model) = assetsource(get(terminalplugins(model.submit), :assets, 
 
 function thumbnail!(model, id)
     store = terminalassets(model)
-    for slot in terminalslots(model.chat, model.selected), asset in model.views[slot].assets
+    for slot in slots(model.views[model.selected]), asset in model.views[slot].assets
         asset.id == id && return thumbnail!(model, store, asset)
     end
     missing

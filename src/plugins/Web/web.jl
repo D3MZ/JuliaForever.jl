@@ -28,9 +28,10 @@ function webtitle(events, fallback)
     first(split(prompt === nothing || isempty(strip(events[prompt].content)) ? fallback : events[prompt].content, '\n'; limit=2))
 end
 
-function webslot(view)
+function webslot(views, view)
     id, events = jsonview(view.source)
-    (; id, chat=string(view.chat), title=webtitle(events, id), events, view.status, run=string(view.run), view.pending, view.usage)
+    turns = [webslot(views, views[key]) for key in view.turns]
+    (; id, chat=string(view.chat), title=webtitle(events, id), events, turns, view.status, run=string(view.run), view.pending, view.usage)
 end
 
 struct Web{F,E,S,C,U,T,P,I}
@@ -159,8 +160,10 @@ respond(interface, ::Val{:GET}, ::Val{:state}, request, path) = webjson(200, web
 function websnapshot(interface, selected=""; render=false)
     lock(interface.condition) do
         snapshot = isempty(selected) ? interface.snapshot() : interface.targeted.snapshot(Symbol(selected))
-        sources = Dict{String,NamedTuple}(string(id) => webslot(view) for (id, view) in interface.projections if id == view.chat)
-        foreach(session -> sources[session.id] = session, snapshot.sessions)
+        sources = Dict{String,NamedTuple}(session.id => session for session in snapshot.sessions)
+        for (id, view) in interface.projections
+            id === view.chat && get!(() -> webslot(interface.projections, view), sources, string(id))
+        end
         sessions = map(session -> webmergeprojection(interface, session, render), sort!(collect(values(sources)); by=session -> session.id))
         active = isempty(selected) ? snapshot.active : selected
         haskey(sources, active) || (active = isempty(sessions) ? snapshot.active : first(sessions).id)

@@ -54,9 +54,9 @@ function tooltoggle!(model, key)
 end
 
 function toggle!(model, ::Nothing)
-    slots = terminalslots(model.chat, model.selected)
-    open = !any(id -> !isempty(model.views[id].expanded), slots)
-    for id in slots
+    ids = slots(model.views[model.selected])
+    open = !any(id -> !isempty(model.views[id].expanded), ids)
+    for id in ids
         snapshot = model.views[id]
         empty!(snapshot.expanded)
         open && union!(snapshot.expanded, (card.key for card in values(snapshot.cards)))

@@ -131,9 +131,9 @@ end
 function send!(model, callback::HostSubmission, ::Val{:submit}, text, _)
     message = ChatMessage(UserMessage(text))
     chat, generation = model.selected, model.display.generation[]
-    snapshot = model.views[message.id] = terminalview(Session(message); status="Queued")
-    register!(model, chat, message.id)
-    rememberchat!(model, chat, snapshot, snapshot)
+    snapshot = project!(model.views, Session(message), chat; status="Queued")
+    present!(model.views, snapshot, snapshot)
+    empty!(model.transcript.layouts)
     handle_key!(transcriptpane(model), KeyEvent(:end_key))
 
     previous = model.submission
