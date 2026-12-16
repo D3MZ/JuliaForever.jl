@@ -23,11 +23,9 @@ codexenabled(settings, ::Val{:auto}) = Val(settings.model.protocol) isa Codex ||
 function composeagent(plugins, values; env=ENV, root=pwd(), directory=joinpath(root, ".juliaforever"), pluginbase=root, registry=PluginRegistry())
     selection = get(values, :plugins, (;))
     sources = discoverplugins(registry.loader, get(selection, :roots, ()), pluginbase, (; root, directory, env))
-    services = searchservices(values.web_search.services, env)
-    extensions = merge(services, map(source -> declaration(registry.loader, registry.loader.cache, source), sources))
+    entries = map(source -> declaration(registry.loader, registry.loader.cache, source), sources)
     settings = resolvesettings(values)
-    settings = merge(settings, (; pluginentries=extensions, tools=merge(plugintools(extensions), settings.tools)))
-    plugins = merge(instantiateplugins(services, (; env)), sources, plugins)
+    plugins = merge(sources, plugins)
     if codexenabled(settings)
         mediadirectory = plugins.journal isa Journal ? plugins.journal.directory : directory
         options = (; directory=mediadirectory, env, root, codex=true, voice=get(settings, :live_voice, DEFAULTS.live_voice))
@@ -36,7 +34,7 @@ function composeagent(plugins, values; env=ENV, root=pwd(), directory=joinpath(r
     elseif !isempty(get(env, credentialname(Val(:openai)), ""))
         plugins = merge(instantiateplugins((BUILTINENTRIES.live_voice,), (; env, voice=get(settings, :live_voice, DEFAULTS.live_voice))), plugins)
     end
-    agent = configured(plugins, settings, registry)
+    agent = Agent(; plugins, settings, registry, env, entries)
     meshagent!(registry, agent, root, directory)
 end
 
@@ -56,9 +54,12 @@ function basesettings(env)
 end
 
 defaultsettings(env=ENV) = resolvesettings(mergesettings(basesettings(env), environmentsettings(env)))
-Agent(; plugins=baseplugins(), settings=defaultsettings()) = configured(plugins, settings)
 
-function configured(plugins, settings, registry=PluginRegistry())
+function Agent(; env=ENV, plugins=baseplugins(), settings=defaultsettings(env), registry=PluginRegistry(), entries=get(settings, :pluginentries, (;)))
+    services = searchservices(settings.web_search.services, env)
+    pluginentries = merge(services, entries)
+    plugins = merge(instantiateplugins(services, (; env)), plugins)
+    settings = merge(settings, (; pluginentries, tools=merge(plugintools(pluginentries), settings.tools)))
     haskey(settings, :plugins) ? configure!(registry, plugins, settings) : Agent(plugins, settings)
 end
 
