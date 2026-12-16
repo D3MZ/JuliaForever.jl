@@ -63,9 +63,12 @@
 .jump-bottom{position:absolute;z-index:2;bottom:max(12px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);display:grid;place-items:center;width:44px;height:44px;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:50%}
 .run-line{position:absolute;z-index:2;right:var(--edge);top:12px;display:flex;gap:14px;align-items:center;color:var(--text-dim);background:var(--bg);font:11px var(--mono);padding:5px 8px;border-radius:8px}
 .run-line:not(:hover) .usage{display:none}
-.invoked:before{content:"";position:absolute;right:calc(100% + min(16px,var(--edge) / 2));top:.72em;width:6px;height:6px;border-radius:50%;background:var(--text-dim);opacity:.55}
-.invoked.running:before{background:var(--accent);animation:pulse 1.2s ease infinite}
+.activity-toggle{position:absolute;right:100%;top:calc(.81em - 22px);width:min(var(--edge),44px);height:44px;display:grid;place-items:center;padding:0;color:var(--text-dim);border-radius:50%}
+.activity-toggle:before,.invoked.running:before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor;opacity:.65}
+.activity-toggle:hover:before,.activity-toggle[aria-expanded=true]:before{opacity:1;box-shadow:0 0 0 3px var(--bg),0 0 0 4px currentColor}
+.invoked.running:before{position:absolute;right:calc(100% + min(22px,var(--edge) / 2) - 3px);top:.72em;background:var(--accent);animation:pulse 1.2s ease infinite}
 .writing.invoked{margin-bottom:.35em}
+#messages>div:has(> .message .reply-gallery:only-child){margin-top:.78em}
 .run-line:has(.status-dot:is([data-status=Ready],[data-status=Complete])){display:none}
 .run-state{display:inline-flex;gap:8px;align-items:center}
 .run-state .status-dot{background:var(--accent);animation:pulse 1.2s ease infinite}
@@ -122,6 +125,9 @@ dialog{color:var(--text);background:var(--bg);border:1px solid var(--border);pad
 .visual-grid figcaption{font-weight:600;margin-top:.55em}
 .content-body .visual-photo{display:block;overflow:hidden;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
 .visual-photo img{display:block;width:100%;aspect-ratio:3/2;object-fit:contain}
+.visual-grid>figure:only-child .visual-photo{border:0;border-radius:4px}
+.visual-grid>figure:only-child .visual-photo img{aspect-ratio:auto;height:auto}
+.reply-gallery:has(.visual-grid>figure:only-child .visual-photo) figcaption{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden;margin:0}
 .visual-source,.visual-notice{color:var(--text-dim);font-size:.85em}
 .reply-bars .visual-source{margin-top:.8em}
 .visual-source a{color:var(--primary);text-underline-offset:.2em}

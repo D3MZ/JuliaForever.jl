@@ -25,7 +25,7 @@ export function notebook(input, client, request, notify, changed, disconnected) 
   const peers = new Map(), mirror = document.createElement('div');
   mirror.className = 'measure';
   editor.append(mirror);
-  const preview = find('#reading');
+  const preview = find('#reading'), expanded = new WeakSet();
   let page, composing = false, deferred = [], online = false;
 
   async function flush(book) {
@@ -65,7 +65,7 @@ export function notebook(input, client, request, notify, changed, disconnected) 
   function render(el, text) {
     if (el.source === text) return;
     if (el === preview) el.hidden = true;
-    else el.textContent = text;
+    else el.replaceChildren(text, ...el.querySelectorAll(':scope > .activity-toggle'));
     el.source = online ? text : null;
     if (!online || !text) return;
     request('/markdown', { method: 'POST', body: text }).then(({ html }) => {
@@ -73,7 +73,7 @@ export function notebook(input, client, request, notify, changed, disconnected) 
       const template = document.createElement('template');
       template.innerHTML = html;
       if (!template.content.querySelector(':not(p)')) return;
-      el.replaceChildren(template.content);
+      el.replaceChildren(template.content, ...el.querySelectorAll(':scope > .activity-toggle'));
       el.hidden = false;
     }).catch(error => {
       if (el.source !== text) return;
@@ -108,15 +108,21 @@ export function notebook(input, client, request, notify, changed, disconnected) 
 
   // Turn IDs reference the original, immutable journal entries, not their current wording.
   function place() {
-    const invoked = new Set(), running = new Set();
+    const invoked = new Set(), running = new Set(), complete = new Set(), activity = new Map();
     for (const el of find('#messages').children) {
       const anchor = page.turns.get(el.dataset.turn);
       const row = page.atoms.get(anchor)?.row;
       el.style.order = row ? row.order * 2 + 1 : '';
+      const tools = el.querySelector(':scope > .tool-message');
       if (row) {
         invoked.add(row.id);
-        if (el.dataset.id.startsWith('message-stream-')) running.add(row.id);
-      }
+        if (el.dataset.id.startsWith('message-stream-') || el.querySelector('[data-start-ms]')) running.add(row.id);
+        if (el.querySelector(':scope > [data-message-type="FinalResponse"]')) complete.add(row.id);
+        if (tools) {
+          if (!activity.has(row.id)) activity.set(row.id, []);
+          activity.get(row.id).push(tools);
+        }
+      } else if (tools) tools.hidden = false;
       const prompt = el.querySelector(':scope > [data-message-type="UserMessage"]');
       if (prompt) {
         const duplicate = row && prompt.querySelector('.message-copy').dataset.copy === row.text;
@@ -128,6 +134,23 @@ export function notebook(input, client, request, notify, changed, disconnected) 
       const id = el === editor ? page.active : el.dataset.row;
       el.classList.toggle('invoked', invoked.has(id));
       el.classList.toggle('running', running.has(id));
+      const items = activity.get(id);
+      const fold = items && complete.has(id) && !running.has(id);
+      const atom = page.atoms.get(id);
+      const open = expanded.has(atom);
+      for (const item of items ?? []) item.hidden = fold && !open;
+      let toggle = el.querySelector(':scope > .activity-toggle');
+      if (!fold) { toggle?.remove(); continue; }
+      if (!toggle) {
+        toggle = document.createElement('button');
+        toggle.className = 'activity-toggle';
+        toggle.type = 'button';
+        el.append(toggle);
+      }
+      toggle.title = items.map(item => item.querySelector('summary > span')?.textContent).join(' · ');
+      toggle.setAttribute('aria-label', toggle.title);
+      toggle.setAttribute('aria-expanded', String(open));
+      toggle.onclick = () => { open ? expanded.delete(atom) : expanded.add(atom); place(); };
     }
   }
 
