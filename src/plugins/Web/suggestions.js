@@ -43,12 +43,13 @@ export function suggestions(input, run, view) {
 
   function complete() {
     const left = input.value.slice(0, input.selectionStart);
-    const token = left.match(/^@([^\s@]*)$/);
+    const line = left.slice(left.lastIndexOf('\n') + 1);
+    const token = line.match(/^@([^\s@]*)$/);
     const { commands, targets } = view();
-    if (/^\/[\w-]*$/.test(input.value) && left === input.value) {
-      const query = left.slice(1).toLowerCase();
+    if (/^\/[\w-]*$/.test(line) && left === input.value) {
+      const query = line.slice(1).toLowerCase();
       show(commands.filter(item => `${item.name} ${item.description}`.toLowerCase().includes(query))
-        .sort((a, b) => Number(b.name.startsWith(left)) - Number(a.name.startsWith(left))), run);
+        .sort((a, b) => Number(b.name.startsWith(line)) - Number(a.name.startsWith(line))), run);
     } else if (token) {
       const start = left.length - token[1].length - 1;
       show(targets.filter(item => item.name.toLowerCase().includes(token[1].toLowerCase())), value => {

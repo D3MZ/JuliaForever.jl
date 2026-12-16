@@ -1,3 +1,5 @@
+import { forget } from './mobile.js';
+
 export const remote = document.body.dataset.remote === 'true';
 
 let ticket = remote ? new URLSearchParams(location.hash.slice(1)).get('access') : null;
@@ -9,7 +11,7 @@ if (remote) window.addEventListener('hashchange', () => {
 export async function claim() {
   if (ticket === null) return;
   const response = await fetch('/access', { method: 'POST', body: ticket });
-  if (response.ok && 'caches' in window) await caches.delete('jf-conversations');
+  if (response.ok) await forget();
   if (!response.ok && response.status !== 401) throw new Error(`Sign-in failed (${response.status}).`);
   ticket = null;
 }

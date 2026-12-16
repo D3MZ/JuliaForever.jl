@@ -1,4 +1,5 @@
 import { plainMessage } from './workspace.js';
+import { clearRecovery, recovery } from './notebook.js';
 
 const find = selector => document.querySelector(selector);
 
@@ -30,22 +31,24 @@ export function mobile(sidebar, scrolldown) {
   }, { passive: true });
 }
 
-// Only text from completed messages goes into the offline reader, never control HTML,
-// tool arguments, pending decisions, drafts, pairing links, or live event cursors.
+// The offline reader stores plain notebook text and completed messages, not HTML,
+// tool arguments, pending decisions, command drafts, pairing links or event cursors.
 const store = 'jf-conversations';
 const key = id => `/cached/${encodeURIComponent(id)}`;
 export async function forget() {
+  clearRecovery();
   if ('caches' in window) await caches.delete(store);
 }
-export async function remember(view, expires) {
+export async function remember(view, expires, rows, switched) {
   if (!('caches' in window)) return;
   const { active, title } = view;
-  const messages = [...document.querySelectorAll('#messages > div > [data-message-type]')].map(article => ({
+  const messages = [...document.querySelectorAll('#messages > div > [data-message-type]:not([hidden],.files-only)')].map(article => ({
     user: article.dataset.messageType === 'UserMessage', text: article.querySelector('.content-body')?.textContent,
+    order: article.parentElement.style.order,
   })).filter(message => message.text);
   const cache = await caches.open(store);
-  await cache.put(key(active), Response.json({ active, title, messages, expires }));
-  await cache.put('/last', Response.json(active));
+  await cache.put(key(active), Response.json({ active, title, messages, rows, expires }));
+  if (switched) await cache.put('/last', Response.json(active));
 }
 export async function lastChat() {
   if ('caches' in window) return (await (await caches.open(store)).match('/last'))?.json();
@@ -80,7 +83,18 @@ export function preview(entry, chats, select) {
   const reader = document.createElement('div');
   reader.className = 'messages';
   reader.id = 'cached';
-  for (const { text, user } of entry.messages) reader.append(plainMessage(text, user));
+  for (const { text, user, order } of entry.messages) {
+    const el = plainMessage(text, user);
+    el.style.order = order;
+    reader.append(el);
+  }
+  for (const { text, order } of recovery(entry.active, entry.expires)?.rows ?? entry.rows ?? []) {
+    const el = document.createElement('div');
+    el.className = 'writing';
+    el.textContent = text;
+    el.style.order = order;
+    reader.append(el);
+  }
   find('#cached')?.remove();
   find('#message').disabled = true;
   find('#conversation-content').hidden = true;

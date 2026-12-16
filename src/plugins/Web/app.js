@@ -22,7 +22,7 @@ const drafts = composer(find('#composer'), message, controls, notify, open);
 const screen = workspace(transcript);
 const client = crypto.randomUUID();
 let expires, instance, expiryTimer;
-const book = notebook(message, client, request, notify, controls);
+const book = notebook(message, client, request, notify, controls, disconnect);
 const sound = audio(request, book, notify, controls, client);
 const palette = suggestions(message, command, () => current);
 const panel = controlsPanel(request, send, open, select, notify, refresh);
@@ -34,14 +34,7 @@ async function request(path, options = {}, target = selected) {
   if (!response.ok) {
     const result = await response.json().catch(() => ({}));
     const text = result.error ?? `Request failed (${response.status}).`;
-    if (remote && response.status === 401) {
-      closing = true;
-      subscription?.abort();
-      sound.stop();
-      connect(false);
-      await forget();
-      showLocked(text);
-    }
+    if (remote && response.status === 401) await lock(text);
     throw Object.assign(new Error(text), { status: response.status });
   }
   if (remote) {
@@ -67,19 +60,25 @@ function controls() {
   find('#send-button').disabled = !(book.text.trim() || draft.files.length) || !connected || switching || Boolean(pending) || (draft.files.length > 0 && !current.assets);
   find('#stop-button').hidden = !running;
   find('#attach-file').hidden = !current.assets;
-  find('#microphone').hidden = Boolean(sound.status) || !find('#live-call').hidden || (find('#dictate-button').hidden && find('#voice-button').hidden);
+  find('#microphone').hidden = !connected || Boolean(sound.status) || !find('#live-call').hidden || (find('#dictate-button').hidden && find('#voice-button').hidden);
   const context = find('#composer-context');
   const status = sound.status || (pending ? (pending.files.length ? 'Uploading attachments…' : 'Sending…') : '');
   if (context.textContent !== status) context.textContent = status;
 }
 
+function disconnect() {
+  subscription?.abort();
+  connect(false);
+}
+
 function connect(value) {
   connected = value;
   book.connect(value);
-  find('#connection-label').textContent = value ? 'Connected' : 'Reconnecting';
+  const status = navigator.onLine ? 'Reconnecting…' : 'Offline';
+  find('#connection-label').textContent = value ? 'Connected' : status;
   find('#connection-dot').dataset.status = value ? 'connected' : 'reconnecting';
   find('#notice-bar').hidden = value;
-  find('#notice-bar').textContent = 'Reconnecting…';
+  find('#notice-bar').textContent = status;
   sound.configure(current.interactions, value);
 }
 
@@ -93,7 +92,8 @@ function applyDelta(view) {
     const pending = pendingDelta.get(id);
     pendingDelta.set(id, pending?.html !== undefined ? { html: pending.html, text: pending.text + text } : (pending ?? '') + text);
   };
-  book.apply(view);
+  book.apply(view, expires);
+  if (view.edits.length) cachePage(false);
   if (view.delta) append('', view.delta);
   for (const { id, text } of view.deltas ?? []) append(id, text);
   for (const { id, html, text } of view.visuals ?? []) pendingDelta.set(id, { html, text });
@@ -148,13 +148,17 @@ function apply(view) {
   drafts.select(selected, initial);
   const changed = screen.show(view);
   message.disabled = false;
-  book.apply(view);
+  book.apply(view, expires);
   for (const notice of view.notices ?? []) notify(notice);
   panel.apply(view);
   if (switched || changed) scrolldown();
   find('#jump-bottom').hidden = following;
   connect(true);
-  if (!remote || expires) remember(view, expires).catch(console.error);
+  cachePage(switched);
+}
+
+function cachePage(switched) {
+  if (!remote || expires) remember(current, expires, book.rows, switched).catch(console.error);
 }
 
 function viewpath(waiting = false, bootstrap = false) {
@@ -208,7 +212,7 @@ async function submit(event) {
   const target = selected, text = book.text;
   const local = localAction(text.trim());
   if (local && !drafts.value().files.length) {
-    book.replace('');
+    book.command('');
     await local();
     return;
   }
@@ -226,7 +230,7 @@ async function submit(event) {
     if (selected === target && session && session !== target) await select(session).catch(error => notify(error.message, true));
   } catch (error) {
     drafts.restore(target, staged);
-    if (action && selected === target && !message.value) book.replace(text);
+    if (action && selected === target && !book.text.startsWith('/')) book.command(text);
     notify(error.message, true);
   } finally {
     outbox.delete(target);
@@ -263,9 +267,9 @@ function localAction(text) {
 function command(value) {
   find('#commands-dialog').close();
   const action = localAction(value.trim());
-  if (action) { if (message.value.startsWith('/')) book.replace(''); return action(); }
-  if (!value.endsWith(' ')) {
-    if (message.value.startsWith('/')) book.replace('');
+  if (action || !value.endsWith(' ')) {
+    if (book.text.startsWith('/')) book.command('');
+    if (action) return action();
     return send(value).catch(error => notify(error.message, true));
   }
   book.command(value);
@@ -316,9 +320,6 @@ document.addEventListener('click', async event => {
   catch (error) { notify(error.message, true); refresh().catch(() => connect(false)); }
 });
 find('#composer').onsubmit = submit;
-message.onbeforeinput = event => {
-  if (!event.isComposing && event.inputType === 'insertParagraph' && book.key({ key: 'Enter' })) event.preventDefault();
-};
 message.onkeydown = event => {
   if (event.isComposing) return;
   if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); submit(); }
@@ -351,9 +352,9 @@ dialogs.forEach(dialog => dialog.addEventListener('click', event => {
 }));
 mobile(sidebar, scrolldown);
 function resume() {
-  if (!closing && !document.hidden) bootstrap().catch(() => connect(false));
+  if (connected && !closing && !document.hidden) bootstrap().catch(disconnect);
 }
-window.addEventListener('online', resume);
+window.addEventListener('offline', disconnect);
 document.addEventListener('visibilitychange', resume);
 window.addEventListener('pagehide', () => { closing = true; subscription?.abort(); });
 window.addEventListener('pageshow', event => { if (event.persisted) { closing = false; start(); } });
@@ -361,35 +362,42 @@ window.addEventListener('pageshow', event => { if (event.persisted) { closing = 
 async function follow() {
   let delay = 300;
   while (!closing) {
-    const version = revision, offset = cursor;
-    subscription = new AbortController();
+    if (!navigator.onLine) {
+      await new Promise(resolve => window.addEventListener('online', resolve, { once: true }));
+      continue;
+    }
     try {
+      if (!connected) await bootstrap();
+      const version = revision, offset = cursor;
+      subscription = new AbortController();
       const view = await request(viewpath(true), { signal: subscription.signal });
       if (version === revision && offset === cursor && view.cursor >= cursor) apply(view);
       delay = 300;
     } catch (error) {
       if (closing) break;
-      if (error.name === 'AbortError') continue;
+      if (error.name === 'AbortError' || !navigator.onLine) continue;
       connect(false);
       await new Promise(resolve => setTimeout(resolve, delay));
       delay = Math.min(delay * 2, 5000);
-      if (error.status === 400 || error.status === 409) await bootstrap().catch(() => {});
     }
   }
 }
+async function lock(text) {
+  closing = true;
+  sound.stop();
+  disconnect();
+  book.forget();
+  showLocked(text);
+  await forget();
+}
+
 function expireAt(deadline) {
   clearTimeout(expiryTimer);
   expires = deadline;
   const expire = () => {
     const wait = expires * 1000 - Date.now();
     if (wait > 0) expiryTimer = setTimeout(expire, Math.min(wait, 2147483647));
-    else {
-      closing = true;
-      subscription?.abort();
-      sound.stop();
-      forget();
-      showLocked('Pair this device again.');
-    }
+    else lock('Pair this device again.');
   };
   expire();
 }
@@ -406,6 +414,11 @@ async function cached(id) {
   });
 }
 async function start() {
+  if (!navigator.onLine) {
+    connect(false);
+    window.addEventListener('online', start, { once: true });
+    return;
+  }
   try {
     await claim();
     if (!selected) selected = await lastChat().catch(() => '') || '';
