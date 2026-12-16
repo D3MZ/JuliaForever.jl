@@ -14,8 +14,6 @@ struct Settings{T,W}
     freshness_seconds::T
     wait_seconds::T
     max_body_bytes::Int
-    restart_seconds::T
-    restart_attempts::Int
     allow_plaintext::Bool
     runtimes::Vector{String}
     tags::Vector{String}
@@ -30,12 +28,12 @@ struct Settings{T,W}
 end
 
 function Settings(values)
-    intervals = promote(float(values.scrub_seconds), float(values.interval_seconds), float(values.timeout_seconds), float(values.freshness_seconds), float(values.wait_seconds), float(values.restart_seconds))
+    intervals = promote(float(values.scrub_seconds), float(values.interval_seconds), float(values.timeout_seconds), float(values.freshness_seconds), float(values.wait_seconds))
     weights = Weights(; values.weights...)
     price = values.cost == "unknown" ? missing : float(values.cost)
     bind = values.allow_plaintext ? values.bind : loopback(values.bind)
     Settings(values.enabled, bind, values.port, String(values.advertise), String[values.seeds...], String(values.token_file),
-        values.replicas, values.fanout, values.sync_batch, intervals[1:5]..., values.max_body_bytes, last(intervals), values.restart_attempts,
+        values.replicas, values.fanout, values.sync_batch, intervals..., values.max_body_bytes,
         values.allow_plaintext, String[values.runtimes...], String[values.tags...], String(values.workspace), price,
         String[values.auto_tools...], values.auto_agents, values.auto_inference, String(values.ssh_config), String[values.ssh_hosts...], weights)
 end

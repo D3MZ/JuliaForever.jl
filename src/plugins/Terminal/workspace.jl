@@ -135,10 +135,10 @@ function send!(model, callback::HostSubmission, ::Val{:submit}, text, _)
     handle_key!(transcriptpane(model), KeyEvent(:end_key))
 
     previous = model.submission
-    model.submission = errormonitor(Threads.@spawn begin
+    model.submission = Threads.@spawn begin
         drain(previous)
         invokelatest(submit!, model, callback.x, chat, message, generation)
-    end)
+    end
     model
 end
 

@@ -327,8 +327,7 @@ end
 
 function meshplan(mesh, arguments)
     Fabric.SSH(; host=arguments.host, system=arguments.system, executable=arguments.executable, project=arguments.project, config=arguments.config,
-        install=get(arguments, :install, ()), timeout=ceil(Int, mesh.node.settings.timeout_seconds),
-        restart_seconds=get(arguments, :restart_seconds, ceil(Int, mesh.node.settings.restart_seconds)), restart_attempts=get(arguments, :restart_attempts, mesh.node.settings.restart_attempts))
+        install=get(arguments, :install, ()), timeout=ceil(Int, mesh.node.settings.timeout_seconds))
 end
 
 function meshcall(mesh, ::Val{:probe}, arguments)

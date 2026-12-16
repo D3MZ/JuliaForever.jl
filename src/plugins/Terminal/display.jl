@@ -131,9 +131,9 @@ mutable struct TerminalTranscript
     key::Union{Nothing,Tuple{Symbol,Int,Theme,Tachikoma.GraphicsProtocol,Int,Int}}
     layouts::Dict{Int,TranscriptRows}
     slots::Dict{Symbol,Dict{Int,TranscriptRows}}
-    thumbnails::Dict{UUID,Union{Nothing,VisualThumbnail}}
+    thumbnails::Dict{UUID,Union{Task,VisualThumbnail}}
 end
-TerminalTranscript() = TerminalTranscript(nothing, Dict{Int,TranscriptRows}(), Dict{Symbol,Dict{Int,TranscriptRows}}(), Dict{UUID,Union{Nothing,VisualThumbnail}}())
+TerminalTranscript() = TerminalTranscript(nothing, Dict{Int,TranscriptRows}(), Dict{Symbol,Dict{Int,TranscriptRows}}(), Dict{UUID,Union{Task,VisualThumbnail}}())
 Base.empty!(transcript::TerminalTranscript) = (empty!(transcript.slots); empty!(transcript.layouts); transcript)
 invalidate!(transcript, id) = (delete!(transcript.slots, id); empty!(transcript.layouts); transcript)
 

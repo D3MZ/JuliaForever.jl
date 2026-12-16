@@ -14,18 +14,16 @@ terminalassets(model) = assetsource(get(terminalplugins(model.submit), :assets, 
 
 function thumbnail!(model, id)
     assets = (asset for slot in slots(model.views[model.selected]) for asset in model.views[slot].assets)
-    found = iterate(Iterators.filter(asset -> asset.id == id, assets))
-    isnothing(found) ? missing : thumbnail!(model, terminalassets(model), first(found))
+    asset = first(Iterators.filter(asset -> asset.id == id, assets))
+    thumbnail!(model, terminalassets(model), asset)
 end
 
-thumbnail!(model, ::Nothing, asset) = missing
 function thumbnail!(model, store::Assets, asset)
     get!(model.transcript.thumbnails, asset.id) do
         size = terminalsettings(model.submit).terminal.thumbnail_size
         spawn_task!(model.activity.jobs, :visual_thumbnail) do
             VisualThumbnail(asset.id, terminalimage(pathofasset(store, asset), asset.mime, size))
         end
-        nothing
     end
 end
 
@@ -147,10 +145,6 @@ function drawphoto!(frame, area, rows, image)
     nothing
 end
 
-photostatus(::Nothing) = "Loading image… "
-photostatus(::Missing) = "Image unavailable. "
-photostatus(::VisualThumbnail) = "Image could not be decoded. "
-
 function imagecaption(image, width, alt)
     rows = wraprows(image.caption, width, tstyle(:text_bright; bold=true))
     isempty(alt) || append!(rows, wraprows(alt, width, tstyle(:text_dim)))
@@ -164,23 +158,21 @@ function appendgallery!(lines, figures, layout, images, inset, gap)
     cell = cell_pixels()
     height = max(1, round(Int, width * cell.w * (2//3) / cell.h))
     raster = GalleryRaster[]
-    pending = false
     captions = map(enumerate(images)) do (index, image)
         if layout.graphics === gfx_none
             alt = image.alt
         else
             thumb = layout.asset(image.asset)
-            pending |= thumb === nothing
-            if thumb isa VisualThumbnail && !isempty(thumb.pixels)
+            if thumb isa Task
+                alt = image.alt
+            else
                 push!(raster, GalleryRaster(thumb.pixels, inset + (index - 1) * (width + gap), width, height))
                 alt = ""
-            else
-                alt = photostatus(thumb) * image.alt
             end
         end
         imagecaption(image, width, alt)
     end
-    if pending || !isempty(raster)
+    if layout.graphics !== gfx_none
         start = length(lines)
         push!(figures, (start + 1:start + height) => GalleryFigure(raster))
         append!(lines, ([visualrail()] for _ in 1:height))

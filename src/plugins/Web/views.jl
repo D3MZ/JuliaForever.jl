@@ -98,13 +98,9 @@ end
 
 function webphoto(image, session, asset)
     stored = asset(Symbol(session), image.asset)
-    if stored isa Asset && isimage(stored)
-        url = asseturl(session, stored)
-        label = "Open full-size image: " * image.caption
-        @htl("<a class='visual-photo' href=$url target='_blank' rel='noopener' aria-label=$label><img src=$url alt=$(image.alt) decoding='async'></a>")
-    else
-        @htl("<p class='visual-notice'>Image unavailable. $(image.alt)</p>")
-    end
+    url = asseturl(session, stored)
+    label = "Open full-size image: " * image.caption
+    @htl("<a class='visual-photo' href=$url target='_blank' rel='noopener' aria-label=$label><img src=$url alt=$(image.alt) decoding='async'></a>")
 end
 
 function webvisual(gallery::Gallery, session, asset)

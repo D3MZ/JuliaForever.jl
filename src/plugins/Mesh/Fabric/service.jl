@@ -31,9 +31,9 @@ unitvalue(value) = "\"" * replace(value, "\\" => "\\\\", "\"" => "\\\"", "%" => 
 unitargument(value) = replace(unitvalue(value), "\$" => "\$\$")
 
 function definition(plan::SSH{Linux}, script)
-    join(["[Unit]", "Description=JuliaForever peer mesh", "StartLimitIntervalSec=0", "", "[Service]", "Type=exec",
+    join(["[Unit]", "Description=JuliaForever peer mesh", "", "[Service]", "Type=exec",
         "ExecStart=/bin/sh " * unitargument(plan.config * ".launch"),
-        "Restart=on-failure", "RestartSec=$(plan.restart_seconds)", "StandardOutput=journal", "StandardError=journal", "UMask=0077",
+        "StandardOutput=journal", "StandardError=journal", "UMask=0077",
         "", "[Install]", "WantedBy=default.target", ""], "\n")
 end
 
@@ -58,8 +58,6 @@ function definition(plan::SSH{MacOS}, script)
 <key>ProgramArguments</key><array>$(join(xmlstring.(arguments)))</array>
 <key>WorkingDirectory</key>$(xmlstring(plan.project))
 <key>RunAtLoad</key><true/>
-<key>KeepAlive</key><true/>
-<key>ThrottleInterval</key><integer>$(plan.restart_seconds)</integer>
 <key>Umask</key><integer>$(0o077)</integer>
 <key>StandardOutPath</key>$(xmlstring(plan.config * ".log"))
 <key>StandardErrorPath</key>$(xmlstring(plan.config * ".err"))
@@ -119,7 +117,7 @@ function service(plan::SSH{Windows}, script)
         "\$action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument " * quotevalue(action, system) * " -WorkingDirectory " * quotevalue(plan.project, system),
         "\$trigger = New-ScheduledTaskTrigger -AtLogOn -User \$identity",
         "\$principal = New-ScheduledTaskPrincipal -UserId \$identity -LogonType Interactive -RunLevel Limited",
-        "\$settings = New-ScheduledTaskSettingsSet -RestartCount $(plan.restart_attempts) -RestartInterval (New-TimeSpan -Seconds $(plan.restart_seconds)) -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries",
+        "\$settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries",
         "\$task = New-ScheduledTask -Action \$action -Trigger \$trigger -Principal \$principal -Settings \$settings",
         "Register-ScheduledTask -TaskName $name -InputObject \$task -Force | Out-Null", "Start-ScheduledTask -TaskName $name",
         "Get-ScheduledTask -TaskName $name | Select-Object TaskName, State"]

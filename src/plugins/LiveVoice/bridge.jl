@@ -37,14 +37,12 @@ function voiceanswer(bridge, prompt)
     (; host, chat, client) = bridge.context
     handle = submit(host, chat, UserMessage(prompt); client, adapt=bridge.adapt)
     result = fetch(handle.result)
-    result.status === :complete ? string(result.response) : "Agent $(result.status). Check the text conversation for details."
+    string(replyvalue(result))
 end
 
 function delegatevoice!(respond, id, prompt, active)
     bridge = VOICE_BRIDGE[]
-    if bridge === nothing || isempty(strip(prompt))
-        respond("Could not identify the request or its conversation. Please repeat it.")
-    elseif id ∉ bridge.requests
+    if id ∉ bridge.requests
         push!(bridge.requests, id)
         bridge.delegated = isempty(bridge.transcript) ? strip(prompt) : ""
         bridge.transcript = ""

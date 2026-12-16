@@ -18,12 +18,10 @@ end
 function schema(::Type{MeshAction})
     text = schema(Union{Nothing,String})
     names = schema(Union{Nothing,Vector{String}})
-    integer = schema(Union{Nothing,Int})
     operation = (type="string", enum=("status", "route", "submit", "result", "retry", "cancel", "read", "write", "delete", "resolve", "repair", "discover", "probe", "bootstrap"))
     properties = (; operation, id=text, key=text, value=text, parents=names, namespace=text, version=text,
         kind=text, payload=text, requirements=text, target=text, replayable=schema(Union{Nothing,Bool}),
-        host=text, system=text, executable=text, project=text, config=text, install=names, endpoint=text, configuration=text,
-        restart_seconds=integer, restart_attempts=integer)
+        host=text, system=text, executable=text, project=text, config=text, install=names, endpoint=text, configuration=text)
     (; type="object", properties, required=["operation"], additionalProperties=false)
 end
 

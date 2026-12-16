@@ -14,8 +14,6 @@ struct SSH{S}
     config::String
     install::Vector{String}
     timeout::Int
-    restart_seconds::Int
-    restart_attempts::Int
 end
 
 platform(::Val{:posix}) = Posix()
@@ -23,8 +21,8 @@ platform(::Val{:linux}) = Linux()
 platform(::Val{:macos}) = MacOS()
 platform(::Val{:windows}) = Windows()
 
-function SSH(; host, system, executable, project, config, install, timeout, restart_seconds, restart_attempts)
-    SSH(String(host), platform(Val(Symbol(system))), String(executable), String(project), String(config), String[install...], Int(timeout), Int(restart_seconds), Int(restart_attempts))
+function SSH(; host, system, executable, project, config, install, timeout)
+    SSH(String(host), platform(Val(Symbol(system))), String(executable), String(project), String(config), String[install...], Int(timeout))
 end
 
 function discover(path; hosts=String[])
@@ -103,11 +101,8 @@ function prepare(plan::SSH{Windows})
         artifactwriter(plan.system), "WriteArtifact $file ([Console]::In.ReadToEnd())"]
 end
 
-installation(plan::SSH{<:UnixPlatform}) = [invocation(plan.install, plan.system)]
-installation(plan::SSH{Windows}) = [invocation(plan.install, plan.system), "if (\$LASTEXITCODE -ne 0) { exit \$LASTEXITCODE }"]
-
 function setup(plan::SSH, script)
-    install = isempty(plan.install) ? String[] : installation(plan)
+    install = isempty(plan.install) ? String[] : [invocation(plan.install, plan.system)]
     join(vcat(prepare(plan), install, service(plan, script)), "\n")
 end
 
