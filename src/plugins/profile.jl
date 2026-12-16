@@ -23,10 +23,11 @@ codexenabled(settings, ::Val{:auto}) = Val(settings.model.protocol) isa Codex ||
 function composeagent(plugins, values; env=ENV, root=pwd(), directory=joinpath(root, ".juliaforever"), pluginbase=root, registry=PluginRegistry())
     selection = get(values, :plugins, (;))
     sources = discoverplugins(registry.loader, get(selection, :roots, ()), pluginbase, (; root, directory, env))
-    extensions = map(source -> declaration(registry.loader, registry.loader.cache, source), sources)
+    services = searchservices(values.web_search.services, env)
+    extensions = merge(services, map(source -> declaration(registry.loader, registry.loader.cache, source), sources))
     settings = resolvesettings(values)
     settings = merge(settings, (; pluginentries=extensions, tools=merge(plugintools(extensions), settings.tools)))
-    plugins = merge(sources, plugins)
+    plugins = merge(instantiateplugins(services, (; env)), sources, plugins)
     if codexenabled(settings)
         mediadirectory = plugins.journal isa Journal ? plugins.journal.directory : directory
         options = (; directory=mediadirectory, env, root, codex=true, voice=get(settings, :live_voice, DEFAULTS.live_voice))

@@ -45,6 +45,11 @@ accounts = [
     { id = "zai-coding-cn", name = "Z.AI GLM Coding Plan China", wire = "chat", endpoint = "https://open.bigmodel.cn/api/coding/paas/v4", environment = "ZAI_CODING_CN_API_KEY", catalog = "zai-coding-plan" },
 ]
 
+[search]
+kimi-coding = { endpoint = "https://api.kimi.com/coding/v1/search", query = "text_query", parameters = { limit = 5, enable_page_crawling = false, timeout_seconds = 30 }, results = ["search_results"] }
+minimax = { endpoint = "https://api.minimax.io/v1/coding_plan/search", query = "q", results = ["organic"] }
+minimax-cn = { endpoint = "https://api.minimaxi.com/v1/coding_plan/search", query = "q", results = ["organic"] }
+
 [github-copilot]
 client_id = "Iv1.b507a08c87ecfe98"
 device = "https://github.com/login/device/code"

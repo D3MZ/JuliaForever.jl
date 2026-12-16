@@ -1,8 +1,7 @@
 struct WebSearch <: Component end
 componentname(::Type{WebSearch}) = :web_search
-componenttitle(::Type{WebSearch}) = "Provider web search"
-componentcategory(::Type{WebSearch}) = "Tools"
-dependencies(::Type{WebSearch}) = (:provider,)
+componenttitle(::Type{WebSearch}) = "Web search"
+dependencies(::Type{WebSearch}) = (:provider, :authentication)
 
 function hosted(agent::Agent)
     enabled = haskey(agent.plugins, :web_search) && toolpolicy(CONVERSATION[], agent.settings) == "allow"
@@ -15,7 +14,7 @@ function hosted(body, request::InferenceRequest)
     isempty(extra) ? body : merge(body, extra, (; tools=(get(body, :tools, ())..., extra.tools...)))
 end
 
-function (::WebSearch)(agent)
+function (::WebSearch)(agent::Agent)
     (; model, web_search) = agent.settings
     route = Val(model.protocol)
     rstrip(model.endpoint, '/') == defaultendpoint(route) ? searchtools(route, agent, web_search) : (;)
@@ -55,3 +54,4 @@ function searchtools(::Anthropic, agent, config)
 end
 
 include("citations.jl")
+include("services.jl")

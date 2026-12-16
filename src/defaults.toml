@@ -97,6 +97,14 @@ responses_models = '^(?:grok-(?:4|build)|muse-(?:wonder|spark|ember))'
 anthropic_models = '^claude-'
 gemini_models = '^gemini-(?!.*(?:image|tts|audio|customtools))(?:[34][.-]|(?:flash|flash-lite|pro)-latest$)'
 
+[web_search.services]
+brave = { name = "Brave", environment = "BRAVE_SEARCH_API_KEY", endpoint = "https://api.search.brave.com/res/v1/web/search", query = "q", results = ["web", "results"] }
+exa = { name = "Exa", environment = "EXA_API_KEY", endpoint = "https://api.exa.ai/search", query = "query", parameters = { contents = { highlights = true } }, results = ["results"] }
+firecrawl = { name = "Firecrawl", environment = "FIRECRAWL_API_KEY", endpoint = "https://api.firecrawl.dev/v2/search", query = "query", results = ["data", "web"] }
+ollama = { name = "Ollama", environment = "OLLAMA_API_KEY", endpoint = "https://ollama.com/api/web_search", query = "query", results = ["results"] }
+perplexity = { name = "Perplexity", environment = "PERPLEXITY_API_KEY", endpoint = "https://api.perplexity.ai/search", query = "query", results = ["results"] }
+tavily = { name = "Tavily", environment = "TAVILY_API_KEY", endpoint = "https://api.tavily.com/search", query = "query", results = ["results"] }
+
 [responses]
 strict_tools = true
 connect_timeout_seconds = 10

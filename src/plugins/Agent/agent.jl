@@ -8,8 +8,10 @@ struct Agent{C,K,O,J,P,S}
     settings::S
 end
 
+isavailable(plugin, settings) = true
 function Agent(plugins, settings; scheduler::Scheduler{Local}=Scheduler(Local()))
-    capabilities = map(capability -> Capability(capability, plugins[capability.owner]), settings.tools)
+    tools = filter(tool -> isavailable(plugins[tool.owner], settings), settings.tools)
+    capabilities = map(tool -> Capability(tool, plugins[tool.owner]), tools)
     Agent(plugins.context, capabilities, plugins.journal.objects, scheduler, plugins.journal, plugins, settings)
 end
 
