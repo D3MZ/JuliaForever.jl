@@ -111,8 +111,8 @@ struct Node{E,S,T,L}
     settings::S
     token::String
     execute::E
-    state::Channel{State{T}}
-    exchanges::Channel{Nothing}
+    state::Base.Lockable{State{T},ReentrantLock}
+    exchanges::ReentrantLock
     running::Threads.Atomic{Bool}
     server::Base.RefValue{HTTP.Server}
     maintenance::Base.RefValue{Task}
@@ -123,15 +123,12 @@ clock() = time_ns() / 1_000_000_000
 bytes(value) = collect(codeunits(canonical(value)))
 
 function access(operation, node::Node)
-    state = take!(node.state)
-    try
+    lock(node.state) do state
         if state.epoch != node.store.index[].epoch
             foreach(replica -> reset!(replica, ""), values(state.replicas))
             state.epoch = node.store.index[].epoch
         end
         operation(state)
-    finally
-        put!(node.state, state)
     end
 end
 
@@ -163,11 +160,7 @@ function Node(root, directory, settings::Settings, execute)
         addresses = Set(endpoint(value, settings) for value in union(settings.seeds, known))
         measure = zero(clock())
         state = State(Dict{String,Peer{typeof(measure)}}(), addresses, Dict{String,Replica}(), store.index[].epoch, 1, Dict{String,Requirements{typeof(measure)}}(), Dict{String,Task}(), Dict{String,Progress}(), Dict{String,String}(), "")
-        channel = Channel{typeof(state)}(1)
-        put!(channel, state)
-        exchanges = Channel{Nothing}(1)
-        put!(exchanges, nothing)
-        Node(id, abspath(root), store, settings, token, execute, channel, exchanges, Threads.Atomic{Bool}(false), Ref{HTTP.Server}(), Ref{Task}(), lease)
+        Node(id, abspath(root), store, settings, token, execute, Base.Lockable(state), ReentrantLock(), Threads.Atomic{Bool}(false), Ref{HTTP.Server}(), Ref{Task}(), lease)
     catch
         close(lease)
         rethrow()
@@ -392,8 +385,7 @@ function neighbors!(state, fanout, target)
 end
 
 function repair!(node::Node; target="")
-    take!(node.exchanges)
-    try
+    lock(node.exchanges) do
         addresses = access(state -> neighbors!(state, node.settings.fanout, target), node)
         @sync for address in addresses
             Threads.@spawn try
@@ -403,8 +395,6 @@ function repair!(node::Node; target="")
                 failure!(node, address, error)
             end
         end
-    finally
-        put!(node.exchanges, nothing)
     end
     node
 end
