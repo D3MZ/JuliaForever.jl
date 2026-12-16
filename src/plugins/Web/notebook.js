@@ -1,14 +1,52 @@
-import { Page } from './page.js';
+import { Page, boundary } from './page.js';
 
 const find = selector => document.querySelector(selector);
-const boundary = '\u2029';
 const directive = text => /(?:^|\n)([/@][^\s/@]*(?:[ \t].*)?)$/.exec(text)?.[1];
-const writing = text => {
-  const tail = directive(text);
-  return tail?.startsWith('/') ? text.slice(0, -tail.length) : text;
-};
 const key = session => 'jf-pending:' + session;
-const rows = book => Array.from(book.rows.values(), ({ text, order }) => ({ text, order: order * 2 }));
+const rows = book => Array.from(book.rows.values(), row => ({ text: row.text, order: row.order * 2, spans: authors([row]) }));
+
+function authors(rows) {
+  const spans = [];
+  for (const row of rows) {
+    let span;
+    for (const atom of row.chars) {
+      if (!atom.agent) { span = null; continue; }
+      if (!span) {
+        span = { start: atom.position - atom.char.length - rows[0].start };
+        spans.push(span);
+      }
+      span.end = atom.position - rows[0].start;
+    }
+  }
+  return spans;
+}
+
+// Apply authorship without changing Markdown markup or controls.
+export function paint(el, source, spans) {
+  if (!spans.length) return;
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  const nodes = [];
+  while (walker.nextNode()) nodes.push(walker.currentNode);
+  let position = 0;
+  for (const node of nodes) {
+    if (node.parentElement.closest('button,.code-heading')) continue;
+    const start = source.indexOf(node.data, position);
+    if (start < 0) continue;
+    position = start + node.length;
+    let rest = node, at = start;
+    for (const span of spans) {
+      if (span.end <= at || span.start >= position) continue;
+      if (span.start > at) { rest = rest.splitText(span.start - at); at = span.start; }
+      const part = rest;
+      if (span.end < position) rest = rest.splitText(span.end - at);
+      const color = document.createElement('span');
+      color.className = 'agent';
+      part.replaceWith(color);
+      color.append(part);
+      at = span.end;
+    }
+  }
+}
 
 // Only this tab can replay its unacknowledged edits, never another paired device.
 export function recovery(session, expires) {
@@ -24,13 +62,17 @@ export function notebook(input, client, request, notify, changed, disconnected) 
   const pages = new Map(), lines = find('#lines'), editor = find('.composer-area');
   const peers = new Map(), mirror = document.createElement('div');
   mirror.className = 'measure';
-  editor.append(mirror);
+  editor.querySelector('.editing').append(mirror);
   const preview = find('#reading'), expanded = new WeakSet();
   let page, composing = false, deferred = [], online = false;
 
-  async function flush(book) {
-    if (!online || book.saving || !book.pending.length) return;
-    book.saving = true;
+  function flush(book) {
+    if (book.saving) return book.saving;
+    if (online && book.pending.length) book.saving = save(book);
+    return book.saving;
+  }
+
+  async function save(book) {
     try {
       while (book.pending.length && online) {
         const batch = book.pending.slice();
@@ -44,66 +86,114 @@ export function notebook(input, client, request, notify, changed, disconnected) 
     } finally { book.saving = false; }
   }
 
+  const ink = find('#ink'), messages = find('#messages');
+  let first, last, draft = '', offset = 0;
+
+  // The native textarea always contains the whole notebook. Only its selected
+  // rows are exposed; the other rows can render Markdown, galleries and tools.
   function resize() {
+    if (!first) return;
+    mirror.style.width = input.offsetWidth + 'px';
+    mirror.textContent = first.start ? input.value.slice(0, first.start - 1) + '\u200b' : '';
+    input.style.top = first.start ? `-${mirror.getBoundingClientRect().height}px` : '0';
     input.style.height = 'auto';
     input.style.height = `${input.scrollHeight}px`;
+    input.scrollTop = 0;
   }
   editor.querySelector('.composer-toolbar').onpointerdown = event => {
     if (document.activeElement === input) event.preventDefault();
   };
   window.addEventListener('resize', resize);
 
-  function display(position, end = position) {
-    if (input.value !== page.row.text) input.value = page.row.text;
-    if (position !== undefined) input.setSelectionRange(position, end);
-    if (document.activeElement !== input) read();
-    resize();
-    changed();
+  function position(index) {
+    return index - Math.min(draft.length, Math.max(0, index - offset));
   }
 
-  // Plain text stays in the native editor, including its line breaks and selection.
-  function render(el, text) {
-    if (el.source === text) return;
-    if (el === preview) el.hidden = true;
-    else el.replaceChildren(text, ...el.querySelectorAll(':scope > .activity-toggle'));
-    el.source = online ? text : null;
-    if (!online || !text) return;
-    request('/markdown', { method: 'POST', body: text }).then(({ html }) => {
-      if (el.source !== text) return;
+  function selection() {
+    const start = page.anchor(position(input.selectionStart)).row;
+    const end = page.anchor(position(input.selectionEnd)).row;
+    return [start, end];
+  }
+
+  function display(start, end = start, direction) {
+    const value = page.text.slice(0, offset) + draft + page.text.slice(offset);
+    if (input.value !== value) input.value = value;
+    if (start !== undefined) input.setSelectionRange(start, end, direction);
+    arrange();
+  }
+
+  function render(el, row) {
+    const text = row.text;
+    if (el.source === text && el.row?.chars.length === row.chars.length &&
+        row.chars.every((atom, i) => atom === el.row.chars[i])) return;
+    el.row = row;
+    const toggle = el.querySelector(':scope > .activity-toggle');
+    el.replaceChildren(text);
+    el.source = text;
+    const spans = authors([row]);
+    paint(el, text, spans);
+    if (toggle) el.append(toggle);
+    if (!online || !text) { el.row = null; return; }
+    const entry = page.entries.get(row.chars[0]?.entry);
+    const original = entry?.text === text && entry.body;
+    function format(body) {
+      if (el.row !== row || !body.querySelector(':not(p)')) return;
+      el.replaceChildren(body, ...el.querySelectorAll(':scope > .activity-toggle'));
+      paint(el, text, spans);
+    }
+    if (original) format(original.cloneNode(true));
+    else request('/markdown', { method: 'POST', body: text }).then(({ html }) => {
       const template = document.createElement('template');
       template.innerHTML = html;
-      if (!template.content.querySelector(':not(p)')) return;
-      el.replaceChildren(template.content, ...el.querySelectorAll(':scope > .activity-toggle'));
-      el.hidden = false;
+      format(template.content);
     }).catch(error => {
-      if (el.source !== text) return;
-      delete el.source;
+      if (el.row !== row) return;
+      el.row = null;
       if (online && navigator.onLine) notify(error.message, true);
     });
   }
 
   function read() {
-    render(preview, input.value === page.row.text ? input.value : '');
+    preview.hidden = first !== last || !first.text || Boolean(draft);
+    if (!preview.hidden) render(preview, first);
   }
   input.addEventListener('blur', read);
-  input.addEventListener('focus', () => { preview.hidden = true; delete preview.source; resize(); });
+  input.addEventListener('focus', () => { preview.hidden = true; resize(); });
+  input.addEventListener('selectionchange', () => {
+    if (!page || composing || document.activeElement !== input) return;
+    const [start, end] = selection();
+    if (draft && input.selectionStart === input.selectionEnd && (input.selectionStart < offset || input.selectionEnd > offset + draft.length)) {
+      const a = position(input.selectionStart), b = position(input.selectionEnd);
+      draft = '';
+      display(a, b, input.selectionDirection);
+    } else if (start !== first || end !== last) arrange();
+    else changed();
+  });
 
   function arrange() {
+    [first, last] = selection();
     const old = new Map([...lines.children].map(el => [el.dataset.row, el]));
+    const active = [];
     for (const row of page.rows.values()) {
-      if (row.id === page.active) continue;
+      if (row.order >= first.order && row.order <= last.order) { active.push(row); continue; }
       const el = old.get(row.id) ?? document.createElement('div');
       old.delete(row.id);
       el.dataset.row = row.id;
       el.className = 'writing content-body';
       el.style.order = row.order * 2;
-      render(el, row.text);
+      render(el, row);
       if (!el.parentNode) lines.append(el);
     }
     for (const el of old.values()) el.remove();
-    editor.style.order = page.row.order * 2;
+    editor.style.order = first.order * 2;
     find('#live-call').style.order = editor.style.order;
+    ink.source = input.value.slice(first.start, last.end + draft.length);
+    ink.textContent = ink.source;
+    paint(ink, ink.source, authors(active));
+    if (document.activeElement !== input) read();
+    resize();
     place();
+    changed();
   }
 
   // Turn IDs reference the original, immutable journal entries, not their current wording.
@@ -111,7 +201,7 @@ export function notebook(input, client, request, notify, changed, disconnected) 
     const invoked = new Set(), running = new Set(), complete = new Set(), activity = new Map();
     for (const el of find('#messages').children) {
       const anchor = page.turns.get(el.dataset.turn);
-      const row = page.atoms.get(anchor)?.row;
+      const row = anchor?.prompt;
       el.style.order = row ? row.order * 2 + 1 : '';
       const tools = el.querySelector(':scope > .tool-message');
       if (row) {
@@ -123,15 +213,14 @@ export function notebook(input, client, request, notify, changed, disconnected) 
           activity.get(row.id).push(tools);
         }
       } else if (tools) tools.hidden = false;
-      const prompt = el.querySelector(':scope > [data-message-type="UserMessage"]');
-      if (prompt) {
-        const duplicate = row && prompt.querySelector('.message-copy').dataset.copy === row.text;
-        prompt.hidden = duplicate && !prompt.querySelector('.sent-files');
-        prompt.classList.toggle('files-only', Boolean(duplicate && !prompt.hidden));
+      const article = el.querySelector(':scope > [data-message-type]');
+      if (article && (row || page.entries.has(el.dataset.id))) {
+        article.hidden = !article.querySelector('.sent-files');
+        article.classList.toggle('files-only', !article.hidden);
       }
     }
     for (const el of [editor, ...lines.children]) {
-      const id = el === editor ? page.active : el.dataset.row;
+      const id = el === editor ? first.id : el.dataset.row;
       el.classList.toggle('invoked', invoked.has(id));
       el.classList.toggle('running', running.has(id));
       const items = activity.get(id);
@@ -154,42 +243,58 @@ export function notebook(input, client, request, notify, changed, disconnected) 
     }
   }
 
-  function focus(id, position) {
-    page.active = id;
-    arrange();
+  function focus(position) {
+    draft = '';
     input.focus({ preventScroll: true });
-    display(position ?? page.row.text.length);
+    display(position);
     editor.scrollIntoView({ block: 'nearest' });
   }
 
   find('#transcript').addEventListener('click', event => {
     if (event.target.id !== 'transcript' || !page || !getSelection().isCollapsed) return;
-    focus([...page.rows.keys()].at(-1));
+    focus(page.text.length);
   });
 
   lines.onclick = preview.onclick = event => {
     const el = event.target.closest('[data-row],#reading');
     if (!el || event.target.closest('a,button,summary') || event.button || !getSelection().isCollapsed) return;
     event.preventDefault();
+    const row = page.rows.get(el.dataset.row) ?? first;
     const range = document.caretPositionFromPoint?.(event.clientX, event.clientY);
     const caret = range ?? document.caretRangeFromPoint?.(event.clientX, event.clientY);
     const node = range?.offsetNode ?? caret?.startContainer;
-    let offset;
+    let pos = row.text.length;
     if (node && el.contains(node)) {
       const start = document.createRange();
       start.selectNodeContents(el);
       start.setEnd(node, range?.offset ?? caret.startOffset);
-      const source = node.nodeType === Node.TEXT_NODE ? el.source?.indexOf(node.data) : -1;
-      offset = source >= 0 ? source + (range?.offset ?? caret.startOffset) : start.toString().length;
+      pos = start.toString().length;
+      if (el.textContent !== row.text && node.nodeType === Node.TEXT_NODE) {
+        const source = row.text.indexOf(node.data, pos - (range?.offset ?? caret.startOffset));
+        if (source >= 0) pos = source + (range?.offset ?? caret.startOffset);
+      }
     }
-    focus(el.dataset.row ?? page.active, offset);
+    focus(Math.min(row.start + pos, row.end));
   };
 
-  function edit() {
-    if (composing) return;
-    page.replace(writing(input.value));
-    resize();
-    changed();
+  let insertion;
+  input.addEventListener('beforeinput', event => {
+    insertion = event.inputType.startsWith('insert') ? input.selectionStart : undefined;
+  });
+
+  function edit(event) {
+    if (composing) {
+      ink.textContent = input.value.slice(first.start, last.end + input.value.length - page.text.length);
+      resize();
+      return;
+    }
+    const { value, selectionStart: caret } = input;
+    const line = directive(value.slice(0, caret));
+    draft = line?.startsWith('/') && (!value[caret] || value[caret] === '\n') ? line : '';
+    offset = caret - draft.length;
+    page.replace(value.slice(0, offset) + value.slice(caret), Math.min(insertion ?? offset, offset), event?.inputType?.startsWith('history'));
+    insertion = undefined;
+    arrange();
     flush(page);
   }
 
@@ -203,14 +308,14 @@ export function notebook(input, client, request, notify, changed, disconnected) 
       cursor.style.setProperty('--hue', parseInt(edit.client.slice(0, 4), 16) % 360);
       peers.set(edit.client, cursor);
     }
-    const active = atom.row === page.row;
+    const active = atom.row === first;
     const el = active ? editor : [...lines.children].find(el => el.dataset.row === atom.row.id);
     if (!el) return;
     const style = getComputedStyle(active ? input : el);
     Object.assign(mirror.style, { font: style.font, letterSpacing: style.letterSpacing, width: style.width, paddingRight: style.paddingRight });
     const marker = document.createElement('span');
     marker.textContent = '\u200b';
-    mirror.replaceChildren(atom.row.text.slice(0, atom.position), marker);
+    mirror.replaceChildren(atom.row.text.slice(0, atom.position - atom.row.start), marker);
     cursor.style.left = `${marker.offsetLeft}px`;
     cursor.style.top = `${marker.offsetTop}px`;
     cursor.style.height = `${marker.offsetHeight}px`;
@@ -219,27 +324,44 @@ export function notebook(input, client, request, notify, changed, disconnected) 
     cursor.timer = setTimeout(() => cursor.remove(), 2000);
   }
 
-  function merge(edits, initial) {
-    const start = page.anchor(input.selectionStart), end = page.anchor(input.selectionEnd);
+  function merge(edits, initial, registered = false) {
+    const a = page.anchor(position(input.selectionStart)), b = page.anchor(position(input.selectionEnd));
+    const slash = page.anchor(offset);
     const latest = new Map();
     for (const edit of edits) {
-      if (page.apply(edit) && edit.client !== client) latest.set(edit.client, [edit, page.atoms.get(page.caret)]);
+      if (!page.apply(edit)) continue;
+      registered = true;
+      if (edit.client !== client && !edit.turn) latest.set(edit.client, [edit, page.atoms.get(page.caret)]);
     }
-    if (initial || latest.size) {
+    if (initial || registered) {
       page.layout();
-      if (initial) page.active = [...page.rows.keys()].at(-1);
-      else page.active = start.row.id;
-      arrange();
-      if (initial) display(page.row.text.length);
-      else if (input.value !== page.row.text) {
-        display(start.position, end.row === start.row ? end.position : start.position);
-      }
+      offset = slash.position;
+      if (initial) display(page.text.length);
+      else display(a.position + draft.length, b.position + draft.length, input.selectionDirection);
       if (!initial) for (const [edit, atom] of latest.values()) peer(edit, atom);
     }
   }
 
+  // Run an explicit selection, otherwise the paragraph at the caret. A blank
+  // line, a prior submission or a reply ends a paragraph.
+  function target() {
+    const { value, selectionStart: start, selectionEnd: end } = input;
+    if (!page) return { text: '' };
+    if (start !== end) return { text: value.slice(start, end), end };
+    if (draft) return { text: draft, end: offset };
+    const row = page.anchor(start).row;
+    const before = value.slice(row.start, start);
+    const line = directive(before);
+    if (line && (start === row.end || value[start] === '\n')) return { text: line, end: start };
+    if (before.endsWith('\n') && value[start] === '\n') return { text: '', end: start };
+    const left = before.lastIndexOf('\n\n');
+    const right = value.slice(start, row.end).indexOf('\n\n');
+    const stop = right < 0 ? row.end : start + right;
+    return { text: value.slice(row.start + (left < 0 ? 0 : left + 2), stop), end: stop };
+  }
+
   input.oncompositionstart = () => { composing = true; };
-  input.oncompositionend = () => { composing = false; edit(); merge(deferred, false); deferred = []; };
+  input.oncompositionend = () => { composing = false; edit(); merge(deferred, false, true); deferred = []; };
   input.addEventListener('input', edit);
   function preserve(event) {
     for (const book of pages.values()) {
@@ -261,10 +383,15 @@ export function notebook(input, client, request, notify, changed, disconnected) 
       const resumed = value && !online;
       online = value;
       if (resumed) {
-        for (const el of lines.children) render(el, page.rows.get(el.dataset.row).text);
+        for (const el of lines.children) render(el, page.rows.get(el.dataset.row));
         if (document.activeElement !== input) read();
       }
       if (value) pages.forEach(flush);
+    },
+    async save(session) {
+      const book = pages.get(session);
+      await flush(book);
+      if (book.pending.length) throw new Error('Save the notebook before submitting this passage.');
     },
     forget() { pages.clear(); },
     get rows() { return rows(page); },
@@ -284,19 +411,24 @@ export function notebook(input, client, request, notify, changed, disconnected) 
         lines.replaceChildren();
         deferred = [];
         composing = false;
+        draft = '';
       }
+      const registered = !('delta' in view) && page.register(messages);
       if (composing) deferred.push(...view.edits);
-      else merge(initial ? view.edits.concat(page.pending) : view.edits, initial);
+      else merge(initial ? view.edits.concat(page.pending) : view.edits, initial, registered);
       page.revision = view.revision;
       if (initial && !input.value && !document.querySelector('dialog[open]') && !matchMedia('(pointer: coarse)').matches) input.focus({ preventScroll: true });
       if (!('delta' in view)) place();
     },
-    get text() { return directive(input.value) ?? input.value; },
-    get active() { return page?.active; },
-    get position() { return input.selectionStart; },
+    get text() { return target().text; },
+    get atEnd() { return input.selectionEnd === input.value.length; },
+    get active() { return first?.id; },
+    get position() { return input.selectionStart - first.start; },
     command(text) {
-      const before = writing(input.value);
-      input.value = before + (text && before && !before.endsWith('\n') ? '\n' : '') + text;
+      const start = draft ? offset : input.selectionStart;
+      const end = draft ? offset + draft.length : input.selectionEnd;
+      const prefix = text && start && input.value[start - 1] !== '\n' ? '\n' : '';
+      input.setRangeText(prefix + text, start, end, 'end');
       input.focus();
       edit();
     },
@@ -305,54 +437,24 @@ export function notebook(input, client, request, notify, changed, disconnected) 
       if (!line) throw new Error('The insertion point was deleted.');
       const before = line.text.slice(0, pos), after = line.text.slice(pos);
       const value = (/\S$/.test(before) ? ' ' : '') + text + (/^\S/.test(after) ? ' ' : '');
-      const anchor = line.chars.findLast(atom => atom.position <= pos) ?? book.atoms.get(row);
-      const caret = book.edit(anchor.id, [], value);
-      if (book === page) { arrange(); if (row === page.active) display(caret.position); }
+      const caret = book.edit(book.anchor(line.start + pos).id, [], value);
+      if (book === page) display(caret.position);
       flush(book);
     },
     stage(command) {
-      const book = page;
-      let anchor = page.active;
-      if (command) this.command('');
-      else {
-        const text = this.text;
-        page.replace(input.value);
-        if (text !== input.value) {
-          const offset = input.value.length - text.length;
-          anchor = page.edit(page.anchor(offset - 1).id, [page.anchor(offset).id], boundary).id;
-          page.active = anchor;
-        }
-        const next = page.edit(page.anchor(text.length).id, [], boundary);
-        focus(next.id, 0);
-        flush(book);
-      }
-      return turn => {
-        if (!turn || command) return;
-        book.edit(anchor, [], '', turn);
-        if (book === page) place();
-        flush(book);
-      };
+      if (command) { this.command(''); return; }
+      const { end } = target();
+      draft = '';
+      page.replace(input.value, end);
+      const next = page.text[end] === '\n' ? page.anchor(end + 1) : null;
+      const existing = next?.char === boundary;
+      const anchor = existing ? next : page.edit(page.anchor(end).id, next ? [next.id] : [], boundary);
+      focus(existing ? end : anchor.position);
+      return anchor.id;
     },
     key(event) {
-      const { key } = event, { selectionStart: start, selectionEnd: end } = input;
-      if (key === 'Escape') input.blur();
-      else if (key === 'Backspace' && !end && page.active) {
-        const join = page.edit(page.active, [page.active], '');
-        focus(join.row.id, join.position);
-        flush(page);
-      } else if (start === end && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey) {
-        const backward = (key === 'ArrowLeft' || key === 'ArrowUp') && !input.selectionStart;
-        const forward = (key === 'ArrowRight' || key === 'ArrowDown' || key === 'Delete') && end === page.row.text.length;
-        if (!backward && !forward) return false;
-        const next = [...page.rows.keys()][page.row.order - (backward ? 2 : 0)];
-        if (next === undefined) return false;
-        if (key === 'Delete') {
-          page.edit(page.anchor(end).id, [next], '');
-          arrange();
-          display(end);
-          flush(page);
-        } else focus(next, backward ? undefined : 0);
-      } else return false;
+      if (event.key !== 'Escape') return false;
+      input.blur();
       return true;
     },
   };

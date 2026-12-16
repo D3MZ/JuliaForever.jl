@@ -46,7 +46,7 @@ export function suggestions(input, run, view) {
     const line = left.slice(left.lastIndexOf('\n') + 1);
     const token = line.match(/^@([^\s@]*)$/);
     const { commands, targets } = view();
-    if (/^\/[\w-]*$/.test(line) && left === input.value) {
+    if (/^\/[\w-]*$/.test(line) && (!input.value[left.length] || input.value[left.length] === '\n')) {
       const query = line.slice(1).toLowerCase();
       show(commands.filter(item => `${item.name} ${item.description}`.toLowerCase().includes(query))
         .sort((a, b) => Number(b.name.startsWith(line)) - Number(a.name.startsWith(line))), run);

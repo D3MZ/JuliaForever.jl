@@ -211,7 +211,11 @@ end
 weboutput(text::String, session) = webmarkdown(text)
 webpanel(content, session) = @htl("<section class='inline-output content-body' aria-label='Output'>$(weboutput(content, session))</section>")
 
-function webtimeline(session, display, chat, asset, grouped)
+notetext(event::Union{UserMessage,FinalResponse}) = eventtext(event)
+notetext(event::Union{ToolRequests,JSONEvent}) = event.content
+notetext(::Event) = ""
+
+function webtimeline!(lengths, session, display, chat, asset, grouped)
     items = @NamedTuple{id::String, html::String, turn::String}[]
     turn = session.id
     prompts = 0
@@ -228,7 +232,11 @@ function webtimeline(session, display, chat, asset, grouped)
         end
         if index > inherited
             content = html(webmessage(history[index], index, source, asset))
-            isempty(content) || push!(items, (; id="message-$(session.id)-$index", html=content, turn))
+            id = "message-$(session.id)-$index"
+            # Journal text has two extra notebook addresses for the surrounding line breaks.
+            text = notetext(history[index])
+            isempty(text) || (lengths[id] = length(text) + 2)
+            isempty(content) || push!(items, (; id, html=content, turn))
         end
         while position <= length(outputs) && (outputs[position].anchor <= index || index == length(session.events))
             output = outputs[position]
@@ -242,7 +250,7 @@ function webtimeline(session, display, chat, asset, grouped)
     end
     for thread in source.threads
         isempty(thread.events) && !webisrunning(thread.status) && continue
-        entries = webtimeline(thread, webdisplay(thread), chat, asset, grouped)
+        entries = webtimeline!(lengths, thread, webdisplay(thread), chat, asset, grouped)
         body = [Base.HTML(entry.html) for entry in entries if entry.turn == thread.id]
         branch = webdetails("thread-$(thread.id)", "@$(thread.id)", body, thread.status)
         content = html(@htl("<div class='tool-message thread'>$branch</div>"))
@@ -325,9 +333,10 @@ function webviews(snapshot; sessionquery="", componentquery="", componentfilter=
     modelname = isempty(snapshot.model.id) ? "Choose model" : snapshot.model.id
     display = webdisplay(selected)
     grouped = get(snapshot, :grouped, activitygrouped(Symbol(DEFAULTS.terminal.activity_style)))
-    timeline = webtimeline(selected, display, selected.id, asset, grouped)
+    entries = Dict{String,Int}()
+    timeline = webtimeline!(entries, selected, display, selected.id, asset, grouped)
     for turn in get(selected, :turns, ())
-        append!(timeline, webtimeline(turn, webdisplay(turn), selected.id, asset, grouped))
+        append!(timeline, webtimeline!(entries, turn, webdisplay(turn), selected.id, asset, grouped))
     end
     panels = webpanels(display, selected.id)
     streaming = webstreamcontent(selected.streaming, selected.id, asset)
@@ -340,7 +349,7 @@ function webviews(snapshot; sessionquery="", componentquery="", componentfilter=
         "component-count" => length(snapshot.components), "session-count" => length(snapshot.sessions), "catalogue-total" => length(snapshot.components),
         "enabled-count" => "$(count(component -> component.enabled, snapshot.components)) enabled",
     )
-    (; active=selected.id, running=webisrunning(selected.status), title, model=snapshot.model, timeline, panels, streaming, commands, targets=get(selected, :targets, ()), now_ms=time_ns() ÷ 10^6,
+    (; entries, active=selected.id, running=webisrunning(selected.status), title, model=snapshot.model, timeline, panels, streaming, commands, targets=get(selected, :targets, ()), now_ms=time_ns() ÷ 10^6,
         screen=get(snapshot, :screen, false), assets=get(snapshot, :assets, false), interactions=get(snapshot, :interactions, ()), patches=Dict(id => html(content) for (id, content) in patches))
 end
 

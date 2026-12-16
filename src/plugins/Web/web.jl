@@ -114,8 +114,12 @@ webtrack(interface, value, run) = webappend(interface, (; run=string(run), kind=
 websubmission(interface, handle::RunHandle) = (; run=webtrack(interface, handle), session=string(interface.targeted.chat(handle.session)))
 websubmission(interface, session::Session) = (; run=webtrack(interface, session), session=string(session.id))
 websubmission(interface, value) = (; run=webtrack(interface, value))
-webaccepted(interface, value) = webjson(202, websubmission(interface, value))
-webaccepted(interface, invalid::InvalidCommand) = failure(400, invalid.message)
+function webaccepted(interface, value, session, request)
+    result = websubmission(interface, value)
+    anchor!(interface, session, request, result.run)
+    webjson(202, result)
+end
+webaccepted(interface, invalid::InvalidCommand, session, request) = failure(400, invalid.message)
 webheaders(mime, cache="no-store", extra...) = ["Content-Type" => mime, "Cache-Control" => cache, "X-Content-Type-Options" => "nosniff", extra...]
 webjson(status, value) = HTTP.Response(status, webheaders("application/json"), JSON.json(value))
 failure(status, message) = webjson(status, (; error=message))
@@ -187,11 +191,13 @@ function respond(interface, ::Val{:POST}, ::Val{:runs}, request, path)
     payload = available ? submission(request, assetsource(interface.service(:assets))) : nothing
     if !available
         failure(400, "Choose an existing session.")
+    elseif !hasanchor(interface, id, request)
+        failure(400, "Save the notebook before submitting this passage.")
     elseif payload === nothing || (payload isa AbstractString && isempty(strip(payload)))
         failure(400, "Enter a message or attach a file.")
     else
         value = selected === nothing ? invokelatest(interface.submit, payload) : invokelatest(interface.targeted.submit, selected, payload)
-        webaccepted(interface, value)
+        webaccepted(interface, value, id, request)
     end
 end
 
@@ -277,7 +283,8 @@ function webviewresponse(interface, batch, selected, query, offset, waiting, rev
     snapshot = websnapshot(interface, selected; render=true)
     view = invokelatest(webviews, snapshot; sessionquery=get(query, "sessions", ""), componentquery=get(query, "components", ""), componentfilter=get(query, "filter", "All"), commandquery=get(query, "commands", ""), asset=interface.targeted.asset)
     controls = webcontrols(interface, snapshot.active, offset, snapshot.cursor)
-    webjson(200, merge(view, controls, pagechanges(interface, snapshot.active, revision), (; instance=string(interface.instance), snapshot.cursor, theme=webtheme(interface).name, notices=webnotices(interface, offset, snapshot.cursor))))
+    page = pagechanges(interface, snapshot.active, revision, view.entries)
+    webjson(200, merge(Base.structdiff(view, NamedTuple{(:entries,)}), controls, page, (; instance=string(interface.instance), snapshot.cursor, theme=webtheme(interface).name, notices=webnotices(interface, offset, snapshot.cursor))))
 end
 
 function webdeltaview(interface, selected, cursor, events, drafts, revision)

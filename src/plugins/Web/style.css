@@ -39,10 +39,14 @@
 .thread>details>summary{padding-left:0}
 .thread>details[open]>*:not(summary){padding-left:1em;border-left:1px solid var(--line)}
 .writing{min-height:1lh;white-space:pre-wrap}
-#reading:not([hidden])~textarea{position:absolute;inset:0;opacity:0;pointer-events:none;max-height:100%}
+#reading:not([hidden])~.editing{position:absolute;inset:0;opacity:0;pointer-events:none}
+.editing{position:relative;overflow:clip}
+#ink{pointer-events:none;user-select:none}
+#ink:after{content:"\200b"}
+.writing .agent{color:var(--text-bright)}
 .composer-area{position:relative;min-width:0}
 .composer{position:relative}
-.composer textarea:focus-visible{outline:none}.composer textarea{display:block;resize:none;overflow:hidden;background:none;border:0;width:100%;padding:0;min-height:1lh;outline:none;line-height:inherit;letter-spacing:inherit;color:var(--text);caret-color:var(--accent);white-space:pre-wrap;overflow-wrap:anywhere}
+.composer textarea:focus-visible{outline:none}.composer textarea{position:absolute;left:0;display:block;resize:none;overflow:hidden;background:none;border:0;width:100%;padding:0;min-height:1lh;outline:none;line-height:inherit;letter-spacing:inherit;color:transparent;caret-color:var(--accent);white-space:pre-wrap;overflow-wrap:anywhere}
 .composer-toolbar{position:absolute;display:flex;right:0;bottom:calc(.81em - 22px);background:var(--bg);border-radius:12px}
 @media(hover:hover){
   .composer-toolbar:not(:hover,:focus-within,:has(#stop-button:not([hidden]),[aria-pressed=true])){opacity:0}
@@ -65,7 +69,6 @@
 .activity-toggle:before,.invoked.running:before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor;opacity:.65}
 .activity-toggle:hover:before,.activity-toggle[aria-expanded=true]:before{opacity:1;box-shadow:0 0 0 3px var(--bg),0 0 0 4px currentColor}
 .invoked.running:before{position:absolute;right:calc(100% + min(22px,var(--edge) / 2) - 3px);top:.72em;background:var(--accent);animation:pulse 1.2s ease infinite}
-.writing.invoked{margin-bottom:.35em}
 #messages>div:has(> .message .reply-gallery:only-child){margin-top:.78em}
 .run-line:has(.status-dot:is([data-status=Ready],[data-status=Complete])){display:none}
 .run-state{display:inline-flex;gap:8px;align-items:center}

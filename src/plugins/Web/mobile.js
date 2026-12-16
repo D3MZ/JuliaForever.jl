@@ -1,5 +1,5 @@
 import { plainMessage } from './workspace.js';
-import { clearRecovery, recovery } from './notebook.js';
+import { clearRecovery, recovery, paint } from './notebook.js';
 
 const find = selector => document.querySelector(selector);
 
@@ -88,10 +88,11 @@ export function preview(entry, chats, select) {
     el.style.order = order;
     reader.append(el);
   }
-  for (const { text, order } of recovery(entry.active, entry.expires)?.rows ?? entry.rows ?? []) {
+  for (const { text, order, spans } of recovery(entry.active, entry.expires)?.rows ?? entry.rows ?? []) {
     const el = document.createElement('div');
     el.className = 'writing';
     el.textContent = text;
+    if (spans) paint(el, text, spans);
     el.style.order = order;
     reader.append(el);
   }

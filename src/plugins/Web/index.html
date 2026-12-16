@@ -57,7 +57,10 @@
         <form class="composer" id="composer">
           <label class="visually-hidden" for="message">Note</label>
           <div id="reading" class="writing content-body" hidden></div>
-          <textarea id="message" name="prompt" rows="1" disabled spellcheck="false" autocomplete="off" aria-autocomplete="list" aria-controls="suggestions" aria-keyshortcuts="Meta+Enter Control+Enter"></textarea>
+          <div class="editing">
+            <div class="writing" id="ink" aria-hidden="true"></div>
+            <textarea id="message" name="prompt" rows="1" disabled spellcheck="false" autocomplete="off" aria-autocomplete="list" aria-controls="suggestions" aria-keyshortcuts="Meta+Enter Control+Enter"></textarea>
+          </div>
           <div id="suggestions" role="listbox" hidden></div>
           <input id="attachment-input" type="file" multiple hidden>
           <ul id="draft-files" class="draft-files" aria-label="Draft attachments" hidden></ul>

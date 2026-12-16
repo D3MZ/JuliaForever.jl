@@ -152,7 +152,7 @@ function apply(view) {
   for (const notice of view.notices ?? []) notify(notice);
   panel.apply(view);
   if (switched || changed) scrolldown();
-  find('#jump-bottom').hidden = following;
+  find('#jump-bottom').hidden = following || transcript.scrollHeight <= transcript.clientHeight;
   connect(true);
   cachePage(switched);
 }
@@ -218,14 +218,18 @@ async function submit(event) {
   }
   const action = !drafts.value().files.length && current.commands.some(item => item.name === text.trim().split(/\s/)[0]);
   const staged = drafts.stage(target, text);
-  const attach = book.stage(action);
+  const anchor = book.stage(action);
   outbox.set(target, staged);
-  following = true;
+  following = book.atEnd;
   controls();
   scrolldown();
   try {
-    const { session, run } = await request('/runs', { method: 'POST', ...submission(staged) }, target);
-    attach(run);
+    const payload = submission(staged);
+    if (anchor) {
+      await book.save(target);
+      payload.headers = { ...payload.headers, 'X-JF-Anchor': encodeURIComponent(anchor) };
+    }
+    const { session } = await request('/runs', { method: 'POST', ...payload }, target);
     drafts.release(staged);
     if (selected === target && session && session !== target) await select(session).catch(error => notify(error.message, true));
   } catch (error) {
@@ -342,6 +346,13 @@ document.addEventListener('keydown', event => {
     if (dialog) { event.preventDefault(); dialog.close(); return; }
     if (document.activeElement === find('#microphone') || !find('#sidebar').inert) message.focus({ preventScroll: true });
     sidebar(false);
+  }
+  if (shortcut && event.key.toLowerCase() === 'a' && !event.altKey && !event.shiftKey && !message.disabled &&
+      (event.target === message || event.target === document.body || event.target === transcript)) {
+    event.preventDefault();
+    palette.hide();
+    message.focus({ preventScroll: true });
+    message.select();
   }
   if (shortcut && event.key === '\\' && !dialogs.some(dialog => dialog.open)) {
     event.preventDefault();
