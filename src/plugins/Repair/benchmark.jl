@@ -1,16 +1,8 @@
-struct VerifiedRepair{E}
-    title::String
-    changes::Vector{SourceChange}
-    attempts::Int
-    evidence::E
+function measure(trace, ::Union{Val{:failure},Val{:issue}}, reproduce, validate)
+    started = time_ns()
+    value = reproduce()
+    (; duration_ns=time_ns() - started, value, eligible=value isa Bool)
 end
-
-struct Exhausted
-    attempts::Int
-    evidence::Vector{Symbol}
-end
-
-workload(::RuntimeTrace) = "Define reproduce() returning (interface::JuliaForever.Web, request::JuliaForever.HTTP.Request) for the affected route. The harness times JuliaForever.respond(interface, request). Define validate(response) to return a deterministic result without IDs or timestamps."
 
 function measure(trace, ::Val{:slow}, reproduce, validate)
     interface, request = reproduce()
@@ -35,60 +27,92 @@ frametime(frame, ::Val{:schedule}) = max(frame.interval, frame.input)
 
 function benchmark(trace, reproduce, validate)
     result = measure(trace, Val(Symbol(trace.trigger)), reproduce, validate)
-    digest = bytes2hex(sha256(JSON.json(result.value)))
-    save!("measurement.json", (; result.duration_ns, digest, eligible=result.eligible && !isnothing(result.value)))
+    save!("measurement.json", (; result.duration_ns, digest=digest(result.value), eligible=result.eligible && !isnothing(result.value)))
 end
 
-function measurements(runtime, source, patch, script, payload, settings)
+function trial(attempt, source, patch, name, code; credentials=Dict{String,String}(), prepare=identity)
+    settings = repairoptions(attempt)
     mktempdir() do root
         apply!(snapshot(source, root), patch)
-        write(joinpath(root, "reproduce.jl"), script)
-        write(joinpath(root, "trace.json"), payload)
-        code = """
-        using JuliaForever
-        trace = JuliaForever.jsoninput(read("trace.json", String))
-        include("reproduce.jl") do expression
-            expression == :(reproduce()) ? :(JuliaForever.benchmark(trace, reproduce, @isdefined(validate) ? validate : nothing)) : expression
-        end
-        """
+        prepare(root)
+        log = artifact(attempt, "$name.log")
+        process = runisolated(attempt.worker.runtime, root, code, settings.repair_seconds, log; credentials)
         file = joinpath(root, "measurement.json")
-        map(1:settings.benchmark_samples) do _
-            rm(file; force=true)
-            runisolated(runtime, root, code, settings.request_seconds)
-            jsoninput(read(file, String))
+        measured = success(process) && isfile(file) && !islink(file)
+        output = measured ? "" : prefixbytes(read(log, String), settings.diagnosis_bytes)
+        (; process.exitcode, process.termsignal, output, result=measured ? readjson(file) : nothing)
+    end
+end
+
+function measurements(attempt, source, patch, stage)
+    code = """
+        using JuliaForever
+        include("reproduce.jl")
+        JuliaForever.benchmark(JuliaForever.readjson("trace.json"), reproduce, @isdefined(validate) ? validate : nothing)
+    """
+    function prepare(root)
+        cp(artifact(attempt, "reproduce.jl"), joinpath(root, "reproduce.jl"))
+        save!(joinpath(root, "trace.json"), attempt.trace)
+    end
+    [trial(attempt, source, patch, "$stage-$n", code; prepare) for n in 1:repairoptions(attempt).benchmark_samples]
+end
+
+eligible(sample) = sample.result !== nothing && sample.result.eligible
+function reproduces(trace, sample)
+    if trace.trigger == "failure"
+        !iszero(sample.exitcode) && occursin(trace.exception, sample.output) && occursin(first(trace.stack), sample.output)
+    elseif trace.trigger == "issue"
+        eligible(sample) && sample.result.digest == digest(false)
+    else
+        eligible(sample) && sample.result.duration_ns > trace.limit_ns
+    end
+end
+
+function baseline!(attempt, source)
+    samples = measurements(attempt, source, (), :before)
+    sha = bytes2hex(sha256(read(artifact(attempt, "reproduce.jl"))))
+    passed = !isempty(samples) && all(sample -> reproduces(attempt.trace, sample), samples)
+    decision!(attempt, :baseline, passed, (; sha, samples))
+end
+
+function replay!(attempt, source)
+    baseline = readjson(artifact(attempt, "baseline.json")).evidence
+    after = measurements(attempt, source, candidate(attempt), :after)
+    limit = attempt.trace.limit_ns
+    expected = isnothing(limit) ? digest(true) : first(baseline.samples).result.digest
+    stable = isnothing(limit) || all(sample -> sample.result.digest == expected, baseline.samples)
+    passed = stable && all(after) do sample
+        eligible(sample) && sample.result.digest == expected && (isnothing(limit) || 0 < sample.result.duration_ns <= limit)
+    end
+    decision!(attempt, :replay, passed, (; baseline, after, expected, limit))
+end
+
+function benchmarks!(attempt, source)
+    options = repairoptions(attempt)
+    code = """
+        include("refactor.jl")
+        results = mktempdir(root -> benchmark(root, $(options.benchmark_samples)))
+        JuliaForever.save!("measurement.json", [(; row.name, row.nanoseconds, row.bytes) for row in results])
+    """
+    prepare = root -> cp(joinpath(source, "scripts", "benchmark", "refactor.jl"), joinpath(root, "refactor.jl"))
+    before = trial(attempt, source, (), "reference", code; prepare)
+    after = trial(attempt, source, candidate(attempt), "candidate", code; prepare)
+    factor = 1 + options.benchmark_regression_percent // 100
+    passed = !isnothing(before.result) && !isnothing(after.result) && !isempty(before.result) &&
+        length(before.result) == length(after.result) && all(zip(before.result, after.result)) do (a, b)
+            a.name == b.name && 0 < b.nanoseconds <= a.nanoseconds * factor && 0 <= b.bytes <= a.bytes * factor
         end
-    end
+    decision!(attempt, :benchmarks, passed, (; before, after, options.benchmark_regression_percent))
 end
 
-function assess(before, after, limit)
-    reference = first(after).digest
-    if !all(sample -> sample.eligible && sample.duration_ns > limit, before)
-        :not_reproduced
-    elseif !all(sample -> sample.eligible && sample.digest == reference, after)
-        :incorrect_result
-    elseif !all(sample -> sample.digest == reference, before)
-        :changed_result
-    elseif all(sample -> 0 < sample.duration_ns <= limit, after)
-        :verified
-    else
-        :over_budget
-    end
-end
-
-function verify(runtime, source, work, trace, payload, settings, attempt)
-    patch = changes(source, work)
-    file = joinpath(work, "reproduce.jl")
-    if isempty(patch)
-        (; reason=:no_change)
-    elseif isfile(file) && !islink(file)
-        script = read(file, String)
-        before = measurements(runtime, source, (), script, payload, settings)
-        after = measurements(runtime, source, patch, script, payload, settings)
-        reason = assess(before, after, budget(trace, settings))
-        evidence = (; reproducer_sha256=bytes2hex(sha256(script)), before_ns=map(sample -> sample.duration_ns, before),
-            after_ns=map(sample -> sample.duration_ns, after), result_sha256=first(after).digest)
-        reason === :verified ? VerifiedRepair("Fix " * incidenttitle(trace), patch, attempt, evidence) : (; reason, evidence)
-    else
-        (; reason=:missing_reproducer)
-    end
+function live!(attempt, source)
+    options = repairoptions(attempt)
+    code = """
+        using JuliaForever
+        samples = mktempdir(root -> JuliaForever.observeapp(root, $(options.benchmark_samples)))
+        JuliaForever.save!("measurement.json", samples)
+    """
+    live = trial(attempt, source, candidate(attempt), "live", code)
+    passed = !isnothing(live.result) && length(live.result) == options.benchmark_samples && healthy(live.result, options)
+    decision!(attempt, :live, passed, live)
 end

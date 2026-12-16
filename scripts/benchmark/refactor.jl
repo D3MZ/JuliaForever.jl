@@ -78,4 +78,6 @@ function main(output, samples)
     result
 end
 
-main(ARGS[1], parse(Int, get(ARGS, 2, "21")))
+if abspath(PROGRAM_FILE) == @__FILE__
+    main(ARGS[1], parse(Int, get(ARGS, 2, "21")))
+end

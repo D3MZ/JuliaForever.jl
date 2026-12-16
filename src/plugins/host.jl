@@ -84,6 +84,7 @@ end
 observehost!(host, notice) = publishhost!(host, notice)
 function observehost!(host, notice::Notice{RunHandle})
     updatehost!(host, state -> remember(state, notice.value))
+    monitor!(repairsink(host), notice.value.task)
     publishhost!(host, notice)
 end
 

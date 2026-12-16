@@ -1,0 +1,169 @@
+name: Verified repair
+run-name: Repair PR ${{ inputs.pull }} at ${{ inputs.head }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      pull:
+        required: true
+        type: string
+      head:
+        required: true
+        type: string
+      base:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verified-repair
+  cancel-in-progress: false
+
+env:
+  JULIA_NUM_THREADS: '4,1'
+  JF_REPAIR: '1'
+  JULIA_VERSION: '1.14.0-beta2'
+
+jobs:
+  verify:
+    if: github.ref_name == github.event.repository.default_branch && github.sha == inputs.base
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.head }}
+          persist-credentials: false
+      - uses: julia-actions/setup-julia@da908477b5db94c10ffce8cfea9f2b3b9d5db687
+        with:
+          version: ${{ env.JULIA_VERSION }}
+      - run: julia --project -e 'using Pkg; Pkg.instantiate()'
+      - run: julia --project scripts/benchmark/refactor.jl benchmarks.json
+      - run: julia --project -m JuliaForever --observe observations.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: observations-${{ matrix.os }}
+          path: |
+            benchmarks.json
+            observations.json
+
+  merge:
+    needs: verify
+    environment: repair-merge
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      checks: read
+      statuses: read
+    outputs:
+      sha: ${{ steps.merge.outputs.sha }}
+    steps:
+      - id: merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ inputs.pull }}
+          HEAD_SHA: ${{ inputs.head }}
+          BRANCH: ${{ github.event.repository.default_branch }}
+        shell: bash
+        run: |
+          gh pr checks "$PR" --watch --fail-fast
+          gh api --paginate --slurp "repos/$GH_REPO/pulls/$PR/files" | jq -e '
+            flatten | length > 0 and all(.[];
+              (.status == "added" or .status == "modified") and
+              (.filename | test("^(src|ext)/(?!plugins/Repair/)([\\w-]+/)*[\\w-]+\\.(jl|js|css|html)$"; "i")))'
+          gh api "repos/$GH_REPO/pulls/$PR" | jq -e '
+            .state == "open" and (.draft | not) and .mergeable_state == "clean" and
+            .head.repo.full_name == env.GH_REPO and .head.ref == ("jf/repair-" + env.HEAD_SHA) and
+            .head.sha == env.HEAD_SHA and .base.ref == env.BRANCH and .base.sha == env.GITHUB_SHA'
+          gh api -X PUT "repos/$GH_REPO/pulls/$PR/merge" -f sha="$HEAD_SHA" -f merge_method=squash |
+            jq -er 'select(.merged) | "sha=\(.sha)"' >> "$GITHUB_OUTPUT"
+
+  canary:
+    needs: merge
+    environment: repair-canary
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.merge.outputs.sha }}
+          persist-credentials: false
+      - uses: julia-actions/setup-julia@da908477b5db94c10ffce8cfea9f2b3b9d5db687
+        with:
+          version: ${{ env.JULIA_VERSION }}
+      - name: Deploy the merged binary and observe live traffic
+        shell: bash
+        env:
+          JF_BIN_DIR: ${{ runner.temp }}/canary/bin
+          JF_INSTALL_DIR: ${{ runner.temp }}/canary/jf
+          JF_CPU_TARGET: generic
+          MERGED: ${{ needs.merge.outputs.sha }}
+          PLATFORM: ${{ matrix.os }}
+        run: |
+          scripts/install-jf
+          "$JF_BIN_DIR/jf" --observe observations.json
+          jq -e 'length > 0 and all(.[]; .correct and (.terminal.lagged | not))' observations.json
+          tar -C "$JF_INSTALL_DIR/releases" -czf "jf-$PLATFORM.tar.gz" "$MERGED"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: canary-${{ matrix.os }}
+          path: |
+            observations.json
+            ${{ runner.temp }}/canary/jf/build-*.log
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: binary-${{ matrix.os }}
+          path: jf-*.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+
+  release:
+    name: Release
+    needs: [merge, canary]
+    environment: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: binary-*
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          MERGED: ${{ needs.merge.outputs.sha }}
+        run: |
+          sha256sum jf-*.tar.gz > SHA256SUMS
+          gh release create "jf-$MERGED" --target "$MERGED" --generate-notes jf-*.tar.gz SHA256SUMS
+
+  rollback:
+    needs: [merge, canary]
+    if: always() && needs.merge.result == 'success' && needs.canary.result != 'success'
+    environment: repair-merge
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          MERGED: ${{ needs.merge.outputs.sha }}
+          BRANCH: ${{ github.event.repository.default_branch }}
+        shell: bash
+        run: |
+          tree=$(gh api "repos/$GH_REPO/git/commits/$GITHUB_SHA" --jq .tree.sha)
+          revert=$(gh api -X POST "repos/$GH_REPO/git/commits" -f message="Roll back canary $MERGED" -f tree="$tree" -f "parents[]=$MERGED" --jq .sha)
+          gh api -X PATCH "repos/$GH_REPO/git/refs/heads/$BRANCH" -f sha="$revert" -F force=false

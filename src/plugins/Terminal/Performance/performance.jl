@@ -194,7 +194,6 @@ signature(trace::FrameTrace) = (phase(trace.phase), trace.figure === :none ? :fr
 incidenttitle(trace::FrameTrace) = "JF $(phase(trace.phase)) frame $(trace.trigger) during $(trace.stage)"
 sessiononly(trace::FrameTrace) = trace.phase === InlineFrames
 budget(trace::FrameTrace, settings) = trace.budget
-workload(::FrameTrace) = "Define reproduce() returning (frames, result): actual FrameTiming samples covering the affected phase of a headless terminal run and a deterministic correctness result. The harness measures the worst affected stage from those frames."
 
 function mitigation(trace::FrameTrace)
     if trace.phase === InlineFrames

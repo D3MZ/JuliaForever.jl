@@ -31,7 +31,7 @@ function sources(root)
 end
 
 function editable(path)
-    path == "src/defaults.toml" || occursin(r"\A(?:src|ext)/(?!plugins/Repair/)(?:[\w-]+/)*[\w-]+\.(?:jl|js|css|html)\z", path)
+    occursin(r"\A(?:src|ext)/(?!plugins/Repair/)(?:[\w-]+/)*[\w-]+\.(?:jl|js|css|html)\z"i, path)
 end
 
 function changes(source, work)
@@ -62,7 +62,7 @@ function isolate(::Val{:Darwin}, command, runtime, root, network)
     profile = """
     (version 1)
     (allow default)
-    (deny file-read-data (subpath $(repr(homedir()))))
+    (deny file-read-data (subpath $(repr(homedir()))) (subpath $(repr(realpath(tempdir())))))
     (allow file-read-data $readable)
     (deny file-write*)
     (allow file-write* (subpath $(repr(root))) (literal "/dev/null"))
@@ -81,19 +81,15 @@ function isolate(::Val{:Linux}, command, runtime, root, network)
     `bwrap --die-with-parent --unshare-all $access --ro-bind / / --dev /dev --proc /proc --tmpfs $(homedir()) --tmpfs /tmp $mounts --bind $root $root --chdir $root $command`
 end
 
-function runisolated(runtime, directory, code, seconds; credentials=Dict{String,String}())
+function runisolated(runtime, directory, code, seconds, log; credentials=Dict{String,String}())
     root = realpath(directory)
     depot = join((joinpath(root, ".depot"), runtime.depots...), ':')
     env = Dict("HOME" => root, "PATH" => dirname(runtime.julia) * ":" * ENV["PATH"], "TMPDIR" => root,
         "JULIA_DEPOT_PATH" => depot, "JULIA_LOAD_PATH" => "@:@stdlib", "JF_REPAIR" => "1")
     command = `$(runtime.julia) --startup-file=no --project=. -e $code`
     isolated = isolate(Val(Sys.KERNEL), command, runtime, root, !isempty(credentials))
-    process = run(setenv(Cmd(isolated; detach=Sys.isunix()), merge(env, credentials); dir=root); wait=false)
-    timer = Timer(_ -> process_running(process) && killshell(process, Val(Sys.isunix())), seconds)
-    try
-        wait(process)
+    open(log, "w") do io
+        process, _ = shellrun(setenv(isolated, merge(env, credentials); dir=root), io, seconds)
         process
-    finally
-        close(timer)
     end
 end
