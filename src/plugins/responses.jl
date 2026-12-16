@@ -101,7 +101,11 @@ const RESPONSE_TERMINALS = ("response.completed", "response.done", "response.inc
     affinity = cacheheaders(cacheaffinity(Val(model.protocol), request))
     headers = streamheaders(auth..., affinity...)
     body = JSON.json(merge(requestbody(request), (stream=true, store=false)))
-    settings = getfield(request, :responses)
+    response = responseitems(url, headers, body, getfield(request, :responses), emit; post)
+    responsesreply(model, response)
+end
+
+function responseitems(url, headers, body, settings, emit; post=HTTP.post)
     completed = NamedTuple[]
     receive = receiver(emit) do chunk
         kind = chunk.type
@@ -110,7 +114,7 @@ const RESPONSE_TERMINALS = ("response.completed", "response.done", "response.inc
     end
     post(url; headers, body, sse_callback=receive, cookies=false, retry=false, redirect=false,
         connect_timeout=settings.connect_timeout_seconds, request_timeout=settings.request_timeout_seconds, read_idle_timeout=settings.read_idle_timeout_seconds)
-    responsesreply(model, streamresponse(Responses(), completed))
+    streamresponse(Responses(), completed)
 end
 
 provider(::Union{OpenAI,OpenRouter}, request, emit) = responsesstream(request, emit)

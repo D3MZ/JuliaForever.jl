@@ -46,9 +46,20 @@ accounts = [
 ]
 
 [search]
-kimi-coding = { endpoint = "https://api.kimi.com/coding/v1/search", query = "text_query", parameters = { limit = 5, enable_page_crawling = false, timeout_seconds = 30 }, results = ["search_results"] }
-minimax = { endpoint = "https://api.minimax.io/v1/coding_plan/search", query = "q", results = ["organic"] }
-minimax-cn = { endpoint = "https://api.minimaxi.com/v1/coding_plan/search", query = "q", results = ["organic"] }
+moonshotai = { api = "index", endpoint = "https://api.moonshot.ai/v1/tools/search", query = "text_query", results = ["search_results"] }
+moonshotai-cn = { api = "index", endpoint = "https://api.moonshot.cn/v1/tools/search", query = "text_query", results = ["search_results"] }
+kimi-coding = { api = "index", endpoint = "https://api.kimi.com/coding/v1/search", query = "text_query", parameters = { limit = 5, enable_page_crawling = false, timeout_seconds = 30 }, results = ["search_results"] }
+minimax = { api = "index", endpoint = "https://api.minimax.io/v1/coding_plan/search", query = "q", results = ["organic"] }
+minimax-cn = { api = "index", endpoint = "https://api.minimaxi.com/v1/coding_plan/search", query = "q", results = ["organic"] }
+qwen-token-plan = { api = "qwen" }
+qwen-token-plan-cn = { api = "qwen" }
+qwen-token-plan-individual = { api = "qwen" }
+qwen-token-plan-individual-cn = { api = "qwen" }
+zai = { api = "mcp", endpoint = "https://api.z.ai/api/mcp/web_search_prime/mcp" }
+zai-coding-cn = { api = "mcp", endpoint = "https://open.bigmodel.cn/api/mcp/web_search_prime/mcp" }
+
+[mcp]
+protocol = "2025-06-18"
 
 [github-copilot]
 client_id = "Iv1.b507a08c87ecfe98"

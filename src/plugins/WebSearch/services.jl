@@ -5,17 +5,6 @@ end
 searchtool(role, name) = capabilities(Capability(role, role, "Search the web with $name. Returns source links and excerpts.", WebQuery; execution=ParallelTools()))
 componenttools(::Type{WebSearch}) = searchtool(:web_search, "the connected plan")
 
-function isavailable(::WebSearch, settings)
-    (; protocol, endpoint) = settings.model
-    haskey(ACCOUNT_SETTINGS.search, protocol) && protocol == settings.authentication.protocol && rstrip(endpoint, '/') == defaultendpoint(Val(protocol))
-end
-
-function (::WebSearch)(request::ToolRequest{WebQuery})
-    (; plugins, settings) = request.run.agent
-    service = ACCOUNT_SETTINGS.search[settings.model.protocol]
-    search(service, plugins.authentication(settings.authentication), request.arguments.query, settings.responses)
-end
-
 struct SearchService{P,S}
     provider::P
     service::S
@@ -40,10 +29,14 @@ function (index::SearchService)(request::ToolRequest{WebQuery})
     search(index.service, searchheaders(index.provider, index.key), request.arguments.query, request.run.agent.settings.responses)
 end
 
-function search(service, headers, query, settings)
-    body = JSON.json((; get(service, :parameters, (;))..., Symbol(service.query) => query))
-    response = HTTP.post(service.endpoint; headers=["Content-Type" => "application/json", headers...], body,
+function searchpost(service, headers, body, settings)
+    HTTP.post(service.endpoint; headers=["Content-Type" => "application/json", headers...], body=JSON.json(body),
         cookies=false, redirect=false, retry=false, connect_timeout=settings.connect_timeout_seconds, read_idle_timeout=settings.read_idle_timeout_seconds, request_timeout=settings.request_timeout_seconds)
+end
+
+function search(service, headers, query, settings)
+    body = (; get(service, :parameters, (;))..., Symbol(service.query) => query)
+    response = searchpost(service, headers, body, settings)
     hits = foldl(getindex, service.results; init=JSON.parse(response.body))
     String[excerpt(hit) for hit in hits]
 end
