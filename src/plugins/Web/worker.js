@@ -12,5 +12,11 @@ self.addEventListener('activate', event => event.waitUntil((async () => {
 self.addEventListener('fetch', event => {
   const request = event.request, url = new URL(request.url);
   if (url.origin !== location.origin || request.method !== 'GET' || !files.includes(url.pathname)) return;
-  event.respondWith(caches.open(name).then(async cache => await cache.match(url.pathname) ?? fetch(request)));
+  // The installed worker can outlive the server build. Revalidate the shell
+  // against the running server before using the last complete offline copy.
+  event.respondWith(fetch(request).catch(async error => {
+    const file = await caches.match(url.pathname, { cacheName: name });
+    if (!file) throw error;
+    return file;
+  }));
 });

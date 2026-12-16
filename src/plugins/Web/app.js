@@ -158,7 +158,7 @@ function apply(view) {
 }
 
 function cachePage(switched) {
-  if (!remote || expires) remember(current, expires, book.rows, switched).catch(console.error);
+  if (!remote || expires) remember(current, expires, book, switched).catch(console.error);
 }
 
 function viewpath(waiting = false, bootstrap = false) {
@@ -422,23 +422,24 @@ async function cached(id) {
     if (connected || closing || selected !== id) return;
     selected = entry.active;
     drafts.select(selected);
-    if (entry.theme) appearance.sync(entry.theme);
+    if (!navigator.onLine && entry.theme) appearance.sync(entry.theme);
     preview(entry, chats, id => { sidebar(false); select(id); });
     if (entry.expires) expireAt(entry.expires);
     showAuthorized();
-    connect(false);
     scrolldown();
   });
 }
 async function start() {
   if (!navigator.onLine) {
     connect(false);
+    cached(selected).catch(console.error);
     window.addEventListener('online', start, { once: true });
     return;
   }
   try {
     await claim();
     if (!selected) selected = await lastChat().catch(() => '') || '';
+    if (!remote && selected && !find('#cached')) cached(selected).catch(console.error);
     await bootstrap();
     follow();
   } catch (error) {
@@ -450,5 +451,4 @@ async function start() {
     }
   }
 }
-if (remote && navigator.onLine) start();
-else cached(selected).catch(console.error).finally(start);
+start();

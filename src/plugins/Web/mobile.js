@@ -1,4 +1,3 @@
-import { plainMessage } from './workspace.js';
 import { clearRecovery, recovery, paint } from './notebook.js';
 
 const find = selector => document.querySelector(selector);
@@ -31,23 +30,52 @@ export function mobile(sidebar, scrolldown) {
   }, { passive: true });
 }
 
-// The offline reader stores plain notebook text and completed messages, not HTML,
-// tool arguments, pending decisions, command drafts, pairing links or event cursors.
+// Preserve the server's block structure without replaying HTML, links or actions.
+const elements = new Set('p br hr h1 h2 h3 h4 h5 h6 blockquote aside strong em sup code pre div span ul ol li table thead tbody tr th td figure figcaption meter'.split(' '));
+const styles = new Set('table-scroll code-block code-heading markdown-note reply-visual reply-bars visual-reading visual-source visual-notice'.split(' '));
+const outlines = new WeakMap();
+
+function outline(node) {
+  if (node.nodeType === Node.TEXT_NODE) return node.data;
+  if (node.localName === 'img') return node.alt;
+  if (node.localName === 'button') return '';
+  if (node.localName === 'meter') return { tag: 'meter', max: node.max, value: node.value };
+  return { tag: node.localName, classes: [...node.classList], children: Array.from(node.childNodes, outline) };
+}
+
+function blocks(body) {
+  if (!body?.querySelector(':not(p)')) return;
+  if (!outlines.has(body)) outlines.set(body, Array.from(body.childNodes, outline));
+  return outlines.get(body);
+}
+
+function restore(node) {
+  if (typeof node === 'string') return node;
+  const el = document.createElement(elements.has(node.tag) ? node.tag : 'span');
+  if (node.tag === 'meter') {
+    el.max = node.max;
+    el.value = node.value;
+  } else {
+    el.classList.add(...node.classes.filter(name => styles.has(name)));
+    el.append(...node.children.map(restore));
+  }
+  return el;
+}
+
 const store = 'jf-conversations';
 const key = id => `/cached/${encodeURIComponent(id)}`;
+// Legacy snapshots stored replies separately, even after deletion from the notebook.
+const readable = entry => entry?.rows && !entry.messages?.length && (!entry.expires || entry.expires * 1000 > Date.now());
 export async function forget() {
   clearRecovery();
   if ('caches' in window) await caches.delete(store);
 }
-export async function remember(view, expires, rows, switched) {
+export async function remember(view, expires, book, switched) {
   if (!('caches' in window)) return;
-  const { active, title } = view;
-  const messages = [...document.querySelectorAll('#messages > div > [data-message-type]:not([hidden],.files-only)')].map(article => ({
-    user: article.dataset.messageType === 'UserMessage', text: article.querySelector('.content-body')?.textContent,
-    order: article.parentElement.style.order,
-  })).filter(message => message.text);
+  const { active, title, theme } = view;
+  const snapshot = Response.json({ active, title, theme, rows: book.rows(blocks), expires });
   const cache = await caches.open(store);
-  await cache.put(key(active), Response.json({ active, title, theme: view.theme, messages, rows, expires }));
+  await cache.put(key(active), snapshot);
   if (switched) await cache.put('/last', Response.json(active));
 }
 export async function lastChat() {
@@ -59,10 +87,10 @@ export async function reopen(id, show) {
   const active = id || await lastChat();
   if (!active) return;
   const entry = await (await cache.match(key(active)))?.json();
-  if (!entry || entry.expires && entry.expires * 1000 <= Date.now()) return;
+  if (!readable(entry)) return;
   const keys = await cache.keys();
   const chats = await Promise.all(keys.filter(item => item.url.includes('/cached/')).map(async item => (await cache.match(item)).json()));
-  show(entry, chats.filter(chat => !chat.expires || chat.expires * 1000 > Date.now()));
+  show(entry, chats.filter(readable));
 }
 export function preview(entry, chats, select) {
   find('#session-count').textContent = chats.length;
@@ -83,16 +111,12 @@ export function preview(entry, chats, select) {
   const reader = document.createElement('div');
   reader.className = 'messages';
   reader.id = 'cached';
-  for (const { text, user, order } of entry.messages) {
-    const el = plainMessage(text, user);
-    el.style.order = order;
-    reader.append(el);
-  }
-  for (const { text, order, spans } of recovery(entry.active, entry.expires)?.rows ?? entry.rows ?? []) {
+  for (const { text, order, spans, blocks } of recovery(entry.active, entry.expires)?.rows ?? entry.rows) {
     const el = document.createElement('div');
-    el.className = 'writing';
+    el.className = 'writing content-body';
     el.classList.toggle('passage', order > 2 && spans?.[0]?.start !== 0);
-    el.textContent = text;
+    if (blocks) el.append(...blocks.map(restore));
+    else el.textContent = text;
     if (spans) paint(el, text, spans);
     el.style.order = order;
     reader.append(el);

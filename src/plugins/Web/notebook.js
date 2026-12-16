@@ -3,7 +3,16 @@ import { Page, boundary } from './page.js';
 const find = selector => document.querySelector(selector);
 const directive = text => /(?:^|\n)([/@][^\s/@]*(?:[ \t].*)?)$/.exec(text)?.[1];
 const key = session => 'jf-pending:' + session;
-const rows = book => Array.from(book.rows.values(), row => ({ text: row.text, order: row.order * 2, spans: authors([row]) }));
+function original(book, row) {
+  const entry = book.entries.get(row.chars[0]?.entry);
+  if (entry?.text === row.text) return entry.body;
+}
+
+function rows(book, format) {
+  return Array.from(book.rows.values(), row => ({
+    text: row.text, order: row.order * 2, spans: authors([row]), blocks: format?.(original(book, row)),
+  }));
+}
 
 function authors(rows) {
   const spans = [];
@@ -198,15 +207,14 @@ export function notebook(input, client, request, notify, changed, disconnected) 
     paint(el, text, spans);
     if (toggle) el.append(toggle);
     if (!online || !text) { el.row = null; return; }
-    const entry = page.entries.get(row.chars[0]?.entry);
-    const original = entry?.text === text && entry.body;
+    const body = original(page, row);
     function format(body) {
       if (el.row !== row || !body.querySelector(':not(p)')) return;
       el.replaceChildren(body, ...el.querySelectorAll(':scope > .activity-toggle'));
       paint(el, text, spans);
       align();
     }
-    if (original) format(original.cloneNode(true));
+    if (body) format(body.cloneNode(true));
     else request('/markdown', { method: 'POST', body: text }).then(({ html }) => {
       const template = document.createElement('template');
       template.innerHTML = html;
@@ -486,7 +494,7 @@ export function notebook(input, client, request, notify, changed, disconnected) 
       if (book.pending.length) throw new Error('Save the notebook before submitting this passage.');
     },
     forget() { pages.clear(); },
-    get rows() { return rows(page); },
+    rows(format) { return rows(page, format); },
     revision(session) { return pages.get(session)?.revision ?? 0; },
     apply(view, expires) {
       const initial = page?.session !== view.active;
