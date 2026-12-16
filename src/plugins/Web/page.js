@@ -83,12 +83,13 @@ export class Page {
   // Lay out each completed answer immediately before its submission break.
   // Deleted characters remain addressable by edits from a disconnected device.
   layout() {
-    const replies = new Map(), prefix = [];
+    const replies = new Map(), prompts = new Map(), prefix = [];
     for (const atom of this.turns.values()) replies.set(atom, []);
     for (const entry of this.entries.values()) {
       const anchor = this.turns.get(entry.turn);
       if (!anchor) prefix.push(entry);
       else if (entry.agent) replies.get(anchor).push(entry);
+      else prompts.set(anchor, entry);
     }
     this.rows.clear();
     this.text = '';
@@ -127,6 +128,7 @@ export class Page {
       const entries = replies.get(atom);
       if (entries) {
         atom.prompt = row;
+        row.prompt = prompts.get(atom);
         replies.delete(atom);
         stack.push(atom);
         for (let i = entries.length - 1; i >= 0; --i) push(entries[i], true);

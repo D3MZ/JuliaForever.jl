@@ -1,3 +1,5 @@
+using CodecZlib: GzipCompressor
+
 include("workspace.jl")
 include("notebook.jl")
 include("assets.jl")
@@ -186,9 +188,17 @@ end
 
 function respond(interface, ::Val{:POST}, ::Val{:runs}, request, path)
     id = websessionid(request)
-    payload = submission(request, assetsource(interface.service(:assets)))
-    value = isempty(id) ? invokelatest(interface.submit, payload) : invokelatest(interface.targeted.submit, Symbol(id), payload)
-    webaccepted(interface, value, id, request)
+    if HTTP.hasheader(request, "Content-Type", "application/json")
+        passage = JSON.parse(String(request.body), Passage)
+        inscribe!(interface, id, passage.edits) do _
+            value = invokelatest(interface.targeted.submit, Symbol(id), passage.text)
+            webaccepted(interface, value, id, request)
+        end
+    else
+        payload = submission(request, assetsource(interface.service(:assets)))
+        value = isempty(id) ? invokelatest(interface.submit, payload) : invokelatest(interface.targeted.submit, Symbol(id), payload)
+        webaccepted(interface, value, id, request)
+    end
 end
 
 function respond(interface, ::Val{:GET}, ::Val{:runs}, request, path)
@@ -235,12 +245,18 @@ function respond(interface, ::Val{:GET}, ::Val{:view}, request, path)
     query = HTTP.URIs.queryparams(HTTP.URI(request.target))
     instance = HTTP.header(request, "X-JF-Instance", "")
     current = isempty(instance) || instance == string(interface.instance)
-    offset = current ? parse(Int, get(path, 2, string(lock(() -> length(interface.feed), interface.condition)))) : 0
+    offset = current && length(path) > 1 ? parse(Int, path[2]) : lock(() -> length(interface.feed), interface.condition)
     revision = current ? parse(Int, get(query, "revision", "0")) : 0
     waiting = current && get(query, "wait", "false") == "true"
     batch = webbatch(interface, offset, waiting, selected, revision)
     started = time_ns()
-    response = webviewresponse(interface, batch, selected, query, offset, waiting, revision)
+    view = webviewresponse(interface, batch, selected, query, offset, waiting, revision)
+    response = if !waiting && HTTP.headercontains(request, "Accept-Encoding", "gzip")
+        headers = webheaders("application/json", "no-store", "Content-Encoding" => "gzip")
+        HTTP.Response(200, headers, Base.transcode(GzipCompressor, JSON.json(view)))
+    else
+        webjson(200, view)
+    end
     waiting && observeweb!(interface.incidents, :view, response, time_ns() - started)
     response
 end
@@ -249,31 +265,36 @@ function webviewresponse(interface, batch, selected, query, offset, waiting, rev
     delta = waiting && !isempty(selected) && all(event -> event.kind in ("delta", "account"), batch.events)
     if delta
         text = [event for event in batch.events if event.kind == "delta" && event.chat == selected && event.value.kind == "text"]
-        drafts = lock(interface.condition) do
-            batch.cursor == length(interface.feed) ?
-                Dict(id => draft for id in unique(event.session for event in text) for draft in (interface.projections[Symbol(id)].streaming,) if hasvisual(draft)) : nothing
+        changes = lock(interface.condition) do
+            if batch.cursor == length(interface.feed)
+                drafts = Dict(id => draft for id in unique(event.session for event in text) for draft in (interface.projections[Symbol(id)].streaming,) if hasvisual(draft))
+                (drafts, pagechanges(interface, selected, revision))
+            end
         end
-        isnothing(drafts) ? webfullview(interface, selected, query, offset, revision) : webdeltaview(interface, selected, batch.cursor, text, drafts, revision)
+        isnothing(changes) ? webfullview(interface, selected, query, offset, revision) : webdeltaview(interface, selected, batch.cursor, text, changes...)
     else
         webfullview(interface, selected, query, offset, revision)
     end
 end
 
 function webfullview(interface, selected, query, offset, revision)
-    snapshot = websnapshot(interface, selected; render=true)
+    # An edit can point into a reply. Capture both at the same cursor before rendering.
+    snapshot, page = lock(interface.condition) do
+        snapshot = websnapshot(interface, selected; render=true)
+        snapshot, pagechanges(interface, snapshot.active, revision)
+    end
     view = invokelatest(webviews, snapshot; componentquery=get(query, "components", ""), componentfilter=get(query, "filter", "All"), asset=interface.targeted.asset)
     controls = webcontrols(interface, snapshot.active, offset, snapshot.cursor)
-    page = pagechanges(interface, snapshot.active, revision)
-    webjson(200, merge(view, controls, page, (; instance=string(interface.instance), snapshot.cursor, theme=webtheme(interface).name, notices=webnotices(interface, offset, snapshot.cursor))))
+    merge(view, controls, page, (; instance=string(interface.instance), snapshot.cursor, theme=webtheme(interface).name, notices=webnotices(interface, offset, snapshot.cursor)))
 end
 
-function webdeltaview(interface, selected, cursor, events, drafts, revision)
+function webdeltaview(interface, selected, cursor, events, drafts, page)
     rich = Dict(id => invokelatest(webstreamcontent, text, selected, interface.targeted.asset) for (id, text) in drafts)
     plain = filter(event -> !haskey(rich, event.session), events)
     delta = join(event.value.text for event in plain if event.session == selected)
     deltas = [(; id=event.session, event.value.text) for event in plain if event.session != selected]
     visuals = [(; id=id == selected ? "" : id, draft...) for (id, draft) in rich]
-    webjson(200, (; active=selected, cursor, delta, deltas, visuals, pagechanges(interface, selected, revision)...))
+    (; active=selected, cursor, delta, deltas, visuals, page...)
 end
 
 function webnotices(interface, offset, cursor)

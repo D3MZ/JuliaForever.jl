@@ -12,6 +12,9 @@
   <link rel="stylesheet" href="/themes.css">
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/motion.css">
+  <link rel="modulepreload" href="/notebook.js">
+  <link rel="modulepreload" href="/page.js">
+  <link rel="modulepreload" href="/mobile.js">
   <link rel="modulepreload" href="/themes.js">
   <link rel="modulepreload" href="/composer.js">
   <link rel="modulepreload" href="/workspace.js">
@@ -59,7 +62,6 @@
     <button id="sidebar-scrim" class="sidebar-scrim" aria-label="Close sessions" hidden></button>
     <main class="workspace" id="main">
       <h1 class="visually-hidden" id="session-title"></h1>
-      <div class="run-line" id="run-line" role="status"></div>
       <div class="notice-bar" id="notice-bar" role="status" hidden></div>
       <section class="transcript" id="transcript" aria-label="Notebook" tabindex="-1">
         <div class="messages" id="conversation-content" hidden><div id="messages"></div>{{stream}}</div>

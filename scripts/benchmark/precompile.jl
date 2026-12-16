@@ -55,6 +55,7 @@ mktempdir() do directory
             url = "http://127.0.0.1:$(JuliaForever.HTTP.port(server))"
             JuliaForever.HTTP.get(url * "/")
             JuliaForever.HTTP.get(url * "/view")
+            JuliaForever.HTTP.get(url * "/view?revision=0", ["X-JuliaForever-Session" => string(hoststate(host).active), "Accept-Encoding" => "gzip"])
         finally
             close(server)
         end

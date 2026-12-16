@@ -88,6 +88,8 @@ export async function reopen(id, show) {
   if (!active) return;
   const entry = await (await cache.match(key(active)))?.json();
   if (!readable(entry)) return;
+  // An online reload only needs this page. The live view supplies the sidebar.
+  if (navigator.onLine) return show(entry, [entry]);
   const keys = await cache.keys();
   const chats = await Promise.all(keys.filter(item => item.url.includes('/cached/')).map(async item => (await cache.match(item)).json()));
   show(entry, chats.filter(readable));

@@ -4,7 +4,7 @@ const find = selector => document.querySelector(selector);
 const directive = text => /(?:^|\n)([/@][^\s/@]*(?:[ \t].*)?)$/.exec(text)?.[1];
 const key = session => 'jf-pending:' + session;
 function original(book, row) {
-  const entry = book.entries.get(row.chars[0]?.entry);
+  const entry = book.entries.get(row.chars[0]?.entry) ?? row.prompt;
   if (entry?.text === row.text) return entry.body;
 }
 
@@ -95,13 +95,18 @@ export function notebook(input, client, request, notify, changed, disconnected) 
     return book.saving;
   }
 
+  // The keystroke save and the submission can acknowledge the same prefix.
+  function acknowledge(book, batch) {
+    book.pending.splice(0, book.pending.indexOf(batch.at(-1)) + 1);
+    if (!book.pending.length) sessionStorage.removeItem(key(book.session));
+  }
+
   async function save(book) {
     try {
       while (book.pending.length && online) {
         const batch = book.pending.slice();
         await request('/notebook', { method: 'POST', body: JSON.stringify(batch), keepalive: document.hidden }, book.session);
-        book.pending.splice(0, batch.length);
-        if (!book.pending.length) sessionStorage.removeItem(key(book.session));
+        acknowledge(book, batch);
       }
     } catch (error) {
       if (!error.status && error instanceof TypeError) disconnected();
@@ -206,8 +211,8 @@ export function notebook(input, client, request, notify, changed, disconnected) 
     const spans = authors([row]);
     paint(el, text, spans);
     if (toggle) el.append(toggle);
-    if (!online || !text) { el.row = null; return; }
     const body = original(page, row);
+    if (!body && (!online || !text)) { el.row = null; return; }
     function format(body) {
       if (el.row !== row || !body.querySelector(':not(p)')) return;
       el.replaceChildren(body, ...el.querySelectorAll(':scope > .activity-toggle'));
@@ -281,7 +286,7 @@ export function notebook(input, client, request, notify, changed, disconnected) 
 
   // Turn IDs reference the original, immutable journal entries, not their current wording.
   function place() {
-    const prompts = new Map(), running = new Set(), complete = new Set(), activity = new Map();
+    const prompts = new Map(), running = new Map(), complete = new Set(), activity = new Map();
     for (const el of messages.children) {
       const anchor = page.turns.get(el.dataset.turn);
       const row = anchor?.prompt;
@@ -290,7 +295,7 @@ export function notebook(input, client, request, notify, changed, disconnected) 
       if (row) {
         const entry = page.entries.get(el.dataset.id);
         if (entry && !entry.agent) prompts.set(row.id, entry.text.trim());
-        if (el.dataset.id.startsWith('message-stream-') || el.querySelector('[data-start-ms]')) running.add(row.id);
+        if (el.dataset.id.startsWith('message-stream-') || el.querySelector('[data-start-ms]')) running.set(row.id, 'Running');
         if (el.querySelector(':scope > [data-message-type="FinalResponse"]')) complete.add(row.id);
         if (tools) {
           if (!activity.has(row.id)) activity.set(row.id, []);
@@ -304,15 +309,14 @@ export function notebook(input, client, request, notify, changed, disconnected) 
       }
     }
     // The server binds the run to this same break, so its marker never restarts.
-    find('#run-line').toggleAttribute('data-starting', !running.size && page.starting.size > 0);
-    for (const [anchor, prompt] of page.starting) {
+    for (const [anchor, { prompt, status }] of page.starting) {
       const row = page.anchor(anchor.position - 1).row;
       prompts.set(row.id, prompt);
-      running.add(row.id);
+      running.set(row.id, status);
     }
     const hosts = new Map([...lines.children].map(el => [el.dataset.row, el]));
     let ordinal = 0;
-    for (const id of new Set([...markers.keys(), ...running, ...activity.keys()])) {
+    for (const id of new Set([...markers.keys(), ...running.keys(), ...activity.keys()])) {
       const items = activity.get(id);
       const active = running.has(id);
       const fold = items && complete.has(id) && !active;
@@ -340,8 +344,9 @@ export function notebook(input, client, request, notify, changed, disconnected) 
         else marker.replaceChildren();
       }
       marker.classList.toggle('alternate', active && ordinal++ % 2 === 1);
-      marker.title = fold ? items.map(item => item.querySelector('summary > span')?.textContent).join(' · ') : 'Running';
-      marker.setAttribute('aria-label', marker.title);
+      const label = fold ? items.map(item => item.querySelector('summary > span')?.textContent).join(' · ') : running.get(id);
+      marker.title = active && page.usage ? label + ' · ' + page.usage : label;
+      marker.setAttribute('aria-label', label);
       marker.setAttribute('aria-expanded', String(open));
       marker.onclick = () => { open ? expanded.delete(atom) : expanded.add(atom); place(); };
     }
@@ -431,7 +436,7 @@ export function notebook(input, client, request, notify, changed, disconnected) 
     cursor.timer = setTimeout(() => cursor.remove(), 2000);
   }
 
-  function merge(edits, initial, registered = false) {
+  function merge(edits, initial, registered = false, bookmark) {
     const a = page.anchor(position(input.selectionStart)), b = page.anchor(position(input.selectionEnd));
     const slash = page.anchor(offset);
     const latest = new Map();
@@ -443,7 +448,11 @@ export function notebook(input, client, request, notify, changed, disconnected) 
     if (initial || registered) {
       page.layout();
       offset = slash.position;
-      if (initial) display(page.text.length);
+      if (initial && bookmark) {
+        const position = id => page.atoms.get(id).position;
+        display(position(bookmark.start), position(bookmark.end), bookmark.direction);
+        if (bookmark.focused) input.focus({ preventScroll: true });
+      } else if (initial) display(page.text.length);
       else display(a.position + draft.length, b.position + draft.length, input.selectionDirection);
       if (!initial) for (const [edit, atom] of latest.values()) peer(edit, atom);
     }
@@ -495,15 +504,31 @@ export function notebook(input, client, request, notify, changed, disconnected) 
       }
       if (value) pages.forEach(flush);
     },
-    async save(session) {
+    async submit(session, anchor, payload) {
       const book = pages.get(session);
-      await flush(book);
-      if (book.pending.length) throw new Error('Save the notebook before submitting this passage.');
+      const headers = { ...payload.headers, 'X-JF-Anchor': encodeURIComponent(anchor) };
+      if (payload.body instanceof FormData) {
+        await flush(book);
+        if (book.pending.length) throw new Error('Save the notebook before submitting this passage.');
+        return request('/runs', { method: 'POST', headers, body: payload.body }, session);
+      }
+      // Dispatch now, even if the last keystroke is still in flight. Fetch limits
+      // keepalive bodies to 64 KiB; larger pastes need an ordinary request.
+      const edits = book.pending.slice();
+      const body = JSON.stringify({ text: payload.body, edits });
+      headers['Content-Type'] = 'application/json';
+      const result = await request('/runs', { method: 'POST', headers, body, keepalive: new Blob([body]).size <= 64 * 1024 }, session);
+      acknowledge(book, edits);
+      return result;
+    },
+    bookmark() {
+      const id = index => page.anchor(position(index)).id;
+      return { start: id(input.selectionStart), end: id(input.selectionEnd), direction: input.selectionDirection, focused: document.activeElement === input };
     },
     forget() { pages.clear(); },
     rows(format) { return rows(page, format); },
     revision(session) { return pages.get(session)?.revision ?? 0; },
-    apply(view, expires) {
+    apply(view, expires, bookmark) {
       const initial = page?.session !== view.active;
       if (initial) {
         page = pages.get(view.active);
@@ -520,9 +545,10 @@ export function notebook(input, client, request, notify, changed, disconnected) 
         composing = false;
         draft = '';
       }
+      if (!('delta' in view)) page.usage = view.usage;
       const registered = !('delta' in view) && page.register(messages);
       if (composing) deferred.push(...view.edits);
-      else merge(initial ? view.edits.concat(page.pending) : view.edits, initial, registered);
+      else merge(initial ? view.edits.concat(page.pending) : view.edits, initial, registered, bookmark);
       page.revision = view.revision;
       if (initial && !input.value && !document.querySelector('dialog[open]') && !matchMedia('(pointer: coarse)').matches) input.focus({ preventScroll: true });
       if (!('delta' in view)) place();
@@ -548,7 +574,7 @@ export function notebook(input, client, request, notify, changed, disconnected) 
       if (book === page) display(caret.position);
       flush(book);
     },
-    stage(command) {
+    stage(command, files) {
       if (command) { this.command(''); return; }
       const { text, end } = target();
       draft = '';
@@ -556,7 +582,7 @@ export function notebook(input, client, request, notify, changed, disconnected) 
       const next = page.text[end] === '\n' ? page.anchor(end + 1) : null;
       const existing = next?.char === boundary;
       const anchor = existing ? next : page.edit(page.anchor(end).id, next ? [next.id] : [], boundary);
-      page.starting.set(anchor, text.trim());
+      page.starting.set(anchor, { prompt: text.trim(), status: files ? 'Uploading attachments' : 'Sending' });
       focus(existing ? end : anchor.position);
       return anchor.id;
     },

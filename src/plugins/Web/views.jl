@@ -303,12 +303,6 @@ function webusage(usage)
     usage.input + usage.output > 0 ? "$(usage.input) in · $(usage.output) out$cached" : ""
 end
 
-function webrunline(session)
-    active = length(get(session, :pending, ()))
-    label = session.status == "Running" ? runlabel(session.status, active) : session.status
-    @htl("<span class='run-state'><span class='status-dot' id='run-dot' data-status=$(session.status)><i></i><i></i><i></i><i></i><i></i></span><span id='run-status'>$label</span></span><span id='usage' class='usage'>$(webusage(get(session, :usage, nothing)))</span>")
-end
-
 webdisplay(session) = @something get(session, :display, nothing) WebScene()
 
 function webviews(snapshot; componentquery="", componentfilter="All", asset=Returns(nothing))
@@ -327,13 +321,14 @@ function webviews(snapshot; componentquery="", componentfilter="All", asset=Retu
     streaming = webstreamcontent(selected.streaming, selected.id, asset)
     commands = webcommands(snapshot)
     patches = (
+        "announcements" => selected.status == "Running" ? runlabel(selected.status, length(selected.pending)) : selected.status,
         "sessions" => [websession(session, selected.id) for session in snapshot.sessions],
         "component-list" => webcomponents(snapshot.components, componentquery, componentfilter), "component-filters" => webfilters(componentfilter),
-        "session-title" => title, "session-id" => subtitle, "model-name" => modelname, "run-line" => webrunline(selected),
+        "session-title" => title, "session-id" => subtitle, "model-name" => modelname,
         "component-count" => length(snapshot.components), "session-count" => length(snapshot.sessions), "catalogue-total" => length(snapshot.components),
         "enabled-count" => "$(count(component -> component.enabled, snapshot.components)) enabled",
     )
-    (; active=selected.id, running=webisrunning(selected.status), title, model=snapshot.model, timeline, panels, streaming, commands, targets=get(selected, :targets, ()), now_ms=time_ns() ÷ 10^6,
+    (; active=selected.id, running=webisrunning(selected.status), usage=webusage(get(selected, :usage, nothing)), title, model=snapshot.model, timeline, panels, streaming, commands, targets=get(selected, :targets, ()), now_ms=time_ns() ÷ 10^6,
         screen=get(snapshot, :screen, false), assets=get(snapshot, :assets, false), interactions=get(snapshot, :interactions, ()), patches=Dict(id => html(content) for (id, content) in patches))
 end
 

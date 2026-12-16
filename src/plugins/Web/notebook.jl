@@ -10,6 +10,11 @@ struct Inscription
     restore::Union{Nothing,UUID}
 end
 
+struct Passage
+    text::String
+    edits::Vector{Inscription}
+end
+
 struct Notebook
     path::Union{Nothing,String}
     edits::Vector{Inscription}
@@ -55,17 +60,23 @@ function anchor!(interface, session, request, run)
     end
 end
 
-function respond(interface, ::Val{:POST}, ::Val{:notebook}, request, path)
-    session = websessionid(request)
-    edits = JSON.parse(String(request.body), Vector{Inscription})
+function inscribe!(result, interface, session, edits)
     if !interface.targeted.exists(Symbol(session)) || !all(edit -> webclient(string(edit.client)) == WEB_CLIENT[], edits)
         HTTP.Response(403)
     else
-        lock(interface.condition) do
-            revision = appendpage!(notebook!(interface, session), edits)
+        revision = lock(interface.condition) do
+            count = appendpage!(notebook!(interface, session), edits)
             notify(interface.condition; all=true)
-            webjson(200, (; revision))
+            count
         end
+        result(revision)
+    end
+end
+
+function respond(interface, ::Val{:POST}, ::Val{:notebook}, request, path)
+    edits = JSON.parse(String(request.body), Vector{Inscription})
+    inscribe!(interface, websessionid(request), edits) do revision
+        webjson(200, (; revision))
     end
 end
 

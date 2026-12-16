@@ -33,17 +33,12 @@
   .editing{margin-inline:-.2em;padding-inline:.2em}
   .composer textarea{left:.2em;width:calc(100% - .4em)}
   .writing mark{color:var(--accent);background:var(--surface);border-radius:.25em;box-shadow:0 0 0 .1em var(--surface)}
-  .run-line{right:var(--pad);top:clamp(12px,3.1vw,30px);padding:5px 0;font:500 clamp(11px,1.75vw,14px) var(--mono);letter-spacing:-.035em;background:transparent}
-  .run-line:hover{background:var(--bg)}
-  .run-state{gap:10px}
-  #run-dot,.wave{display:inline-flex;align-items:center;width:auto;height:1em;gap:2px;background:none;animation:none}
-  #run-dot i,.wave i{width:var(--bar,3px);height:1em;border-radius:var(--radius,4px);background:var(--accent);animation:level .85s infinite alternate ease-in-out}
-  :is(#run-dot,.wave) i:nth-child(even){background:var(--secondary);animation-delay:-.26s}
-  :is(#run-dot,.wave) i:nth-child(3n){background:var(--text-bright);animation-delay:-.52s}
-  :is(#run-dot,.wave) i:nth-child(4n){animation-delay:-.78s}
-  :is(#run-dot,.wave) i:nth-child(5n){animation-delay:-1.04s}
-  .wave{font-size:18px;gap:3px}
-  .wave i{animation-duration:.52s}
+  .wave{display:inline-flex;align-items:center;font-size:18px;height:1em;gap:3px}
+  .wave i{width:var(--bar,3px);height:1em;border-radius:var(--radius,4px);background:var(--accent);animation:level .52s infinite alternate ease-in-out}
+  .wave i:nth-child(even){background:var(--secondary);animation-delay:-.26s}
+  .wave i:nth-child(3n){background:var(--text-bright);animation-delay:-.52s}
+  .wave i:nth-child(4n){animation-delay:-.78s}
+  .wave i:nth-child(5n){animation-delay:-1.04s}
   .activity-toggle{width:var(--gutter)}
   .activity-toggle:disabled:before,.activity-toggle svg>*{display:none}
   .activity-toggle:disabled svg{display:block;width:1.05em;height:1.05em;overflow:visible;stroke:none;fill:currentColor}
@@ -79,7 +74,6 @@
     .composer:is(:focus-within,:has(#stop-button:not([hidden]),[aria-pressed=true])){margin-bottom:0}
     .composer:not(:focus-within,:has(#ink[data-empty])) .composer-toolbar:not(:has(#stop-button:not([hidden]),[aria-pressed=true])){display:none}
     .workspace{--edge:36px;--pad:18px;--gutter:34px}
-    .run-state{gap:6px}
   }
 }
 @keyframes appear{from{opacity:0;translate:0 4px}}
@@ -111,8 +105,6 @@
   .workspace:before{content:"";background:radial-gradient(ellipse 54% 81% at 95% 9%,#187d875f,transparent 77%),radial-gradient(ellipse 55% 92% at 70% 116%,#4c45ab5f,transparent 80%),linear-gradient(125deg,#07141e,#0d1a2e 73%,#161e3b)}
   .workspace:after{content:"";left:42%;background:url(/tide.svg) center/100% 84% no-repeat}
   .workspace:has(.activity-toggle:disabled,.wave:not([hidden])):after{animation:flow 5s ease-in-out alternate infinite}
-  .run-line{color:#beefee}
-  #run-dot i{box-shadow:0 0 7px #78ebef77}
   .activity-toggle .spark{display:block;animation:glint 1.3s ease-in-out infinite alternate;transform-origin:center;filter:drop-shadow(0 0 4px currentColor)}
   .alternate .spark{animation-delay:-1.3s}
   .tail:after{box-shadow:0 0 9px var(--accent)}
@@ -125,22 +117,17 @@
   --type:Fraunces,serif;--weight:435;--spacing:-.023em;--menu:#fff9ed;
   .workspace:before{content:"";background:url("data:image/svg+xml,%3Csvg width='170' height='170' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.78' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect height='100%25' width='100%25' filter='url(%23n)'/%3E%3C/svg%3E");opacity:.16;mix-blend-mode:multiply}
   .writing:not(#ink) .agent,.message.assistant{font-style:italic}
-  #run-dot i{width:6px;height:6px;animation-name:lift}
-  #run-dot i:nth-child(n+4){display:none}
-  #run-dot i:nth-child(2){background:#f6a20e}
   .activity-toggle .blossom{display:block;transform-origin:center;animation:twirl 6s infinite linear}
   .alternate .blossom{animation-direction:reverse}
   .writing mark{background:linear-gradient(transparent 32%,#ffc75d 32%);color:var(--text);box-shadow:none}
   :is(#suggestions,#command-list) button[aria-selected=true]{background:#ffe6bd;color:var(--text-bright)}
 }
-@keyframes lift{to{translate:0 -4px}}
 @keyframes twirl{to{rotate:360deg}}
 
 [data-theme=pocket]{
   --type:"Space Grotesk",sans-serif;--mono:"IBM Plex Mono",monospace;--weight:510;--spacing:-.021em;--menu:#f9f7ff;
   --button:5px;--bar:6px;--radius:0;--height:.16em;--cursor:.53em;
   .workspace:before{content:"";background:radial-gradient(circle,#6255b644 1px,transparent 1.1px) center/11px 11px;mask-image:linear-gradient(113deg,transparent 46%,#0007 100%)}
-  #run-dot i{height:6px;animation:lift .52s steps(2) infinite alternate}
   .activity-toggle .hourglass{display:block;transform-origin:center;animation:flip 2.4s steps(1) infinite}
   .hourglass path:nth-child(2){animation:drop 2.4s steps(3) infinite}
   .send-button:before{box-shadow:2.5px 2.5px var(--text)}

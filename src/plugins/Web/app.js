@@ -16,7 +16,8 @@ const patches = new Map(), outbox = new Map();
 let selected = new URLSearchParams(location.search).get('session') ?? '';
 let cursor = 0, revision = 0, filter = 'All', connected = false, closing = false, following = true, switching = false;
 let current = { running: false, model: {}, interactions: [] }, subscription, toastTimer;
-let streamFrame = 0;
+let streamFrame = 0, refreshing;
+const bookmark = history.state?.notebook;
 const pendingDelta = new Map();
 const drafts = composer(find('#composer'), message, controls, notify, open);
 const screen = workspace(transcript);
@@ -31,7 +32,7 @@ const appearance = themes(pick, async theme => { await send(`/themes ${theme}`);
 drafts.select(selected);
 
 async function request(path, options = {}, target = selected) {
-  const response = await fetch(path, { ...options, headers: { 'X-JuliaForever': 'web', 'X-JF-Client': client, ...(instance && path.startsWith('/view/') ? { 'X-JF-Instance': instance } : {}), ...(target ? { 'X-JuliaForever-Session': encodeURIComponent(target) } : {}), ...options.headers } });
+  const response = await fetch(path, { ...options, headers: { 'X-JuliaForever': 'web', 'X-JF-Client': client, ...(instance && path.startsWith('/view') ? { 'X-JF-Instance': instance } : {}), ...(target ? { 'X-JuliaForever-Session': encodeURIComponent(target) } : {}), ...options.headers } });
   if (!response.ok) {
     const result = await response.json().catch(() => ({}));
     const text = result.error ?? `Request failed (${response.status}).`;
@@ -63,7 +64,7 @@ function controls() {
   find('#attach-file').hidden = !current.assets;
   find('#microphone').hidden = !connected || Boolean(sound.status) || !find('#live-call').hidden || (find('#dictate-button').hidden && find('#voice-button').hidden);
   const context = find('#composer-context');
-  const status = sound.status || (pending?.files.length ? 'Uploading attachments…' : '');
+  const status = sound.status;
   if (context.textContent !== status) context.textContent = status;
 }
 
@@ -102,14 +103,14 @@ function applyDelta(view) {
   if (!streamFrame) streamFrame = requestAnimationFrame(() => {
     streamFrame = 0;
     for (const [id, text] of pendingDelta) screen.append(text, id);
-    const status = find('#run-status');
-    if (pendingDelta.has('') && status && status.textContent !== 'Stopping') {
-      status.textContent = 'Streaming';
-      find('#run-dot').dataset.status = 'Streaming';
-    }
     pendingDelta.clear();
     scrolldown();
   });
+}
+
+function restoreScroll() {
+  following = bookmark.following;
+  transcript.scrollTop = following ? transcript.scrollHeight : bookmark.top;
 }
 
 function apply(view) {
@@ -117,6 +118,7 @@ function apply(view) {
   if (find('#cached')) { find('#cached').remove(); patches.clear(); }
   const switched = view.active !== current.active;
   const initial = current.active === undefined;
+  const restoring = initial && bookmark?.session === view.active && bookmark.instance === view.instance;
   if (streamFrame) cancelAnimationFrame(streamFrame);
   streamFrame = 0;
   pendingDelta.clear();
@@ -142,7 +144,7 @@ function apply(view) {
     if (!initial) sound.stop();
     const url = new URL(location.href);
     url.searchParams.set('session', selected);
-    history.replaceState(history.state, '', url);
+    history.replaceState(null, '', url);
   }
   document.title = view.title || 'Julia Forever';
   appearance.sync(view.theme);
@@ -150,10 +152,11 @@ function apply(view) {
   drafts.select(selected, initial);
   const changed = screen.show(view);
   message.disabled = false;
-  book.apply(view, expires);
+  book.apply(view, expires, restoring && bookmark.selection);
   for (const notice of view.notices ?? []) notify(notice);
   panel.apply(view);
-  if (switched || changed) scrolldown();
+  if (restoring) restoreScroll();
+  else if (switched || changed) scrolldown();
   find('#jump-bottom').hidden = following || transcript.scrollHeight <= transcript.clientHeight;
   connect(true);
   cachePage(switched);
@@ -170,16 +173,16 @@ function viewpath(waiting = false, bootstrap = false) {
   return `/view${bootstrap ? '' : `/${cursor}`}?${query}`;
 }
 
-async function refresh(bootstrap = false) {
+function refresh(bootstrap = false) {
   const version = ++revision;
   subscription?.abort();
-  const view = await request(viewpath(false, bootstrap));
-  if (version === revision && view.cursor >= cursor) apply(view);
+  refreshing = request(viewpath(false, bootstrap)).then(view => {
+    if (version === revision) apply(view);
+  }).finally(() => { if (version === revision) refreshing = undefined; });
+  return refreshing;
 }
 
 async function bootstrap() {
-  cursor = 0;
-  instance = undefined;
   try { await refresh(true); }
   catch (error) {
     if (error.status !== 400 || !selected) throw error;
@@ -215,18 +218,14 @@ async function submit(event) {
   if (!drafts.value().files.length && current.commands.some(item => item.name === text.trim())) return command(text.trim());
   const action = !drafts.value().files.length && current.commands.some(item => item.name === text.trim().split(/\s/)[0]);
   const staged = drafts.stage(target, text);
-  const anchor = book.stage(action);
+  const anchor = book.stage(action, staged.files.length);
   outbox.set(target, staged);
   following = book.atEnd;
   controls();
   scrolldown();
   try {
     const payload = submission(staged);
-    if (anchor) {
-      await book.save(target);
-      payload.headers = { ...payload.headers, 'X-JF-Anchor': encodeURIComponent(anchor) };
-    }
-    const { session } = await request('/runs', { method: 'POST', ...payload }, target);
+    const { session } = await (anchor ? book.submit(target, anchor, payload) : request('/runs', { method: 'POST', ...payload }, target));
     drafts.release(staged);
     if (selected === target && session && session !== target) await select(session).catch(error => notify(error.message, true));
   } catch (error) {
@@ -388,7 +387,7 @@ const actions = {
 };
 const buttons = {
   'new-session': newSession,
-  'stop-button': () => { find('#run-status').textContent = 'Stopping'; return send('/cancel'); },
+  'stop-button': () => send('/cancel'),
   'close-sidebar': () => sidebar(false), 'sidebar-scrim': () => sidebar(false),
   'components-button': catalogue, 'close-components': () => find('#components-dialog').close(),
   'commands-button': commands, microphone: palette.microphone, 'close-commands': () => find('#commands-dialog').close(),
@@ -441,11 +440,17 @@ dialogs.forEach(dialog => dialog.addEventListener('click', event => {
   if (event.target === dialog && (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom)) dialog.close();
 }));
 mobile(sidebar, scrolldown);
-function resume() {
-  if (connected && !closing && !document.hidden) bootstrap().catch(disconnect);
-}
 window.addEventListener('offline', disconnect);
-document.addEventListener('visibilitychange', resume);
+// Resume the single change feed at its last applied cursor, never from zero.
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) subscription?.abort();
+});
+window.addEventListener('beforeunload', () => {
+  if (current.active === selected) {
+    const notebook = { session: selected, instance, following, top: transcript.scrollTop, selection: book.bookmark() };
+    history.replaceState({ notebook }, '');
+  }
+});
 window.addEventListener('pagehide', () => { closing = true; subscription?.abort(); });
 window.addEventListener('pageshow', event => { if (event.persisted) { closing = false; start(); } });
 
@@ -457,11 +462,12 @@ async function follow() {
       continue;
     }
     try {
+      if (refreshing) { await refreshing; continue; }
       if (!connected) await bootstrap();
       const version = revision, offset = cursor;
       subscription = new AbortController();
       const view = await request(viewpath(true), { signal: subscription.signal });
-      if (version === revision && offset === cursor && view.cursor >= cursor) apply(view);
+      if (version === revision && offset === cursor) apply(view);
       delay = 300;
     } catch (error) {
       if (closing) break;
@@ -500,7 +506,8 @@ async function cached(id) {
     preview(entry, chats, id => { sidebar(false); select(id); });
     if (entry.expires) expireAt(entry.expires);
     showAuthorized();
-    scrolldown();
+    if (bookmark?.session === selected) restoreScroll();
+    else scrolldown();
   });
 }
 async function start() {
