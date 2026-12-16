@@ -1,4 +1,4 @@
-struct MeshJournal{J,N,A,O}
+struct MeshJournal{J,N,A,O} <: AbstractJournal
     localjournal::J
     node::N
     assets::A
@@ -9,7 +9,6 @@ end
 
 MeshJournal(journal, node, assets) = MeshJournal(journal, node, assets, journal.objects, IdDict{Session,String}(), Dict{UUID,CostBook{USD}}())
 MeshJournal(journal::MeshJournal, node, assets) = journal.node === node ? journal : MeshJournal(journal.localjournal, node, assets)
-(journal::MeshJournal)(operation::Symbol, value) = meshjournal(journal, Val(operation), value)
 meshkey(id::Union{Symbol,AbstractString}) = "session/" * string(id)
 storage(journal::MeshJournal, file) = storage(journal.localjournal, file)
 meshassets(journal::MeshJournal) = meshassets(journal.assets)
@@ -63,10 +62,11 @@ function MeshCheckpoint(journal, version::Fabric.Version)
     payload = JSON.parse(String(read(journal.node.store, version.value)))
     payload["schema"] isa Integer && !(payload["schema"] isa Bool) && payload["schema"] == 1 && payload["kind"] == "session" || throw(ArgumentError("Unsupported mesh journal envelope."))
     encoded = payload["record"]
+    restored = meshrestored(encoded)
     previous = meshfingerprint(meshcommit(encoded)["fields"]["previous"])
-    session = meshfingerprint(meshrestored(encoded))
+    session = meshfingerprint(restored)
     previous == payload["previous"] && session == payload["session"] || throw(ArgumentError("Mesh checkpoint identity mismatch."))
-    id = meshvalue(Val(:decode), meshrestored(encoded)["fields"]["id"])
+    id = meshdecode(restored["fields"]["id"])
     id isa Symbol && meshkey(id) == version.key || throw(ArgumentError("Mesh checkpoint belongs to another session."))
     MeshCheckpoint(version.id, previous, session, meshfingerprint(encoded), Fabric.canonical(encoded))
 end
@@ -112,7 +112,7 @@ function meshparents(journal, previous, entries, fingerprint)
     end
 end
 
-function meshjournal(journal, ::Val{:append}, record)
+function journaloperation(journal::MeshJournal, ::Val{:append}, record)
     commit = checkpoint(record)
     payload = meshenvelope(journal, record)
     Fabric.access(journal.node) do _
@@ -133,7 +133,7 @@ function meshjournal(journal, ::Val{:append}, record)
 end
 
 function meshrestore!(journal, entry::MeshCheckpoint)
-    record = meshvalue(Val(:decode), JSON.parse(entry.record); assets=journal)
+    record = meshdecode(JSON.parse(entry.record); assets=journal)
     remember!(journal, restore(checkpoint(record)), entry.version)
     record
 end
@@ -180,8 +180,7 @@ function meshresolve!(journal::MeshJournal, id, selected::AbstractString, parent
     end
 end
 
-meshjournal(journal, ::Val{:load}, id) = checkpoint(journalcheckpoint(journal, id))
-meshjournal(journal, ::Val{:list}, _) = Fabric.access(_ -> Tuple(Symbol(chopprefix(key, "session/")) for key in keys(journal.node.store) if startswith(key, "session/")), journal.node)
+journaloperation(journal::MeshJournal, ::Val{:list}, _) = Fabric.access(_ -> Tuple(Symbol(chopprefix(key, "session/")) for key in keys(journal.node.store) if startswith(key, "session/")), journal.node)
 meshseed!(journal, ::Commit) = journal
 meshseed!(journal, record::CostCheckpoint) = meshseed!(journal, first(record.path))
 
@@ -200,38 +199,39 @@ function meshseed!(journal, root::UUID)
     journal
 end
 
-function meshcosts(journal, root)
-    totals = Dict{UUID,USD}()
-    baseline = Fabric.readmemory(journal.node.store, "costbase/" * string(root))
-    values = unique(value.bytes for value in baseline)
-    length(values) <= 1 || throw(ArgumentError("Conflicting mesh cost baselines for $root."))
-    for bytes in values
-        merge!(totals, meshvalue(Val(:decode), JSON.parse(String(copy(bytes)))))
+function meshcounter(store, key, root)
+    records = Fabric.readmemory(store, key)
+    length(records) <= 1 || throw(ArgumentError("Conflicting mesh cost counter $key."))
+    map(records) do record
+        data = JSON.parse(String(record.bytes))
+        amount = meshdecode(data["total"])
+        amount isa Real && isfinite(amount) || throw(ArgumentError("Invalid mesh cost total."))
+        path = UUID.(data["path"])
+        first(path) == root && allunique(path) || throw(ArgumentError("Invalid mesh cost ancestry."))
+        CostEntry(path, amount)
     end
-    prefix = "cost/" * string(root) * "/"
-    for key in keys(journal.node.store)
-        if startswith(key, prefix)
-            records = Fabric.readmemory(journal.node.store, key)
-            length(records) == 1 || throw(ArgumentError("Conflicting mesh cost counter $key."))
-            data = JSON.parse(String(only(records).bytes))
-            amount = meshvalue(Val(:decode), data["total"])
-            amount isa Real && isfinite(amount) || throw(ArgumentError("Invalid mesh cost total."))
-            first(data["path"]) == string(root) && allunique(data["path"]) || throw(ArgumentError("Invalid mesh cost ancestry."))
-            for ancestor in data["path"]
-                id = UUID(ancestor)
-                totals[id] = get(totals, id, zero(USD)) + amount
-            end
-        end
-    end
-    totals
 end
 
 function meshbook!(journal, root)
-    book = get!(CostBook, journal.books, root)
-    totals = meshcosts(journal, root)
+    store = journal.node.store
+    baseline = unique(value.bytes for value in Fabric.readmemory(store, "costbase/$root"))
+    length(baseline) <= 1 || throw(ArgumentError("Conflicting mesh cost baselines for $root."))
+    totals = Dict{UUID,USD}()
+    for bytes in baseline
+        merge!(totals, meshdecode(JSON.parse(String(bytes))))
+    end
+    prefix = "cost/$root/"
+    for key in keys(store)
+        startswith(key, prefix) || continue
+        entry = only(meshcounter(store, key, root))
+        charge!(totals, entry.path, entry.amount)
+    end
+    refresh!(get!(CostBook, journal.books, root), totals)
+end
+
+function refresh!(book::CostBook, totals)
     lock(book.totals) do current
-        empty!(current)
-        merge!(current, totals)
+        merge!(empty!(current), totals)
     end
     book
 end
@@ -249,16 +249,11 @@ function charge!(journal::MeshJournal, account::CostAccount, amount::Real)
     Fabric.access(journal.node) do _
         meshseed!(journal, root)
         key = "cost/$(root)/$(journal.node.id)/$(last(account.path))"
-        records = Fabric.readmemory(journal.node.store, key)
-        length(records) <= 1 || throw(ArgumentError("Conflicting mesh cost counter $key."))
-        prior = sum((meshvalue(Val(:decode), JSON.parse(String(value.bytes))["total"]) for value in records); init=zero(amount))
+        prior = sum(entry -> entry.amount, meshcounter(journal.node.store, key, root); init=zero(amount))
         payload = Dict("path" => string.(account.path), "total" => meshvalue(prior + amount))
         Fabric.commit!(journal.node.store, key, Fabric.bytes(payload); author=journal.node.id)
         book = meshbook!(journal, root)
-        account.book === book || lock(account.book.totals) do totals
-            empty!(totals)
-            merge!(totals, lock(copy, book.totals))
-        end
+        account.book === book || refresh!(account.book, lock(copy, book.totals))
     end
     account
 end

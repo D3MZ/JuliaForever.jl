@@ -110,27 +110,33 @@ end
 meshnotice(node, id, notice::Notice) = notice
 meshnotice(node, id, notice::Notice{StreamDelta}) = Fabric.publish!(node, id, string(notice.value.kind), notice.value.text)
 
+function meshmodel(settings, skills)
+    Dict("model" => settingsfields(settings.model), "system" => settings.system,
+        "options" => meshvalue(settings.options), "tool_results" => meshvalue(settings.tool_results),
+        "prices" => meshvalue(settings.prices), "responses" => settingsfields(settings.responses),
+        "pricing" => meshpricing(settings.pricing), "skills" => settingsfields.(collect(skills)))
+end
+
 function meshprofile(agent)
-    Dict("model" => settingsfields(agent.settings.model), "system" => agent.settings.system,
-        "options" => meshvalue(agent.settings.options), "limits" => meshvalue(agent.settings.limits),
-        "tool_results" => meshvalue(agent.settings.tool_results), "read" => settingsfields(agent.settings.read),
-        "shell" => settingsfields(agent.settings.shell), "prices" => meshvalue(agent.settings.prices),
-        "responses" => settingsfields(agent.settings.responses), "pricing" => meshpricing(agent.settings.pricing),
-        "tools" => toolcatalog(agent.capabilities),
-        "skills" => [Dict("name" => skill.name, "path" => skill.path, "content" => skill.content) for skill in skills(agent)])
+    settings = agent.settings
+    Dict(meshmodel(settings, skills(agent))..., "limits" => meshvalue(settings.limits),
+        "read" => settingsfields(settings.read), "shell" => settingsfields(settings.shell), "tools" => toolcatalog(agent.capabilities))
+end
+
+function meshmodel(agent::Agent, profile; overrides...)
+    model = Model(symbolkeys(profile["model"]))
+    modeltag(model) == modeltag(agent.settings.model) || throw(ArgumentError("This peer's inference profile does not match the delegated model."))
+    skills = Tuple(Skill(value["name"], value["path"], value["content"]) for value in profile["skills"])
+    settings = merge(agent.settings, (; model, system=String(profile["system"]), options=meshdecode(profile["options"]),
+        tool_results=meshdecode(profile["tool_results"]), prices=meshdecode(profile["prices"]),
+        responses=responsesettings(symbolkeys(profile["responses"])), pricing=meshpricing(agent.settings.pricing, profile["pricing"]), overrides...))
+    Agent(merge(agent.plugins, (; skills=Returns(skills))), settings; scheduler=agent.scheduler)
 end
 
 function meshprofile(agent, profile)
-    model = Model(symbolkeys(profile["model"]))
-    modeltag(model) == modeltag(agent.settings.model) || throw(ArgumentError("This peer's inference profile does not match the delegated model."))
     available = merge(agent.settings.tools, componenttools(Mesh))
     tools = (; (Symbol(value["name"]) => meshcapability(available[Symbol(value["name"])], value) for value in profile["tools"])...)
-    skills = Tuple(Skill(value["name"], value["path"], value["content"]) for value in profile["skills"])
-    settings = merge(agent.settings, (; model, system=String(profile["system"]), tools, options=meshvalue(Val(:decode), profile["options"]),
-        limits=meshvalue(Val(:decode), profile["limits"]), tool_results=meshvalue(Val(:decode), profile["tool_results"]),
-        read=readsettings(symbolkeys(profile["read"])), shell=shellsettings(symbolkeys(profile["shell"])), prices=meshvalue(Val(:decode), profile["prices"]),
-        responses=responsesettings(symbolkeys(profile["responses"])), pricing=meshpricing(agent.settings.pricing, profile["pricing"])))
-    Agent(merge(agent.plugins, (; skills=Returns(skills))), settings; scheduler=agent.scheduler)
+    meshmodel(agent, profile; tools, limits=meshdecode(profile["limits"]), read=readsettings(symbolkeys(profile["read"])), shell=shellsettings(symbolkeys(profile["shell"])))
 end
 
 function meshcapability(tool, value)
@@ -154,27 +160,21 @@ function meshexecute(agent, node, ::Val{:tool}, payload)
     run = meshrun(agent, node, session)
     role, operation = Symbol(payload["role"]), Symbol(payload["operation"])
     capability = only(tool for tool in values(run.agent.capabilities) if tool.owner === role && tool.operation === operation)
-    invocation = parse(capability, meshvalue(Val(:decode), payload["arguments"]; assets=agent))
+    invocation = parse(capability, meshdecode(payload["arguments"]; assets=agent))
     result = performlocal(run, session, invocation, Symbol(payload["call_id"]))
     meshvalue(result; assets=agent)
 end
 
 meshoptions(agent, ::Nothing) = agent
 function meshoptions(agent, payload)
-    values = meshvalue(Val(:decode), payload)
+    values = meshdecode(payload)
     Agent(agent.plugins, merge(agent.settings, (; read=readsettings(values.read), shell=shellsettings(values.shell), tool_results=values.tool_results)); scheduler=agent.scheduler)
 end
 
 function meshexecute(agent, node, ::Val{:infer}, payload)
     session = meshsession(payload["session"]; assets=agent)
-    model = Model(symbolkeys(payload["model"]))
-    modeltag(model) == modeltag(agent.settings.model) || throw(ArgumentError("The selected peer does not provide this model."))
-    tools = meshvalue(Val(:decode), payload["tools"])
-    settings = merge(agent.settings, (; model, system=String(payload["system"]), options=meshvalue(Val(:decode), payload["options"]),
-        tool_results=meshvalue(Val(:decode), payload["tool_results"]), prices=meshvalue(Val(:decode), payload["prices"]),
-        responses=responsesettings(symbolkeys(payload["responses"])), pricing=meshpricing(agent.settings.pricing, payload["pricing"])))
-    skills = Tuple(Skill(value["name"], value["path"], value["content"]) for value in payload["skills"])
-    configured = Agent(merge(agent.plugins, (; skills=Returns(skills))), settings; scheduler=agent.scheduler)
+    tools = meshdecode(payload["tools"])
+    configured = meshmodel(agent, payload)
     run = meshrun(configured, node, session; ancestry=payload, emit=notice -> meshnotice(node, payload["_work"], notice))
     event = inferlocal(run, session, tools)
     meshevent(event; assets=agent)
@@ -197,9 +197,10 @@ function meshexecute(agent, node, ::Val{:agent}, payload)
     end
 end
 
+meshaccount(account::CostAccount) = Dict("account" => string.(collect(account.path)), "prior" => meshvalue(account.prior))
 function meshaccount(journal, payload)
     path = get(payload, "account", String[])
-    isempty(path) ? costaccount(journal) : costaccount(journal, Tuple(UUID.(path)), meshvalue(Val(:decode), payload["prior"]))
+    isempty(path) ? costaccount(journal) : costaccount(journal, Tuple(UUID.(path)), meshdecode(payload["prior"]))
 end
 
 function meshexecute(agent, node, ::Val{:process}, payload)
@@ -377,7 +378,7 @@ function compute(mesh::Mesh, run, session, invocation::Invocation{Role}, id, ::V
         "session" => meshsession(session; assets=run.agent), "call_id" => string(id),
         "settings" => meshvalue((; read=settingsfields(run.agent.settings.read), shell=settingsfields(run.agent.settings.shell), tool_results=run.agent.settings.tool_results)))
     submitted = Fabric.submit!(mesh.node, :tool, payload; requirements=required, target, replayable=Role === :files && invocation.operation in (:read, :list, :search))
-    meshresult(mesh, submitted, value -> meshvalue(Val(:decode), value; assets=run.agent); control=run.control)
+    meshresult(mesh, submitted, value -> meshdecode(value; assets=run.agent); control=run.control)
 end
 
 function meshresult(mesh, submitted, decode; control=(), emit=identity)
@@ -390,16 +391,9 @@ function meshresult(mesh, submitted, decode; control=(), emit=identity)
 end
 
 function meshwait(mesh, id, control, emit)
-    deadline = Fabric.clock() + mesh.node.settings.wait_seconds
-    result = Fabric.outcome(mesh.node, id)
-    cursor = Fabric.Cursor()
-    for _ in Iterators.takewhile(_ -> Fabric.ispending(result) && all(signal[] for signal in control) && Fabric.clock() < deadline, Iterators.repeated(mesh))
-        cursor = meshprogress(mesh, id, cursor, emit)
-        sleep(mesh.node.settings.interval_seconds)
-        result = Fabric.outcome(mesh.node, id)
-    end
-    meshprogress(mesh, id, cursor, emit)
-    all(signal[] for signal in control) || meshcall(mesh, Val(:cancel), (; id))
+    active() = all(signal[] for signal in control)
+    result = Fabric.await(mesh.node, id; active, poll=cursor -> meshprogress(mesh, id, cursor, emit))
+    active() || meshcall(mesh, Val(:cancel), (; id))
     result
 end
 
@@ -418,13 +412,8 @@ end
 inference(mesh::Mesh, run, session, ::Val{false}) = inferlocal(run, session)
 
 function inference(mesh::Mesh, run, session, ::Val{true})
-    model = run.agent.settings.model
-    payload = Dict("session" => meshsession(session; assets=run.agent), "model" => settingsfields(model),
-        "system" => run.agent.settings.system, "tools" => meshvalue(toolcatalog(run.agent.capabilities)),
-        "options" => meshvalue(run.agent.settings.options), "skills" => [Dict("name" => skill.name, "path" => skill.path, "content" => skill.content) for skill in run.skills],
-        "tool_results" => meshvalue(run.agent.settings.tool_results), "prices" => meshvalue(run.agent.settings.prices),
-        "responses" => settingsfields(run.agent.settings.responses), "pricing" => meshpricing(run.agent.settings.pricing),
-        "account" => string.(collect(run.account.path)), "prior" => meshvalue(run.account.prior))
+    payload = Dict(meshmodel(run.agent.settings, run.skills)..., "session" => meshsession(session; assets=run.agent),
+        "tools" => meshvalue(toolcatalog(run.agent.capabilities)), meshaccount(run.account)...)
     submitted = Fabric.submit!(mesh.node, :infer, payload; requirements=meshrequirements(mesh, run, :infer), replayable=false)
     response = meshresult(mesh, submitted, value -> meshevent(value; assets=run.agent); control=run.control, emit=delta -> publish(run, session, :delta, delta))
     inferresult(response)
@@ -463,7 +452,7 @@ function (driver::MeshDriver)(agent, source, input, id, emit, observe, control, 
     isassigned(account) || (account[] = costaccount(agent.plugins.journal))
     clock.started[] = time_ns()
     payload = Dict("session" => meshsession(session; assets=agent), "input" => (isnothing(input) ? nothing : meshevent(input; assets=agent)), "run" => string(id),
-        "account" => string.(collect(account[].path)), "prior" => meshvalue(account[].prior))
+        meshaccount(account[])...)
     submitted = delegateagent(mesh, agent, payload, driver.target)
     response = meshresult(mesh, submitted, value -> meshsession(value; assets=agent); control, emit=delta -> emit(Notice(session.id, id, :delta, delta)))
     completed = meshcompletion(response, session)

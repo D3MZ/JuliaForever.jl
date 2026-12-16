@@ -65,12 +65,15 @@ end
 CostAccount(book::CostBook{T}, path, prior=nothing) where T = CostAccount{T}(book, path, prior)
 branch(account::CostAccount) = CostAccount(account.book, (account.path..., uuid4()))
 
-function charge!(book::CostBook, path::Tuple, amount)
-    lock(book.totals) do totals
-        for key in path
-            totals[key] = get(totals, key, zero(amount)) + amount
-        end
+function charge!(totals::Dict{UUID}, path, amount)
+    for key in path
+        totals[key] = get(totals, key, zero(amount)) + amount
     end
+    totals
+end
+
+function charge!(book::CostBook, path, amount)
+    lock(totals -> charge!(totals, path, amount), book.totals)
     book
 end
 

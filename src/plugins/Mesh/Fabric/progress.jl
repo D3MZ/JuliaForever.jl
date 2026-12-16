@@ -98,7 +98,7 @@ function progress!(node, id, cursor=Cursor())
             progress(node, id, cursor)
         else
             address = access(state -> state.peers[work.owner].endpoint, node)
-            Batch(JSON.parse(String(request(node, address, "POST", "/progress", bytes(Dict("id" => id, "cursor" => wire(cursor)))))))
+            Batch(post(node, address, "/progress", (; id, cursor=wire(cursor))))
         end
     catch error
         access(state -> state.failures["progress/" * id] = sprint(showerror, error), node)

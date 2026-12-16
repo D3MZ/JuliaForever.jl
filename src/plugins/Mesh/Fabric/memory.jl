@@ -292,7 +292,10 @@ entries(store::Store, key) = [store.index[].records[id] for id in get(store.inde
 
 function heads(store::Store, key::AbstractString)
     length(store.index[].records) == length(store.index[].registered) || throw(ArgumentError("Mesh has unreadable version metadata; repair before resolving heads."))
-    records = entries(store, key)
+    heads(entries(store, key))
+end
+
+function heads(records)
     superseded = Set(parent for record in records for parent in record.parents)
     filter(record -> record.id ∉ superseded, records)
 end
@@ -302,7 +305,8 @@ struct MemoryValue
     bytes::Vector{UInt8}
 end
 
-readmemory(store::Store, key::AbstractString) = [MemoryValue(record, read(store, record.value)) for record in heads(store, key)]
+readmemory(store::Store, key::AbstractString) = readmemory(store, heads(store, key))
+readmemory(store::Store, records::AbstractVector) = [MemoryValue(record, read(store, record.value)) for record in records]
 
 Base.keys(store::Store) = sort!(collect(keys(store.index[].bykey)))
 isready(store::Store, record::Version) = haskey(store, record.value) && all(in(store.index[].registered), record.parents)

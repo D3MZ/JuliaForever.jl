@@ -44,7 +44,9 @@ Base.showerror(io::IO, error::JournalConflict) = print(io, "Session history chan
 
 const JournalGuard = Lockable{JournalTail,ReentrantLock}
 
-struct Journal{B}
+abstract type AbstractJournal end
+
+struct Journal{B} <: AbstractJournal
     directory::String
     objects::ObjectStore
     guards::Lockable{Dict{Symbol,JournalGuard},ReentrantLock}
@@ -53,7 +55,7 @@ end
 
 Journal(directory::AbstractString) = Journal(abspath(mkpath(directory)), ObjectStore(joinpath(directory, "objects")), Lockable(Dict{Symbol,JournalGuard}()), costbooks())
 journalpath(journal, id) = joinpath(journal.directory, bytes2hex(sha256(string(id))) * ".jls")
-@nospecializeinfer (journal::Journal)(operation::Symbol, @nospecialize(value)) = journaloperation(journal, Val(operation), value)
+@nospecializeinfer (journal::AbstractJournal)(operation::Symbol, @nospecialize(value)) = journaloperation(journal, Val(operation), value)
 
 function Base.write(stream::IO, object::Object)
     write(stream, collect(object.digest), hton(UInt64(object.bytes)))
@@ -143,34 +145,33 @@ end
     record
 end
 
-journaloperation(journal::Journal, ::Val{:load}, id::Symbol) = checkpoint(journalcheckpoint(journal, id))
+journaloperation(journal::AbstractJournal, ::Val{:load}, id::Symbol) = checkpoint(journalcheckpoint(journal, id))
 
 function journaloperation(journal::Journal, ::Val{:list}, _)
     records = (open(stream -> collect(journalentries(stream, JournalRecord)), joinpath(journal.directory, file), "r") for file in readdir(journal.directory) if endswith(file, ".jls"))
     Tuple(read(journal.objects, object).session for entries in records for object in Iterators.take(Iterators.reverse(entries), 1))
 end
 
-struct MemoryJournal{R,B}
+struct MemoryJournal{R,B} <: AbstractJournal
     records::R
     objects::MemoryObjects
     books::B
 end
 
 MemoryJournal() = MemoryJournal(Lockable(Dict{Symbol,Union{Commit,CostCheckpoint}}()), MemoryObjects(), costbooks())
-(journal::MemoryJournal)(operation::Symbol, value) = memoryoperation(journal.records, Val(operation), value)
 
-function memoryoperation(records, ::Val{:append}, record)
-    lock(values -> setindex!(values, record, checkpoint(record).previous.id), records)
+function journaloperation(journal::MemoryJournal, ::Val{:append}, record)
+    lock(values -> setindex!(values, record, checkpoint(record).previous.id), journal.records)
     record
 end
 
 journalcheckpoint(journal::MemoryJournal, id) = lock(records -> records[id], journal.records)
-memoryoperation(records, ::Val{:load}, id::Symbol) = lock(values -> checkpoint(values[id]), records)
-memoryoperation(records, ::Val{:list}, _) = lock(values -> Tuple(keys(values)), records)
+journaloperation(journal::MemoryJournal, ::Val{:list}, _) = lock(values -> Tuple(keys(values)), journal.records)
 
 @nospecializeinfer savecheckpoint(journal, @nospecialize(commit::Commit), account) = journal(:append, CostCheckpoint(commit, account.path, account.prior))
 costaccount(journal, path=(uuid4(),), prior=nothing) = CostAccount(costbook(journal, first(path)), path, prior)
-costbook(journal::MemoryJournal, root) = lock(books -> get!(CostBook, books, root), journal.books)
+costbook(journal::Union{Journal,MemoryJournal}, root) = lock(books -> get!(() -> CostBook(journal, root), books, root), journal.books)
+CostBook(::MemoryJournal, root) = CostBook()
 
 struct CostEntry
     path::Vector{UUID}
@@ -179,37 +180,31 @@ end
 
 ledgerpath(journal, root) = joinpath(journal.directory, string(root) * ".costs")
 
-function costbook(journal::Journal, root)
-    lock(journal.books) do books
-        get!(books, root) do
-            book = CostBook()
-            open(ledgerpath(journal, root), "a+") do stream
-                seekstart(stream)
-                for object in journalentries(stream, CostEntry)
-                    entry = read(journal.objects, object)
-                    charge!(book, Tuple(entry.path), entry.amount)
-                end
-            end
-            book
+function CostBook(journal::Journal, root)
+    book = CostBook()
+    open(ledgerpath(journal, root), "a+") do stream
+        seekstart(stream)
+        for object in journalentries(stream, CostEntry)
+            entry = read(journal.objects, object)
+            charge!(book, entry.path, entry.amount)
         end
     end
+    book
 end
 
 charge!(journal, account::CostAccount, ::Nothing) = account
-
-function charge!(journal::MemoryJournal, account::CostAccount, amount::Real)
-    charge!(account.book, account.path, amount)
-    account
-end
-
-function charge!(journal::Journal, account::CostAccount, amount::Real)
-    root = first(account.path)
+function charge!(journal::Union{Journal,MemoryJournal}, account::CostAccount, amount::Real)
     lock(journal.books) do _
-        object = write(journal.objects, CostEntry(collect(account.path), amount))
-        open(stream -> write(stream, object), ledgerpath(journal, root), "a")
+        record!(journal, account.path, amount)
         charge!(account.book, account.path, amount)
     end
     account
+end
+
+record!(::MemoryJournal, path, amount) = nothing
+function record!(journal::Journal, path, amount)
+    object = write(journal.objects, CostEntry(collect(path), amount))
+    open(stream -> write(stream, object), ledgerpath(journal, first(path)), "a")
 end
 
 function restoreaccount!(ref, journal, record::CostCheckpoint, prices)

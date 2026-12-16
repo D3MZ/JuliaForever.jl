@@ -266,12 +266,15 @@ function remember!(node, state, value, elapsed, epoch)
     peer
 end
 
-function manifest(node, state, address)
-    Dict("schema" => 2, "id" => node.id, "endpoint" => state.endpoint, "endpoints" => sort!(collect(state.endpoints)),
-        "epoch" => node.store.index[].epoch, "cursor" => wire(SyncCursor(get!(Replica, state.replicas, address))), "limit" => node.settings.sync_batch)
+function manifest(state, replica, limit, fields::Pair...)
+    Dict("schema" => 2, "cursor" => wire(SyncCursor(replica)), "limit" => limit, "endpoints" => sort!(collect(state.endpoints)), fields...)
 end
 
-function manifest(node, state, request::AbstractDict)
+function manifest(node::Node, state, address)
+    manifest(state, get!(Replica, state.replicas, address), node.settings.sync_batch, "id" => node.id, "endpoint" => state.endpoint, "epoch" => node.store.index[].epoch)
+end
+
+function manifest(node::Node, state, request::AbstractDict)
     request["schema"] == 2 || throw(ArgumentError("Incompatible mesh protocol."))
     request["id"] != node.id || throw(ArgumentError("Duplicate peer identity."))
     address = endpoint(String(request["endpoint"]), node.settings)
@@ -280,8 +283,7 @@ function manifest(node, state, request::AbstractDict)
     learn!(node, state, [address; String.(request["endpoints"])])
     replica = replica!(state, address, String(request["epoch"]))
     delta = page(node.store.index[], SyncCursor(request["cursor"]), limit)
-    Dict("schema" => 2, "peer" => peerinfo(localpeer(node, state)), "endpoints" => sort!(collect(state.endpoints)),
-        "page" => wire(delta), "cursor" => wire(SyncCursor(replica)), "limit" => limit)
+    manifest(state, replica, limit, "peer" => peerinfo(localpeer(node, state)), "page" => wire(delta))
 end
 
 function apply!(node, state, address, delta::SyncPage)
@@ -336,10 +338,12 @@ function request(node, address, method, path, body=UInt8[])
     payload
 end
 
+post(node, address, path, data) = JSON.parse(String(request(node, address, "POST", path, bytes(data))))
+
 function exchange!(node::Node, address)
     started = clock()
     requestdata = access(state -> manifest(node, state, address), node)
-    remote = JSON.parse(String(request(node, address, "POST", "/exchange", bytes(requestdata))))
+    remote = post(node, address, "/exchange", requestdata)
     incoming = SyncPage(remote["page"])
     peer = access(state -> remember!(node, state, remote, clock() - started, incoming.epoch), node)
     missing = access(_ -> filter(id -> !haskey(node.store, id), blockids(incoming)), node)
@@ -351,13 +355,13 @@ function exchange!(node::Node, address)
     outgoing = access(_ -> page(node.store.index[], SyncCursor(remote["cursor"]), Int(remote["limit"])), node)
     if !isempty(outgoing.changes)
         offered = blockids(outgoing)
-        missing = String.(JSON.parse(String(request(node, address, "POST", "/missing", bytes(offered)))))
+        missing = String.(post(node, address, "/missing", offered))
         issubset(missing, offered) || throw(ArgumentError("Peer requested unadvertised blocks."))
         for id in missing
             payload = access(_ -> read(node.store, id), node)
             request(node, address, "PUT", "/blocks/" * id, payload)
         end
-        reply = JSON.parse(String(request(node, address, "POST", "/delta", bytes(Dict("endpoint" => requestdata["endpoint"], "page" => wire(outgoing))))))
+        reply = post(node, address, "/delta", (; endpoint=requestdata["endpoint"], page=wire(outgoing)))
         access(state -> acknowledge!(state, peer.endpoint, outgoing, reply), node)
     end
     (through(incoming) < incoming.total || through(outgoing) < outgoing.total) && notify(node.store.changed)
@@ -443,16 +447,13 @@ function records(node, state, prefix, content=inventory(node, state))
     store = node.store
     keys = endswith(prefix, "/") ? filter(key -> startswith(key, prefix), collect(Base.keys(store.index[].bykey))) : (prefix,)
     selected = [record for key in keys for record in entries(store, key) if record.id in content.versions]
-    superseded = Set(parent for record in selected for parent in record.parents)
-    [MemoryValue(record, read(store, record.value)) for record in selected if record.id ∉ superseded]
+    readmemory(store, heads(selected))
 end
 
 records(node, prefix) = access(state -> records(node, state, prefix), node)
 
 function resultrecords(node, id, content)
-    selected = filter(record -> record.id in content.blocks && record.value in content.blocks, entries(node.store, "result/" * id))
-    superseded = Set(parent for record in selected for parent in record.parents)
-    [MemoryValue(record, read(node.store, record.value)) for record in selected if record.id ∉ superseded]
+    readmemory(node.store, heads(filter(record -> record.id in content.blocks && record.value in content.blocks, entries(node.store, "result/" * id))))
 end
 
 function outcome(node::Node, id)
@@ -501,13 +502,16 @@ function ispending(result)
         status == "indeterminate" && any(attempt -> attempt["status"] == "running", result["attempts"])
 end
 
-function await(node::Node, id; seconds=node.settings.wait_seconds)
+function await(node::Node, id; seconds=node.settings.wait_seconds, active=Returns(true), poll=identity)
     deadline = clock() + seconds
     result = outcome(node, id)
-    for _ in Iterators.takewhile(_ -> ispending(result) && clock() < deadline, Iterators.repeated(node))
+    cursor = Cursor()
+    while ispending(result) && active() && clock() < deadline
+        cursor = poll(cursor)
         sleep(min(node.settings.interval_seconds, max(zero(deadline), deadline - clock())))
         result = outcome(node, id)
     end
+    poll(cursor)
     result
 end
 
