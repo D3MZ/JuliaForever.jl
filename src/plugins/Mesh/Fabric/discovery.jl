@@ -122,43 +122,23 @@ invocation(arguments, system::UnixPlatform) = commandline(arguments, system)
 invocation(arguments, system::Windows) = "& " * commandline(arguments, system)
 probe(plan::SSH; script) = execute(plan, "probe", invocation(juliacommand(plan, script), plan.system))
 
-function setup(plan::SSH{<:UnixPlatform}, script)
-    system = plan.system
-    file = quotevalue(plan.config, system)
-    directory = quotevalue(dirname(plan.config), system)
-    installation = isempty(plan.install) ? String[] : [commandline(plan.install, system)]
-    commands = ["set -eu", "umask 077", "mkdir -p $directory", "file=$file", "temporary=\$(mktemp \"\$file.XXXXXX\")",
-        "trap 'rm -f \"\$temporary\"' EXIT", "cat > \"\$temporary\"", "chmod 600 \"\$temporary\"",
-        "if [ -e \"\$file\" ]; then cmp -s \"\$file\" \"\$temporary\" || { printf '%s\\n' 'Remote configuration differs; explicit reconfiguration is required.' >&2; exit 1; }; else ln \"\$temporary\" \"\$file\"; fi"]
-    join(vcat(commands, installation, service(plan, script)), "\n")
+function prepare(plan::SSH{<:UnixPlatform})
+    directory = quotevalue(dirname(plan.config), plan.system)
+    ["set -eu", "umask 077", "mkdir -p $directory", artifactwriter(plan.system), "writeartifact " * quotevalue(plan.config, plan.system) * " 600"]
 end
 
-function setup(plan::SSH{Windows}, script)
-    system = plan.system
-    file = quotevalue(plan.config, system)
-    installation = isempty(plan.install) ? String[] : [invocation(plan.install, system), "if (\$LASTEXITCODE -ne 0) { exit \$LASTEXITCODE }"]
-    commands = [
-        "\$ErrorActionPreference = 'Stop'",
-        "New-Item -ItemType Directory -Force -Path (Split-Path -Parent $file) | Out-Null",
-        "\$configuration = [Console]::In.ReadToEnd()",
-        "if (Test-Path -LiteralPath $file) {",
-        "if ([System.IO.File]::ReadAllText($file) -cne \$configuration) { throw 'Remote configuration differs; explicit reconfiguration is required.' }",
-        "} else {",
-        "\$stream = [System.IO.File]::Open($file, [System.IO.FileMode]::CreateNew)",
-        "try {",
-        "\$security = New-Object System.Security.AccessControl.FileSecurity",
-        "\$security.SetAccessRuleProtection(\$true, \$false)",
-        "\$identity = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name",
-        "\$rule = New-Object System.Security.AccessControl.FileSystemAccessRule(\$identity, 'FullControl', 'Allow')",
-        "\$security.AddAccessRule(\$rule)",
-        "Set-Acl -LiteralPath $file -AclObject \$security",
-        "\$bytes = (New-Object System.Text.UTF8Encoding(\$false)).GetBytes(\$configuration)",
-        "\$stream.Write(\$bytes, 0, \$bytes.Length)",
-        "\$stream.Flush(\$true)",
-        "} finally { \$stream.Dispose() }",
-        "}",
-    ]
-    join(vcat(commands, installation, service(plan, script)), "\n")
+function prepare(plan::SSH{Windows})
+    file = quotevalue(plan.config, plan.system)
+    ["\$ErrorActionPreference = 'Stop'", "New-Item -ItemType Directory -Force -Path (Split-Path -Parent $file) | Out-Null",
+        artifactwriter(plan.system), "WriteArtifact $file ([Console]::In.ReadToEnd())"]
+end
+
+installation(plan::SSH{<:UnixPlatform}) = [invocation(plan.install, plan.system)]
+installation(plan::SSH{Windows}) = [invocation(plan.install, plan.system), "if (\$LASTEXITCODE -ne 0) { exit \$LASTEXITCODE }"]
+
+function setup(plan::SSH, script)
+    install = isempty(plan.install) ? String[] : installation(plan)
+    join(vcat(prepare(plan), install, service(plan, script)), "\n")
 end
 
 bootstrap(plan::SSH, configuration::AbstractString; script) = execute(plan, "bootstrap", setup(plan, script); input=IOBuffer(configuration))

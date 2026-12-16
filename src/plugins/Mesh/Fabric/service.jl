@@ -1,8 +1,9 @@
-servicename(plan::SSH) = "org.juliaforever.mesh." * bytes2hex(SHA.sha256(plan.config))
+servicename(plan::SSH) = "org.juliaforever.mesh." * digest(plan.config)
+launchargs(plan, script) = [juliacommand(plan, script); "--"; plan.config]
 
 function service(plan::SSH{Posix}, script)
     log = quotevalue(plan.config * ".log", plan.system)
-    launch = commandline(vcat(juliacommand(plan, script), ["--", plan.config]), plan.system)
+    launch = commandline(launchargs(plan, script), plan.system)
     ["cd " * quotevalue(plan.project, plan.system), "nohup $launch >> $log 2>&1 < /dev/null &"]
 end
 
@@ -10,10 +11,10 @@ function artifactwriter(::UnixPlatform)
     raw"""
 writeartifact() (
     artifact_path=$1
-    artifact_mode=$3
+    artifact_mode=$2
     artifact_temporary=$(mktemp "$artifact_path.XXXXXX")
     trap 'rm -f "$artifact_temporary"' EXIT
-    printf '%s' "$2" > "$artifact_temporary"
+    if [ "$#" -eq 2 ]; then cat; else printf '%s' "$3"; fi > "$artifact_temporary"
     chmod "$artifact_mode" "$artifact_temporary"
     if [ -e "$artifact_path" ]; then
         cmp -s "$artifact_path" "$artifact_temporary" || { printf '%s\n' 'Service definition differs; explicit reconfiguration is required.' >&2; exit 1; }
@@ -24,10 +25,10 @@ writeartifact() (
 """
 end
 
-artifact(path, content, mode, system::UnixPlatform) = "writeartifact " * quotevalue(path, system) * " " * quotevalue(content, system) * " " * string(mode; base=8)
+artifact(path, content, mode, system::UnixPlatform) = "writeartifact " * quotevalue(path, system) * " " * string(mode; base=8) * " " * quotevalue(content, system)
 
 function launcher(plan::SSH{<:UnixPlatform}, script)
-    "#!/bin/sh\nset -eu\ncd " * quotevalue(plan.project, plan.system) * "\nexec " * commandline(vcat(juliacommand(plan, script), ["--", plan.config]), plan.system) * "\n"
+    "#!/bin/sh\nset -eu\ncd " * quotevalue(plan.project, plan.system) * "\nexec " * commandline(launchargs(plan, script), plan.system) * "\n"
 end
 
 unitvalue(value) = "\"" * replace(value, "\\" => "\\\\", "\"" => "\\\"", "%" => "%%") * "\""
@@ -42,19 +43,18 @@ end
 
 function service(plan::SSH{Linux}, script)
     name = servicename(plan) * ".service"
-    commands = [artifactwriter(plan.system), artifact(plan.config * ".launch", launcher(plan, script), 0o700, plan.system),
+    [artifact(plan.config * ".launch", launcher(plan, script), 0o700, plan.system),
         "service_directory=\"\${XDG_CONFIG_HOME:-\$HOME/.config}/systemd/user\"", "mkdir -p \"\$service_directory\"",
-        "writeartifact \"\$service_directory/$name\" " * quotevalue(definition(plan, script), plan.system) * " 600",
+        "writeartifact \"\$service_directory/$name\" 600 " * quotevalue(definition(plan, script), plan.system),
         "systemctl --user daemon-reload", "systemctl --user enable --now " * quotevalue(name, plan.system),
         "systemctl --user show " * quotevalue(name, plan.system) * " --property=Id --property=ActiveState --property=SubState"]
-    commands
 end
 
 xmlvalue(value) = replace(string(value), '&' => "&amp;", '<' => "&lt;", '>' => "&gt;", '"' => "&quot;", '\'' => "&apos;")
 xmlstring(value) = "<string>" * xmlvalue(value) * "</string>"
 
 function definition(plan::SSH{MacOS}, script)
-    arguments = vcat(juliacommand(plan, script), ["--", plan.config])
+    arguments = launchargs(plan, script)
     """<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -73,8 +73,8 @@ end
 
 function service(plan::SSH{MacOS}, script)
     name = servicename(plan)
-    [artifactwriter(plan.system), "service_directory=\"\$HOME/Library/LaunchAgents\"", "mkdir -p \"\$service_directory\"",
-        "writeartifact \"\$service_directory/$name.plist\" " * quotevalue(definition(plan, script), plan.system) * " 600",
+    ["service_directory=\"\$HOME/Library/LaunchAgents\"", "mkdir -p \"\$service_directory\"",
+        "writeartifact \"\$service_directory/$name.plist\" 600 " * quotevalue(definition(plan, script), plan.system),
         "service_domain=\"gui/\$(id -u)\"", "service_target=\"\$service_domain/$name\"", "launchctl enable \"\$service_target\"",
         "if launchctl print \"\$service_target\" >/dev/null 2>&1; then launchctl kickstart \"\$service_target\"; else launchctl bootstrap \"\$service_domain\" \"\$service_directory/$name.plist\"; fi",
         "launchctl print \"\$service_target\""]
@@ -86,7 +86,7 @@ function quotevalue(value, ::Val{:windowsargv})
 end
 
 function launcher(plan::SSH{Windows}, script)
-    arguments = commandline(vcat(juliacommand(plan, script)[2:end], ["--", plan.config]), Val(:windowsargv))
+    arguments = commandline(launchargs(plan, script)[2:end], Val(:windowsargv))
     system = plan.system
     invocation = "\$process = Start-Process -FilePath " * quotevalue(plan.executable, system) * " -ArgumentList " * quotevalue(arguments, system) *
         " -WorkingDirectory " * quotevalue(plan.project, system) * " -NoNewWindow -Wait -PassThru -RedirectStandardOutput " * quotevalue(plan.config * ".log", system) *
@@ -122,7 +122,7 @@ function service(plan::SSH{Windows}, script)
     name = quotevalue(servicename(plan), system)
     content = launcher(plan, script)
     action = "-NoLogo -NoProfile -NonInteractive -EncodedCommand " * encoded(content)
-    [artifactwriter(system), "WriteArtifact " * quotevalue(plan.config * ".launch.ps1", system) * " " * quotevalue(content, system),
+    ["WriteArtifact " * quotevalue(plan.config * ".launch.ps1", system) * " " * quotevalue(content, system),
         "\$identity = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name",
         "\$action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument " * quotevalue(action, system) * " -WorkingDirectory " * quotevalue(plan.project, system),
         "\$trigger = New-ScheduledTaskTrigger -AtLogOn -User \$identity",
