@@ -1,6 +1,5 @@
 using JuliaForever
 import JSON
-JuliaForever.loadwebviews!()
 
 function repeated(operation::Operation, count) where Operation
     result = operation()

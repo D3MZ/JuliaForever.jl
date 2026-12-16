@@ -14,15 +14,9 @@ const WEBASSETS = merge(Dict(name => begin
     path = joinpath(@__DIR__, name)
     include_dependency(path)
     webassetdata(webbinary(name) ? read(path) : read(path, String))
-end for name in readdir(@__DIR__) if name == "views.jl" || endswith(name, ".html") || haskey(WEBMIMES, splitext(name)[2])), Dict("themes.css" => webassetdata(webthemesheet())))
-const WEBVIEWS = Lockable(Ref(false))
+end for name in readdir(@__DIR__) if endswith(name, ".html") || haskey(WEBMIMES, splitext(name)[2])), Dict("themes.css" => webassetdata(webthemesheet())))
 
-function loadwebviews!()
-    lock(WEBVIEWS) do loaded
-        loaded[] || Base.include_string(@__MODULE__, WEBASSETS["views.jl"].content, joinpath(@__DIR__, "views.jl"))
-        loaded[] = true
-    end
-end
+include("views.jl")
 
 webisrunning(status) = status ∈ ("Running", "Streaming", "Scheduled", "Queued", "Stopping")
 emptywebsession(id) = (; id, chat=id, title=id, events=JSONEvent[], streaming="", status="Ready", run=nothing, pending=(), usage=merge(EMPTYUSAGE, (; cost=nothing)))
@@ -126,7 +120,7 @@ function webasset(name, request; remote=false, sockets="ws: wss:", theme=DEFAULT
         headers = webheaders("text/html; charset=utf-8", "no-store",
             "Content-Security-Policy" => "default-src 'self'; connect-src 'self' $sockets; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
             "Permissions-Policy" => "microphone=(self)", "Referrer-Policy" => "no-referrer")
-        HTTP.Response(200, headers, invokelatest(webpage, remote; theme))
+        HTTP.Response(200, headers, webpage(remote; theme))
     elseif name == "worker.js"
         assets = sort!([key for key in keys(WEBASSETS) if key != name && haskey(WEBMIMES, splitext(key)[2])])
         version = bytes2hex(sha256(join(WEBASSETS[key].etag for key in sort!(collect(keys(WEBASSETS))))))
@@ -143,7 +137,7 @@ function webasset(name, request; remote=false, sockets="ws: wss:", theme=DEFAULT
 end
 
 respond(interface, ::Val, ::Val, request, path) = webmissing()
-respond(interface, ::Val{:GET}, ::Val, request, path) = length(path) <= 1 ? webasset(get(path, 1, "index"), request) : webmissing()
+@nospecializeinfer respond(interface, ::Val{:GET}, @nospecialize(::Val), request, path) = length(path) <= 1 ? webasset(get(path, 1, "index"), request) : webmissing()
 respond(interface, ::Val{:GET}, ::Union{Val{:index},Val{Symbol("index.html")}}, request, path) =
     length(path) <= 1 ? webasset(get(path, 1, "index"), request; theme=webtheme(interface)) : webmissing()
 respond(interface, ::Val{:GET}, ::Val{:components}, request, path) = webjson(200, interface.catalogue())
@@ -183,7 +177,7 @@ function webmergeprojection(interface, session, render)
 end
 
 function respond(interface, ::Val{:POST}, ::Val{:markdown}, request, path)
-    webjson(200, (; html=invokelatest(html, invokelatest(webmarkdown, String(request.body)))))
+    webjson(200, (; html=html(webmarkdown(String(request.body)))))
 end
 
 function respond(interface, ::Val{:POST}, ::Val{:runs}, request, path)
@@ -241,7 +235,6 @@ end
 
 function respond(interface, ::Val{:GET}, ::Val{:view}, request, path)
     selected = websessionid(request)
-    loadwebviews!()
     query = HTTP.URIs.queryparams(HTTP.URI(request.target))
     instance = HTTP.header(request, "X-JF-Instance", "")
     current = isempty(instance) || instance == string(interface.instance)
@@ -271,7 +264,7 @@ function webviewresponse(interface, batch, selected, query, offset, waiting, rev
                 (drafts, pagechanges(interface, selected, revision))
             end
         end
-        isnothing(changes) ? webfullview(interface, selected, query, offset, revision) : webdeltaview(interface, selected, batch.cursor, text, changes...)
+        isnothing(changes) ? webfullview(interface, selected, query, offset, revision) : webdeltaview(selected, batch.cursor, text, changes...)
     else
         webfullview(interface, selected, query, offset, revision)
     end
@@ -283,13 +276,13 @@ function webfullview(interface, selected, query, offset, revision)
         snapshot = websnapshot(interface, selected; render=true)
         snapshot, pagechanges(interface, snapshot.active, revision)
     end
-    view = invokelatest(webviews, snapshot; componentquery=get(query, "components", ""), componentfilter=get(query, "filter", "All"), asset=interface.targeted.asset)
+    view = webviews(snapshot; componentquery=get(query, "components", ""), componentfilter=get(query, "filter", "All"))
     controls = webcontrols(interface, snapshot.active, offset, snapshot.cursor)
     merge(view, controls, page, (; instance=string(interface.instance), snapshot.cursor, theme=webtheme(interface).name, notices=webnotices(interface, offset, snapshot.cursor)))
 end
 
-function webdeltaview(interface, selected, cursor, events, drafts, page)
-    rich = Dict(id => invokelatest(webstreamcontent, text, selected, interface.targeted.asset) for (id, text) in drafts)
+function webdeltaview(selected, cursor, events, drafts, page)
+    rich = Dict(id => webstreamcontent(text, selected) for (id, text) in drafts)
     plain = filter(event -> !haskey(rich, event.session), events)
     delta = join(event.value.text for event in plain if event.session == selected)
     deltas = [(; id=event.session, event.value.text) for event in plain if event.session != selected]
@@ -432,7 +425,6 @@ function webpublish(interface, server, publish, announce; options...)
 end
 
 function serveweb(submit; host="127.0.0.1", port=DEFAULTS.web.standalone_port, events=nothing, snapshot=websnapshot, catalogue=webcatalogue, configure=nothing, targeted=nothing, service=Returns(nothing), on_incident=nothing, publisher=nothing, announce=(kind, link) -> link, options...)
-    loadwebviews!()
     interface = Web(submit; events, snapshot, catalogue, configure, targeted, service, on_incident)
     server = weblisten(interface, host, port; options...)
     webobserve(interface, events)

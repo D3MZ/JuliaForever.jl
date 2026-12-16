@@ -1,7 +1,13 @@
 using JuliaForever
 
+function warmreply(request, emit)
+    any(event -> event isa ToolsCompleted, request.history) ?
+        FinalResponse("**Precompile** reply with `code`.\n\n- [Link](https://localhost)") :
+        ToolRequests((ToolCall(:sum, :julia, (; code="1 + 1")),))
+end
+
 function warmterminal(root; web)
-    plugins = merge(baseplugins(; root), (; provider=Returns(FinalResponse("Precompile reply")), authentication=Returns(())))
+    plugins = merge(baseplugins(; root), (; provider=warmreply, authentication=Returns(())))
     saved = (; web=(; enabled=web), fast=(; model=""))
     load = () -> JuliaForever.apphost(; path=joinpath(root, "preferences.toml"), env=Dict{String,String}(), root, plugins, saved, repair=nothing)
     intro = JuliaForever.appintro(load, JuliaForever.IntroSettings())
@@ -49,17 +55,28 @@ mktempdir() do directory
             close(host)
         end
         close(warmterminal(mktempdir(directory); web=false))
-        host = warmterminal(mktempdir(directory); web=true)
-        server = serveweb(host; port=0)
-        try
-            url = "http://127.0.0.1:$(JuliaForever.HTTP.port(server))"
-            JuliaForever.HTTP.get(url * "/")
-            JuliaForever.HTTP.get(url * "/view")
-            JuliaForever.HTTP.get(url * "/view?revision=0", ["X-JuliaForever-Session" => string(hoststate(host).active), "Accept-Encoding" => "gzip"])
-        finally
-            close(server)
-        end
+        root = mktempdir(directory)
+        host = warmterminal(root; web=true)
         JuliaForever.appterminal(host; io=devnull, input=IOBuffer("/quit\r"), tty_size=(rows=36, cols=120), on_incident=nothing)
         close(host)
+
+        # Reopen the journal with the installed host types. Keep both listeners local during compilation.
+        performance = (; web_response_ms=JuliaForever.DEFAULTS.performance.request_seconds * 1000)
+        for enabled in (false, true)
+            web = enabled ? (; https_origin="https://localhost", proxy_port=0) : (;)
+            saved = (; performance, web, cloudflare=(; enabled))
+            host = JuliaForever.apphost(; root, path=joinpath(root, "preferences.toml"), saved)
+            server = JuliaForever.appweb(host; port=0)
+            try
+                url = JuliaForever.weburl(server)
+                JuliaForever.HTTP.get(url * "/")
+                JuliaForever.HTTP.get(url * "/app.js")
+                JuliaForever.HTTP.get(url * "/view?revision=0", ["Accept-Encoding" => "gzip"])
+                JuliaForever.HTTP.get(url * "/view", ["X-JuliaForever-Session" => string(hoststate(host).active)])
+            finally
+                close(server)
+                close(host)
+            end
+        end
     end
 end
