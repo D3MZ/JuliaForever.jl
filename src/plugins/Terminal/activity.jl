@@ -55,12 +55,15 @@ end
 
 function toggle!(model, ::Nothing)
     ids = slots(model.views[model.selected])
-    open = !any(id -> !isempty(model.views[id].expanded), ids)
+    open = all(id -> isempty(model.views[id].expanded), ids)
     for id in ids
         snapshot = model.views[id]
-        empty!(snapshot.expanded)
-        open && union!(snapshot.expanded, (card.key for card in values(snapshot.cards)))
-        open && model.activity.grouped && union!(snapshot.expanded, (groupkey(snapshot, row) for row in keys(snapshot.groups)))
+        if open
+            union!(snapshot.expanded, (card.key for card in values(snapshot.cards)))
+            model.activity.grouped && union!(snapshot.expanded, (groupkey(snapshot, row) for row in keys(snapshot.groups)))
+        else
+            empty!(snapshot.expanded)
+        end
     end
     model
 end

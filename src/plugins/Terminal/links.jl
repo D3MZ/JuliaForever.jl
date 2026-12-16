@@ -6,15 +6,22 @@ isweburl(url) = occursin(r"\Ahttps?://[^/?#]"i, url) && all(c -> isprint(c) && !
 isfileurl(url) = occursin(r"\Afile:///(?!/)(?:[a-z0-9._~!$&'()*+,;=:@/-]|%[0-9a-f]{2})+\z"i, url) &&
     !occursin(r"%(?:00|2f|5c)"i, url)
 
+islinkurl(::Nothing) = false
+islinkurl(url) = isweburl(url) || isfileurl(url)
+
 function markdownspan((text, annotations), theme)
     index = findfirst(a -> a.label === :link, annotations)
-    url = index === nothing ? "" : string(annotations[index].value)
-    linked = isweburl(url) || isfileurl(url)
+    url = index === nothing ? nothing : string(annotations[index].value)
     face = getface(annotations)
-    fg = face.foreground == getface().foreground ? theme.text : theme.text_bright
-    style = Style(; fg=linked ? theme.primary : fg, hyperlink=linked ? url : "",
+    fg, hyperlink, underline = if islinkurl(url)
+        theme.primary, url, true
+    else
+        color = face.foreground == getface().foreground ? theme.text : theme.text_bright
+        color, "", face.underline ∉ (false, nothing)
+    end
+    style = Style(; fg, hyperlink, underline,
         bold=face.weight in (:medium, :semibold, :bold, :extrabold, :black), dim=face.weight in (:semilight, :light, :extralight, :thin),
-        italic=face.slant in (:italic, :oblique), underline=linked || face.underline ∉ (false, nothing), strikethrough=face.strikethrough === true)
+        italic=face.slant in (:italic, :oblique), strikethrough=face.strikethrough === true)
     Span(text, style)
 end
 

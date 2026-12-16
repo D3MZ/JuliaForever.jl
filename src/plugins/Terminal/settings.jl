@@ -253,7 +253,7 @@ function dispatchkey!(model, menu::Union{ChoicePicker,ThemePicker}, event)
         end
     elseif space && item isa ChoicePicker{SkillSelection}
         event.action !== key_repeat && toggle!(item, selected(item))
-    elseif event.key in (:enter, :kp_enter) || (event.key === :tab && menu isa ChoicePicker && !(menu isa SettingsPicker)) ||
+    elseif event.key in (:enter, :kp_enter) || (event.key === :tab && !(menu isa SettingsPicker)) ||
            (space && (item isa SelectableList || (item isa SettingsPicker && isempty(item.input.buffer))))
         event.action !== key_repeat && apply!(model, menu)
     else
@@ -375,9 +375,8 @@ function drawsettings!(menu, area, buffer, ::Nothing)
     inner = preferencepanel(buffer, area, "Settings", textwidth(shortcuts), max(1, length(menu.kind.visible)) + 6)
     detail, footer = drawfiltered!(buffer, inner, menu.input, menu.list, "No matching settings"; details=2, spaced=true)
     if detail.height > 0 && !isempty(menu.kind.visible)
-        description = isempty(menu.message) ? selected(menu).detail : menu.message
-        style = tstyle(isempty(menu.message) ? :text : :warning)
-        render(Paragraph(description; style, wrap=word_wrap), detail, buffer)
+        description, color = isempty(menu.message) ? (selected(menu).detail, :text) : (menu.message, :warning)
+        render(Paragraph(description; style=tstyle(color), wrap=word_wrap), detail, buffer)
     end
     preferenceline!(buffer, footer, hint, tstyle(:text_dim))
 end

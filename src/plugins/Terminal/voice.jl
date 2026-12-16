@@ -25,8 +25,13 @@ voicekeys(bindings, plugins) = merge(bindings,
 function microphone(rate)
     ffmpeg = Sys.which("ffmpeg")
     ffmpeg === nothing && throw(CodexError("Install FFmpeg to use the microphone."))
-    format = Sys.isapple() ? "avfoundation" : Sys.islinux() ? "pulse" : throw(CodexError("Microphone capture is supported on macOS and Linux."))
-    device = Sys.isapple() ? ":default" : "default"
+    format, device = if Sys.isapple()
+        "avfoundation", ":default"
+    elseif Sys.islinux()
+        "pulse", "default"
+    else
+        throw(CodexError("Microphone capture is supported on macOS and Linux."))
+    end
     open(pipeline(ignorestatus(`$ffmpeg -nostdin -v error -f $format -i $device -ac 1 -ar $rate -f s16le pipe:1`); stderr=devnull), "r")
 end
 

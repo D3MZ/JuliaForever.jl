@@ -126,11 +126,12 @@ function webstreamcontent(text, session, asset)
 end
 
 function webmessage(event; files=(), session="", asset=Returns(nothing))
-    isuser = event.type == "UserMessage"
-    role = isuser ? :user : :assistant
-    speaker = isuser ? "Your message" : "Assistant response"
-    copy = webcopy(event.content, "message-copy", isuser ? "Copy your message" : "Copy response")
-    body = isuser ? webmarkdown(event.content) : webreply(event.content, session, asset)
+    role, speaker, label, body = if event.type == "UserMessage"
+        :user, "Your message", "Copy your message", webmarkdown(event.content)
+    else
+        :assistant, "Assistant response", "Copy response", webreply(event.content, session, asset)
+    end
+    copy = webcopy(event.content, "message-copy", label)
     @htl("<article class=$("message $role") aria-label=$speaker data-message-type=$(event.type)><div class='content-body'>$body$(webfiles(files, session))</div>$copy</article>")
 end
 
@@ -282,8 +283,11 @@ webcomponentfilter(::Val{:Enabled}, component) = component.enabled
 webcomponentfilter(::Val{:Disabled}, component) = !component.enabled
 
 function webcomponent(component)
-    required = component.required ? @htl("<span class='required-label'>Required</span>") : nothing
-    title = component.required ? component.reason : "$(component.enabled ? "Disable" : "Enable") $(component.name)"
+    required, title = if component.required
+        @htl("<span class='required-label'>Required</span>"), component.reason
+    else
+        nothing, "$(component.enabled ? "Disable" : "Enable") $(component.name)"
+    end
     emblem = first(component.id, 2)
     @htl("""<div class="component-row" data-component=$(component.id) data-enabled=$(string(component.enabled))>
       <div class="component-emblem" aria-hidden="true">$emblem</div>

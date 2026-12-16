@@ -6,13 +6,14 @@ addusage(totals, ::Event) = totals
 addusage(totals, event::Union{FinalResponse,ToolRequests}) =
     NamedTuple{keys(EMPTYUSAGE)}(map(name -> totals[name] + get(event.usage, name, 0), keys(EMPTYUSAGE)))
 
-@nospecializeinfer function usage(@nospecialize(request))
-    totals, history, prices = EMPTYUSAGE, getfield(request, :history), getfield(request, :prices)
-    amount = nothing
+@nospecializeinfer usage(@nospecialize(request)) = meter(getfield(request, :history), getfield(request, :prices))
+
+@nospecializeinfer function meter(@nospecialize(history), prices, at=indexer(history))
+    totals, amount = EMPTYUSAGE, nothing
     for index in 1:length(history)
-        event = history[index]
+        event = at(history, index)
         totals = addusage(totals, event)
-        prices === nothing && (amount = addcost(amount, responsecost(nothing, event)))
+        prices === nothing && (amount = addcost(amount, prices, event))
     end
     (; totals..., cost=prices === nothing ? amount : cost(prices, totals))
 end
@@ -38,13 +39,17 @@ end
 responsecost(::Nothing, event::Union{FinalResponse,ToolRequests}) = responseusage(event).usd
 responsecost(prices, event::Union{FinalResponse,ToolRequests}) = cost(prices, addusage(EMPTYUSAGE, event))
 responsecost(prices, ::Event) = nothing
-addcost(total, amount) = amount === nothing ? total : total === nothing ? amount : total + amount
+
+addcost(total, prices, event) = addcost(total, responsecost(prices, event))
+addcost(total, amount) = total + amount
+addcost(total, ::Nothing) = total
+addcost(::Nothing, amount) = amount
+addcost(::Nothing, ::Nothing) = nothing
 
 @nospecializeinfer function recordedcost(prices, @nospecialize(events::Tuple))
     total = nothing
     for i in 1:length(events)
-        amount = responsecost(prices, events[i])
-        total = addcost(total, amount)
+        total = addcost(total, prices, events[i])
     end
     total
 end

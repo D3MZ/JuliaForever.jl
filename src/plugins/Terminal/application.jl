@@ -7,14 +7,16 @@ function appterminal(host; launch=nothing, options...)
     bindings = agent.plugins.keybindings(agent.settings.keys)
     initial = terminalview(activesession(host))
     frontend = something(launch, agent.plugins.terminal)
-    builtin = frontend in (Terminal, launchterminal)
-    builtin && activity!(host)
-    describe = builtin ? nothing : call -> describecall(hoststate(host).agent, call)
+    ui = if frontend in (Terminal, launchterminal)
+        activity!(host)
+        terminal = get(agent.settings, :terminal, DEFAULTS.terminal)
+        (; describe=nothing, activity_style=Symbol(terminal.activity_style), terminal.mouse, terminal.slice_events)
+    else
+        (; describe=call -> describecall(hoststate(host).agent, call))
+    end
     web = websettings(get(agent.settings, :web, (;)))
-    terminal = get(agent.settings, :terminal, DEFAULTS.terminal)
     localweb = web.enabled && haskey(agent.plugins, :web) && agent.plugins.terminal === launchterminal ? (; web=TerminalWeb(announce -> startweb(host, web.port, announce))) : (;)
-    ui = builtin ? (; activity_style=Symbol(terminal.activity_style), terminal.mouse, terminal.slice_events) : (;)
-    frontend(Fix1(submit, host), initial; bindings, events=host.events, describe, localweb..., ui..., options...)
+    frontend(Fix1(submit, host), initial; bindings, events=host.events, localweb..., ui..., options...)
 end
 
 appintro(load, settings) = Intro(() -> appterminal(load(); launch=Terminal), settings)
