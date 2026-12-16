@@ -24,7 +24,7 @@ function buildrevision()
     git = Sys.which("git")
     git === nothing && return nothing
     root = packagepath()
-    dirty = commandoutput(`$git -C $root status --porcelain --untracked-files=normal -- src Project.toml bin ext`)
+    dirty = commandoutput(`$git -C $root status --porcelain --untracked-files=normal -- src Project.toml ext`)
     dirty == "" || return nothing
     result = commandoutput(`$git -C $root rev-parse HEAD`)
     result === nothing ? nothing : String(strip(result))
@@ -77,7 +77,7 @@ end
 function runtimefiles(repo, sha)
     tree = api(repo, "GET", "/git/trees/$sha")
     tree === nothing && return nothing
-    Dict(entry.path => entry.sha for entry in tree.tree if entry.path in ("src", "Project.toml", "Manifest.toml", "bin", "ext"))
+    Dict(entry.path => entry.sha for entry in tree.tree if entry.path in ("src", "Project.toml", "Manifest.toml", "ext"))
 end
 
 function samebuild(repo, revision, head)

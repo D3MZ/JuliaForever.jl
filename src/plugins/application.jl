@@ -187,11 +187,11 @@ function appwebport(port=missing)
     end
 end
 
-function julia_main()::Cint
-    if isempty(ARGS)
-        appterminal()
-        0
-    else
-        appcommand(Val(Symbol(first(ARGS))), Tuple(Iterators.drop(ARGS, 1)))
-    end
+function appcommand()
+    appterminal()
+    0
 end
+
+appcommand(name::AbstractString, arguments...) = appcommand(Val(Symbol(name)), arguments)
+(@main)(arguments) = appcommand(arguments...)
+julia_main()::Cint = main(ARGS)

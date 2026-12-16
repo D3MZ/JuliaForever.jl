@@ -13,7 +13,7 @@ end
 buildsource() = appbinary() === nothing ? packagepath() : joinpath(dirname(Sys.BINDIR), "share", "source")
 
 function snapshot(source, root)
-    for path in ("src", "ext", "bin", "Project.toml", "Manifest.toml")
+    for path in ("src", "ext", "Project.toml", "Manifest.toml")
         cp(joinpath(source, path), joinpath(root, path))
     end
     root

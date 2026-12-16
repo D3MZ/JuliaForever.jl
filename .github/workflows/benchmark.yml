@@ -10,7 +10,6 @@ on:
       - 'scripts/benchmark/**'
       - '.github/workflows/benchmark.yml'
       - 'src/**'
-      - 'bin/**'
       - 'Project.toml'
 
 permissions:
