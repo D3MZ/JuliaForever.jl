@@ -1,0 +1,91 @@
+timeout_seconds = 600
+refresh_margin_seconds = 300
+device_interval_seconds = 5
+registry = "https://models.dev/api.json"
+
+accounts = [
+    { id = "chatgpt", name = "ChatGPT", login = "browser" },
+    { id = "codex", name = "Codex", login = "codex" },
+    { id = "anthropic", name = "Anthropic", plan = "Claude Pro / Max", login = "browser", keys = "https://platform.claude.com/settings/keys" },
+    { id = "github-copilot", name = "GitHub Copilot", login = "device", wire = "copilot", endpoint = "https://api.individual.githubcopilot.com" },
+    { id = "google-ai-ultra", name = "Google AI Ultra", login = "browser", wire = "interactions", endpoint = "https://generativelanguage.googleapis.com/v1beta" },
+    { id = "kimi-coding", name = "Kimi Code", login = "device", wire = "chat", endpoint = "https://api.kimi.com/coding/v1", environment = "KIMI_API_KEY", catalog = "kimi-code-plan-global" },
+    { id = "meta", name = "Meta Muse", login = "device", wire = "responses", endpoint = "https://api.meta.ai/v1", environment = "META_API_KEY", catalog = "meta" },
+    { id = "xai", name = "xAI", plan = "SuperGrok / X Premium", login = "device", wire = "responses", endpoint = "https://api.x.ai/v1", environment = "XAI_API_KEY", keys = "https://console.x.ai/" },
+    { id = "opencode", name = "OpenCode Zen", wire = "opencode", endpoint = "https://opencode.ai/inference", environment = "OPENCODE_API_KEY", keys = "https://opencode.ai/console" },
+    { id = "opencode-go", name = "OpenCode Go", wire = "opencode", endpoint = "https://opencode.ai/inference/go", environment = "OPENCODE_API_KEY", keys = "https://opencode.ai/console" },
+    { id = "openai", name = "OpenAI", keys = "https://platform.openai.com/api-keys" },
+    { id = "gemini", name = "Google Gemini", keys = "https://aistudio.google.com/apikey" },
+    { id = "openrouter", name = "OpenRouter", keys = "https://openrouter.ai/settings/keys" },
+    { id = "ant-ling", name = "Ant Ling", wire = "chat", endpoint = "https://api.ant-ling.com/v1", environment = "ANT_LING_API_KEY" },
+    { id = "baseten", name = "Baseten", wire = "chat", endpoint = "https://inference.baseten.co/v1", environment = "BASETEN_API_KEY" },
+    { id = "cerebras", name = "Cerebras", wire = "chat", endpoint = "https://api.cerebras.ai/v1", environment = "CEREBRAS_API_KEY" },
+    { id = "cloudflare-ai-gateway", name = "Cloudflare AI Gateway", wire = "chat", endpoint = "https://api.cloudflare.com/client/v4/accounts/{account}/ai/v1", environment = "CLOUDFLARE_API_KEY", catalog = "cloudflare-ai-gateway" },
+    { id = "cloudflare-workers-ai", name = "Cloudflare Workers AI", wire = "chat", endpoint = "https://api.cloudflare.com/client/v4/accounts/{account}/ai/v1", environment = "CLOUDFLARE_API_KEY", catalog = "cloudflare-workers-ai" },
+    { id = "deepseek", name = "DeepSeek", wire = "chat", endpoint = "https://api.deepseek.com", environment = "DEEPSEEK_API_KEY", keys = "https://platform.deepseek.com/api_keys" },
+    { id = "fireworks", name = "Fireworks AI", wire = "chat", endpoint = "https://api.fireworks.ai/inference/v1", environment = "FIREWORKS_API_KEY", catalog = "fireworks-ai" },
+    { id = "groq", name = "Groq", wire = "chat", endpoint = "https://api.groq.com/openai/v1", environment = "GROQ_API_KEY", keys = "https://console.groq.com/keys" },
+    { id = "huggingface", name = "Hugging Face", wire = "chat", endpoint = "https://router.huggingface.co/v1", environment = "HF_TOKEN", keys = "https://huggingface.co/settings/tokens" },
+    { id = "minimax", name = "MiniMax", wire = "anthropic", endpoint = "https://api.minimax.io/anthropic/v1", environment = "MINIMAX_API_KEY", catalog = "minimax" },
+    { id = "minimax-cn", name = "MiniMax China", wire = "anthropic", endpoint = "https://api.minimaxi.com/anthropic/v1", environment = "MINIMAX_CN_API_KEY", catalog = "minimax-cn" },
+    { id = "moonshotai", name = "Moonshot AI", wire = "chat", endpoint = "https://api.moonshot.ai/v1", environment = "MOONSHOT_API_KEY" },
+    { id = "moonshotai-cn", name = "Moonshot AI China", wire = "chat", endpoint = "https://api.moonshot.cn/v1", environment = "MOONSHOT_API_KEY" },
+    { id = "nvidia", name = "NVIDIA NIM", wire = "chat", endpoint = "https://integrate.api.nvidia.com/v1", environment = "NVIDIA_API_KEY" },
+    { id = "qwen-token-plan", name = "Qwen Token Plan Team", wire = "chat", endpoint = "https://token-plan.maas.qwencloudapi.com/compatible-mode/v1", environment = "QWEN_TOKEN_PLAN_TEAM_API_KEY", catalog = "alibaba-token-plan" },
+    { id = "qwen-token-plan-cn", name = "Qwen Token Plan Team China", wire = "chat", endpoint = "https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1", environment = "QWEN_TOKEN_PLAN_TEAM_CN_API_KEY", catalog = "alibaba-token-plan-cn" },
+    { id = "qwen-token-plan-individual", name = "Qwen Token Plan Personal", wire = "chat", endpoint = "https://token-plan.maas.qwencloudapi.com/compatible-mode/v1", environment = "QWEN_TOKEN_PLAN_INDIVIDUAL_API_KEY", catalog = "alibaba-token-plan" },
+    { id = "qwen-token-plan-individual-cn", name = "Qwen Token Plan Personal China", wire = "chat", endpoint = "https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1", environment = "QWEN_TOKEN_PLAN_INDIVIDUAL_CN_API_KEY", catalog = "alibaba-token-plan-cn" },
+    { id = "together", name = "Together AI", wire = "chat", endpoint = "https://api.together.ai/v1", environment = "TOGETHER_API_KEY" },
+    { id = "vercel-ai-gateway", name = "Vercel AI Gateway", wire = "chat", endpoint = "https://ai-gateway.vercel.sh/v1", environment = "AI_GATEWAY_API_KEY" },
+    { id = "xiaomi", name = "Xiaomi MiMo", wire = "chat", endpoint = "https://api.xiaomimimo.com/v1", environment = "XIAOMI_API_KEY", catalog = "xiaomi" },
+    { id = "xiaomi-token-plan-ams", name = "Xiaomi Token Plan Europe", wire = "chat", endpoint = "https://token-plan-ams.xiaomimimo.com/v1", environment = "XIAOMI_TOKEN_PLAN_AMS_API_KEY", catalog = "xiaomi-token-plan-ams" },
+    { id = "xiaomi-token-plan-sgp", name = "Xiaomi Token Plan Singapore", wire = "chat", endpoint = "https://token-plan-sgp.xiaomimimo.com/v1", environment = "XIAOMI_TOKEN_PLAN_SGP_API_KEY", catalog = "xiaomi-token-plan-sgp" },
+    { id = "xiaomi-token-plan-cn", name = "Xiaomi Token Plan China", wire = "chat", endpoint = "https://token-plan-cn.xiaomimimo.com/v1", environment = "XIAOMI_TOKEN_PLAN_CN_API_KEY", catalog = "xiaomi-token-plan-cn" },
+    { id = "zai", name = "Z.AI GLM Coding Plan", wire = "chat", endpoint = "https://api.z.ai/api/coding/paas/v4", environment = "ZAI_API_KEY", catalog = "zai-coding-plan" },
+    { id = "zai-coding-cn", name = "Z.AI GLM Coding Plan China", wire = "chat", endpoint = "https://open.bigmodel.cn/api/coding/paas/v4", environment = "ZAI_CODING_CN_API_KEY", catalog = "zai-coding-plan" },
+]
+
+[github-copilot]
+client_id = "Iv1.b507a08c87ecfe98"
+device = "https://github.com/login/device/code"
+token = "https://github.com/login/oauth/access_token"
+exchange = "https://api.github.com/copilot_internal/v2/token"
+fields = { scope = "read:user" }
+headers = { User-Agent = "GitHubCopilotChat/0.35.0", Editor-Version = "vscode/1.107.0", Editor-Plugin-Version = "copilot-chat/0.35.0", Copilot-Integration-Id = "vscode-chat", X-GitHub-Api-Version = "2026-06-01" }
+
+[kimi-coding]
+client_id = "17e5f671-d194-4dfb-9706-5516cb48c098"
+device = "https://auth.kimi.com/api/oauth/device_authorization"
+token = "https://auth.kimi.com/api/oauth/token"
+
+[meta]
+client_id = "1031625952748946"
+device = "https://auth.meta.com/oidc/device/authorization/"
+token = "https://auth.meta.com/oidc/device/token/"
+exchange = "https://api.meta.ai/muse-code/key"
+key_lifetime_seconds = 86400
+
+[xai]
+client_id = "b1a00492-073a-47ea-816f-4c329264a828"
+device = "https://auth.x.ai/oauth2/device/code"
+token = "https://auth.x.ai/oauth2/token"
+fields = { scope = "openid profile email offline_access grok-cli:access api:access", referrer = "jf" }
+
+[anthropic]
+client_id = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
+authorize = "https://claude.ai/oauth/authorize"
+token = "https://platform.claude.com/v1/oauth/token"
+scope = "org:create_api_key user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload"
+path = "/callback"
+port = 53692
+
+[google-ai-ultra]
+client_id_env = "JF_GOOGLE_CLIENT_ID"
+client_secret_env = "JF_GOOGLE_CLIENT_SECRET"
+authorize = "https://accounts.google.com/o/oauth2/v2/auth"
+token = "https://oauth2.googleapis.com/token"
+scope = "openid email profile https://www.googleapis.com/auth/generative-language.peruserquota"
+path = "/oauth2callback"
+port = 0
+models = ["gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen", "gemini-3.5-flash-lite"]
+notice = "Google’s Unpaid Services terms apply. Google may log and review prompts and responses."

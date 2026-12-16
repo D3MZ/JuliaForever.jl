@@ -225,7 +225,7 @@ function act!(model, ::Val{:hotkeys}, event)
     hotkeys!(model, pane)
 end
 
-act!(model, ::Val{:model}, event) = picker!(model, modelpicker(model))
+act!(model, ::Val{:model}, event) = pickmodel!(model, :model)
 
 function act!(model, ::Val{:copy}, event)
     terminal = model.terminal
@@ -344,11 +344,13 @@ function submitdraft!(model, event, draft, text)
         attach!(model, resetdisplay!(model))
     elseif (parsed = parsecommand(model.submit, draft)).name === :themes
         applytheme!(model, pick(palette(model), parsed.argument))
+    elseif parsed.name in (:login, :logout) && agenthost(model.submit) !== nothing
+        signin!(model, Val(parsed.name), parsed.argument)
     elseif parsed.name === :settings && (settings = terminalsettings(model.submit)) !== nothing
-        loadmodels!(model)
+        needslogin(settings) || loadmodels!(model)
         picker!(model, SettingsPicker(settings, parsed.argument))
     elseif parsed.name in (:model, :fastmodel) && isempty(strip(parsed.argument))
-        picker!(model, modelpicker(model, parsed.name === :model ? :model : :fast))
+        pickmodel!(model, parsed.name === :model ? :model : :fast)
     elseif parsed.name in (:model, :fastmodel, :thinking, :fastthinking)
         queuemodel!(model, Val(parsed.name), parsed.argument, draft)
         push!(model.history, draft)

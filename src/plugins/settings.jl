@@ -21,7 +21,10 @@ macro settings(name, section)
 end
 
 const PROVIDERS = (; (Symbol(protocol) => values for values in DEFAULTS.providers for protocol in values.protocols)...)
-providersettings(::Val{P}) where P = get(PROVIDERS, P, (;))
+include("Accounts/catalog.jl")
+providersettings(::Val{P}) where P = get(PROVIDERS, P) do
+    haskey(ACCOUNTS, P) ? (; ACCOUNTS[P].endpoint, ACCOUNTS[P].environment) : (;)
+end
 defaultendpoint(protocol) = get(providersettings(protocol), :endpoint, "")
 credentialname(protocol) = get(providersettings(protocol), :environment, "")
 mergesettings(request) = mergesettings(mergesettings(request.defaults, request.profile), request.overrides)

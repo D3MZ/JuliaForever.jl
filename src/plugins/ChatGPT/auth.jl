@@ -21,13 +21,13 @@ Base.show(io::IO, ::ChatGPTCredential) = print(io, "ChatGPTCredential(<redacted>
 
 chatgptauthpath(env=ENV) = joinpath(get(env, "XDG_STATE_HOME", joinpath(homedir(), ".local", "state")), "jf", "chatgpt.toml")
 
-function lockchatgpt(operation, path)
+function lockcredential(operation, path)
     mkpath(dirname(path); mode=0o700)
     mkpidlock(operation, path * ".lock"; stale_age=60)
 end
 
 function chatgptdevice(path)
-    lockchatgpt(path) do
+    lockcredential(path) do
         devicepath = path * ".device"
         if isfile(devicepath)
             UUID(strip(read(devicepath, String)))
@@ -61,7 +61,7 @@ function chatgpttokens(client_id, grant; post=HTTP.post)
 end
 
 function chatgptcredential(path=chatgptauthpath(); post=HTTP.post)
-    lockchatgpt(path) do
+    lockcredential(path) do
         current = readchatgptcredential(path)
         if current.expires_at <= time() + CHATGPT_REFRESH_MARGIN
             grant = (grant_type="refresh_token", refresh_token=current.refresh)
@@ -83,28 +83,28 @@ function chatgptauthorize(device, verifier, state, nonce, redirect_uri)
     "$CHATGPT_AUTHORIZE_URL?$query"
 end
 
-function chatgptcallback(state)
-    result = Channel{Dict{String,String}}(1)
+function oauthcallback(receive, state, path)
     received = Threads.Atomic{Bool}(false)
     function handler(request)
         target = HTTP.URI(request.target)
         query = HTTP.queryparams(target.query)
-        authorized = request.method == "GET" && target.path == CHATGPT_CALLBACK_PATH && get(query, "state", "") == state
+        authorized = request.method == "GET" && target.path == path && get(query, "state", "") == state
         if authorized && !Threads.atomic_cas!(received, false, true)
-            put!(result, query)
+            receive(request.target)
             HTTP.Response(200; headers=["Content-Type" => "text/plain; charset=utf-8", "Cache-Control" => "no-store"],
                 body="Return to jf to finish signing in.")
         else
             HTTP.Response(403)
         end
     end
-    (; handler, result)
+    handler
 end
 
 function chatgptlogin(path=chatgptauthpath(); notify, post=HTTP.post, port=CHATGPT_CALLBACK_PORT, timeout=300)
     device = chatgptdevice(path)
     verifier, state, nonce = oauthrandom(), oauthrandom(), oauthrandom()
-    (; handler, result) = chatgptcallback(state)
+    result = Channel{Dict{String,String}}(1)
+    handler = oauthcallback(url -> put!(result, HTTP.queryparams(HTTP.URI(url).query)), state, CHATGPT_CALLBACK_PATH)
     server = HTTP.serve!(handler, "127.0.0.1", port; read_timeout=5, write_timeout=5)
     timer = Timer(_ -> close(result), timeout)
     redirect_uri = chatgptredirect(HTTP.port(server))
@@ -115,7 +115,7 @@ function chatgptlogin(path=chatgptauthpath(); notify, post=HTTP.post, port=CHATG
         close(timer)
         close(server)
     end
-    lockchatgpt(path) do
+    lockcredential(path) do
         code, client_id = authorization["code"], strip(authorization["client_id"])
         credential = chatgpttokens(client_id, (grant_type="authorization_code", code, code_verifier=verifier, redirect_uri); post)
         savechatgptcredential(path, credential)
@@ -123,6 +123,6 @@ function chatgptlogin(path=chatgptauthpath(); notify, post=HTTP.post, port=CHATG
 end
 
 function chatgptlogout(path=chatgptauthpath())
-    isdir(dirname(path)) && lockchatgpt(() -> rm(path; force=true), path)
+    isdir(dirname(path)) && lockcredential(() -> rm(path; force=true), path)
     path
 end

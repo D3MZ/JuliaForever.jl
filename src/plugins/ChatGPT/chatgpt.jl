@@ -20,10 +20,14 @@ function modelentry(::ChatGPT, row, id)
 end
 
 # Claims scope the local cache only; the provider still authorizes requests.
-function cataloguesubject(access)
+function jwtclaims(access)
     parts = split(access, '.'; limit=3)
     payload = rpad(replace(parts[2], '-' => '+', '_' => '/'), 4 * cld(ncodeunits(parts[2]), 4), '=')
-    claims = JSON.parse(base64decode(payload))
+    JSON.parse(base64decode(payload))
+end
+
+function cataloguesubject(access)
+    claims = jwtclaims(access)
     (claims["iss"], claims["sub"], get(claims, "scope", nothing))
 end
 

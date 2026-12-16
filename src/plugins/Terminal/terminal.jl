@@ -18,6 +18,7 @@ include("themes.jl")
 include("choice.jl")
 include("model.jl")
 include("settings.jl")
+include("accounts.jl")
 include("agents.jl")
 include("decisions.jl")
 
@@ -52,7 +53,7 @@ mutable struct Terminal{F,B,E,A,P} <: TerminalInterface
     pointer::TerminalPointer
     transcript::TerminalTranscript
     theme::Theme
-    picker::Union{Nothing,ThemePicker,SettingsPicker,AgentsPanel,ChoicePicker{Val{:commands},String},ChoicePicker{ModelSelection,String}}
+    picker::Union{Nothing,ThemePicker,SettingsPicker,AgentsPanel,LoginPicker,ChoicePicker{Val{:commands},String},ChoicePicker{ModelSelection,String}}
     catalogues::ModelCatalogues
     voice::Union{Nothing,TerminalVoice}
     web::P
@@ -85,6 +86,7 @@ repairsink(model::Terminal) = repairsink(agenthost(model.submit))
 should_quit(model::Terminal) = model.quit
 function cleanup!(model::Terminal)
     restoreinput!(model)
+    model.picker isa LoginPicker && close(model.picker.kind.login)
     stopvoice!(model)
     drain(model.submission)
     model.display.open[] = false

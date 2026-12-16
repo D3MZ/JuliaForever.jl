@@ -2,8 +2,10 @@ struct ModelEntry
     id::String
     efforts::Union{Nothing,Vector{String}}
     default::String
+    wire::Symbol
 end
 
+ModelEntry(id, efforts, default) = ModelEntry(id, efforts, default, :native)
 ModelEntry(id) = ModelEntry(id, nothing, "")
 
 struct ModelCatalogue
@@ -58,7 +60,7 @@ providerlabel(::Val{:chatgpt}) = "ChatGPT"
 providerlabel(::Val{:codex}) = "Codex"
 providerlabel(::Val{:openai}) = "OpenAI"
 providerlabel(::Val{:openrouter}) = "OpenRouter"
-providerlabel(::Val{P}) where P = uppercasefirst(string(P))
+providerlabel(::Val{P}) where P = haskey(ACCOUNTS, P) ? ACCOUNTS[P].name : uppercasefirst(string(P))
 
 modelids(catalogue::ModelCatalogue) = [entry.id for entry in catalogue.entries]
 modellist(kind, catalogue) = unique!([kind.slot === :fast ? [""] : String[]; filter(ismodelid, [kind.current; modelids(catalogue); kind.other])])
@@ -133,7 +135,7 @@ end
 
 function readcatalogue(path)
     readcache(path) do saved
-        entries = ModelEntry[ModelEntry(row["id"], modelefforts(row["efforts"]), row["default"]) for row in saved["entries"]]
+        entries = ModelEntry[ModelEntry(row["id"], modelefforts(row["efforts"]), row["default"], Symbol(get(row, "wire", "native"))) for row in saved["entries"]]
         ModelCatalogue(entries, saved["updated"])
     end
 end
@@ -163,10 +165,19 @@ function refreshcatalogue(load, policy, path)
 end
 
 function modelcatalogue(protocol, agent)
-    headers = collect(agent.plugins.authentication(agent.settings.authentication))
-    url = endpointpath(agent.settings.model, "/models")
+    model = agent.settings.model
     policy = cataloguepolicy(agent.settings)
-    cachedcatalogue(() -> httpmodels(protocol, url, headers; policy), policy, (agent.settings.model.protocol, url, sort(headers; by=first)))
+    if haskey(ACCOUNTS, model.protocol) && !isempty(account(protocol).catalog)
+        registrycatalogue(account(protocol).catalog, policy)
+    else
+        headers = collect(agent.plugins.authentication(agent.settings.authentication))
+        modelcatalogue(protocol, model, headers, policy)
+    end
+end
+
+function modelcatalogue(protocol, model, headers, policy)
+    url = endpointpath(model, "/models")
+    cachedcatalogue(() -> httpmodels(protocol, url, headers; policy), policy, (model.protocol, url, sort(headers; by=first)))
 end
 
 modelcatalogue(agent) = modelcatalogue(Val(agent.settings.model.protocol), agent)

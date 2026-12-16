@@ -27,10 +27,6 @@ function composeagent(plugins, values; env=ENV, root=pwd(), directory=joinpath(r
     settings = resolvesettings(values)
     settings = merge(settings, (; pluginentries=extensions, tools=merge(plugintools(extensions), settings.tools)))
     plugins = merge(sources, plugins)
-    route = Val(settings.model.protocol)
-    if route isa NativeResponses && (plugins.provider isa Provider || plugins.provider === provider)
-        plugins = merge(plugins, (; provider=Fix1(provider, route)))
-    end
     if codexenabled(settings)
         mediadirectory = plugins.journal isa Journal ? plugins.journal.directory : directory
         options = (; directory=mediadirectory, env, root, codex=true, voice=get(settings, :live_voice, DEFAULTS.live_voice))
@@ -73,7 +69,7 @@ end
 
 function resolvesettings(values)
     model = Model(values.model)
-    authentication = Authentication(values.authentication, model.protocol)
+    authentication = Authentication(values.authentication, model)
     merge(values, (; model, authentication, mesh=meshsettings(values.mesh),
         read=readsettings(get(values, :read, (;))), shell=shellsettings(get(values, :shell, (;))),
         responses=responsesettings(get(values, :responses, (;))), intro=introsettings(get(values, :intro, (;))),

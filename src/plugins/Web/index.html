@@ -117,6 +117,17 @@
     <div class="catalogue-list" id="component-list" aria-live="polite"></div>
     <footer class="catalogue-footer"><span class="status-dot"></span><span>Changes apply to new runs.</span><span id="enabled-count"></span></footer>
   </dialog>
+  <dialog class="settings-dialog" id="login-dialog" aria-labelledby="login-title">
+    <header class="dialog-header"><h2 id="login-title"></h2><button class="icon-button" type="button" aria-label="Cancel sign-in"><svg viewBox="0 0 18 18" aria-hidden="true"><use href="/icons.svg#close"></use></svg></button></header>
+    <p></p>
+    <button type="button" aria-label="Copy sign-in code"><code></code><svg viewBox="0 0 18 18" aria-hidden="true"><use href="/icons.svg#copy"></use></svg></button>
+    <a target="_blank" rel="noopener noreferrer"></a>
+    <form autocomplete="off">
+      <label for="login-value"></label>
+      <input id="login-value" type="password" spellcheck="false" autocomplete="off" autocapitalize="off" required pattern=".*\S.*">
+      <button class="primary-button" type="submit">Continue</button>
+    </form>
+  </dialog>
   <dialog class="command-dialog" id="commands-dialog" aria-labelledby="commands-title">
     <header class="palette-search">
       <svg viewBox="0 0 18 18" aria-hidden="true"><use href="/icons.svg#search"></use></svg>

@@ -5,7 +5,7 @@ const NativeResponses = Union{OpenAI,OpenRouter,ChatGPT,Codex}
 responsesettings(values::NamedTuple) = ResponseSettings(; values...)
 responsesettings(settings::ResponseSettings) = settings
 
-supportsreasoning(model::Model) = Val(model.protocol) isa Union{NativeResponses,Responses,Chat,Anthropic}
+supportsreasoning(model::Model) = model.protocol != :gemini && (Val(model.protocol) isa Union{Chat,Responses} || haskey(ACCOUNTS, model.protocol))
 
 subscription(::Val) = false
 subscription(::Union{ChatGPT,Codex}) = true

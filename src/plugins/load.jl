@@ -57,6 +57,7 @@ foreach(loadplugin, (
     "compaction.jl",
     "profile.jl",
     "host.jl",
+    "Accounts/accounts.jl",
     "chat.jl",
     "observers.jl",
     "Questions/questions.jl",

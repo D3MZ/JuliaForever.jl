@@ -300,7 +300,7 @@ function dispatchcommand(host, selected, ::Val{:agents}, _)
     runs = agents(hoststate(host))
     isempty(runs) ? "No agent runs." : join(("$(run.session): $(runcaption(runstate(run), runseconds(run)))" for run in runs), '\n')
 end
-dispatchcommand(host, selected, ::Val{:login}, _) = "ChatGPT sign-in: `jf login` in your shell."
+dispatchcommand(host, selected, action::Union{Val{:login},Val{:logout}}, argument) = Login(host, action, argument)
 dispatchcommand(host, selected, ::Val{:settings}, _) = settingsdescription(hoststate(host).agent.settings)
 dispatchcommand(host, selected, ::Union{Val{:web},Val{:pair}}, _) = "Web links appear in the terminal."
 dispatchcommand(host, selected, ::Val{:voice}, _) = "Use your interface's live voice control."

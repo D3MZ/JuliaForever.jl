@@ -47,6 +47,17 @@ function loadmodels!(model, host)
     end
 end
 
+function pickmodel!(model, slot, menu=nothing)
+    settings = terminalsettings(model.submit)
+    if settings !== nothing && needslogin(settings)
+        signin!(model, Val(:login))
+    elseif menu === nothing
+        picker!(model, modelpicker(model, slot))
+    else
+        menu.kind.editor = modelpicker(model, slot)
+    end
+end
+
 function modelpicker(model, slot=:model)
     kind = modelselection(terminalsettings(model.submit), slot)
     catalogue = loadmodels!(model)

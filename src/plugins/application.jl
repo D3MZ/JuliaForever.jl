@@ -22,11 +22,14 @@ function saveapppreferences(path, protocol, patch)
     saved
 end
 
+preferences(save, settings) = settings
+preferences(save::Fix1{typeof(saveapppreferences)}, settings) = loadpreferences(save.x)
+
 function appagent(; registry=PluginRegistry(), path=apppreferences(), saved=loadpreferences(path), env=ENV, root=pwd(), directory=joinpath(root, ".juliaforever"),
                   plugins=merge(baseplugins(; root, directory), (; logging=RunLog(joinpath(directory, "events.jsonl")))))
     overrides = environmentsettings(env)
     globalmodel = get(saved, :model, (;))
-    protocol = Symbol(get(overrides.model, :protocol, get(globalmodel, :protocol, DEFAULTS.app.protocol)))
+    protocol = Symbol(get(overrides.model, :protocol, get(saved, :active_provider, get(globalmodel, :protocol, DEFAULTS.app.protocol))))
     defaults = mergesettings(basesettings(env), (model=get(DEFAULTS.app.models, protocol, (;)), fast=get(DEFAULTS.app.fastmodels, protocol, (;))))
     globalmodel = Symbol(get(globalmodel, :protocol, protocol)) === protocol ? globalmodel : (;)
     model = mergesettings(merge(globalmodel, (; protocol)), get(get(saved, :models, (;)), protocol, (;)))

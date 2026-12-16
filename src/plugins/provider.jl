@@ -148,7 +148,11 @@ end
 toolschema(tool) = (name=string(tool.name), description=tool.description, parameters=tool.parameters)
 @nospecializeinfer function requestbody(@nospecialize(request))
     model = getfield(request, :model)
-    merge(requestbody(Val(model.protocol), request), model.options, getfield(request, :options))
+    payload(Val(model.protocol), request)
+end
+
+@nospecializeinfer function payload(protocol, @nospecialize(request))
+    merge(requestbody(protocol, request), getfield(request, :model).options, getfield(request, :options))
 end
 requestbody(protocol::Chat, request) = (; model=request.model.model, messages=((role="system", content=request.system), historymessages(protocol, request.history)...), tools=map(tool -> (type="function", var"function"=toolschema(tool)), request.tools), stream=true, stream_options=(include_usage=true,), responseoptions(protocol, request.model.thinking)...)
 requestbody(protocol::Responses, request) = (; model=request.model.model, instructions=request.system, input=historymessages(protocol, request.history), tools=map(tool -> merge((type="function",), toolschema(tool)), request.tools), stream=true, store=false, include=("reasoning.encrypted_content",), responseoptions(protocol, request.model.thinking)...)
@@ -281,13 +285,13 @@ function receiver(reduce, emit)
     end
 end
 
-function provider(protocol, request, emit)
+function streamreply(protocol, request, emit, url, headers)
     chunks = NamedTuple[]
     receive = receiver(emit) do chunk
         push!(chunks, chunk)
         streamdeltas(protocol, chunk)
     end
-    HTTP.post(requesturl(request.model); headers=streamheaders(request.headers...), body=JSON.json(requestbody(request)), sse_callback=receive, retry=false)
+    HTTP.post(url; headers=streamheaders(headers...), body=JSON.json(payload(protocol, request)), sse_callback=receive, cookies=false, redirect=false, retry=false)
     responseevent(protocol, streamresponse(protocol, chunks))
 end
 

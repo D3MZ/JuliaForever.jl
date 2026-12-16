@@ -46,6 +46,7 @@ function preferences(settings)
         insert!(rows, 2, Preference(:model, :thinking, "Thinking", "Reasoning effort. Default: provider choice.", model.thinking))
         isempty(fast.model) || insert!(rows, 4, Preference(:fast, :thinking, "Fast thinking", "Reasoning effort when Fast model is enabled.", fast.thinking))
     end
+    pushfirst!(rows, Preference(:model, :login, "Provider", "Sign in, switch provider or sign out.", providerlabel(Val(model.protocol))))
     Val(model.protocol) isa ChatGPT && push!(rows, Preference(:model, :cache_affinity, "Prompt cache affinity", "Stable ChatGPT prompt cache route.", model.cache_affinity))
     for (section, fields) in PREFERENCE_FIELDS
         append!(rows, preferences(section, get(settings, section, nothing), fields))
@@ -149,7 +150,8 @@ end
 edit!(model, menu, ::Val, value::Bool) = applypreference!(model, menu, !value)
 
 edit!(model, menu, ::Val, theme::Theme) = menu.kind.editor = ThemePicker(theme)
-edit!(model, menu, ::Val{:model}, value::String) = menu.kind.editor = modelpicker(model, selected(menu).section)
+edit!(model, menu, ::Val{:login}, value::String) = signin!(model, Val(:login))
+edit!(model, menu, ::Val{:model}, value::String) = pickmodel!(model, selected(menu).section, menu)
 edit!(model, menu, ::Val{:selected}, value::String) = menu.kind.editor = skillpicker(terminalsettings(model.submit))
 edit!(model, menu, ::Val{:enabled}, value::String) = menu.kind.editor = preferenceoptions(["Auto", "On", "Off"], value)
 edit!(model, menu, ::Val{:thinking}, level::String) = menu.kind.editor = thinkingoptions(model, selected(menu))
@@ -225,7 +227,8 @@ apply!(model, menu::ChoicePicker) = choose!(model, menu)
 apply!(model, menu::SettingsPicker) = choose!(model, menu, menu.kind.editor)
 apply!(model, picker::ThemePicker) = applytheme!(model, preview(picker))
 
-function dispatchkey!(model, menu::Union{ChoicePicker,ThemePicker}, event)
+dispatchkey!(model, menu::Union{ChoicePicker,ThemePicker}, event) = pickerkey!(model, menu, event)
+function pickerkey!(model, menu, event)
     item = editor(menu)
     menu isa ChoicePicker && (menu.pressed = nothing)
     item isa ChoicePicker && (item.pressed = nothing)

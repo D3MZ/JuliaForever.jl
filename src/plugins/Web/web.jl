@@ -44,6 +44,7 @@ struct Web{F,E,S,C,U,T,P,I}
     feed::Vector{NamedTuple}
     projections::Dict{Symbol,NamedTuple}
     books::Dict{String,Notebook}
+    logins::Lockable{Dict{Tuple{String,UUID},Login},ReentrantLock}
     condition::Threads.Condition
     instance::UUID
 end
@@ -55,7 +56,7 @@ webcatalogue() = (components=(), generation=0)
 function Web(submit; events=nothing, snapshot=websnapshot, catalogue=webcatalogue, configure=nothing, targeted=nothing, service=Returns(nothing), on_incident=nothing)
     fallback = (; voice=(open, session, client) -> open(), submit=(session, text) -> submit(text), snapshot=session -> snapshot(), asset=(session, id) -> nothing, exists=Returns(true), chat=identity)
     scoped = merge(fallback, something(targeted, (;)))
-    Web(submit, events, snapshot, catalogue, configure, scoped, service, on_incident, Dict{String,NamedTuple}(), NamedTuple[], Dict{Symbol,NamedTuple}(), Dict{String,Notebook}(), Threads.Condition(), uuid4())
+    Web(submit, events, snapshot, catalogue, configure, scoped, service, on_incident, Dict{String,NamedTuple}(), NamedTuple[], Dict{Symbol,NamedTuple}(), Dict{String,Notebook}(), Lockable(Dict{Tuple{String,UUID},Login}()), Threads.Condition(), uuid4())
 end
 
 function webappend(interface, event, source=nothing)
@@ -76,6 +77,7 @@ emptywebrun() = (; events=NamedTuple[], done=false)
 webrecord(interface, notice::Notice) = webrecord(interface, notice, Val(notice.kind))
 webrecord(interface, notice, ::Val{:workspace}) = webappend(interface, (; kind="workspace", session=string(notice.session)))
 webrecord(interface, notice, ::Val{:controls}) = webappend(interface, (; kind="controls"))
+webrecord(interface, notice, ::Val{:provider}) = webappend(interface, (; kind="provider"))
 webrecord(interface, notice, ::Val{:navigate}) = webappend(interface, (; kind="navigate", client=notice.value, destination=string(notice.session)))
 webrecord(interface, notice, ::Val{:theme}) = webappend(interface, (; kind="theme"))
 webrecord(interface, notice, ::Val) = webappend(interface, noticeview(notice), notice)
@@ -317,7 +319,7 @@ function webroute(interface, request)
     path = split(webpath(request), '/'; keepempty=false)
     route = Symbol(get(path, 1, "index"))
     area = route in (:index, :state, :view, :events, :runs, :components) ? route : :request
-    waiting = area in (:events, :view) && occursin("wait=true", request.target)
+    waiting = startswith(request.target, "/login/wait/") || area in (:events, :view) && occursin("wait=true", request.target)
     started = time_ns()
     response = ScopedValues.with(WEB_CLIENT => webclient(HTTP.header(request, "X-JF-Client", ""))) do
         respond(interface, Val(Symbol(request.method)), Val(route), request, path)

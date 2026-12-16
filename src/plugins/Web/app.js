@@ -5,6 +5,7 @@ import { workspace } from './workspace.js';
 import { audio } from './audio.js';
 import { remote, claim, showAuthorized, showLocked } from './access.js';
 import { themes } from './themes.js';
+import { accounts } from './accounts.js';
 import { controlsPanel } from './controls.js';
 import { mobile, remember, reopen, preview, forget, lastChat } from './mobile.js';
 
@@ -26,6 +27,7 @@ let expires, instance, expiryTimer;
 const book = notebook(message, client, request, notify, controls);
 const sound = audio(request, book, notify, controls, client);
 const pick = quickPick(open);
+const login = accounts(request, pick, open, notify, refresh);
 const palette = suggestions(message, command, line => ({ commands: menu(line), targets: current.targets }));
 const panel = controlsPanel(request, send, open, select, notify, refresh);
 const appearance = themes(pick, async theme => { await send(`/themes ${theme}`); await refresh(); });
@@ -212,6 +214,11 @@ async function submit(event) {
   if (find('#send-button').disabled) return;
   palette.hide();
   const target = selected, text = book.text;
+  const account = text.trim().match(/^(\/log(?:in|out))\s+(\S+)$/);
+  if (account) {
+    book.command('');
+    return login(account[1], account[2]);
+  }
   if (!drafts.value().files.length && current.commands.some(item => item.name === text.trim())) return command(text.trim());
   const action = !drafts.value().files.length && current.commands.some(item => item.name === text.trim().split(/\s/)[0]);
   const staged = drafts.stage(target, text);
@@ -275,6 +282,7 @@ function settings() {
     '/themes': theme, '/policy': policy, '/skills': '', '/components': '', '/controls': '',
   };
   const items = menu().filter(item => item.value in values).map(item => ({ ...item, description: values[item.value] }));
+  items.unshift({ name: 'Provider', description: model.provider, value: '/login' });
   return pick('Settings', { items, accept: command });
 }
 
@@ -283,6 +291,7 @@ function model(name = '/model') {
   const title = (fast ? 'Fast ' : '') + (thinking ? 'Thinking' : 'Model');
   return pick(title, async () => {
     const data = await request(fast ? '/models/fast' : '/models');
+    if (data.login) return login('/login');
     const current = thinking ? data.thinking : data.current;
     const choices = thinking ? ['', ...(data.efforts ?? (current ? [current] : []))] : data.ids;
     const off = thinking ? 'Default' : 'Off';
@@ -341,6 +350,7 @@ const local = {
   }),
   '/model': model, '/fastmodel': model, '/thinking': model, '/fastthinking': model,
   '/settings': settings, '/skills': skills, '/themes': appearance.show, '/help': commands,
+  '/login': login, '/logout': login,
   '/questions': panel.questions, '/answer': panel.questions,
   '/policy': () => pick('Tool approvals', async () => ({
     items: (await request('/controls')).policies.map(name => ({ name, value: name, checked: name === current.policy })),

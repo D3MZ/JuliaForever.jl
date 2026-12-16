@@ -33,9 +33,9 @@ function initializecodex(process)
     codexsend(process, (method="initialized",))
 end
 
-function withcodex(operation)
+function withcodex(operation; timeout=15)
     process = opencodex()
-    timer = Timer(_ -> killprocess(process), 15)
+    timer = Timer(_ -> killprocess(process), timeout)
     try
         initializecodex(process)
         operation(process)
