@@ -138,12 +138,13 @@ function textpage(input, offset, rows, settings)
     cap = settings.max_bytes
     text = utf8(String(read(input, cap + 1)))
     stop, shown = pageend(codeunits(text), min(rows, settings.max_lines), cap)
-    more = stop < ncodeunits(text) || !eof(input)
-    if more && iszero(stop)
+    if stop == ncodeunits(text) && eof(input)
+        TextPage(stop <= cap ? text : prefixbytes(text, cap))
+    elseif iszero(stop)
         TextPage("[Line $offset exceeds $cap bytes. Read a byte range with shell or skip with offset=$(offset + 1).]")
     else
-        content = ncodeunits(text) <= cap && !more ? text : prefixbytes(text, min(stop, cap))
-        TextPage(more ? "$(chomp(content))\n\n[Lines $(offset)–$(offset + shown - 1). Continue with offset=$(offset + shown).]" : content)
+        content = prefixbytes(text, min(stop, cap))
+        TextPage("$(chomp(content))\n\n[Lines $(offset)–$(offset + shown - 1). Continue with offset=$(offset + shown).]")
     end
 end
 

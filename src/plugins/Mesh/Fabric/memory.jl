@@ -154,7 +154,7 @@ end
 
 function Version(id::AbstractString, payload::AbstractDict)
     Set(keys(payload)) == Set(("kind", "schema", "key", "value", "parents", "author", "deleted")) || throw(ArgumentError("Invalid memory version fields."))
-    payload["kind"] == "memory" && payload["schema"] isa Integer && !(payload["schema"] isa Bool) && payload["schema"] == 1 || throw(ArgumentError("Unsupported memory version schema."))
+    payload["kind"] == "memory" && isschema(payload["schema"], 1) || throw(ArgumentError("Unsupported memory version schema."))
     payload["key"] isa String && payload["author"] isa String && payload["deleted"] isa Bool || throw(ArgumentError("Invalid memory version metadata."))
     payload["parents"] isa AbstractVector || throw(ArgumentError("Memory parents must be an array."))
     parents = checkedhash.(payload["parents"])

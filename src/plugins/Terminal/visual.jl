@@ -31,8 +31,7 @@ function thumbnail!(model, store::Assets, asset)
     end
 end
 
-primethumbnails!(model, notice, ::Val) = nothing
-function primethumbnails!(model, notice, ::Val{:commit})
+function primethumbnails!(model, notice)
     if Tachikoma.graphics_protocol() !== gfx_none
         store = terminalassets(model)
         for event in notice.value.events, asset in visualassets(event)

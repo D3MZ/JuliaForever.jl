@@ -81,7 +81,7 @@ meshpreview(::Val{:page}, preview, value, object, destination) = FilePage(value[
 meshpreview(::Val{:custom}, preview, value, object, destination) = meshdecode(preview["value"], destination)
 
 function meshdecode(::Val{type}, payload, assets) where type
-    payload["schema"] isa Integer && !(payload["schema"] isa Bool) && payload["schema"] == 1 || throw(ArgumentError("Unsupported mesh record schema."))
+    Fabric.isschema(payload["schema"], 1) || throw(ArgumentError("Unsupported mesh record schema."))
     constructor = meshtype(MESHRECORDS, type)
     names = fieldnames(constructor)
     Set(keys(payload["fields"])) == Set(string.(names)) || throw(ArgumentError("Invalid mesh record fields."))

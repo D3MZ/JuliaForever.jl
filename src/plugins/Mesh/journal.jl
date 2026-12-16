@@ -60,7 +60,7 @@ end
 
 function MeshCheckpoint(journal, version::Fabric.Version)
     payload = JSON.parse(String(read(journal.node.store, version.value)))
-    payload["schema"] isa Integer && !(payload["schema"] isa Bool) && payload["schema"] == 1 && payload["kind"] == "session" || throw(ArgumentError("Unsupported mesh journal envelope."))
+    Fabric.isschema(payload["schema"], 1) && payload["kind"] == "session" || throw(ArgumentError("Unsupported mesh journal envelope."))
     encoded = payload["record"]
     restored = meshrestored(encoded)
     previous = meshfingerprint(meshcommit(encoded)["fields"]["previous"])

@@ -198,19 +198,27 @@ receive!(model, notice, ::Val{:web_link}) = link!(model, model.web, notice.value
 receive!(model, notice, ::Val{:theme}) = selecttheme!(model, notice.value)
 
 function receive!(model, notice, kind)
-    snapshot, updated = present!(model.views, notice)
+    snapshot, updated = present!(model.views, notice, kind)
     register!(model, updated.chat)
     if updated.chat === model.selected
-        (updated.lines !== snapshot.lines || kind isa Val{:tool_label}) && invalidate!(model.transcript, notice.session)
-        (kind isa Union{Val{:started},Val{:snapshot}} || updated.streaming !== snapshot.streaming || updated.outbox !== snapshot.outbox) && empty!(model.transcript.layouts)
-        primethumbnails!(model, notice, kind)
-        kind isa Val{:commit} && model.activity.describe !== nothing && queuelabels!(Fix1(queue!, model), model.activity.describe, model.activity.labels, notice)
+        if updated.lines !== snapshot.lines || updated.labels !== snapshot.labels
+            invalidate!(model.transcript, notice.session)
+        elseif kind isa Union{Val{:started},Val{:snapshot}} || updated.streaming !== snapshot.streaming || updated.outbox !== snapshot.outbox
+            empty!(model.transcript.layouts)
+        end
+        prepare!(model, notice, kind)
     end
     model
 end
 
+prepare!(model::Terminal, notice, ::Val) = nothing
+function prepare!(model::Terminal, notice, ::Val{:commit})
+    primethumbnails!(model, notice)
+    queuelabels!(Fix1(queue!, model), model.activity.describe, model.activity.labels, notice)
+end
+
 transcriptpane(model) = get!(() -> ScrollPane(String[]), model.panes, model.selected)
-activepane(model) = model.hotkeys === nothing ? transcriptpane(model) : model.hotkeys
+activepane(model) = @something model.hotkeys transcriptpane(model)
 
 submit(callback, model, action, argument, draft) = callback(draft)
 send!(model, callback, action, argument, draft) = attach!(model, submit(callback, model, action, argument, draft))
@@ -281,7 +289,7 @@ function drawterminalchat(model, frame, area)
         render(model.hotkeys, transcript, frame.buffer)
         pane = transcript.width > 2 && transcript.height > 2 ? model.hotkeys : nothing
         paint!(model.pointer, pane, nothing)
-        pane === nothing ? frame : pane
+        something(pane, frame)
     elseif panel === nothing
         drawtranscript!(model, snapshot, transcript, frame)
     else

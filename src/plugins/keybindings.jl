@@ -14,7 +14,8 @@ keycommand(key::Tuple, bindings=DEFAULTKEYBINDINGS) = keycommand(key, Dict(bindi
 keycommand(key::Tuple, bindings::AbstractDict) = get(bindings, key, :edit)
 keylabel(key::Tuple) = keylabel(Val(first(key)), last(key))
 keylabel(key::AbstractString) = get((escape="Esc", backtab="Shift+Tab", pageup="PgUp", pagedown="PgDn"), Symbol(key), uppercasefirst(key))
-keylabel(::Val{Key}, character) where Key = join(keylabel.(split(string(Key === :end_key ? :end : Key), '_')), "+")
+keylabel(::Val{Key}, character) where Key = join(keylabel.(split(string(Key), '_')), "+")
+keylabel(::Val{:end_key}, character) = keylabel("end")
 keylabel(::Val{:char}, character) = string(character)
 keylabel(::Val{:ctrl}, character) = "Ctrl+$(uppercase(character))"
 keylabel(::Val{:alt}, character) = "Alt+$(uppercase(character))"

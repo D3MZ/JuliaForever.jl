@@ -18,11 +18,14 @@ const WORKSPACE_CSP = "sandbox allow-scripts; default-src 'none'; script-src 'un
 function assetresponse(assets, asset)
     path = pathofasset(assets, asset)
     if isfile(path)
-        preview = isimage(asset) || asset.mime == "text/html"
-        mime = asset.mime == "text/html" ? "text/html; charset=utf-8" : preview ? asset.mime : "application/octet-stream"
-        headers = webheaders(mime, "private, no-store",
-            "Content-Disposition" => (preview ? "inline" : "attachment; filename*=UTF-8''$(HTTP.escapeuri(asset.name))"),
-            "Content-Security-Policy" => WORKSPACE_CSP)
+        mime, disposition = if asset.mime == "text/html"
+            "text/html; charset=utf-8", "inline"
+        elseif isimage(asset)
+            asset.mime, "inline"
+        else
+            "application/octet-stream", "attachment; filename*=UTF-8''$(HTTP.escapeuri(asset.name))"
+        end
+        headers = webheaders(mime, "private, no-store", "Content-Disposition" => disposition, "Content-Security-Policy" => WORKSPACE_CSP)
         io = open(path)
         push!(headers, "Content-Length" => string(filesize(io)))
         HTTP.Response(200, headers, HTTP.CallbackBody(bytes -> readbytes!(io, bytes), () -> close(io)))

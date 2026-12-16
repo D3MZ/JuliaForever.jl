@@ -125,11 +125,11 @@ function claim!(calendar, index, now, grace)
     offset = missed && job.missed != "all" && job.every > 0 ? fld(elapsed, job.every) * job.every : 0
     due = job.next + offset
     calendar.schedules[index] = reschedule(job; next=due + job.every, enabled=job.every > 0)
-    skip = job.missed == "skip" && now - due > grace
-    if skip || (offset > 0 && job.missed == "skip")
+    skipped = missed && job.missed == "skip"
+    if skipped
         push!(calendar.history, Execution(job.id, job.name, job.next, "", "skipped"))
     end
-    skip ? nothing : reserve!(calendar, job, due)
+    skipped && now - due > grace ? nothing : reserve!(calendar, job, due)
 end
 
 function reserve!(calendar, job, due)

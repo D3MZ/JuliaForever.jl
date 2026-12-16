@@ -70,12 +70,14 @@ pasteinto!(model, ::Nothing, draft) = model.input.focused && insertdraft!(model.
 pasteinto!(model, ::ThemePicker, draft) = model
 
 function keyevent(event, raw)
-    if !isempty(raw) && first(raw) == 0x1b
+    if isempty(raw)
+        event
+    elseif first(raw) == 0x1b
         sequence = String(copy(raw))
         key = terminalkey((event.key, event.char), sequence)
         action = event.action === key_repeat && !occursin(r"\A\e\[[\d:]*;\d*:2[;A-Za-z~]", sequence) ? key_press : event.action
         KeyEvent(key..., action)
-    elseif !isempty(raw) && event.action === key_repeat
+    elseif event.action === key_repeat
         KeyEvent(event.key, event.char)
     else
         event
@@ -232,9 +234,11 @@ act!(model, ::Val{:model}, event) = picker!(model, modelpicker(model))
 function act!(model, ::Val{:copy}, event)
     terminal = model.terminal
     range = selection(model.pointer.gesture)
-    selected = range !== nothing && terminal !== nothing
-    text = selected ? selectiontext(previous_buf(terminal), model.pointer.viewport.area, range) : get(model.views[model.selected], :lastreply, "")
-    message = selected ? "selected text" : "last assistant reply"
+    text, message = if range !== nothing && terminal !== nothing
+        selectiontext(previous_buf(terminal), model.pointer.viewport.area, range), "selected text"
+    else
+        get(model.views[model.selected], :lastreply, ""), "last assistant reply"
+    end
     if isempty(text)
         attach!(model, "No $message to copy.")
     else
@@ -247,17 +251,17 @@ act!(model, ::Val{:history}, event) = model.hotkeys === nothing ? historykey!(mo
 
 function historykey!(model, event)
     input = model.input
-    up = event.key === :up
-    if up ? input.cursor_row > 1 : input.cursor_row < length(input.lines)
+    step = event.key === :up ? -1 : 1
+    if checkbounds(Bool, input.lines, input.cursor_row + step)
         handle_key!(input, event)
     else
         endindex = length(model.history) + 1
-        index = clamp(model.historyindex + (up ? -1 : 1), 1, endindex)
+        index = clamp(model.historyindex + step, 1, endindex)
         if index != model.historyindex
             model.historyindex == endindex && (model.unsent = text(input))
             model.historyindex = index
             set_text!(input, index == endindex ? model.unsent : model.history[index])
-            up && (input.cursor_row = 1; input.cursor_col = length(first(input.lines)))
+            step < 0 && (input.cursor_row = 1; input.cursor_col = length(first(input.lines)))
         end
     end
     model
@@ -265,10 +269,8 @@ end
 
 function act!(model, ::Val{:complete}, event)
     draft = Tachikoma.text(model.input)
-    if isempty(draft) && !isempty(model.requests.answer)
-        set_text!(model.input, model.requests.answer)
-    elseif isempty(draft)
-        switchsession!(model, 1)
+    if isempty(draft)
+        isempty(model.requests.answer) ? switchsession!(model, 1) : set_text!(model.input, model.requests.answer)
     elseif startswith(draft, '/') && !any(isspace, draft)
         picker!(model, commandpicker(draft))
     end

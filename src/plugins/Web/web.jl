@@ -160,13 +160,17 @@ respond(interface, ::Val{:GET}, ::Val{:state}, request, path) = webjson(200, web
 
 function websnapshot(interface, selected=""; render=false)
     lock(interface.condition) do
-        snapshot = isempty(selected) ? interface.snapshot() : interface.targeted.snapshot(Symbol(selected))
+        snapshot, active = if isempty(selected)
+            current = interface.snapshot()
+            current, current.active
+        else
+            interface.targeted.snapshot(Symbol(selected)), selected
+        end
         sources = Dict{String,NamedTuple}(session.id => session for session in snapshot.sessions)
         for (id, view) in interface.projections
             id === view.chat && get!(() -> webslot(interface.projections, view), sources, string(id))
         end
         sessions = map(session -> webmergeprojection(interface, session, render), sort!(collect(values(sources)); by=session -> session.id))
-        active = isempty(selected) ? snapshot.active : selected
         haskey(sources, active) || (active = isempty(sessions) ? snapshot.active : first(sessions).id)
         merge(snapshot, interface.catalogue(), (; active, sessions, cursor=length(interface.feed)))
     end
@@ -191,17 +195,18 @@ end
 function respond(interface, ::Val{:POST}, ::Val{:runs}, request, path)
     id = websessionid(request)
     selected = isempty(id) ? nothing : Symbol(id)
-    available = selected === nothing || interface.targeted.exists(selected)
-    payload = available ? submission(request, assetsource(interface.service(:assets))) : nothing
-    if !available
+    if selected !== nothing && !interface.targeted.exists(selected)
         failure(400, "Choose an existing session.")
     elseif !hasanchor(interface, id, request)
         failure(400, "Save the notebook before submitting this passage.")
-    elseif payload === nothing || (payload isa AbstractString && isempty(strip(payload)))
-        failure(400, "Enter a message or attach a file.")
     else
-        value = selected === nothing ? invokelatest(interface.submit, payload) : invokelatest(interface.targeted.submit, selected, payload)
-        webaccepted(interface, value, id, request)
+        payload = submission(request, assetsource(interface.service(:assets)))
+        if payload isa AbstractString && isempty(strip(payload))
+            failure(400, "Enter a message or attach a file.")
+        else
+            value = selected === nothing ? invokelatest(interface.submit, payload) : invokelatest(interface.targeted.submit, selected, payload)
+            webaccepted(interface, value, id, request)
+        end
     end
 end
 

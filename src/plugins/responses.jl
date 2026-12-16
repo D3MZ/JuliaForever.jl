@@ -143,6 +143,8 @@ end
 
 function responseoutcome(status::Integer, state)
     (; visible, terminal, code) = state
+    trace = RESPONSE_TRACE[]
+    isempty(code) || trace === nothing || trace(status, code)
     if status == 401 && !visible
         :unauthorized
     elseif status == 429 || code in RESPONSE_LIMITS
@@ -176,8 +178,6 @@ function responsesattempt(url, body, headers, emit, settings::ResponseSettings=R
     catch error
         responseinterruption(error, state)
     end
-    trace = RESPONSE_TRACE[]
-    isempty(state.code) || trace === nothing || !(status isa Integer) || trace(status, state.code)
     responseoutcome(status, state)
 end
 

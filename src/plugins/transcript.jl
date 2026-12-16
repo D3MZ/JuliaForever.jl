@@ -1,4 +1,3 @@
-noticeinitial(notice::Notice) = noticeinitial(Val(notice.kind), notice)
 noticeinitial(::Val{:started}, notice) = notice.value.initial
 noticeinitial(::Val{:snapshot}, notice) = notice.value
 noticeinitial(::Val, notice) = Session(notice.session)
@@ -24,11 +23,10 @@ function present!(views, previous, updated)
     previous, updated
 end
 
-function present!(views, notice)
-    snapshot = get(views, notice.session, nothing)
-    current = isnothing(snapshot) ? project!(views, noticeinitial(notice), notice.chat) : snapshot
+function present!(views, notice::Notice, kind::Val=Val(notice.kind))
+    current = project!(views, noticeinitial(kind, notice), notice.chat)
     active = notice.run === current.run || notice.kind === :tool_label ? current : merge(current, (; run=notice.run))
-    present!(views, current, present(active, notice, Val(notice.kind)))
+    present!(views, current, present(active, notice, kind))
 end
 
 function refreshview(snapshot, session, status; usage=snapshot.usage)
@@ -57,12 +55,17 @@ function present(snapshot, notice::Notice, ::Val{:commit})
     activitycommit!(clearecho(next, commit.run), commit, notice.at_ns)
 end
 
-function present(snapshot, notice::Notice, kind::Union{Val{:failed},Val{:finished}})
-    status = kind isa Val{:finished} ? something(snapshot.compaction, "Complete") : notice.value
+function present(snapshot, notice::Notice, ::Val{:finished})
+    finish!(refreshview(snapshot, notice.value, something(snapshot.compaction, "Complete")), notice)
+end
+function present(snapshot, notice::Notice, ::Val{:failed})
+    finish!(merge(snapshot, (; status=notice.value, streaming="", clocks=copy(snapshot.clocks))), notice)
+end
+function finish!(snapshot, notice::Notice)
     pending = filter(!isequal(notice.run), snapshot.pending)
-    next = merge(clearecho(snapshot, notice.run), (; pending, status=isempty(pending) ? status : "Running", streaming=""))
-    next = kind isa Val{:finished} ? refreshview(next, notice.value, next.status) : merge(next, (; clocks=copy(next.clocks)))
-    activityfinish!(merge(next, (; compaction=nothing)), notice.run, notice.at_ns)
+    status = isempty(pending) ? snapshot.status : "Running"
+    next = merge(clearecho(snapshot, notice.run), (; pending, status, compaction=nothing))
+    activityfinish!(next, notice.run, notice.at_ns)
 end
 present(snapshot, notice::Notice, kind::Val) = present(snapshot, kind, notice.value)
 present(snapshot, ::Val{:snapshot}, session) = refreshview(snapshot, session, "Complete")

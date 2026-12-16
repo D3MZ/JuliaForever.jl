@@ -52,15 +52,18 @@ function probe!(pending, terminal)
     graphics = terminal.graphics_protocol
     auto = graphics == gfx_none && lowercase(get(ENV, "TACHIKOMA_GFX", "")) != "none"
     pixels || push!(pending, :cells, :text)
-    (auto || graphics == gfx_sixel) && push!(pending, :sixel)
-    auto && push!(pending, :kitty)
+    if auto
+        push!(pending, :sixel, :kitty)
+        # Older terminals may display unsupported Kitty queries as text.
+        terminal.pending_clear = true
+    elseif graphics == gfx_sixel
+        push!(pending, :sixel)
+    end
     push!(pending, :keyboard)
     for (name, query, _) in TERMINAL_REPORTS
         name in pending && print(terminal.io, query)
     end
     flush(terminal.io)
-    # Older terminals may display unsupported Kitty queries as text.
-    auto && (terminal.pending_clear = true)
     terminal
 end
 

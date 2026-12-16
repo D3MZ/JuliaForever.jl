@@ -227,8 +227,11 @@ function drawvoicecontent!(voice, buffer, area)
     label = voicelabel(voice, time_ns() - voice.started)
     x = set_string!(buffer, area.x, area.y, label, style, area) + 2
     content = margin(area; left=x - area.x)
-    recording = voice.mode === :dictate && voice.listening && !voice.stop[]
-    hint = voice.mode === :dictate && !voice.stop[] ? (recording ? "Enter transcribes · Esc cancels" : "Esc cancels") : "Esc stops"
+    recording, hint = if voice.mode === :dictate && !voice.stop[]
+        voice.listening ? (true, "Enter transcribes · Esc cancels") : (false, "Esc cancels")
+    else
+        false, "Esc stops"
+    end
     columns = textwidth(hint)
     if columns < content.width && (!recording || 2columns <= content.width)
         slot = anchor(content, columns, 1; h=:right)

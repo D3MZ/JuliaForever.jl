@@ -100,12 +100,12 @@ function sample!(monitor::Performance, sent, loading)
     monitor.frame += 1
     prior = monitor.sent
     monitor.sent = sent
-    recent = monitor.finish
-    interval = iszero(prior) ? sent - monitor.start : sent - prior
+    interval = sent - (iszero(prior) ? monitor.start : prior)
+    previous = iszero(monitor.finish) ? zero(sent) : monitor.finish - prior
     input = iszero(monitor.input) ? zero(sent) : sent - monitor.input
     monitor.input = 0
     frame = FrameTiming(monitor.frame, monitor.phase, interval, monitor.view - monitor.start, monitor.output - monitor.view,
-        sent - monitor.output, iszero(recent) || iszero(prior) ? zero(sent) : recent - prior, input, monitor.inline, monitor.notices, loading)
+        sent - monitor.output, previous, input, monitor.inline, monitor.notices, loading)
     monitor.frames[frameindex(monitor, frame.frame)] = frame
     frame
 end

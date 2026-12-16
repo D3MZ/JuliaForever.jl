@@ -66,7 +66,7 @@ end
 
 function Work(value::AbstractDict)
     Set(keys(value)) == Set(("schema", "owner", "target", "kind", "payload", "requirements", "replayable", "created", "nonce")) || throw(ArgumentError("Invalid work fields."))
-    value["schema"] isa Integer && !(value["schema"] isa Bool) && value["schema"] == 1 || throw(ArgumentError("Unsupported work schema."))
+    isschema(value["schema"], 1) || throw(ArgumentError("Unsupported work schema."))
     value["replayable"] isa Bool || throw(ArgumentError("A work replay policy must be Boolean."))
     all(key -> value[key] isa AbstractString && !isempty(value[key]), ("owner", "target", "kind", "nonce")) || throw(ArgumentError("A work request needs an owner, target, kind, and nonce."))
     data = canonical(value)
@@ -190,7 +190,7 @@ function localpeer(node, state, content=inventory(node, state))
 end
 
 function snapshot(node::Node, state, content=inventory(node, state))
-    peers = [value for value in values(state.peers) if value.id != node.id]
+    peers = collect(values(state.peers))
     push!(peers, localpeer(node, state, content))
     Snapshot(sort!(peers; by=value -> value.id), clock(), node.settings.freshness_seconds)
 end
@@ -256,9 +256,10 @@ function remember!(node, state, value, elapsed, epoch)
     value["schema"] == 2 || throw(ArgumentError("Incompatible mesh protocol."))
     remote = value["peer"]
     address = endpoint(String(remote["endpoint"]), node.settings)
-    remote["id"] != node.id || throw(ArgumentError("Peer identity is duplicated; each machine needs its own state directory."))
+    id = String(remote["id"])
+    id != node.id || throw(ArgumentError("Peer identity is duplicated; each machine needs its own state directory."))
     replica = replica!(state, address, epoch)
-    peer = Peer(String(remote["id"]), address, Capabilities(remote["capabilities"]), Int(remote["slots"]), Int64(remote["free_memory"]),
+    peer = Peer(id, address, Capabilities(remote["capabilities"]), Int(remote["slots"]), Int64(remote["free_memory"]),
         float(elapsed), restorecost(remote["cost"]), clock(), true, replica.blocks)
     state.peers[peer.id] = peer
     learn!(node, state, [address; String.(value["endpoints"])])
@@ -412,7 +413,7 @@ function receipt(node, record::Version)
     access(node) do state
         islocal = record.id in inventory(node, state).versions
         confirmed = [fill(node.id, Int(islocal)); sort!([peer.id for peer in values(state.peers) if peer.reachable && clock() - peer.observed <= node.settings.freshness_seconds &&
-            haskey(state.replicas, peer.endpoint) && record.id in state.replicas[peer.endpoint].versions])]
+            record.id in state.replicas[peer.endpoint].versions])]
         Dict("version" => record.id, "locally_durable" => islocal, "confirmed_peers" => confirmed, "replicas" => length(confirmed),
             "desired_replicas" => node.settings.replicas, "repair_deficit" => max(0, node.settings.replicas - length(confirmed)))
     end

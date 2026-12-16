@@ -119,6 +119,7 @@ function labelcard(view, (index, call, label))
     end
 end
 
+queuelabels!(send, ::Nothing, slots, notice) = nothing
 function queuelabels!(send, describe, slots, notice)
     commit = notice.value
     index = length(visible(commit.previous).history)

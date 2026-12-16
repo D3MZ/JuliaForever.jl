@@ -96,17 +96,9 @@ struct RunHandle{S}
     result::Channel{RunResult}
 end
 
-function Base.getproperty(run::Union{Run,RunHandle}, name::Symbol)
-    if hasfield(typeof(run), name)
-        getfield(run, name)
-    elseif name === :account && run isa Run
-        run.state.account[]
-    elseif name === :session && run isa RunHandle
-        run.initial.id
-    else
-        getfield(run.state, name)
-    end
-end
+runfield(run, name) = getfield(hasfield(typeof(run), name) ? run : getfield(run, :state), name)
+Base.getproperty(run::Run, name::Symbol) = name === :account ? getfield(run, :state).account[] : runfield(run, name)
+Base.getproperty(handle::RunHandle, name::Symbol) = name === :session ? getfield(handle, :initial).id : runfield(handle, name)
 
 Base.propertynames(run::Run) = (fieldnames(typeof(run))..., fieldnames(typeof(run.state))...)
 Base.propertynames(handle::RunHandle) = (:session, fieldnames(typeof(handle))..., fieldnames(typeof(handle.state))...)
@@ -137,7 +129,8 @@ function handoff!(handle::RunHandle)
 end
 
 isactive(run::Union{RunState,Run,RunHandle}) = all(signal -> signal[], run.control)
-isqueued(previous) = previous !== nothing && !istaskdone(previous.task)
+isqueued(::Session) = false
+isqueued(handle::RunHandle) = !istaskdone(handle.task)
 isrunning(run, session) = isactive(run) && run.agent.plugins.limits((; history=session.history, run.agent.settings.limits...))
 iswaiting(run, session) = iswaiting(run.agent.plugins.policy, run, session, step(session.history))
 iswaiting(policy, run, session, event) = false
@@ -304,9 +297,12 @@ toolstatus(value::Output, call) = toolstatus(value.preview, call)
 toolstatus(value::Output{Object{ToolFailure}}, call) = (:tool_failed, (; ref=string(value.object)))
 toolstatus(value::ToolFailure, call) = (:tool_failed, (; error=value.error))
 function toolstatus(value::NamedTuple, call)
-    failed = haskey(value, :error)
-    details = failed && call.name === :shell && get(value, :exitcode, nothing) isa Integer ? (; value.exitcode, signal=get(value, :signal, 0)) : (;)
-    failed ? (:tool_failed, details) : (:tool_finished, details)
+    if haskey(value, :error)
+        details = call.name === :shell && get(value, :exitcode, nothing) isa Integer ? (; value.exitcode, signal=get(value, :signal, 0)) : (;)
+        :tool_failed, details
+    else
+        :tool_finished, (;)
+    end
 end
 
 perform(run, session, invocation::Invocation, call_id::Symbol) = compute(computer(run.agent), run, session, invocation, call_id)
@@ -357,17 +353,16 @@ end
 
 function execute(driver, state::RunState, agent, source, emit, observe)
     (; id, checkpoint, account, clock) = state
-    previous = previoushandle(unwrap(source))
+    origin = unwrap(source)
     logger, sessionid = logging(agent), checkpoint[].id
-    if isqueued(previous)
-        rundiagnostic(logger, sessionid, id, :run_waiting, (; predecessor=previous.id))
+    if isqueued(origin)
+        rundiagnostic(logger, sessionid, id, :run_waiting, (; predecessor=origin.id))
     end
     session = initialsession(source, account, agent.settings.prices)
     isassigned(account) || (account[] = costaccount(agent.journal))
     checkpoint[] = session
     clock.started[] = time_ns()
-    rundiagnostic(logger, sessionid, id, :run_active, (; queued_ms=elapsedms(clock.scheduled),
-        predecessor=previous === nothing ? nothing : previous.id, predecessor_failed=previous !== nothing && istaskfailed(previous.task)))
+    rundiagnostic(logger, sessionid, id, :run_active, (; queued_ms=elapsedms(clock.scheduled), predecessor(origin)...))
     run = Run(agent, session, emit, observe, skills(agent), state)
     publish(run, session, :account, run.account)
     current = driver(run)
@@ -399,8 +394,8 @@ unwrap(restoration::Restoration) = unwrap(restoration.source)
 
 initialsnapshot(session::Session) = session
 initialsnapshot(handle::RunHandle) = handle.initial
-previoushandle(::Session) = nothing
-previoushandle(handle::RunHandle) = handle
+predecessor(::Session) = (; predecessor=nothing, predecessor_failed=false)
+predecessor(handle::RunHandle) = (; predecessor=handle.id, predecessor_failed=istaskfailed(handle.task))
 
 childruns(::Session) = Lockable(Dict{Symbol,RunHandle}())
 childruns(handle::RunHandle) = handle.children
@@ -420,7 +415,7 @@ function submit(agent::Agent, source, input::Union{Event,Nothing}=nothing; id::S
     emit = notice -> (observe(notice); put!(events, notice))
     complete = outcome -> (onresult(outcome); put!(result, outcome))
     ready = Base.Event()
-    queued = isqueued(previoushandle(origin))
+    queued = isqueued(origin)
     task = Threads.@spawn begin
         wait(ready)
         session = try

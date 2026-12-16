@@ -145,7 +145,7 @@ function score(peer::Peer, requirement::Requirements, snapshot::Snapshot, weight
     excluded = reasons(peer, requirement, snapshot)
     unit = one(weights.capacity)
     capacity = oftype(unit, min(peer.capabilities.threads, peer.slots) / peer.capabilities.threads)
-    latency = oftype(unit, inversemeasure(max(zero(peer.latency), peer.latency)))
+    latency = oftype(unit, inversemeasure(peer.latency))
     locality = oftype(unit, count(in(peer.blocks), requirement.data) / max(1, length(requirement.data)))
     cost = costscore(peer.cost, unit)
     total = (weights.capacity * capacity + weights.latency * latency + weights.locality * locality + weights.cost * cost) / (weights.capacity + weights.latency + weights.locality + weights.cost)
@@ -154,10 +154,13 @@ end
 
 function route(snapshot::Snapshot, requirement::Requirements; target="auto", weights)
     candidates = sort!([score(peer, requirement, snapshot, weights) for peer in snapshot.peers]; by=value -> (-value.total, value.peer))
-    eligible = filter(value -> value.eligible && (target == "auto" || value.peer == target), candidates)
-    selected = isempty(eligible) ? "" : first(eligible).peer
-    reason = isempty(eligible) ? (target == "auto" ? "No eligible peer." : "Requested peer is absent or ineligible.") : ""
-    Route(selected, candidates, reason)
+    automatic = target == "auto"
+    selected = findfirst(value -> value.eligible && (automatic || value.peer == target), candidates)
+    if isnothing(selected)
+        Route("", candidates, automatic ? "No eligible peer." : "Requested peer is absent or ineligible.")
+    else
+        Route(candidates[selected].peer, candidates, "")
+    end
 end
 
 function wire(capabilities::Capabilities)
