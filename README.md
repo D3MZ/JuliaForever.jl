@@ -39,4 +39,4 @@ One agent per prompt. Agents run concurrently in the same chat and can look up o
 | [JF `c22b39c`](https://github.com/D3MZ/JuliaForever.jl/commit/c22b39cdb1be425cc2a15da44f3c97c4aa73597a) | `↑32.6k ↓17.9k R253.3k CH88.6%` | $0.01476 | 6m55 | 5/5 | 18 |
 | [Pi 1.10.0](https://www.npmjs.com/package/@earendil-works/pi-coding-agent/v/1.10.0) | `↑18.2k ↓9.4k R138.4k CH88.4%` | $0.00792 | 3m58 | 5/5 | 15 |
 
-[![Tracked Julia lines colored by when they were last edited](https://raw.githubusercontent.com/D3MZ/JuliaForever.jl/refs/heads/generated/julia-history/charts/default.svg)](https://github.com/D3MZ/JuliaForever.jl/actions/workflows/julia-history.yml)
+[![Julia lines by last edit, tokens, and decisions per commit: branches including ternaries, short-circuit AND and OR, excluding multiple dispatch](https://raw.githubusercontent.com/D3MZ/JuliaForever.jl/refs/heads/generated/julia-history/charts/default.svg)](https://github.com/D3MZ/JuliaForever.jl/actions/workflows/julia-history.yml)

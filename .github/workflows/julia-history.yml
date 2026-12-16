@@ -1,4 +1,4 @@
-name: Julia line and token history
+name: Julia line, token and decision history
 
 on:
   push:
@@ -18,9 +18,12 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - uses: julia-actions/setup-julia@da908477b5db94c10ffce8cfea9f2b3b9d5db687
+        with:
+          version: '1.14.0-beta2'
       - name: Install chart dependencies
         run: python -m pip install 'matplotlib==3.11.2' 'numpy==2.5.4' 'tiktoken==0.12.0'
-      - name: Render Julia line and token history
+      - name: Render Julia line, token and decision history
         run: python scripts/render_julia_history.py --output "$RUNNER_TEMP/julia-history.svg"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
@@ -67,9 +70,9 @@ jobs:
           if ! git diff --cached --quiet; then
             git -c user.name='github-actions[bot]' \
               -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
-              commit -m 'Update Julia line and token history'
+              commit -m 'Update Julia line, token and decision history'
             git push origin "HEAD:$ref"
           fi
           published=$(git rev-parse HEAD)
-          printf '![Julia line and token history](https://raw.githubusercontent.com/%s/%s/%s)\n' \
+          printf '![Julia line, token and decision history](https://raw.githubusercontent.com/%s/%s/%s)\n' \
             "$GITHUB_REPOSITORY" "$published" "$chart" >> "$GITHUB_STEP_SUMMARY"

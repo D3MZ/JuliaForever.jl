@@ -19,22 +19,31 @@ def measure(data):
     encode = tiktoken.get_encoding(ENCODING).encode_ordinary
     return Source(tuple(data.splitlines(keepends=True)), len(encode(data.decode("utf-8"))))
 
-def sources(root, revision, blobs):
+def tree(root, revision):
+    listing = subprocess.check_output(["git", "ls-tree", "-rz", revision], cwd=root)
+    files = (entry.split(b"\t", 1) for entry in listing.split(b"\0") if entry.startswith(b"100") and entry.endswith(b".jl"))
+    return {path: spec.split()[-1] for spec, path in files}
+
+def batch(root, trees):
+    objects = {oid for files in trees for oid in files.values()}
+    return subprocess.check_output(["git", "cat-file", "--batch"], input=b"".join(oid + b"\n" for oid in objects), cwd=root)
+
+def measure_blobs(data):
+    blobs = {}
+    stream = BytesIO(data)
+    while header := stream.readline():
+        oid, _, size = header.split()
+        blobs[oid] = measure(stream.read(int(size)))
+        stream.read(1)  # Git separates objects with a newline.
+    return blobs
+
+def sources(root, revision):
     if revision is None:
         listed = subprocess.check_output(["git", "ls-files", "-z", "--", "*.jl"], cwd=root)
         paths = (root / os.fsdecode(name) for name in listed.split(b"\0") if name)
         return {p: measure(p.read_bytes()) for p in paths if p.is_file() and not p.is_symlink()}
-    tree = subprocess.check_output(["git", "ls-tree", "-rz", revision], cwd=root)
-    files = (entry.split(b"\t", 1) for entry in tree.split(b"\0") if entry.startswith(b"100") and entry.endswith(b".jl"))
-    objects = {path: spec.split()[-1] for spec, path in files}
-    missing = set(objects.values()) - blobs.keys()
-    if missing:
-        batch = subprocess.check_output(["git", "cat-file", "--batch"], input=b"\n".join(missing) + b"\n", cwd=root)
-        stream = BytesIO(batch)
-        for _ in missing:
-            oid, _, size = stream.readline().split()
-            blobs[oid] = measure(stream.read(int(size)))
-            stream.read(1)  # Git separates objects with a newline.
+    objects = tree(root, revision)
+    blobs = measure_blobs(batch(root, [objects]))
     return {path: blobs[oid] for path, oid in objects.items()}
 
 def totals(files):
@@ -74,7 +83,7 @@ def main():
     parser.add_argument("--svg", type=Path, help="Write SVG badge to this path.")
     parser.add_argument("--check", action="store_true", help="Fail when the Julia source reaches its token budget.")
     args = parser.parse_args()
-    files = sources(Path(__file__).resolve().parents[1], args.revision, {})
+    files = sources(Path(__file__).resolve().parents[1], args.revision)
     lines, total = totals(files)
     result = badge(total)
     print(f"{len(files):,} tracked .jl files · {lines:,} lines · {result['label']}: {result['message']} ({ENCODING})")
