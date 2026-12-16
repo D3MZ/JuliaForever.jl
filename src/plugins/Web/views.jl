@@ -209,35 +209,46 @@ isprompt(event::JSONEvent) = event.type == "UserMessage"
 isanswer(event::Event) = event isa FinalResponse
 isanswer(event::JSONEvent) = event.type == "FinalResponse"
 
+# The editor and the rich timeline must address the same journal characters.
+@nospecializeinfer function passages(visit, id, @nospecialize(history), inherited=0)
+    turn = id
+    prompts = 0
+    for index in 1:length(history)
+        event = history[index]
+        if isprompt(event)
+            prompts += 1
+            index > inherited + 1 && (turn = webturn(id, prompts))
+        end
+        index > inherited && visit(event, index, turn)
+    end
+    turn
+end
+
 function webtimeline(session, display, chat, grouped)
     items = @NamedTuple{id::String, html::String, turn::String}[]
-    turn = session.id
-    prompts = 0
     inherited = get(session, :inherited, 0)
     activity = get(() -> session.events isa SessionEvents ? conversationview(session.events.source) : nothing, session, :activity)
     source = (; id=chat, activity, grouped, threads=get(session, :threads, ()))
     history = activity === nothing ? session.events : activity.source.history
     outputs = display.inline
-    position = 1
-    for index in 0:length(history)
-        if index > 0 && isprompt(history[index])
-            prompts += 1
-            index > inherited + 1 && (turn = webturn(session.id, prompts))
-        end
-        if index > inherited
-            content = html(webmessage(history[index], index, source))
-            id = "message-$(session.id)-$index"
-            isempty(content) || push!(items, (; id, html=content, turn))
-        end
-        while position <= length(outputs) && (outputs[position].anchor <= index || index == length(history))
-            output = outputs[position]
-            content = webpanel(output.content, chat)
-            push!(items, (; id=string(output.id), html=html(content), turn))
-            position += 1
+    position = Ref(1)
+    function panels(index, turn)
+        while position[] <= length(outputs) && outputs[position[]].anchor <= index
+            output = outputs[position[]]
+            push!(items, (; id=string(output.id), html=html(webpanel(output.content, chat)), turn))
+            position[] += 1
         end
     end
+    panels(inherited, session.id)
+    turn = passages(session.id, history, inherited) do event, index, turn
+        @nospecialize event
+        content = html(webmessage(event, index, source))
+        isempty(content) || push!(items, (; id="message-$(session.id)-$index", html=content, turn))
+        panels(index, turn)
+    end
+    panels(typemax(Int), turn)
     # The journal can publish the answer before the run finishes closing.
-    answered = !isempty(history) && isanswer(last(history))
+    answered = !isempty(history) && isanswer(history[end])
     if session.id != chat && webisrunning(session.status) && !answered
         push!(items, webstream(session, chat, turn))
     end

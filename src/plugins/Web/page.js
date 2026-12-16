@@ -23,23 +23,29 @@ export class Page {
     this.layout();
   }
 
+  add({ id, turn, agent, text }) {
+    const atoms = Array.from(boundary + text + boundary, (char, i) => {
+      const atom = { id: `${id}:${i}`, entry: id, char, agent, children: [] };
+      this.atoms.set(atom.id, atom);
+      return atom;
+    });
+    const entry = { turn, agent, atoms, text };
+    this.entries.set(id, entry);
+    return entry;
+  }
+
   register(messages) {
     let changed = false;
     for (const el of messages.children) {
       const { id, turn } = el.dataset;
       const article = el.querySelector(':scope > [data-message-type]');
-      if (!article || this.entries.has(id)) continue;
+      if (!article || this.entries.get(id)?.body) continue;
       const text = article.querySelector('.message-copy').dataset.copy;
       if (!text) continue;
       const agent = article.dataset.messageType !== 'UserMessage';
-      const atoms = Array.from(boundary + text + boundary, (char, i) => {
-        const atom = { id: `${id}:${i}`, entry: id, char, agent, children: [] };
-        this.atoms.set(atom.id, atom);
-        return atom;
-      });
-      const body = article.querySelector('.content-body').cloneNode(true);
-      body.querySelector('.sent-files')?.remove();
-      this.entries.set(id, { turn, agent, atoms, text, body });
+      const entry = this.entries.get(id) ?? this.add({ id, turn, agent, text });
+      entry.body = article.querySelector('.content-body').cloneNode(true);
+      entry.body.querySelector('.sent-files')?.remove();
       changed = true;
     }
     return changed;

@@ -534,6 +534,7 @@ export function notebook(input, client, request, notify, changed, disconnected) 
         page = pages.get(view.active);
         if (!page) {
           page = new Page(view.active, client);
+          for (const entry of view.entries ?? []) page.add(entry);
           page.expires = expires;
           const saved = recovery(view.active, expires);
           if (saved) page.pending = saved.edits.map(edit => ({ ...edit, client }));

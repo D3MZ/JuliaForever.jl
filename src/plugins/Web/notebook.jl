@@ -80,6 +80,42 @@ function respond(interface, ::Val{:POST}, ::Val{:notebook}, request, path)
     end
 end
 
+struct NotebookEntry
+    id::String
+    turn::String
+    agent::Bool
+    text::String
+end
+
+function entries!(entries, session, threads=(); inherited=nothing)
+    id = string(session.id)
+    passages(id, session.history, something(inherited, 0)) do event, index, turn
+        @nospecialize event
+        if (isnothing(inherited) || turn != id) && event isa Union{UserMessage,FinalResponse,ToolRequests}
+            text = event isa ToolRequests ? event.content : eventtext(event)
+            isempty(text) || push!(entries, NotebookEntry("message-$id-$index", turn, !isprompt(event), text))
+        end
+    end
+    for thread in threads
+        entries!(entries, thread.events.source, thread.threads; thread.inherited)
+    end
+    entries
+end
+
+function notebook(interface)
+    state, active, page = lock(interface.condition) do
+        state = hoststate(interface.targeted.host)
+        active = string(state.active)
+        state, active, pagechanges(interface, active, 0)
+    end
+    chat = state.sessions[state.active]
+    entries = entries!(NotebookEntry[], visible(chat))
+    for message in messages(state, chat)
+        entries!(entries, message, webthreads(state, message, nothing))
+    end
+    (; active, entries, instance=string(interface.instance), page...)
+end
+
 function pagechanges(interface, session, since)
     lock(interface.condition) do
         book = notebook!(interface, session)

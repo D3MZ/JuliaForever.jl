@@ -256,7 +256,9 @@ end
 
 function webviewresponse(interface, batch, selected, query, offset, waiting, revision)
     delta = waiting && !isempty(selected) && all(event -> event.kind in ("delta", "account"), batch.events)
-    if delta
+    if haskey(query, "notebook") && isempty(selected) && haskey(interface.targeted, :host)
+        notebook(interface)
+    elseif delta
         text = [event for event in batch.events if event.kind == "delta" && event.chat == selected && event.value.kind == "text"]
         changes = lock(interface.condition) do
             if batch.cursor == length(interface.feed)

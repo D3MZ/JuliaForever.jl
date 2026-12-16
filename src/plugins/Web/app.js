@@ -169,6 +169,7 @@ function cachePage(switched) {
 function viewpath(waiting = false, bootstrap = false) {
   const query = new URLSearchParams({ components: find('#component-search').value, filter });
   query.set('revision', book.revision(selected));
+  if (bootstrap && !selected) query.set('notebook', 'true');
   if (waiting) query.set('wait', 'true');
   return `/view${bootstrap ? '' : `/${cursor}`}?${query}`;
 }
@@ -176,7 +177,16 @@ function viewpath(waiting = false, bootstrap = false) {
 function refresh(bootstrap = false) {
   const version = ++revision;
   subscription?.abort();
-  refreshing = request(viewpath(false, bootstrap)).then(view => {
+  refreshing = request(viewpath(false, bootstrap)).then(async view => {
+    if (version === revision && view.entries) {
+      selected = view.active;
+      instance = view.instance;
+      drafts.select(selected);
+      message.disabled = false;
+      book.apply(view, expires);
+      scrolldown();
+      view = await request(viewpath(false, true));
+    }
     if (version === revision) apply(view);
   }).finally(() => { if (version === revision) refreshing = undefined; });
   return refreshing;
