@@ -102,18 +102,18 @@ function entries!(entries, session, threads=(); inherited=nothing)
     entries
 end
 
-function notebook(interface)
-    state, active, page = lock(interface.condition) do
+function notebook(interface, selected)
+    state, chat, page, cursor = lock(interface.condition) do
         state = hoststate(interface.targeted.host)
-        active = string(state.active)
-        state, active, pagechanges(interface, active, 0)
+        chat = state.sessions[isempty(selected) ? state.active : Symbol(selected)]
+        state, chat, pagechanges(interface, string(chat.id), 0), length(interface.feed)
     end
-    chat = state.sessions[state.active]
     entries = entries!(NotebookEntry[], visible(chat))
     for message in messages(state, chat)
         entries!(entries, message, webthreads(state, message, nothing))
     end
-    (; active, entries, instance=string(interface.instance), page...)
+    composer = (; webcomposer(state.agent)..., interactions=interactions(state.agent.plugins))
+    (; active=string(chat.id), entries, cursor, instance=string(interface.instance), page..., composer..., commands=webcommands(composer))
 end
 
 function pagechanges(interface, session, since)

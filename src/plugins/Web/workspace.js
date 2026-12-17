@@ -86,11 +86,16 @@ export function workspace(transcript) {
   }
 
   return {
+    clear() {
+      cancelAnimationFrame(clockFrame);
+      messages.replaceChildren();
+      panels.replaceChildren();
+      panels.hidden = conversation.hidden = true;
+    },
     show(view) {
       if (session !== view.active) {
         session = view.active;
-        messages.replaceChildren();
-        panels.replaceChildren();
+        this.clear();
       }
       const streamed = streamContent(stream, view.streaming);
       const moved = timeline.length !== view.timeline.length || streamed;

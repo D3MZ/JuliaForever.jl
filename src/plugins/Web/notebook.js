@@ -87,7 +87,7 @@ export function notebook(input, client, request, notify, changed) {
   mirror.className = 'measure';
   editor.querySelector('.editing').append(mirror);
   const preview = find('#reading'), expanded = new WeakSet();
-  let page, composing = false, deferred = [], online = false;
+  let page, composing = false, deferred = [], online = false, rich = false;
 
   function flush(book) {
     if (book.saving) return book.saving;
@@ -209,7 +209,7 @@ export function notebook(input, client, request, notify, changed) {
     paint(el, text, spans);
     if (toggle) el.append(toggle);
     const body = original(page, row);
-    if (!body && (!online || !text)) { el.row = null; return; }
+    if (!body && (!rich || !text)) { el.row = null; return; }
     function format(body) {
       if (el.row !== row || !body.querySelector(':not(p)')) return;
       el.replaceChildren(body, ...el.querySelectorAll(':scope > .activity-toggle'));
@@ -304,6 +304,10 @@ export function notebook(input, client, request, notify, changed) {
         article.hidden = !article.querySelector('.sent-files');
         article.classList.toggle('files-only', !article.hidden);
       }
+    }
+    if (page.queued) {
+      prompts.set(first.id, page.queued.text);
+      running.set(first.id, 'Sending');
     }
     // The server binds the run to this same break, so its marker never restarts.
     for (const [anchor, { prompt, status }] of page.starting) {
@@ -493,9 +497,20 @@ export function notebook(input, client, request, notify, changed) {
   document.addEventListener('visibilitychange', event => { if (document.hidden) preserve(event); });
 
   return {
-    connect(value) {
-      const resumed = value && !online;
+    begin() {
+      online = rich = false;
+      page = new Page('', client);
+      lines.replaceChildren();
+      draft = '';
+      offset = 0;
+      input.disabled = false;
+      display(0);
+      if (!matchMedia('(pointer: coarse)').matches) input.focus({ preventScroll: true });
+    },
+    connect(value, formatted) {
+      const resumed = formatted && !rich;
       online = value;
+      rich = formatted;
       if (resumed) {
         for (const el of lines.children) render(el, page.rows.get(el.dataset.row));
         if (document.activeElement !== input) read();
@@ -527,16 +542,19 @@ export function notebook(input, client, request, notify, changed) {
     revision(session) { return pages.get(session)?.revision ?? 0; },
     apply(view, expires, bookmark) {
       const initial = page?.session !== view.active;
+      const typed = !page?.session && input.value;
+      const queued = page?.queued;
+      const { selectionStart, selectionEnd, selectionDirection } = input;
       if (initial) {
         page = pages.get(view.active);
         if (!page) {
           page = new Page(view.active, client);
-          for (const entry of view.entries ?? []) page.add(entry);
           page.expires = expires;
           const saved = recovery(view.active, expires);
           if (saved) page.pending = saved.edits.map(edit => ({ ...edit, client }));
           pages.set(view.active, page);
         }
+        for (const entry of view.entries ?? []) if (!page.entries.has(entry.id)) page.add(entry);
         peers.forEach(cursor => cursor.remove());
         lines.replaceChildren();
         deferred = [];
@@ -546,11 +564,29 @@ export function notebook(input, client, request, notify, changed) {
       if (!('delta' in view)) page.usage = view.usage;
       const registered = !('delta' in view) && page.register(messages);
       if (composing) deferred.push(...view.edits);
-      else merge(initial ? view.edits.concat(page.pending) : view.edits, initial, registered, bookmark);
+      else merge(initial ? view.edits.concat(page.pending) : view.edits, initial, registered, !typed && bookmark);
+      if (typed) {
+        const end = page.anchor(page.text.length);
+        if (end.row.text) display(page.edit(end.id, [], boundary).position);
+        const start = page.text.length;
+        this.command(typed);
+        if (queued) queued.end += start;
+        input.setSelectionRange(start + selectionStart, start + selectionEnd, selectionDirection);
+      }
       page.revision = view.revision;
       if (initial && !input.value && !document.querySelector('dialog[open]') && !matchMedia('(pointer: coarse)').matches) input.focus({ preventScroll: true });
       if (!('delta' in view)) place();
     },
+    passage() {
+      const passage = target();
+      if (!page.session) {
+        page.queued = passage;
+        place();
+        changed();
+      }
+      return passage;
+    },
+    get queued() { return page?.queued; },
     get text() { return target().text; },
     get atEnd() { return input.selectionEnd === input.value.length; },
     get active() { return first?.id; },
@@ -571,16 +607,16 @@ export function notebook(input, client, request, notify, changed) {
       if (book === page) display(caret.position);
       flush(book);
     },
-    stage(command, files) {
+    stage(command, files, { text, end }) {
       if (command) { this.command(''); return; }
-      const { text, end } = target();
       draft = '';
       page.replace(input.value, end);
+      const continued = input.selectionEnd > end && page.anchor(input.selectionEnd);
       const next = page.text[end] === '\n' ? page.anchor(end + 1) : null;
       const existing = next?.char === boundary;
       const anchor = existing ? next : page.edit(page.anchor(end).id, next ? [next.id] : [], boundary);
       page.starting.set(anchor, { prompt: text.trim(), status: files ? 'Uploading attachments' : 'Sending' });
-      focus(existing ? end : anchor.position);
+      focus(continued ? continued.position : existing ? end : anchor.position);
       return anchor.id;
     },
     reject(session, anchor) {

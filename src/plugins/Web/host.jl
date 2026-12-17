@@ -56,12 +56,17 @@ sessionstatus(handle::RunHandle) = uppercasefirst(string(runstate(handle)))
 sessionrun(::Nothing) = nothing
 sessionrun(handle::RunHandle) = string(handle.id)
 
+function webcomposer(agent)
+    model = agent.settings.model
+    selection = (id=model.model, protocol=string(model.protocol), provider=providerlabel(Val(model.protocol)), login=needslogin(agent), reasoning=supportsreasoning(model), thinking=model.thinking, fast=fastsettings(agent.settings))
+    (; model=selection, assets=get(agent.plugins, :assets, nothing) isa Assets)
+end
+
 function webstate(controller::ComponentController; workspace=nothing)
     state = hoststate(controller.host)
     sessions = map(session -> webconversation(state, session, workspace), conversations(state))
-    plugins = state.agent.plugins
-    model = state.agent.settings.model
-    (; active=string(state.active), sessions, grouped=activitygrouped(Symbol(state.agent.settings.terminal.activity_style)), model=(id=model.model, protocol=string(model.protocol), provider=providerlabel(Val(model.protocol)), login=needslogin(state.agent), reasoning=supportsreasoning(model), thinking=model.thinking, fast=fastsettings(state.agent.settings)), tools=toolcatalog(state.agent.capabilities), screen=get(plugins, :screen, nothing) isa Screen, assets=get(plugins, :assets, nothing) isa Assets)
+    agent = state.agent
+    (; active=string(state.active), sessions, grouped=activitygrouped(Symbol(agent.settings.terminal.activity_style)), webcomposer(agent)..., tools=toolcatalog(agent.capabilities), screen=get(agent.plugins, :screen, nothing) isa Screen)
 end
 
 function webslot(state, session, workspace)

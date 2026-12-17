@@ -235,7 +235,7 @@ function respond(interface, ::Val{:GET}, ::Val{:events}, request, path)
     webjson(200, (; next=batch.cursor, batch.events))
 end
 
-function respond(interface, ::Val{:GET}, ::Val{:view}, request, path)
+function respond(interface, ::Val{:GET}, route::Union{Val{:view},Val{:notebook}}, request, path)
     selected = websessionid(request)
     query = HTTP.URIs.queryparams(HTTP.URI(request.target))
     instance = HTTP.header(request, "X-JF-Instance", "")
@@ -245,7 +245,11 @@ function respond(interface, ::Val{:GET}, ::Val{:view}, request, path)
     waiting = current && get(query, "wait", "false") == "true"
     batch = webbatch(interface, offset, waiting, selected, revision)
     started = time_ns()
-    view = webviewresponse(interface, batch, selected, query, offset, waiting, revision)
+    view = if (route === Val(:notebook) || haskey(query, "notebook")) && haskey(interface.targeted, :host)
+        notebook(interface, selected)
+    else
+        webviewresponse(interface, batch, selected, query, offset, waiting, revision)
+    end
     response = if !waiting && HTTP.headercontains(request, "Accept-Encoding", "gzip")
         headers = webheaders("application/json", "no-store", "Content-Encoding" => "gzip")
         HTTP.Response(200, headers, Base.transcode(GzipCompressor, JSON.json(view)))
@@ -258,9 +262,7 @@ end
 
 function webviewresponse(interface, batch, selected, query, offset, waiting, revision)
     delta = waiting && !isempty(selected) && all(event -> event.kind in ("delta", "account"), batch.events)
-    if haskey(query, "notebook") && isempty(selected) && haskey(interface.targeted, :host)
-        notebook(interface)
-    elseif delta
+    if delta
         text = [event for event in batch.events if event.kind == "delta" && event.chat == selected && event.value.kind == "text"]
         changes = lock(interface.condition) do
             if batch.cursor == length(interface.feed)

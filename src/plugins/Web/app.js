@@ -15,9 +15,9 @@ const transcript = find('#transcript');
 const dialogs = [...document.querySelectorAll('dialog')];
 const patches = new Map(), outbox = new Map();
 let selected = new URLSearchParams(location.search).get('session') ?? '';
-let cursor = 0, revision = 0, filter = 'All', connected = false, closing = false, following = true, switching = false;
+let cursor = 0, revision = 0, filter = 'All', connected = false, closing = false, following = true;
 let current = { running: false, model: {}, interactions: [], targets: [] }, subscription, toastTimer;
-let streamFrame = 0, refreshing;
+let streamFrame = 0, opening;
 const bookmark = history.state?.notebook;
 const pendingDelta = new Map();
 const drafts = composer(find('#composer'), message, controls, notify, open);
@@ -28,7 +28,7 @@ const book = notebook(message, client, request, notify, controls);
 const sound = audio(request, book, notify, controls, client);
 const pick = quickPick(open);
 const login = accounts(request, pick, open, notify, refresh);
-const palette = suggestions(message, command, line => ({ commands: menu(line), targets: current.targets }));
+const palette = suggestions(message, command, line => ({ commands: menu(line), targets: current.targets ?? [] }));
 const panel = controlsPanel(request, send, open, select, notify, refresh);
 const appearance = themes(pick, async theme => { await send(`/themes ${theme}`); await refresh(); });
 drafts.select(selected);
@@ -58,7 +58,7 @@ function controls() {
   const draft = drafts.value(selected);
   const pending = outbox.get(selected);
   const running = current.active === selected && current.running;
-  find('#send-button').disabled = !(book.text.trim() || draft.files.length) || !connected || switching || Boolean(pending) || (draft.files.length > 0 && !current.assets);
+  find('#send-button').disabled = !(book.text.trim() || draft.files.length) || !navigator.onLine || message.disabled || Boolean(book.queued || pending) || (draft.files.length > 0 && !current.assets);
   find('#stop-button').hidden = !running;
   find('#attach-file').hidden = !current.assets;
   find('#microphone').hidden = !connected || Boolean(sound.status) || !find('#live-call').hidden || (find('#dictate-button').hidden && find('#voice-button').hidden);
@@ -74,7 +74,7 @@ function disconnect() {
 
 function connect(value) {
   connected = value;
-  book.connect(value);
+  book.connect(value, value && !current.entries);
   const status = navigator.onLine ? 'Reconnecting…' : 'Offline';
   find('#connection-label').textContent = value ? 'Connected' : status;
   find('#connection-dot').dataset.status = value ? 'connected' : 'reconnecting';
@@ -115,13 +115,13 @@ function restoreScroll() {
 function apply(view) {
   if ('delta' in view) { applyDelta(view); return; }
   if (find('#cached')) { find('#cached').remove(); patches.clear(); }
-  const switched = view.active !== current.active;
+  const switched = view.active !== current.active, opened = Boolean(current.entries);
   const initial = current.active === undefined;
   const restoring = initial && bookmark?.session === view.active && bookmark.instance === view.instance;
   if (streamFrame) cancelAnimationFrame(streamFrame);
   streamFrame = 0;
   pendingDelta.clear();
-  for (const [id, html] of Object.entries(view.patches)) {
+  for (const [id, html] of Object.entries(view.patches ?? {})) {
     const target = document.getElementById(id);
     if (!target || patches.get(id) === html) continue;
     const focused = id === 'component-list' && document.activeElement?.closest('[data-component]')?.dataset.component;
@@ -135,9 +135,7 @@ function apply(view) {
   current = view;
   instance = view.instance;
   showAuthorized();
-  switching = false;
   transcript.removeAttribute('aria-busy');
-  transcript.removeAttribute('data-switching');
   if (switched) {
     palette.hide();
     if (!initial) sound.stop();
@@ -145,20 +143,22 @@ function apply(view) {
     url.searchParams.set('session', selected);
     history.replaceState(null, '', url);
   }
-  document.title = view.title || 'Julia Forever';
-  appearance.sync(view.theme);
   drafts.enable(view.assets);
   drafts.select(selected, initial);
-  const changed = screen.show(view);
+  const changed = !view.entries && screen.show(view);
   message.disabled = false;
   book.apply(view, expires, restoring && bookmark.selection);
-  for (const notice of view.notices ?? []) notify(notice);
-  panel.apply(view);
+  if (!view.entries) {
+    document.title = view.title || 'Julia Forever';
+    appearance.sync(view.theme);
+    for (const notice of view.notices ?? []) notify(notice);
+    panel.apply(view);
+  }
   if (restoring) restoreScroll();
   else if (switched || changed) scrolldown();
   find('#jump-bottom').hidden = following || transcript.scrollHeight <= transcript.clientHeight;
   connect(true);
-  cachePage(switched);
+  if (!view.entries) cachePage(switched || opened);
 }
 
 function cachePage(switched) {
@@ -168,44 +168,56 @@ function cachePage(switched) {
 function viewpath(waiting = false, bootstrap = false) {
   const query = new URLSearchParams({ components: find('#component-search').value, filter });
   query.set('revision', book.revision(selected));
-  if (bootstrap && !selected) query.set('notebook', 'true');
   if (waiting) query.set('wait', 'true');
   return `/view${bootstrap ? '' : `/${cursor}`}?${query}`;
 }
 
-function refresh(bootstrap = false) {
+async function refresh(bootstrap = false) {
   const version = ++revision;
   subscription?.abort();
-  refreshing = request(viewpath(false, bootstrap)).then(async view => {
-    if (version === revision && view.entries) {
-      selected = view.active;
-      instance = view.instance;
-      drafts.select(selected);
-      message.disabled = false;
-      book.apply(view, expires);
-      scrolldown();
-      view = await request(viewpath(false, true));
-    }
-    if (version === revision) apply(view);
-  }).finally(() => { if (version === revision) refreshing = undefined; });
-  return refreshing;
+  const view = await request(viewpath(false, bootstrap));
+  if (version === revision) {
+    apply(view);
+    follow(version);
+  }
 }
 
-async function select(session) {
-  if (session === selected) return;
-  selected = session;
-  if (!connected) { await cached(session); return; }
-  switching = following = true;
+function navigate(destination) {
+  const version = ++revision;
+  subscription?.abort();
+  following = true;
   transcript.setAttribute('aria-busy', 'true');
-  transcript.dataset.switching = '';
-  message.disabled = true;
-  controls();
-  await refresh();
+  find('#cached')?.remove();
+  screen.clear();
+  book.begin();
+  opening = Promise.resolve(destination).then(async id => {
+    if (version !== revision) return;
+    selected = id;
+    drafts.select(id);
+    if (!remote && id) cached(id);
+    const view = await request('/notebook');
+    if (version !== revision) return;
+    apply(view);
+    if (view.entries) refresh();
+    else follow(version);
+  });
+  return opening;
+}
+
+function select(session) {
+  if (session === selected) return;
+  if (navigator.onLine) return navigate(session);
+  selected = session;
+  return cached(session);
+}
+
+function run(command) {
+  return request('/runs', { method: 'POST', ...submission({ text: command, files: [] }) });
 }
 
 async function send(command) {
   const target = selected;
-  const { session } = await request('/runs', { method: 'POST', ...submission({ text: command, files: [] }) }, target);
+  const { session } = await run(command);
   if (selected === target && session && session !== target) await select(session);
 }
 
@@ -213,7 +225,15 @@ async function submit(event) {
   event?.preventDefault();
   if (find('#send-button').disabled) return;
   palette.hide();
-  const target = selected, text = book.text;
+  if (book.text.trim() === '/new' && !drafts.value().files.length) return command('/new');
+  const passage = book.passage();
+  const { text } = passage;
+  if (book.queued) {
+    const destination = opening;
+    await destination;
+    if (opening !== destination) return;
+  }
+  const target = selected;
   const account = text.trim().match(/^(\/log(?:in|out))\s+(.+)$/);
   if (account) {
     book.command('');
@@ -223,7 +243,7 @@ async function submit(event) {
   const action = !drafts.value().files.length && current.commands.some(item => item.name === text.trim().split(/\s/)[0]);
   if (!action && current.model.login) return login('/login');
   const staged = drafts.stage(target, text);
-  const anchor = book.stage(action, staged.files.length);
+  const anchor = book.stage(action, staged.files.length, passage);
   outbox.set(target, staged);
   following = book.atEnd;
   controls();
@@ -257,7 +277,10 @@ function open(dialog) {
   if (!dialog.open) dialog.showModal();
 }
 function catalogue() { open(find('#components-dialog')); find('#close-components').focus(); }
-function newSession() { sidebar(false); return send('/new'); }
+function newSession() {
+  sidebar(false);
+  return navigate(run('/new').then(result => result.session));
+}
 
 function menu(line) {
   const { model, questions, running } = current;
@@ -475,16 +498,15 @@ window.addEventListener('beforeunload', () => {
 window.addEventListener('pagehide', () => { closing = true; subscription?.abort(); });
 window.addEventListener('pageshow', event => { if (event.persisted) { closing = false; start(); } });
 
-async function follow() {
+async function follow(version) {
   let delay = 300;
-  while (!closing) {
+  while (!closing && version === revision) {
     if (!navigator.onLine) {
       await new Promise(resolve => window.addEventListener('online', resolve, { once: true }));
       continue;
     }
-    if (refreshing) { await refreshing; continue; }
-    if (!connected) await refresh(true);
-    const version = revision, offset = cursor;
+    if (!connected) return refresh(true);
+    const offset = cursor;
     subscription = new AbortController();
     let view;
     try {
@@ -522,7 +544,7 @@ function expireAt(deadline) {
 }
 async function cached(id) {
   await reopen(id, (entry, chats) => {
-    if (connected || closing || selected !== id) return;
+    if (connected || closing || selected !== id || message.value && navigator.onLine) return;
     selected = entry.active;
     drafts.select(selected);
     if (!navigator.onLine && entry.theme) appearance.sync(entry.theme);
@@ -533,16 +555,18 @@ async function cached(id) {
     else scrolldown();
   });
 }
-async function start() {
+async function initialSession() {
+  await claim();
+  return selected || await lastChat() || '';
+}
+
+function start() {
   if (!navigator.onLine) {
     connect(false);
     cached(selected);
     window.addEventListener('online', start, { once: true });
     return;
   }
-  await claim();
-  if (!selected) selected = await lastChat() || '';
-  if (!remote && selected && !find('#cached')) cached(selected);
-  follow();
+  navigate(initialSession());
 }
 start();
