@@ -36,7 +36,8 @@ function visible() {
   return lines.join('\n');
 }
 
-export function controlsPanel(request, send, open, select, notify, refresh) {
+export function controlsPanel(request, send, open, select, notify, refresh, book) {
+  const operations = new Map();
   const panel = find('#controls-dialog'), inbox = find('#questions');
   const policy = find('#approval-policy');
   let current, generation = 0;
@@ -136,6 +137,14 @@ export function controlsPanel(request, send, open, select, notify, refresh) {
       for (const item of pending) if (!inbox.querySelector(`[data-id="${item.id}"]`)) inbox.append(question(item));
       inbox.hidden = !pending.length;
       if (panel.open) load();
+      const jobs = view.notebooks ?? [];
+      for (const id of operations.keys()) if (!jobs.some(job => job.id === id)) operations.delete(id);
+      for (const job of jobs) {
+        if (operations.has(job.id)) continue;
+        const result = book.control(job.session, job.value).catch(error => ({ error: error.message }));
+        operations.set(job.id, result);
+        result.then(body => request(`/screen/${job.id}`, { method: 'POST', body: JSON.stringify(body) })).catch(error => notify(error.message, true));
+      }
       for (const id of view.screens ?? []) requestAnimationFrame(() => {
         request(`/screen/${id}`, { method: 'POST', body: visible() });
       });

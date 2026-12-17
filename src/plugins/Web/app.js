@@ -29,7 +29,7 @@ const sound = audio(request, book, notify, controls, client);
 const pick = quickPick(open);
 const login = accounts(request, pick, open, notify, refresh);
 const palette = suggestions(message, command, line => ({ commands: menu(line), targets: current.targets ?? [] }));
-const panel = controlsPanel(request, send, open, select, notify, refresh);
+const panel = controlsPanel(request, send, open, select, notify, refresh, book);
 const appearance = themes(pick, async theme => { await send(`/themes ${theme}`); await refresh(); });
 drafts.select(selected);
 

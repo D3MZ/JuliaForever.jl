@@ -12,7 +12,7 @@ end
 const PREFERENCES = (:model, :thinking, :fastmodel, :fastthinking, :themes, :skills)
 const NAVIGATION = (:new, :switch, :project)
 componenttools(::Type{Controls}) = capabilities(
-    Capability(:controls, :application, "Discover application operations with action=help. Read screen, list conversations, change settings, switch or create chats and projects. Supply value for commands.", Operation),
+    Capability(:controls, :application, "Discover application operations with action=help. Read screen, inspect/edit web notebook, list conversations, change settings, switch or create chats and projects. Supply value for commands.", Operation),
 )
 
 function (control::Controls)(request)
@@ -25,7 +25,7 @@ function operate(control, context, request, ::Val{:help}, value)
     tools = request.run.agent.capabilities
     commands = Tuple(commandsyntax(name) for name in (NAVIGATION..., PREFERENCES...))
     schedules = haskey(tools, :schedule) ? ("schedules",) : ()
-    (; actions=("help", "screen", "conversations", "settings", schedules..., commands...), usage="Use the command name without / as action and its argument as value.", tools=keys(tools))
+    (; actions=("help", "screen", "notebook", "conversations", "settings", schedules..., commands...), notebook="Web tab only. Empty value reads numbered rows (including saved drafts; ask before reading). JSON value {snapshot,start,count,rows} replaces count rows from 1-based start with Markdown strings; count 0 inserts, [] removes. {undo:token} reverses the last edit. Re-read after edits or timeout. Journal unchanged.", usage="Use the command name without / as action and its argument as value.", tools=keys(tools))
 end
 
 function operate(control, context, request, ::Val{:settings}, value)
@@ -91,4 +91,10 @@ function projectagent(host, state, chat)
         plugins = merge(agent.plugins, bindings(scoped, (:files, :shell)))
         Agent(plugins, agent.settings; scheduler=agent.scheduler)
     end
+end
+
+function operate(control, context, request, ::Val{:notebook}, value)
+    startswith(context.client, "web:") || return "Notebook requires an originating web tab."
+    result = inquire(context, request.run, :screen, isempty(value) ? "{}" : value, String[]; client=context.client)
+    isempty(result) ? "Tab did not confirm; inspect notebook before retrying." : result
 end

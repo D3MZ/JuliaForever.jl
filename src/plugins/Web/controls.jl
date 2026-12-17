@@ -10,8 +10,10 @@ function webcontrols(interface, selected, offset, cursor)
         end
         lock(host.state) do value
             desk = value[].desk
-            screens = [item.id for item in desk.pending if item.kind == :screen && item.client == client]
-            (; screens, navigation, questions=decisionview.(questions(desk)), chatsettings(desk, selected).policy)
+            requests = [item for item in desk.pending if item.kind == :screen && item.client == client]
+            screens = [item.id for item in requests if isempty(item.prompt)]
+            notebooks = [(; item.id, session=string(owner(value[], item.chat)), value=item.prompt) for item in requests if !isempty(item.prompt)]
+            (; screens, notebooks, navigation, questions=decisionview.(questions(desk)), chatsettings(desk, selected).policy)
         end
     else
         (;)

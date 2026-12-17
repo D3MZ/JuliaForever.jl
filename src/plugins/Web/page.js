@@ -46,7 +46,7 @@ export class Page {
     if (command.undo) {
       const prior = this.inverse;
       if (command.undo !== prior?.id) throw new Error('Undo unavailable after intervening changes.');
-      this.record(prior.after, prior.erase, '', prior.id);
+      this.record(prior.after, prior.erase, '', prior.restore);
       this.layout();
       return { restored: true };
     }
@@ -73,7 +73,7 @@ export class Page {
     const added = this.record(after, erase, text);
     this.layout();
     const id = this.pending.at(-1).id;
-    this.inverse = { id, after, erase: added.map(atom => atom.id) };
+    this.inverse = { id, after, restore: erase.length ? id : null, erase: added.map(atom => atom.id) };
     return { undo: id, total: this.lines.length };
   }
 
