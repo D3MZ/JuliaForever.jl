@@ -14,7 +14,7 @@ function buildrevision()
             dirty = commandoutput(`git -C $root status --porcelain -- src Project.toml ext`)
             isempty(dirty) ? head : "$head-dirty"
         else
-            string(Base.pkgversion(@__MODULE__))
+            APP_VERSION
         end
     else
         basename(dirname(Sys.BINDIR))

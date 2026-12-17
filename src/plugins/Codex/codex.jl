@@ -28,7 +28,7 @@ function codexrpc(process, id, method, params)
 end
 
 function initializecodex(process)
-    clientInfo = (name="julia_forever", title="Julia Forever", version="0.1.0")
+    clientInfo = (name="julia_forever", title="Julia Forever", version=APP_VERSION)
     codexrpc(process, 1, "initialize", (; clientInfo))
     codexsend(process, (method="initialized",))
 end

@@ -1,6 +1,6 @@
 name = "JuliaForever"
 uuid = "62de21a2-21b0-4377-90e1-12e9ec916e6d"
-version = "0.1.0"
+version = "26.12.17"
 
 [deps]
 CodecZlib = "944b1d66-785c-5afd-91f1-9de20f533193"

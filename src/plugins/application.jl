@@ -1,4 +1,7 @@
-const APP_VERSION = Base.pkgversion(@__MODULE__)
+const APP_VERSION = let project = pkgdir(@__MODULE__, "Project.toml")
+    Base.include_dependency(project)
+    TOML.parsefile(project)["version"]
+end
 
 function appbinary()
     file = joinpath(Sys.BINDIR, Sys.iswindows() ? "juliaforever.exe" : "juliaforever")

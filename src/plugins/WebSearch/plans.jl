@@ -40,7 +40,7 @@ function search(::Val{:mcp}, plan, headers, query, settings)
         auth = (headers..., "Accept" => "application/json, text/event-stream", extra...)
         searchpost(plan, auth, (; jsonrpc="2.0", fields...), settings.responses)
     end
-    params = (; protocolVersion=ACCOUNT_SETTINGS.mcp.protocol, capabilities=(;), clientInfo=(name="jf", version=string(APP_VERSION)))
+    params = (; protocolVersion=ACCOUNT_SETTINGS.mcp.protocol, capabilities=(;), clientInfo=(name="jf", version=APP_VERSION))
     response = send((; id=1, method="initialize", params))
     version = searchreply(response).result.protocolVersion
     session = ("MCP-Protocol-Version" => version, ("Mcp-Session-Id" => id for id in HTTP.headers(response, "Mcp-Session-Id"))...)
