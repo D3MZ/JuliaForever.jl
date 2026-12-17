@@ -13,7 +13,6 @@ Base.setindex!(state::HostState, value) = @atomic state.value = value
 
 struct Host{F,R,P}
     state::Lockable{HostState,ReentrantLock}
-    events::Channel{Notice}
     observers::Vector{Channel{Notice}}
     registry::P
     savepreferences::F
@@ -30,7 +29,7 @@ function Host(agent::Agent=Agent(); session=Session(agent.journal, :main), regis
     sessions, owners = restorechats(agent.journal, desk, session)
     access = WebAccess(storage(agent.journal, "devices.json"), agent.settings.web)
     state = (; agent, active=session.id, sessions, runs=RunQueues(), owners, desk, access)
-    host = Host(Lockable(HostState(state), registry.snapshot.lock), Channel{Notice}(Inf), Channel{Notice}[], registry, savepreferences, repair)
+    host = Host(Lockable(HostState(state), registry.snapshot.lock), Channel{Notice}[], registry, savepreferences, repair)
     install!(host, agent; source=registry)
     host
 end
@@ -65,7 +64,7 @@ function Base.close(host::Host)
         registry = host.registry
         reconcileplugins!(registry, registry.snapshot.value, (), (; host=nothing, roles=(), tools=(;)))
         foreach(close, host.observers)
-        close(host.events)
+        empty!(host.observers)
     end
 end
 

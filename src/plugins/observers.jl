@@ -14,7 +14,6 @@ end
 
 function publishhost!(host, notice)
     lock(host.state) do _
-        put!(host.events, notice)
         foreach(events -> put!(events, notice), host.observers)
     end
     notice

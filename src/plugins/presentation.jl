@@ -31,9 +31,12 @@ jsonview(session) = (; session=string(session.id), events=SessionEvents(session)
 content(source::Session) = (; source, transcript(source)..., report=usagereport(events(source)), lastreply=lastreply(source))
 activity() = (; labels=Dict{CardKey,String}(), expanded=Set{ActivityKey}(), clocks=Dict{GroupKey,ActivityClock}())
 
+const StreamText = typeof(StringView(view(Memory{UInt8}(), 1:0)))
+const EMPTY_STREAM = (; buffer=nothing, streaming="")
+
 function conversationview(session; chat=session.id, draft="", status="", usage=nothing, account=nothing)
     (; session=session.id, chat, turns=Symbol[], run=nothing, content(visible(session))..., activity()...,
-       streaming="", draft=String(draft), status=String(status), usage, account,
+       EMPTY_STREAM..., draft=String(draft), status=String(status), usage, account,
        compaction=nothing, outbox=Pair{Symbol,String}[], pending=Symbol[], running=0)
 end
 

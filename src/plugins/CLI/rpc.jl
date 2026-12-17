@@ -37,14 +37,22 @@ function publish!(rpc::RPC, notice, value; kind=notice.kind)
     lock(stream -> record(stream, event), rpc.output)
 end
 
-stream(rpc::RPC, handle, ::Val{:exec}) = wait(handle.result)
-function stream(rpc::RPC, handle, mode)
-    chat = owner(rpc.host, handle.session)
-    for event in handle.events
-        notice = routed(event, chat)
-        publish!(rpc, notice, frame(handle, notice, Val(notice.kind)))
-        if notice.kind === :started && chat !== handle.session
-            publish!(rpc, notice, (; events=map(eventrecord, handle.initial.history)); kind=:commit)
+function stream(rpc::RPC, events, mode)
+    active = Dict{Symbol,RunHandle}()
+    for notice in events
+        if notice.kind === :controls
+            decisions!(rpc, notice)
+        elseif mode !== Val(:exec)
+            notice.kind === :started && (active[notice.run] = notice.value)
+            if haskey(active, notice.run)
+                handle = active[notice.run]
+                publish!(rpc, notice, frame(handle, notice, Val(notice.kind)))
+                if notice.kind === :started && notice.chat !== handle.session
+                    publish!(rpc, notice, (; events=map(eventrecord, handle.initial.history)); kind=:commit)
+                elseif notice.kind in (:finished, :failed)
+                    delete!(active, notice.run)
+                end
+            end
         end
     end
 end

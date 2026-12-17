@@ -126,7 +126,7 @@ function notebook(interface, selected)
     state, chat, page, cursor = lock(interface.condition) do
         state = hoststate(interface.targeted.host)
         chat = state.sessions[isempty(selected) ? state.active : Symbol(selected)]
-        state, chat, pagechanges(interface, string(chat.id), 0), length(interface.feed)
+        state, chat, pagechanges(interface, string(chat.id), 0), interface.feed.sequence
     end
     entries = entries!(NotebookEntry[], visible(chat))
     for message in messages(state, chat)

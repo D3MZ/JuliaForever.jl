@@ -15,7 +15,7 @@ function appterminal(host; launch=nothing, options...)
     end
     web = websettings(get(agent.settings, :web, (;)))
     localweb = web.enabled && haskey(agent.plugins, :web) && agent.plugins.terminal === launchterminal ? (; web=TerminalWeb(announce -> startweb(host, web.port, announce))) : (;)
-    frontend(Fix1(submit, host), initial; bindings, events=host.events, localweb..., ui..., options...)
+    frontend(Fix1(submit, host), initial; bindings, events=subscribe(host), localweb..., ui..., options...)
 end
 
 appintro(load, settings) = Intro(() -> appterminal(load(); launch=Terminal), settings)

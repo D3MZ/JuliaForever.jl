@@ -71,9 +71,7 @@ function activate!(context, host, service::Automations, config)
         end
     end
     timer = Timer(0; interval=config.interval_seconds) do timer
-        if !isopen(host.events)
-            close(timer)
-        elseif isopen(timer) && lock(() -> !isempty(service.calendar.schedules), service.lock)
+        if isopen(timer) && lock(() -> !isempty(service.calendar.schedules), service.lock)
             tick!(host, service)
         end
     end

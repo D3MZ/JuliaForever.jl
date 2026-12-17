@@ -28,7 +28,7 @@ function repairrun()
     readtools = (:read, :list, :search)
     allowed = request.role == "review" ? readtools : (readtools..., :edit, :write)
     agent = Agent(plugins, merge(settings, (; tools=NamedTuple{allowed}(settings.tools))))
-    handle = submit(agent, Session(Symbol(request.role)), UserMessage(request.message))
+    handle = submit(agent, Session(Symbol(request.role)), UserMessage(request.message); observe=identity)
     result = fetch(handle.result)
     save!("response.json", (; result.status, result.error, diagnosis=astext(result.response)))
 end

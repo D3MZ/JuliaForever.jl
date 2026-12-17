@@ -222,6 +222,7 @@ guest_animals = "otter finch panda fox bee puffin"
 heartbeat_seconds = 12
 caret_seconds = 35
 poll_seconds = 25
+replay_events = 1024
 https_origin = ""
 proxy_port = 8081
 

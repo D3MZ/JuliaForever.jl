@@ -88,18 +88,18 @@ struct RunHandle
     account::RefValue{CostAccount{USD}}
     inbox::ActionInbox
     handoff::Threads.Atomic{Bool}
-    events::Channel{Notice}
+    events::Union{Nothing,Channel{Notice}}
     result::Channel{RunResult}
 end
 
 lineage(session::Session) = session, false, Lockable(Dict{Symbol,RunHandle}()), ActionInbox()
 lineage(handle::RunHandle) = handle.initial, !isready(handle), handle.children, handle.inbox
 
-function RunHandle(task, origin, id, input, control)
+function RunHandle(task, origin, id, input, control, events=nothing)
     initial, queued, children, inbox = lineage(origin)
     signals = push!(collect(Threads.Atomic{Bool}, control), Threads.Atomic{Bool}(true))
     RunHandle(id, initial.id, initial, input, queued, task, RunClock(), signals, children, Ref(initial),
-        Ref{CostAccount{USD}}(), inbox, Threads.Atomic{Bool}(false), Channel{Notice}(Inf), Channel{RunResult}(1))
+        Ref{CostAccount{USD}}(), inbox, Threads.Atomic{Bool}(false), events, Channel{RunResult}(1))
 end
 
 struct Run{A,O,K}
@@ -186,10 +186,8 @@ end
     commit!(run, session, ntuple(index -> execute(run, session, actions[index]), length(actions)))
 end
 
-function emit!(handle::RunHandle, observe, notice)
-    observe(notice)
-    put!(handle.events, notice)
-end
+emit!(handle::RunHandle, observe, notice) = observe(notice)
+emit!(handle::RunHandle, ::Nothing, notice) = put!(handle.events, notice)
 
 @nospecializeinfer function publish!(run::Run, session, kind, @nospecialize(value))
     notice = Notice(session.id, run.handle.id, kind, value)
@@ -321,7 +319,7 @@ end
 
 function realize(run, intent::SpawnIntent, reply)
     handle = run.handle
-    submit(run.agent, intent.session, intent.input; id=intent.id, control=handle.control, observe=run.observe, account=Ref(branch(run.account)), onresult=reply,
+    submit(run.agent, intent.session, intent.input; id=intent.id, control=handle.control, observe=something(run.observe, identity), account=Ref(branch(run.account)), onresult=reply,
         register=child -> register!(handle.children, reply, child), driver=childdriver(computer(run.agent), run.agent))
     (; run=string(intent.id), session=string(intent.session.id))
 end
@@ -389,14 +387,15 @@ function complete!(handle, agent, observe, onresult)
     put!(handle.result, result)
 end
 
-function submit(agent::Agent, source, input::Union{Event,Nothing}=nothing; id::Symbol=gensym(:run), control=(), observe=identity, account=nothing, onresult=identity, register=identity, driver=drive)
+function submit(agent::Agent, source, input::Union{Event,Nothing}=nothing; id::Symbol=gensym(:run), control=(), observe=nothing, account=nothing, onresult=identity, register=identity, driver=drive)
     ready = Channel{RunHandle}(1)
     task = Threads.@spawn invokelatest(execute!, take!(ready), agent, source, account, observe, driver)
     previous = origin(source)
-    handle = RunHandle(task, previous, id, input, control)
+    events = isnothing(observe) ? Channel{Notice}(Inf) : nothing
+    handle = RunHandle(task, previous, id, input, control, events)
     # Bind the streams to delivery, leaving the worker's native exception intact for fetch.
     delivery = Threads.@spawn invokelatest(complete!, handle, agent, observe, onresult)
-    bind(handle.events, delivery)
+    isnothing(events) || bind(events, delivery)
     bind(handle.result, delivery)
     register(handle)
     handoff!(previous)

@@ -24,18 +24,18 @@ function present!(views, previous, updated)
 end
 
 function present!(views, notice::Notice, kind::Val=Val(notice.kind))
-    current = project!(views, noticeinitial(kind, notice), notice.chat)
+    current = get(() -> project!(views, noticeinitial(kind, notice), notice.chat), views, notice.session)
     active = notice.run === current.run || notice.kind === :tool_label ? current : merge(current, (; run=notice.run))
     present!(views, current, present(active, notice, kind))
 end
 
 function refreshview(snapshot, session, status; usage=snapshot.usage)
     source, previous = visible(session), snapshot.source
-    state = merge(snapshot, (; status, usage, streaming="", clocks=copy(snapshot.clocks)))
+    state = merge(snapshot, (; status, usage, EMPTY_STREAM..., clocks=copy(snapshot.clocks)))
     if source === previous
         state
     else
-        shared = length(source.history) >= length(previous.history) && all(i -> source.history[i] === previous.history[i], 1:length(previous.history))
+        shared = length(source.history) >= length(previous.history) && (source.history.log === previous.history.log || all(i -> source.history[i] === previous.history[i], eachindex(previous.history)))
         merge(state, content(source), shared ? (;) : activity())
     end
 end
@@ -59,7 +59,7 @@ function present(snapshot, notice::Notice, ::Val{:finished})
     finish!(refreshview(snapshot, notice.value, something(snapshot.compaction, "Complete")), notice)
 end
 function present(snapshot, notice::Notice, ::Val{:failed})
-    finish!(merge(snapshot, (; status=notice.value, streaming="", clocks=copy(snapshot.clocks))), notice)
+    finish!(merge(snapshot, (; status=notice.value, EMPTY_STREAM..., clocks=copy(snapshot.clocks))), notice)
 end
 function finish!(snapshot, notice::Notice)
     pending = filter(!isequal(notice.run), snapshot.pending)
@@ -69,7 +69,19 @@ function finish!(snapshot, notice::Notice)
 end
 present(snapshot, notice::Notice, kind::Val) = present(snapshot, kind, notice.value)
 present(snapshot, ::Val{:snapshot}, session) = refreshview(snapshot, session, "Complete")
-present(snapshot, ::Val{:delta}, delta) = delta.kind === :text ? merge(snapshot, (; streaming=snapshot.streaming * sanitize(delta.text), status="Streaming")) : snapshot
+function present!(views, notice::Notice{StreamDelta}, ::Val{:delta})
+    snapshot = get(() -> project!(views, Session(notice.session), notice.chat), views, notice.session)
+    delta = notice.value
+    if delta.kind === :text
+        buffer = @something snapshot.buffer IOBuffer()
+        write(buffer, sanitize(delta.text))
+        # Fixed extent over the current Memory, not a live view of a growing vector.
+        streaming = StringView(view(buffer.data, 1:position(buffer)))
+        present!(views, snapshot, merge(snapshot, (; run=notice.run, buffer, streaming, status="Streaming")))
+    else
+        snapshot, snapshot
+    end
+end
 present(snapshot, ::Val{:compaction}, status) = merge(snapshot, (; status, compaction=status))
 present(snapshot, ::Val{:tool_label}, value) = labelcard(snapshot, value)
 present(snapshot, ::Val{:status}, status) = merge(snapshot, (; status=string(status)))

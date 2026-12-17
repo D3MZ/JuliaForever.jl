@@ -1,6 +1,6 @@
 using CodecZlib: GzipCompressor
 
-@settings WebSettings web(enabled, port, standalone_port, device_seconds, invitation_seconds, guest_adjectives, guest_animals, heartbeat_seconds, caret_seconds, poll_seconds, https_origin, proxy_port)
+@settings WebSettings web(enabled, port, standalone_port, device_seconds, invitation_seconds, guest_adjectives, guest_animals, heartbeat_seconds, caret_seconds, poll_seconds, replay_events, https_origin, proxy_port)
 
 include("presence.jl")
 include("workspace.jl")
@@ -34,6 +34,16 @@ function webslot(views, view)
     (; id, chat=string(view.chat), title=webtitle(events, id), events, turns, view.status, run=string(view.run), view.pending, view.usage)
 end
 
+mutable struct WebFeed
+    sequence::Int
+    events::Vector{NamedTuple}
+    active::Set{String}
+end
+
+WebFeed() = WebFeed(0, NamedTuple[], Set{String}())
+discarded(feed) = feed.sequence - length(feed.events)
+replay(feed, offset) = @view feed.events[clamp(offset - discarded(feed), 0, length(feed.events)) + 1:end]
+
 struct Web{F,E,S,C,U,T,P,I}
     submit::F
     events::E
@@ -43,8 +53,7 @@ struct Web{F,E,S,C,U,T,P,I}
     targeted::T
     service::P
     incidents::I
-    runs::Dict{String,NamedTuple}
-    feed::Vector{NamedTuple}
+    feed::WebFeed
     projections::Dict{Symbol,NamedTuple}
     books::Dict{String,Notebook}
     presence::Presence
@@ -61,24 +70,23 @@ webcatalogue() = (components=(), generation=0)
 function Web(submit; events=nothing, snapshot=websnapshot, catalogue=webcatalogue, configure=nothing, targeted=nothing, service=Returns(nothing), on_incident=nothing, settings=WebSettings())
     fallback = (; voice=(open, session, client) -> open(), submit=(session, text) -> submit(text), snapshot=session -> snapshot(), asset=(session, id) -> nothing, exists=Returns(true), chat=identity)
     scoped = merge(fallback, something(targeted, (;)))
-    Web(submit, events, snapshot, catalogue, configure, scoped, service, on_incident, Dict{String,NamedTuple}(), NamedTuple[], Dict{Symbol,NamedTuple}(), Dict{String,Notebook}(), Presence(), settings, Lockable(Dict{Tuple{String,UUID},Login}()), Threads.Condition(), uuid4())
+    Web(submit, events, snapshot, catalogue, configure, scoped, service, on_incident, WebFeed(), Dict{Symbol,NamedTuple}(), Dict{String,Notebook}(), Presence(), settings, Lockable(Dict{Tuple{String,UUID},Login}()), Threads.Condition(), uuid4())
 end
 
 function webappend(interface, event, source=nothing)
     lock(interface.condition) do
         source === nothing || present!(interface.projections, source)
-        if haskey(event, :run)
-            run = get!(emptywebrun, interface.runs, event.run)
-            push!(run.events, event)
-            (source === nothing || source.kind in (:finished, :failed, :snapshot)) && (interface.runs[event.run] = (; run.events, done=true))
-        end
-        push!(interface.feed, event)
+        feed = interface.feed
+        event.kind == "started" && push!(feed.active, event.run)
+        event.kind in ("finished", "failed") && delete!(feed.active, event.run)
+        feed.sequence += 1
+        push!(feed.events, event)
+        length(feed.events) > interface.settings.replay_events && popfirst!(feed.events)
         notify(interface.condition; all=true)
     end
     event
 end
 
-emptywebrun() = (; events=NamedTuple[], done=false)
 webrecord(interface, notice::Notice) = webrecord(interface, notice, Val(notice.kind))
 webrecord(interface, notice, ::Val{:workspace}) = webappend(interface, (; kind="workspace", session=string(notice.session)))
 webrecord(interface, notice, ::Val{:controls}) = webappend(interface, (; kind="controls"))
@@ -95,10 +103,8 @@ end
 
 webobserve(interface, events::Nothing) = interface
 function webtrack(interface, handle::RunHandle)
-    id = string(handle.id)
-    lock(() -> get!(emptywebrun, interface.runs, id), interface.condition)
     interface.events === nothing && webobserve(interface, handle.events)
-    id
+    string(handle.id)
 end
 
 function webtrack(interface, value)
@@ -162,14 +168,19 @@ function webprojections(views)
     projections
 end
 
-function websnapshot(interface, selected="", revision=nothing)
+function websnapshot(interface, selected="", revision=nothing, offset=0)
     render = !isnothing(revision)
     # The lazy conversations, edits and projections must share a cursor.
     snapshot, active, projections, cursor, page = lock(interface.condition) do
         source = isempty(selected) ? interface.snapshot() : interface.targeted.snapshot(Symbol(selected))
         id = isempty(selected) ? source.active : selected
-        edits = render ? pagechanges(interface, id, revision) : (;)
-        source, id, webprojections(interface.projections), length(interface.feed), edits
+        edits = if render
+            signals = [event for event in replay(interface.feed, offset) if event.kind in ("status", "navigate")]
+            (; pagechanges(interface, id, revision)..., signals)
+        else
+            (;)
+        end
+        source, id, webprojections(interface.projections), interface.feed.sequence, edits
     end
     sources = Dict{String,NamedTuple}(session.id => session for session in snapshot.sessions)
     for (id, view) in projections
@@ -213,9 +224,14 @@ end
 
 function respond(interface, ::Val{:GET}, ::Val{:runs}, request, path)
     id = HTTP.unescapeuri(path[2])
-    lock(interface.condition) do
-        webjson(200, interface.runs[id])
+    run = lock(interface.condition) do
+        feed = interface.feed
+        events = [event for event in feed.events if get(event, :run, nothing) == id]
+        dropped = discarded(feed)
+        done = id ∉ feed.active && (!isempty(events) || dropped > 0)
+        (; events, done, dropped)
     end
+    webjson(200, run)
 end
 
 function respond(interface, ::Val{:POST}, ::Val{:components}, request, path)
@@ -230,24 +246,27 @@ function respond(interface, ::Val{:POST}, ::Val{:components}, request, path)
 end
 
 function webwait(interface, offset, waiting)
-    if waiting && offset == length(interface.feed)
+    if waiting && offset == interface.feed.sequence
         timer = Timer(_ -> lock(() -> notify(interface.condition; all=true), interface.condition), interface.settings.poll_seconds)
         try wait(interface.condition) finally close(timer) end
     end
 end
 
-function webbatch(interface, offset::Int, waiting, session="", revision=0, presence=nothing)
+function webbatch(f, interface, offset::Int, waiting, session="", revision=0, presence=nothing)
     lock(interface.condition) do
         changed = haskey(interface.books, session) && length(interface.books[session].edits) != revision
         changed |= presence !== nothing && expire!(interface.presence) != presence
         webwait(interface, offset, waiting && !changed)
-        (; cursor=length(interface.feed), events=interface.feed[offset + 1:end])
+        feed = interface.feed
+        f(feed.sequence, replay(feed, offset), max(0, discarded(feed) - offset))
     end
 end
 
 function respond(interface, ::Val{:GET}, ::Val{:events}, request, path)
-    batch = webbatch(interface, parse(Int, get(path, 2, "0")), occursin("wait=true", request.target))
-    webjson(200, (; next=batch.cursor, batch.events))
+    batch = webbatch(interface, parse(Int, get(path, 2, "0")), occursin("wait=true", request.target)) do next, events, dropped
+        (; next, events=copy(events), dropped)
+    end
+    webjson(200, batch)
 end
 
 function respond(interface, ::Val{:GET}, route::Union{Val{:view},Val{:notebook}}, request, path)
@@ -255,16 +274,22 @@ function respond(interface, ::Val{:GET}, route::Union{Val{:view},Val{:notebook}}
     query = HTTP.URIs.queryparams(HTTP.URI(request.target))
     instance = HTTP.header(request, "X-JF-Instance", "")
     current = isempty(instance) || instance == string(interface.instance)
-    offset = current && length(path) > 1 ? parse(Int, path[2]) : lock(() -> length(interface.feed), interface.condition)
+    offset = current && length(path) > 1 ? parse(Int, path[2]) : lock(() -> interface.feed.sequence, interface.condition)
     revision = current ? parse(Int, get(query, "revision", "0")) : 0
     waiting = current && get(query, "wait", "false") == "true"
     presence = haskey(query, "presence") ? parse(Int, query["presence"]) : nothing
-    batch = webbatch(interface, offset, waiting, selected, revision, presence)
-    started = time_ns()
-    view = if (route === Val(:notebook) || haskey(query, "notebook")) && haskey(interface.targeted, :host)
+    book = (route === Val(:notebook) || haskey(query, "notebook")) && haskey(interface.targeted, :host)
+    started, cursor, changes = webbatch(interface, offset, waiting, selected, revision, presence) do cursor, events, dropped
+        started = time_ns()
+        delta = waiting && !book && !isempty(selected) && iszero(dropped) && offset <= cursor && all(event -> event.kind in ("delta", "account"), events)
+        started, cursor, delta ? webchanges(interface, selected, events, revision) : nothing
+    end
+    view = if book
         fetch(Threads.@spawn notebook(interface, selected))
+    elseif isnothing(changes)
+        webfullview(interface, selected, query, offset, revision)
     else
-        webviewresponse(interface, batch, selected, query, offset, waiting, revision)
+        webdeltaview(selected, cursor, changes...)
     end
     if !isnothing(presence)
         peers = lock(interface.condition) do
@@ -282,28 +307,18 @@ function respond(interface, ::Val{:GET}, route::Union{Val{:view},Val{:notebook}}
     response
 end
 
-function webviewresponse(interface, batch, selected, query, offset, waiting, revision)
-    delta = waiting && !isempty(selected) && all(event -> event.kind in ("delta", "account"), batch.events)
-    if delta
-        text = [event for event in batch.events if event.kind == "delta" && event.chat == selected && event.value.kind == "text"]
-        changes = lock(interface.condition) do
-            if batch.cursor == length(interface.feed)
-                drafts = Dict(id => draft for id in unique(event.session for event in text) for draft in (interface.projections[Symbol(id)].streaming,) if richstream(draft))
-                (drafts, pagechanges(interface, selected, revision))
-            end
-        end
-        isnothing(changes) ? webfullview(interface, selected, query, offset, revision) : webdeltaview(selected, batch.cursor, text, changes...)
-    else
-        webfullview(interface, selected, query, offset, revision)
-    end
+function webchanges(interface, selected, events, revision)
+    text = [event for event in events if event.kind == "delta" && event.chat == selected && event.value.kind == "text"]
+    drafts = Dict(id => draft for id in unique(event.session for event in text) for draft in (interface.projections[Symbol(id)].streaming,) if richstream(draft))
+    text, drafts, pagechanges(interface, selected, revision)
 end
 
 function webfullview(interface, selected, query, offset, revision)
     frame = Threads.@spawn begin
-        snapshot = websnapshot(interface, selected, revision)
+        snapshot = websnapshot(interface, selected, revision, offset)
         view = webviews(snapshot; componentquery=get(query, "components", ""), componentfilter=get(query, "filter", "All"))
-        controls = webcontrols(interface, snapshot.active, offset, snapshot.cursor)
-        merge(view, controls, (; instance=string(interface.instance), snapshot.cursor, snapshot.revision, snapshot.edits, theme=webtheme(interface).name, notices=webnotices(interface, offset, snapshot.cursor)))
+        controls = webcontrols(interface, snapshot.active, snapshot.signals)
+        merge(view, controls, (; instance=string(interface.instance), snapshot.cursor, snapshot.revision, snapshot.edits, theme=webtheme(interface).name, notices=[event.value for event in snapshot.signals if event.kind == "status"]))
     end
     fetch(frame)
 end
@@ -315,12 +330,6 @@ function webdeltaview(selected, cursor, events, drafts, page)
     deltas = [(; id=event.session, event.value.text) for event in plain if event.session != selected]
     visuals = [(; id=id == selected ? "" : id, draft...) for (id, draft) in rich]
     (; active=selected, cursor, delta, deltas, visuals, page...)
-end
-
-function webnotices(interface, offset, cursor)
-    lock(interface.condition) do
-        [event.value for event in @view(interface.feed[offset + 1:cursor]) if event.kind == "status"]
-    end
 end
 
 function webauthorized(request::HTTP.Request, loopback::Bool; upgrade=false)

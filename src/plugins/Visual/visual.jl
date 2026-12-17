@@ -33,6 +33,8 @@ visualfence(fence) = first(fence.captures[1]) == '`' && rstrip(fence.captures[2]
 closes(fence, opener) = first(fence.captures[1]) == first(opener.captures[1]) &&
     length(fence.captures[1]) >= length(opener.captures[1]) && isempty(strip(fence.captures[2]))
 
+replyparts(text::StringView; live=false) = replyparts(String(text); live)
+
 function replyparts(text::String; live=false)
     parts = ReplyPart[]
     start = firstindex(text)

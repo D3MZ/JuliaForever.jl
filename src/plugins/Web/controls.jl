@@ -1,13 +1,11 @@
 const WEB_CLIENT = ScopedValues.ScopedValue("")
 webclient(id) = isempty(id) ? "" : "web:$(UUID(id))"
 
-function webcontrols(interface, selected, offset, cursor)
+function webcontrols(interface, selected, signals)
     if haskey(interface.targeted, :host)
         host = interface.targeted.host
         client = WEB_CLIENT[]
-        navigation = lock(interface.condition) do
-            [event.destination for event in @view(interface.feed[offset+1:cursor]) if event.kind == "navigate" && !isempty(client) && event.client == client]
-        end
+        navigation = [event.destination for event in signals if event.kind == "navigate" && !isempty(client) && event.client == client]
         lock(host.state) do value
             desk = value[].desk
             requests = [item for item in desk.pending if item.kind == :screen && item.client == client]

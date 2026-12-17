@@ -91,6 +91,7 @@ function cleanup!(model::Terminal)
     stopvoice!(model)
     drain(model.submission)
     model.display.open[] = false
+    model.submit isa HostSubmission && model.events isa Channel && unsubscribe!(model.submit.x, model.events)
     model.submit("/quit")
     model
 end

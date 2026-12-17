@@ -58,14 +58,9 @@ end
 
 function launchcli(host::Host, mode=Val(:rpc), arguments=(); input=stdin, output=stdout)
     rpc = RPC(host, Lockable(output), Threads.Atomic{Bool}(mode === Val(:rpc)))
+    events = subscribe(host)
     task = Base.Experimental.@sync begin
-        Threads.@spawn for notice in host.events
-            if notice.value isa RunHandle
-                Threads.@spawn stream(rpc, notice.value, mode)
-            elseif notice.kind === :controls
-                decisions!(rpc, notice)
-            end
-        end
+        Threads.@spawn stream(rpc, events, mode)
         Threads.@spawn try
             status = execute!(rpc, mode, arguments, input, output)
             foreach(handle -> wait(handle.result), agents(hoststate(host)))

@@ -123,7 +123,7 @@ mutable struct TranscriptRows
     figures::Vector{Pair{UnitRange{Int},Union{TerminalFigure,GalleryFigure}}}
     buttons::Vector{Pair{Int,ActivityButton}}
     committed::Int
-    streaming::String
+    streaming::Union{String,StreamText}
     outbox::Vector{Pair{Symbol,String}}
 end
 

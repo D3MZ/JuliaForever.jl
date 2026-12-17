@@ -33,7 +33,7 @@ end
 function (agent::Agent)(::Type{T}, prompt::AbstractString) where T
     settings = merge(agent.settings, (; system=agent.settings.system * "\nReturn JSON matching this result schema:\n" * JSON.json(schema(T))))
     child = Agent(agent.plugins, settings; scheduler=agent.scheduler)
-    session = fetch(submit(child, Session(Symbol(uuid4())), UserMessage(prompt)))
+    session = fetch(submit(child, Session(Symbol(uuid4())), UserMessage(prompt); observe=identity))
     parse(T, step(session.history))
 end
 
