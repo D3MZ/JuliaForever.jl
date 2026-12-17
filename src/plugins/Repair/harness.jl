@@ -87,6 +87,15 @@ end
 collect!(attempt, ::Val{:review}, source, work, diagnosis) = strip(diagnosis) == "APPROVE"
 candidate(attempt) = [SourceChange(change.path, change.content) for change in readjson(artifact(attempt, "changes.json"))]
 
+function collect!(attempt, role::Symbol, source, work)
+    result = readjson(joinpath(work, "response.json"))
+    # A failed provider turn can leave a useful draft, never a verified result.
+    collected = collect!(attempt, Val(role), source, work, result.diagnosis)
+    passed = result.status == "complete" && collected
+    diagnosis = prefixbytes(something(result.error, result.diagnosis), repairoptions(attempt).diagnosis_bytes)
+    decision!(attempt, role, passed, (; result.status, diagnosis))
+end
+
 function consult!(attempt, source, role)
     settings = repairoptions(attempt)
     current = attempt.worker.agent.settings
@@ -103,10 +112,7 @@ function consult!(attempt, source, role)
         events = joinpath(work, "events.jsonl")
         isfile(events) && cp(events, artifact(attempt, "$role.jsonl"))
         if success(process)
-            result = readjson(joinpath(work, "response.json"))
-            passed = result.status == "complete" && collect!(attempt, Val(role), source, work, result.diagnosis)
-            diagnosis = prefixbytes(something(result.error, result.diagnosis), settings.diagnosis_bytes)
-            decision!(attempt, role, passed, (; result.status, diagnosis))
+            collect!(attempt, role, source, work)
         else
             decision!(attempt, role, false, (; process.exitcode, process.termsignal, output=prefixbytes(read(log, String), settings.diagnosis_bytes)))
         end
