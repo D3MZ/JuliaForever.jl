@@ -162,10 +162,18 @@ appcommand(::Val{:web}, ::Tuple{}) = appwebport()
 appcommand(::Val{:web}, arguments::Tuple{AbstractString}) = appwebport(parse(UInt16, only(arguments)))
 
 function appwebport(port=missing)
-    Base.exit_on_sigint(true)
+    Base.exit_on_sigint(false)
     server = ismissing(port) ? appweb() : appweb(; port=Int(port))
     atexit(() -> stopweb(server))
-    wait(server)
+    # Let a worker request normal process exit while the main task waits for HTTP.
+    interrupt = Base.SignalCondition(Base.SIGINT)
+    Threads.@spawn begin
+        wait(interrupt)
+        exit()
+    end
+    Base.disable_sigint() do
+        wait(server)
+    end
     0
 end
 

@@ -1,4 +1,6 @@
 #!/bin/sh
 set -eu
 [ "$(git symbolic-ref --quiet --short HEAD || :)" = main ] || exit 0
-exec scripts/install-jf
+# Read the whole installer before a concurrent edit can change it mid-build.
+installer=$(git show HEAD:scripts/install-jf)
+exec /bin/sh -c "$installer" scripts/install-jf
