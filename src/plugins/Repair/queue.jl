@@ -15,7 +15,16 @@ function incidents(service::RepairService)
     sort!(filter!(dir -> isfile(joinpath(dir, "task.json")), directories); by=dir -> mtime(joinpath(dir, "task.json")))
 end
 
-pending(service::RepairService) = filter!(dir -> !isfile(joinpath(dir, "outcome.json")), incidents(service))
+# Previously captured variants and imported reports have independent directories.
+# Keep the original evidence and attempts, but schedule each failure site only once.
+function jobs(service::RepairService)
+    unique!(incidents(service)) do dir
+        trace = JSON.parsefile(joinpath(dir, "task.json"))
+        trace.trigger == "failure" ? incidentid(trace.revision, site(trace)) : basename(dir)
+    end
+end
+
+pending(service::RepairService) = filter!(dir -> !isfile(joinpath(dir, "outcome.json")), jobs(service))
 
 struct RepairLaunch
     preferences::String
@@ -140,8 +149,8 @@ end
 
 repairs(::Nothing) = "Disabled"
 function repairs(service::RepairService)
-    jobs = incidents(service)
-    isempty(jobs) ? "No repairs." : join((repairline(repairstatus(dir)) for dir in Iterators.reverse(jobs)), '\n')
+    directories = jobs(service)
+    isempty(directories) ? "No repairs." : join((repairline(repairstatus(dir)) for dir in Iterators.reverse(directories)), '\n')
 end
 
 dispatchcommand(host, selected, ::Val{:repairs}, argument) = repairs(host.repair)
@@ -154,7 +163,7 @@ function appcommand(::Val{:repair}, arguments::Union{Tuple{},Tuple{AbstractStrin
 end
 
 function repair!(service::RepairService, agent, ::Val{Symbol("--status")})
-    appprint(JSON.json(map(repairstatus, incidents(service))))
+    appprint(JSON.json(map(repairstatus, jobs(service))))
 end
 
 function repair!(service::RepairService, agent, mode::Union{Val{:watch},Val{Symbol("--once")}})

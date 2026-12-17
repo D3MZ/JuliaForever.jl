@@ -19,9 +19,10 @@ struct FailureTrace{R} <: Incident
 end
 
 signature(trace::RuntimeTrace) = (trace.component, trace.operation, trace.trigger)
-signature(trace::FailureTrace) = (:runtime, trace.exception, first(trace.stack))
-incidentkey(trace::Incident) = join(signature(trace), '-')
-incidentkey(trace::FailureTrace) = digest((signature(trace), trace.detail))
+site(trace) = (:runtime, trace.exception, first(trace.stack))
+signature(trace::FailureTrace) = site(trace)
+incidentkey(trace::Incident) = incidentkey(signature(trace))
+incidentkey(parts::Tuple) = join(parts, '-')
 incidentid(revision, trace) = digest((revision, incidentkey(trace)))
 incidenttitle(trace::Incident) = "JF " * join(signature(trace), ' ')
 sessiononly(::Incident) = false
@@ -68,10 +69,10 @@ incident!(sink::Function, trace) = Channel{RepairAction}(1; spawn=true) do resul
     put!(result, action isa RepairAction ? action : ReportOnly())
 end
 
-function incident!(sink::RepairSink, trace::Incident; revision=sink.service.revision)
+function incident!(sink::RepairSink, trace::Incident; key=incidentkey(trace), revision=sink.service.revision)
     service = sink.service
     lock(service.jobs) do jobs
-        get!(jobs, incidentkey(trace)) do
+        get!(jobs, key) do
             Channel{RepairAction}(1; spawn=true) do answer
                 action = mitigation(trace)
                 if !sessiononly(trace)
@@ -113,14 +114,15 @@ end
 
 function record!(write, sink::RepairSink, error, backtrace, request)
     exception, origin = cause(error, backtrace)
-    frames = [string(basename(string(frame.file)), ':', frame.line) for frame in stacktrace(origin) if parentmodule(frame) === @__MODULE__]
+    frames = [string(basename(string(frame.file)), ':', frame.line) for frame in stacktrace(origin) if frame.line > 0 && parentmodule(frame) === @__MODULE__]
     if !isempty(frames)
         detail = prefixbytes(diagnostic(exception), repairoptions(sink).diagnosis_bytes)
         trace = FailureTrace(nameof(typeof(exception)), frames, detail, request, joinpath("traces", "$(uuid4()).log"))
         revision = sink.service.revision()
-        # Archive every occurrence before coalescing repair work, including the outer task frames.
-        atomicwrite(write, joinpath(sink.service.directory, incidentid(revision, trace), trace.log))
-        fetch(incident!(sink, trace; revision=Returns(revision)))
+        id = incidentid(revision, trace)
+        # Archive every occurrence before coalescing work by revision, exception and source site.
+        atomicwrite(write, joinpath(sink.service.directory, id, trace.log))
+        fetch(incident!(sink, trace; key=id, revision=Returns(revision)))
     end
 end
 

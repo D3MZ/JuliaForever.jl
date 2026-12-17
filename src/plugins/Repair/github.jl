@@ -64,7 +64,7 @@ function pulls(repo, base)
     Tuple((; number=row["number"], revision=row["head"]["sha"], title=row["title"], html_url=row["html_url"]) for row in results)
 end
 
-report(issue) = match(r"(?:```json\R(\{[^\r\n]*\})\R```\s*)?<!-- jf:[a-f0-9]{64} -->", something(issue["body"], ""))
+report(issue) = match(r"(?:```json\R(\{[^\r\n]*\})\R```\s*)?<!-- jf:([a-f0-9]{64}) -->", something(issue["body"], ""))
 
 function issuetrace(issue, marker)
     source = (; component=:github, number=issue["number"], title=issue["title"], body=issue["body"], html_url=issue["html_url"])
@@ -82,7 +82,9 @@ end
 function ingest!(service, repo)
     for issue in issues(repo)
         marker = report(issue)
-        if !isnothing(marker) || any(label -> label["name"] == service.settings.issue_label, issue["labels"])
+        # A report from this queue already has a job, including its completed attempts.
+        external = isnothing(marker) ? any(label -> label["name"] == service.settings.issue_label, issue["labels"]) : !isfile(joinpath(service.directory, marker[2], "task.json"))
+        if external
             trace = issuetrace(issue, marker)
             enqueue!(service, "issue-$(trace.number)", trace)
         end
