@@ -1,6 +1,7 @@
 using JuliaForever
 
 function warmreply(request, emit)
+    emit(StreamDelta(:text, "**Precompile**"))
     any(event -> event isa ToolsCompleted, request.history) ?
         FinalResponse("**Precompile** reply with `code`.\n\n- [Link](https://localhost)") :
         ToolRequests((ToolCall(:sum, :julia, (; code="1 + 1")),))
@@ -97,12 +98,14 @@ mktempdir() do directory
                 JuliaForever.HTTP.get(url * "/notebook", [headers; "Accept-Encoding" => "gzip"])
                 JuliaForever.HTTP.post(url * "/caret", headers, "\"\"")
                 JuliaForever.HTTP.get(url * "/view?revision=0&presence=0", [headers; "Accept-Encoding" => "gzip"])
-                JuliaForever.HTTP.get(url * "/view/0?revision=0&presence=0&wait=true", headers)
+                updates = url * "/view/0?revision=0&presence=0&wait=true&turns=true"
+                JuliaForever.HTTP.get(updates, headers)
                 JuliaForever.HTTP.post(url * "/notebook", headers, """{"edits":[],"revisions":{}}""")
                 JuliaForever.HTTP.post(url * "/markdown", headers, "**Precompile**")
                 response = JuliaForever.HTTP.post(url * "/runs", [headers; "Content-Type" => "application/json"], """{"text":"Precompile submission","edits":[]}""")
                 id = Symbol(JuliaForever.JSON.parse(response.body)["run"])
                 wait(JuliaForever.latest(hoststate(host), id))
+                JuliaForever.HTTP.get(updates, headers)
                 JuliaForever.HTTP.get(url * "/view?revision=0&presence=0", headers)
                 JuliaForever.HTTP.post(url * "/runs", headers, "/new")
             finally
