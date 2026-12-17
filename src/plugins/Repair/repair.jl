@@ -10,18 +10,23 @@ struct RuntimeTrace <: Incident
     duration::UInt64
 end
 
-struct FailureTrace <: Incident
+struct FailureTrace{R} <: Incident
     exception::Symbol
     stack::Vector{String}
+    detail::String
+    request::R
+    log::String
 end
 
 signature(trace::RuntimeTrace) = (trace.component, trace.operation, trace.trigger)
 signature(trace::FailureTrace) = (:runtime, trace.exception, first(trace.stack))
 incidentkey(trace::Incident) = join(signature(trace), '-')
+incidentkey(trace::FailureTrace) = digest((signature(trace), trace.detail))
+incidentid(revision, trace) = digest((revision, incidentkey(trace)))
 incidenttitle(trace::Incident) = "JF " * join(signature(trace), ' ')
 sessiononly(::Incident) = false
 tracedata(trace::RuntimeTrace) = (; trace.component, trace.operation, trace.trigger, duration_ns=trace.duration)
-tracedata(trace::FailureTrace) = (; component=:runtime, trigger=:failure, trace.exception, trace.stack)
+tracedata(trace::FailureTrace) = (; component=:runtime, trigger=:failure, trace.exception, trace.stack, trace.detail, trace.request, trace.log)
 
 packagepath() = normpath(joinpath(@__DIR__, "..", "..", ".."))
 report!(sink, component, operation, duration::UInt64) = incident!(sink, RuntimeTrace(component, operation, :slow, duration))
@@ -63,17 +68,17 @@ incident!(sink::Function, trace) = Channel{RepairAction}(1; spawn=true) do resul
     put!(result, action isa RepairAction ? action : ReportOnly())
 end
 
-function incident!(sink::RepairSink, trace::Incident)
+function incident!(sink::RepairSink, trace::Incident; revision=sink.service.revision)
     service = sink.service
     lock(service.jobs) do jobs
         get!(jobs, incidentkey(trace)) do
             Channel{RepairAction}(1; spawn=true) do answer
                 action = mitigation(trace)
                 if !sessiononly(trace)
-                    revision = service.revision()
-                    data = (; revision, julia=string(VERSION), os=string(Sys.KERNEL), arch=string(Sys.ARCH),
+                    version = revision()
+                    data = (; revision=version, julia=string(VERSION), os=string(Sys.KERNEL), arch=string(Sys.ARCH),
                         title=incidenttitle(trace), action=actionname(action), limit_ns=budget(trace, service.settings), tracedata(trace)...)
-                    enqueue!(service, digest((revision, incidentkey(trace))), data)
+                    enqueue!(service, incidentid(version, trace), data)
                     service.launch(service)
                 end
                 put!(answer, action)
@@ -97,10 +102,26 @@ function monitor!(sink::RepairSink, task)
 end
 
 record!(sink::RepairSink, task::Task) = record!(sink, last(current_exceptions(task))...)
-record!(sink::RepairSink, error::TaskFailedException, backtrace) = record!(sink, error.task)
+cause(error, backtrace) = error, backtrace
+cause(error::TaskFailedException, backtrace) = cause(last(current_exceptions(error.task))...)
+
 function record!(sink::RepairSink, error, backtrace)
-    frames = [string(basename(string(frame.file)), ':', frame.line) for frame in stacktrace(backtrace) if parentmodule(frame) === @__MODULE__]
-    isempty(frames) || fetch(incident!(sink, FailureTrace(nameof(typeof(error)), frames)))
+    record!(sink, error, backtrace, (;)) do io
+        showerror(io, error, backtrace)
+    end
+end
+
+function record!(write, sink::RepairSink, error, backtrace, request)
+    exception, origin = cause(error, backtrace)
+    frames = [string(basename(string(frame.file)), ':', frame.line) for frame in stacktrace(origin) if parentmodule(frame) === @__MODULE__]
+    if !isempty(frames)
+        detail = prefixbytes(diagnostic(exception), repairoptions(sink).diagnosis_bytes)
+        trace = FailureTrace(nameof(typeof(exception)), frames, detail, request, joinpath("traces", "$(uuid4()).log"))
+        revision = sink.service.revision()
+        # Archive every occurrence before coalescing repair work, including the outer task frames.
+        atomicwrite(write, joinpath(sink.service.directory, incidentid(revision, trace), trace.log))
+        fetch(incident!(sink, trace; revision=Returns(revision)))
+    end
 end
 
 include("logger.jl")

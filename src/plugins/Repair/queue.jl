@@ -123,7 +123,8 @@ function repairstatus(directory)
     file = joinpath(attemptpath(directory, attempts), "decision.json")
     stage = isfile(file) ? readjson(file).stage : "queued"
     publication = isfile(outcome) ? readjson(outcome).publication : nothing
-    (; trace.title, revision=get(trace, :revision, basename(directory)), attempts, stage, publication, directory)
+    evidence = haskey(trace, :log) ? (; trace.detail, trace.request, log=joinpath(directory, trace.log)) : (;)
+    (; trace.title, revision=get(trace, :revision, basename(directory)), attempts, stage, publication, directory, evidence...)
 end
 
 function repairline(row)

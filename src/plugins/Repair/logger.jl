@@ -17,7 +17,11 @@ function Logging.handle_message(logger::IncidentLogger, level, args...; kwargs..
     Logging.handle_message(logger.parent, level, args...; kwargs...)
     exception = get(kwargs, :exception, nothing)
     if level >= Logging.Error && exception isa Tuple{Any,AbstractVector}
-        record!(logger.sink, exception...)
+        fields = (; (key => kwargs[key] for key in (:method, :target, :peer) if haskey(kwargs, key))...)
+        request = Base.structdiff(fields, NamedTuple{(:peer,)})
+        record!(logger.sink, exception..., request) do io
+            Logging.handle_message(Logging.ConsoleLogger(io; show_limited=false), level, args...; exception, fields..., unix_time=time(), pid=getpid())
+        end
     end
 end
 
@@ -28,7 +32,7 @@ replyvalue(value::Output{Object{ToolFailure}}) = value.preview
 isaction(::LoggedFailure) = true
 nextactions(::FinalResponse, ::LoggedFailure) = (Infer(),)
 
-function record!(scope::ToolScope, error, backtrace)
+function record!(write, scope::ToolScope, error, backtrace, request)
     if !isready(scope.run.handle)
         failure = ToolFailure(diagnostic(error), string.(stacktrace(backtrace)))
         value = Output(scope.run.agent.objects, failure, resultbudget(scope.run.agent.settings))

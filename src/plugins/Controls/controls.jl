@@ -12,7 +12,7 @@ end
 const PREFERENCES = (:model, :thinking, :fastmodel, :fastthinking, :themes, :skills)
 const NAVIGATION = (:new, :switch, :project)
 componenttools(::Type{Controls}) = capabilities(
-    Capability(:controls, :application, "Discover application operations with action=help. Read screen, inspect/edit web notebook, list conversations, change settings, switch or create chats and projects. Supply value for commands.", Operation),
+    Capability(:controls, :application, "Discover application operations with action=help. Read screen, inspect/edit web notebook, list conversations, locate private repair traces with action=repairs, change settings, switch or create chats and projects. Supply value for commands.", Operation),
 )
 
 function (control::Controls)(request)
@@ -25,7 +25,13 @@ function operate(control, context, request, ::Val{:help}, value)
     tools = request.run.agent.capabilities
     commands = Tuple(commandsyntax(name) for name in (NAVIGATION..., PREFERENCES...))
     schedules = haskey(tools, :schedule) ? ("schedules",) : ()
-    (; actions=("help", "screen", "notebook", "conversations", "settings", schedules..., commands...), notebook="Web tab only. Empty value reads numbered rows (including saved drafts; ask before reading). JSON value {snapshot,start,count,rows} replaces count rows from 1-based start with Markdown strings; count 0 inserts, [] removes. {undo:token} reverses the last edit. Re-read after edits or timeout. Journal unchanged.", usage="Use the command name without / as action and its argument as value.", tools=keys(tools))
+    repairs = isnothing(context.host.repair) ? () : ("repairs",)
+    (; actions=("help", "screen", "notebook", "conversations", "settings", repairs..., schedules..., commands...), notebook="Web tab only. Empty value reads numbered rows (including saved drafts; ask before reading). JSON value {snapshot,start,count,rows} replaces count rows from 1-based start with Markdown strings; count 0 inserts, [] removes. {undo:token} reverses the last edit. Re-read after edits or timeout. Journal unchanged.", usage="Use the command name without / as action and its argument as value.", tools=keys(tools))
+end
+
+function operate(control, context, request, ::Val{:repairs}, value)
+    rows = Iterators.map(repairstatus, Iterators.reverse(incidents(context.host.repair)))
+    Tuple((; row.title, row.stage, row.detail, row.request..., row.log) for row in rows if haskey(row, :log))
 end
 
 function operate(control, context, request, ::Val{:settings}, value)
