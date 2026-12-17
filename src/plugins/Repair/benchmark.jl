@@ -44,16 +44,18 @@ function trial(attempt, source, patch, name, code; credentials=Dict{String,Strin
     end
 end
 
+function preparetrial(attempt, root)
+    cp(artifact(attempt, "reproduce.jl"), joinpath(root, "reproduce.jl"))
+    save!(joinpath(root, "trace.json"), attempt.trace)
+end
+
 function measurements(attempt, source, patch, stage)
     code = """
         using JuliaForever
         include("reproduce.jl")
         JuliaForever.benchmark(JuliaForever.readjson("trace.json"), reproduce, @isdefined(validate) ? validate : nothing)
     """
-    function prepare(root)
-        cp(artifact(attempt, "reproduce.jl"), joinpath(root, "reproduce.jl"))
-        save!(joinpath(root, "trace.json"), attempt.trace)
-    end
+    prepare = Fix1(preparetrial, attempt)
     [trial(attempt, source, patch, "$stage-$n", code; prepare) for n in 1:repairoptions(attempt).benchmark_samples]
 end
 
@@ -113,10 +115,15 @@ function live!(attempt, source)
     options = repairoptions(attempt)
     code = """
         using JuliaForever
-        samples = mktempdir(root -> JuliaForever.observeapp(root, $(options.benchmark_samples)))
-        JuliaForever.save!("measurement.json", samples)
+        include("reproduce.jl")
+        mktempdir() do root
+            JuliaForever.observeapp(root, $(options.benchmark_samples)) do host, url, samples
+                JuliaForever.save!("measurement.json", (; samples, verified=verify(host, url)))
+            end
+        end
     """
-    live = trial(attempt, source, candidate(attempt), "live", code)
-    passed = !isnothing(live.result) && length(live.result) == options.benchmark_samples && healthy(live.result, options)
+    live = trial(attempt, source, candidate(attempt), "live", code; prepare=Fix1(preparetrial, attempt))
+    passed = !isnothing(live.result) && live.result.verified === true &&
+        length(live.result.samples) == options.benchmark_samples && healthy(live.result.samples, options)
     decision!(attempt, :live, passed, live)
 end

@@ -1,4 +1,6 @@
-function observeapp(root, samples)
+observeapp(root, samples) = observeapp((host, url, observations) -> observations, root, samples)
+
+function observeapp(record, root, samples)
     options, terminal = DEFAULTS.performance, DEFAULTS.terminal
     size = (options.replay_columns, options.replay_rows)
     replay() = replaychat(terminal.slice_events, size, terminal.fps, options.replay_notices)
@@ -17,7 +19,7 @@ function observeapp(root, samples)
         HTTP.get(url * "/view?notebook=true")
         view() = HTTP.get(url * "/view")
         view()
-        map(1:samples) do _
+        observations = map(1:samples) do _
             score = replay()
             started = time_ns()
             response = view()
@@ -26,6 +28,7 @@ function observeapp(root, samples)
             correct = result["active"] == string(hoststate(host).active) && !result["running"] && occursin(marker, JSON.json(result["timeline"]))
             (; terminal=score, web_ns=duration, correct)
         end
+        record(host, url, observations)
     finally
         stopweb(server)
         close(host)
