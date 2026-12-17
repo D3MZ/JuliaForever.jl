@@ -34,7 +34,8 @@ export class Page {
   boundaries = new Map();
   entries = new Map();
   deletions = new Map();
-  history = [];
+  undo = [];
+  redo = [];
   root = new Atom('');
   atoms = new Map([['', this.root]]);
   rows = new Map();
@@ -243,7 +244,26 @@ export class Page {
     return this.atoms.get(this.caret);
   }
 
-  replace(value, caret, history = false) {
+  // A remote merge replaces the textarea's value and clears native undo.
+  // Invert only this client's operation, not a stale copy of the document.
+  invert(redo) {
+    const [from, to] = redo ? [this.redo, this.undo] : [this.undo, this.redo];
+    const prior = from.pop();
+    if (prior) {
+      const erase = Array.from(prior.text, (_, i) => `${prior.id}:${i}`);
+      if (prior.restore) for (const atom of this.deletions.get(prior.restore)) erase.push(atom.id);
+      const restore = prior.erase.length ? prior.id : null;
+      this.record(prior.after, erase, '', restore);
+      this.layout();
+      const edit = this.pending.at(-1);
+      to.push(edit);
+      const caret = restore ? this.deletions.get(restore).at(-1) : this.atoms.get(prior.after);
+      if (caret.row.prompt) this.revisions.set(edit, { turn: caret.row.prompt.turn, text: prompt(caret.row) });
+      return caret.position;
+    }
+  }
+
+  replace(value, caret) {
     if (this.text === value) return;
     const row = this.anchor(caret).row;
     const delta = value.length - this.text.length;
@@ -258,19 +278,16 @@ export class Page {
     const after = this.anchor(chars[start - 1]?.position ?? (local ? row.start : 0));
     const erase = chars.slice(start, end).map(atom => atom.id);
     const inserted = next.slice(start, stop).join('');
-    // A native undo can restore a turn boundary or agent text, not just its spelling.
-    const prior = this.history.at(-1);
-    const restore = history && prior?.after.position === after.position && prior.text === inserted ? this.history.pop() : null;
     const paragraph = row.text.lastIndexOf('\n\n');
     const agent = row.prompt && row.chars.findLast(atom => atom.agent);
     const revise = local && row.prompt && after.position >= (agent?.position ?? row.start + (paragraph < 0 ? 0 : paragraph + 2));
-    const added = restore ? this.record(restore.after.id, erase, '', restore.id) : this.record(after.id, erase, inserted);
-    if (erase.length) this.history.push({ id: this.pending.at(-1).id, after,
-      text: chars.slice(start, end).map(a => a.char === boundary ? '\n' : a.char).join('') });
+    const added = this.record(after.id, erase, inserted);
+    this.undo.push(this.pending.at(-1));
+    this.redo.length = 0;
 
     // Structural edits can reunite turns and change their anchors. A text edit
     // only moves the suffix of this row and the origins of the following rows.
-    if (!local || restore || inserted.includes(boundary) || row.anchors?.at(-1).offset) this.layout();
+    if (!local || inserted.includes(boundary) || row.anchors?.at(-1).offset) this.layout();
     else this.revise(row, start, end, added, value);
     if (revise) {
       const { turn } = row.prompt;

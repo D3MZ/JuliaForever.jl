@@ -542,8 +542,27 @@ export function notebook(input, client, request, changed) {
     write([first]);
     resize();
   }
+  function invert(event, redo) {
+    event.preventDefault();
+    const position = page.invert(redo);
+    if (position !== undefined) {
+      display(position);
+      flush(page);
+    }
+  }
+
+  input.addEventListener('keydown', event => {
+    if (!draft && !composing && (event.metaKey || event.ctrlKey) && !event.altKey) {
+      const key = event.key.toLowerCase();
+      if (key === 'z' || key === 'y') invert(event, key === 'y' || event.shiftKey);
+    }
+  });
   input.addEventListener('compositionstart', exposeSource);
   input.addEventListener('beforeinput', event => {
+    if (!draft && !composing && event.cancelable && event.inputType.startsWith('history')) {
+      invert(event, event.inputType === 'historyRedo');
+      return;
+    }
     exposeSource();
     insertion = event.inputType.startsWith('insert') ? input.selectionStart : undefined;
   });
@@ -560,7 +579,7 @@ export function notebook(input, client, request, changed) {
     const line = directive(value.slice(0, caret));
     draft = line?.startsWith('/') && (!value[caret] || value[caret] === '\n') ? line : '';
     offset = caret - draft.length;
-    page.replace(draft ? value.slice(0, offset) + value.slice(caret) : value, Math.min(insertion ?? offset, offset), event?.inputType?.startsWith('history'));
+    page.replace(draft ? value.slice(0, offset) + value.slice(caret) : value, Math.min(insertion ?? offset, offset));
     insertion = undefined;
     if (first === last && page.anchor(offset).row === first) {
       write([first]);
