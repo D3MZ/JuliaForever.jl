@@ -107,9 +107,12 @@ function formatted!(block, row, layout, source)
     column = 0
     for line in block.lines
         offsets = Int[column]
+        leading = true
         for (i, span) in enumerate(line)
+            rail = i == 1 && span.content == "│ "
             for char in span.content
-                found = i == 1 && span.content == "│ " ? nothing : findnext(letter -> letter.char == char, row.chars, column+1)
+                leading &= rail || isspace(char)
+                found = leading ? nothing : findnext(letter -> letter.char == char, row.chars, column+1)
                 if !isnothing(found)
                     column = found - 1
                     offsets[end] = column

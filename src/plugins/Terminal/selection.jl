@@ -175,13 +175,12 @@ function drawcursors!(model, buffer, paper, viewport)
     if isselected(author)
         shade!(buffer, viewport, paper, author.anchor, author.caret, palette.secondary)
     end
-    colors = (palette.accent, palette.warning, palette.success, palette.secondary)
+    colors = Iterators.filter(!=(palette.primary), (palette.warning, palette.secondary, palette.success, palette.error))
     localpos = coordinate(paper, author.caret)
-    for (id, mark) in model.client.peers
+    for (mark, color) in zip(values(model.client.peers), Iterators.cycle(colors))
         letter = get(author.page, mark.caret, nothing)
         if !isnothing(letter)
             line, x = coordinate(paper, letter)
-            color = colors[1 + Int(id.value % length(colors))]
             if mark.anchor != mark.caret
                 anchor = get(author.page, mark.anchor, nothing)
                 isnothing(anchor) || shade!(buffer, viewport, paper, anchor, letter, color; underline=true)

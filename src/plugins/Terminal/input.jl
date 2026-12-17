@@ -48,16 +48,30 @@ end
 rawinput(::Nothing) = ()
 rawinput(::Tachikoma.Terminal) = last_event_raw()
 
-function paste!(model, raw)
-    if model.paste === nothing
-        model.paste = IOBuffer()
-        model.lastclear = 0
-    elseif raw == PASTE_END
+# Consume just the buffered literal bytes. Leave escape sequences (including
+# the closing delimiter) and following keystrokes to Tachikoma's event reader.
+function paste!(buffer::IOBuffer, input::IO)
+    mark(input)
+    chunk = read(input, bytesavailable(input))
+    reset(input)
+    stop = something(findfirst(==(first(PASTE_END)), chunk), length(chunk) + 1)
+    count = readbytes!(input, chunk, stop - 1)
+    write(buffer, @view chunk[1:count])
+end
+
+function paste!(model::Terminal, raw)
+    if raw == PASTE_END
         draft = String(take!(model.paste))
         model.paste = nothing
         pasteinto!(model, model.picker, draft)
     else
-        write(model.paste, raw)
+        if model.paste === nothing
+            model.paste = IOBuffer()
+            model.lastclear = 0
+        else
+            write(model.paste, raw)
+        end
+        paste!(model.paste, Tachikoma._input_io())
     end
     model
 end
