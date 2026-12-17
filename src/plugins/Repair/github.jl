@@ -201,13 +201,27 @@ function escalate!(repo, trace, reports, id)
     issue!(repo, trace, id, "JF exhausted $(length(reports)) attempts. Stages: $stages.\n\n$runs", access(repo))
 end
 
+function slowissue(repo, title)
+    url = "repos/$(repo.slug)/issues?state=open&sort=created&direction=asc"
+    pages = JSON.parse(repo.run(`$(repo.gh) api --hostname github.com --paginate --slurp $url`))
+    matches = (issue["number"] for issue in Iterators.flatten(pages) if
+        !haskey(issue, "pull_request") && issue["title"] == title &&
+        occursin(r"<!-- jf:[a-f0-9]{64} -->", something(issue["body"], "")))
+    first(Iterators.flatten((matches, (nothing,))))
+end
+
 function issue!(repo, trace, id, summary, rights)
     if rights.viewerCanCreateIssues || haskey(trace, :number)
         fields = (:revision, :julia, :os, :arch, :trigger, :operation, :duration_ns, :limit_ns, :exception, :stack)
         details = JSON.json((; (key => trace[key] for key in fields if haskey(trace, key))...))
         body = "$summary\n\n```json\n$details\n```\n\n<!-- jf:$id -->"
-        issue = if haskey(trace, :number)
-            api(repo, "POST", "/issues/$(trace.number)/comments"; body=(; body), permission=true)
+        number = if haskey(trace, :number)
+            trace.number
+        elseif string(trace.trigger) == "slow"
+            slowissue(repo, trace.title)
+        end
+        issue = if !isnothing(number)
+            api(repo, "POST", "/issues/$number/comments"; body=(; body), permission=true)
         else
             api(repo, "POST", "/issues"; body=(; trace.title, body), permission=true)
         end
