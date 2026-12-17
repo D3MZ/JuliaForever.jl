@@ -83,7 +83,7 @@ end
 const WEB_COOKIE = "__Host-jf"
 
 sametoken(a, b) = ncodeunits(a) == ncodeunits(b) && iszero(mapreduce(xor, |, codeunits(a), codeunits(b); init=0x00))
-webunauthorized() = HTTP.Response(401)
+webunauthorized() = webjson(401, (; authorized=false))
 
 const WEB_GUEST = ScopedValues.ScopedValue(false)
 

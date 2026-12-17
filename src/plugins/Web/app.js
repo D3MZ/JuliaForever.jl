@@ -35,12 +35,13 @@ drafts.select(selected);
 
 async function request(path, options = {}, target = selected) {
   const response = await fetch(path, { ...options, headers: { 'X-JuliaForever': 'web', 'X-JF-Client': client, ...(instance && path.startsWith('/view') ? { 'X-JF-Instance': instance } : {}), ...(target ? { 'X-JuliaForever-Session': encodeURIComponent(target) } : {}), ...options.headers } });
+  const result = await response.json();
   if (remote && response.status === 401) await lock();
   else if (remote && response.ok) {
     const expiry = Number(response.headers.get('X-JF-Expires'));
     if (expires !== expiry) expireAt(expiry);
   }
-  return response.json();
+  return result;
 }
 
 window.addEventListener('unhandledrejection', ({ reason }) => { if (!closing) notify(reason.message, true); });
@@ -600,6 +601,7 @@ async function follow(version) {
   }
 }
 async function lock() {
+  ++revision;
   closing = true;
   sound.stop();
   disconnect();
