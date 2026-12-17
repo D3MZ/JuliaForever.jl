@@ -73,12 +73,17 @@ mktempdir() do directory
         JuliaForever.appterminal(host; io=devnull, input=IOBuffer("/quit\r"), tty_size=(rows=36, cols=120), on_incident=nothing)
         close(host)
 
-        # Reopen the journal with the installed host types. Keep both listeners local during compilation.
-        performance = (; web_response_ms=JuliaForever.DEFAULTS.performance.request_seconds * 1000)
+        # Reopen the journal through the standalone command's preferences path, without publishing it.
+        precompile(JuliaForever.appcommand, (Val{:web}, Tuple{}))
+        precompile(JuliaForever.appcommand, (Val{:web}, Tuple{String}))
+        defaults = JuliaForever.DEFAULTS
+        protocol = Symbol(defaults.app.protocol)
+        path = joinpath(root, "preferences.toml")
+        performance = (; web_response_ms=defaults.performance.request_seconds * 1000)
         for enabled in (false, true)
             web = enabled ? (; https_origin="https://localhost", proxy_port=0) : (;)
-            saved = (; performance, web, cloudflare=(; enabled))
-            host = JuliaForever.apphost(; root, path=joinpath(root, "preferences.toml"), saved)
+            JuliaForever.saveapppreferences(path, protocol, (; model=defaults.app.models[protocol], defaults.theme, performance, web, cloudflare=(; enabled)))
+            host = JuliaForever.apphost(; root, path)
             server = JuliaForever.appweb(host; port=0)
             try
                 url = JuliaForever.weburl(server)

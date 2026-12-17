@@ -37,11 +37,14 @@ function appagent(; registry=PluginRegistry(), path=apppreferences(), saved=load
     globalmodel = Symbol(get(globalmodel, :protocol, protocol)) === protocol ? globalmodel : (;)
     model = mergesettings(merge(globalmodel, (; protocol)), get(get(saved, :models, (;)), protocol, (;)))
     selected = get(overrides.model, :model, get(model, :model, defaults.model.model))
-    selected == defaults.model.model || (defaults = mergesettings(defaults, (model=(thinking=DEFAULTS.model.thinking,),)))
+    thinking = selected == defaults.model.model ? defaults.model.thinking : DEFAULTS.model.thinking
+    defaults = merge(defaults, (; model=merge(defaults.model, (; thinking))))
     fast = mergesettings(get(saved, :fast, (;)), get(get(saved, :fastmodels, (;)), protocol, (;)))
     web = get(saved, :web, (;))
     web = merge((; enabled=get(get(saved, :pairing, (;)), :enabled, DEFAULTS.web.enabled)), web)
-    profile = merge(saved, (; model, fast, web))
+    # File-backed hosts read these tables on provider changes, not on every agent specialization.
+    shared = path === nothing ? saved : Base.structdiff(saved, NamedTuple{(:active_provider, :models, :fastmodels, :pairing)})
+    profile = merge(shared, (; model, fast, web))
     values = plugins.settings((; defaults, profile, overrides))
     cloudflare = CloudflareSettings(; values.cloudflare...)
     pluginbase = path === nothing ? root : dirname(abspath(path))

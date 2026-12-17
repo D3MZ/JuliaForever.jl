@@ -50,15 +50,26 @@ function registerchat!(desk, chat, options=chatsettings(desk, chat))
     options
 end
 
+restore(journal, chat::Session) = (restore(journal(:load, id)) for id in messageids(chat))
+
+function restore(journal::Journal, chat::Session)
+    ids = collect(Symbol, messageids(chat))
+    turns = similar(ids, Session)
+    Threads.@threads for i in eachindex(ids)
+        turns[i] = Session(journal, ids[i])
+    end
+    turns
+end
+
 function restorechats(journal, desk, initial)
     sessions = PersistentDict{Symbol,Session}()
     owners = PersistentDict{Symbol,Symbol}()
     chats = (Session(journal, id) for id in Iterators.map(Symbol, keys(desk.chats)) if id !== initial.id)
     for chat in Iterators.flatten(((initial,), chats))
         sessions = PersistentDict(sessions, chat.id, chat)
-        for id in messageids(chat)
-            sessions = PersistentDict(sessions, id, restore(journal(:load, id)))
-            owners = PersistentDict(owners, id, chat.id)
+        for turn in restore(journal, chat)
+            sessions = PersistentDict(sessions, turn.id, turn)
+            owners = PersistentDict(owners, turn.id, chat.id)
         end
     end
     sessions, owners

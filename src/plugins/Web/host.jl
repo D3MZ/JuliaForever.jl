@@ -92,7 +92,13 @@ webhistory(state, id) = get(() -> Session(state.agent.journal, id), state.sessio
 function webthreads(state, session, workspace, ancestors=())
     children = webchildren(state, session.id)
     inherited = Dict(child.session => length(child.initial.history) for child in children)
-    completed = Dict(event.value.session => uppercasefirst(string(event.value.status)) for event in events(session) if event isa ActionResult{<:RunResult})
+    completed = Dict{Symbol,String}()
+    for event in events(session)
+        if event isa ActionResult{<:RunResult}
+            child = event.value
+            completed[child.session] = uppercasefirst(string(child.status))
+        end
+    end
     path = (ancestors..., session.id)
     ids = setdiff(union([child.session for child in children], keys(completed)), path)
     map(ids) do id
