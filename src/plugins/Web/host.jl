@@ -100,7 +100,7 @@ end
 
 function webtargets(turns, peers)
     messages = (webtarget(i, turn.id, turn.title, turn.usage) for (i, turn) in enumerate(turns))
-    threads = ((; name="@$(child.id)", description=child.status, value="@$(child.id)", id=child.id, peer=false) for turn in turns for child in descendants(turn))
+    threads = ((; name=workername(child.id), description=child.status, value=workername(child.id), id=child.id, peer=false) for turn in turns for child in descendants(turn))
     computers = ((; name="@$id", description=endpoint, value="@$id", id, peer=true) for (id, endpoint) in peers)
     collect(Iterators.flatten((threads, computers, messages)))
 end

@@ -68,10 +68,6 @@ Base.pairs(arguments::Arguments) = (name => getfield(arguments, name) for name i
 
 struct NoArguments <: Arguments end
 
-@kwdef struct NamedTask <: Arguments
-    name::String
-end
-
 @kwdef struct Prompt <: Arguments
     prompt::String
 end

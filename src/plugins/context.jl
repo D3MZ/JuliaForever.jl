@@ -44,6 +44,7 @@ recent(history, predicate) = Iterators.take(Iterators.filter(i -> predicate(hist
 
 contextstep!(history::Vector{Event}, event::Event) = push!(history, event)
 contextstep!(history::Vector{Event}, edit::PromptRevision) = push!(history, edit.value)
+contextstep!(history::Vector{Event}, followup::Followup) = push!(history, followup.input)
 contextstep!(history::Vector{Event}, event::ToolsCompleted) = insert!(history, something(findlast(!isreceipt, history), 0) + 1, event)
 
 @nospecializeinfer contexthistory(@nospecialize(history::Tuple), bytes=nothing) = contexthistory(collect(Event, history), bytes)
@@ -84,7 +85,7 @@ function select(::Context, session::Session, indices, summary)
     history = session.history
     pending = Tuple(i for i in recent(history, !isreceipt) if history[i] isa ToolRequests)
     retained = Iterators.flatmap(i -> select(history, i, history[i]), setdiff(indices, pending))
-    users = recent(history, event -> event isa Union{UserMessage,PromptRevision})
+    users = recent(history, event -> event isa Union{UserMessage,PromptRevision,Followup})
     selected = union!(Int[], retained, pending, users)
     ContextSelection(sort!(selected), String(summary), length(history))
 end
@@ -112,6 +113,7 @@ excerpt(value::Output, bytes) = excerpt(value.preview, bytes)
 excerpt(value::Union{UserMessage,FinalResponse}, bytes) = excerpt(value.content, bytes)
 excerpt(value::ToolRequests, bytes) = excerpt((string(call.name, " ", call.id, "; ") for call in value.calls), bytes)
 excerpt(value::ToolsCompleted, bytes) = excerpt((string(result.id, " ", excerpt(result.value, bytes), "; ") for result in value.results), bytes)
+excerpt(value::Followup, bytes) = excerpt(value.input, bytes)
 excerpt(value::ActionResult, bytes) = excerpt(replyvalue(value.value), bytes)
 excerpt(value::Failure, bytes) = excerpt(eventtext(value), bytes)
 

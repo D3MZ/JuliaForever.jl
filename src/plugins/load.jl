@@ -3,7 +3,7 @@ include("discovery.jl")
 export Component, component, componentname, componenttools, dependencies, implementation
 
 export Event, Action, ActionResult, Failure, RunFailure, UserMessage, ToolCall, ToolRequests, ToolResult, ToolsCompleted, FinalResponse, Infer, ExecuteTools, StreamDelta
-export Session, appendhistory, nextactions, fork, compact, Commit, restore, Notice, Capability, Arguments, Invocation, SpawnIntent, ResultIntent, StatusIntent
+export Session, appendhistory, nextactions, fork, compact, Commit, restore, Notice, Capability, Arguments, Invocation, SpawnIntent, SendIntent, WatchIntent, StopIntent, StatusIntent
 export Plugin, Agent, Run, RunHandle, submit, stop!, PluginRegistry, pluginprofile, pluginvalues, updateplugins!, execute, perform
 export Context, Object, ObjectStore, Scheduler, Local, Remote, Job, Dependency
 export Model, Authentication, authheaders, provider, requestbody, requesturl, responseevent, streamresponse, streamdeltas

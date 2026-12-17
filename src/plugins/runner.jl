@@ -15,22 +15,23 @@ nextactions(::FinalResponse, ::PromptRevision) = (Infer(),)
 
 struct PendingReply
     id::Symbol
+    watch::Bool
 end
 
 struct RunWake end
 
 struct ActionInbox
     events::Channel{Union{ActionResult,PendingReply,RunWake}}
-    pending::Set{Symbol}
+    pending::Dict{Symbol,Bool}
     results::Vector{ActionResult}
     waits::Lockable{Set{Base.Event},ReentrantLock}
 end
 
-ActionInbox() = ActionInbox(Channel{Union{ActionResult,PendingReply,RunWake}}(Inf), Set{Symbol}(), ActionResult[], Lockable(Set{Base.Event}()))
+ActionInbox() = ActionInbox(Channel{Union{ActionResult,PendingReply,RunWake}}(Inf), Dict{Symbol,Bool}(), ActionResult[], Lockable(Set{Base.Event}()))
 Base.isempty(inbox::ActionInbox) = !isready(inbox.events)
 Base.put!(inbox::ActionInbox, event) = put!(inbox.events, event)
 receive!(inbox::ActionInbox, event::ActionResult) = push!(inbox.results, event)
-receive!(inbox::ActionInbox, event::PendingReply) = push!(inbox.pending, event.id)
+receive!(inbox::ActionInbox, event::PendingReply) = inbox.pending[event.id] = event.watch
 receive!(inbox::ActionInbox, ::RunWake) = nothing
 
 function receive!(inbox::ActionInbox, edit::PromptRevision)
@@ -61,8 +62,6 @@ struct RunResult{T}
     error::Union{Nothing,String}
 end
 
-isaction(::ActionResult{<:RunResult}) = true
-nextactions(::FinalResponse, ::ActionResult{<:RunResult}) = (Infer(),)
 settle!(inbox::ActionInbox, ::ActionResult) = inbox
 settle!(inbox::ActionInbox, event::ActionResult{<:RunResult}) = (delete!(inbox.pending, event.id); inbox)
 
@@ -156,6 +155,7 @@ actions(policy, session, event) = policy(session)
 actions(::Policy, session, event) = nextactions(event, session.history)
 finish(actions, policy, inbox) = actions
 finish(::Tuple{}, ::Policy, inbox) = isempty(inbox.pending) ? () : AwaitReply()
+finish(actions::Tuple{Infer}, ::Policy, inbox) = any(values(inbox.pending)) ? AwaitReply() : actions
 
 Base.IteratorSize(::Type{<:Run}) = Base.SizeUnknown()
 Base.eltype(::Type{<:Run}) = Session
@@ -215,6 +215,7 @@ end
 tracepoint(run, kind, fields=(;)) = rundiagnostic(logging(run.agent), run.handle.session, run.handle.id, kind, fields)
 
 execute(run, session, ::Infer) = inference(computer(run.agent), run, session)
+execute(run, session, action::Deliver) = FinalResponse(action.text)
 
 function inferlocal(run, session, tools=toolcatalog(run.agent.capabilities))
     settings, plugins = run.agent.settings, run.agent.plugins
@@ -309,31 +310,10 @@ end
 
 realize(run, value, reply) = value
 
-function register!(children, reply::Reply, child::RunHandle)
-    put!(reply.inbox, PendingReply(reply.id))
-    lock(children) do entries
-        entries[child.id] = child
-    end
-    child
-end
-
-function realize(run, intent::SpawnIntent, reply)
-    handle = run.handle
-    submit(run.agent, intent.session, intent.input; id=intent.id, control=handle.control, observe=something(run.observe, identity), account=Ref(branch(run.account)), onresult=reply,
-        register=child -> register!(handle.children, reply, child), driver=childdriver(computer(run.agent), run.agent))
-    (; run=string(intent.id), session=string(intent.session.id))
-end
-
-function realize(run, intent::ResultIntent, reply)
-    child = lock(children -> children[intent.id], run.handle.children)
-    fetch(child.result)
-end
-
-runresult(handle, event::FinalResponse) = RunResult(handle.id, handle.session, isactive(handle) ? :complete : :stopped, event.content, nothing)
-runresult(handle, event::Failure) = RunResult(handle.id, handle.session, :failed, nothing, eventtext(event))
-runresult(handle, ::Union{Event,Nothing}) = RunResult(handle.id, handle.session, :stopped, nothing, nothing)
-
-realize(run, ::StatusIntent, reply) = lock(children -> Tuple((; run=string(id), done=isready(handle)) for (id, handle) in children), run.handle.children)
+runresult(handle, event) = runresult(handle.id, handle.session, isactive(handle), event)
+runresult(id, session, active, event::FinalResponse) = RunResult(id, session, active ? :complete : :stopped, event.content, nothing)
+runresult(id, session, active, event::Failure) = RunResult(id, session, :failed, nothing, eventtext(event))
+runresult(id, session, active, ::Union{Event,Nothing}) = RunResult(id, session, :stopped, nothing, nothing)
 
 drive(run::Run) = foldl((_, session) -> session, run; init=run.initial)
 

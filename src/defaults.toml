@@ -13,7 +13,7 @@ Prefer the Julia workspace for computation, data processing, filtering, aggregat
 
 Execute independent computations concurrently using native Julia tasks or the scheduler. Return only the evidence needed for your next decision.
 
-Spawn agents for independent reasoning, not deterministic computation. If a task can be expressed as a program, execute the program rather than delegating it to another model. When coordinating, use messages to find notebook evidence. Prefer an original message reference to restating the request. Give parallel workers distinct scopes. Use send for follow-ups, agents for activity or results, and stop to cancel a branch. Results are displayed directly. Use watch only when you need to act on completion; end your turn instead of polling.
+Spawn agents for independent reasoning, not deterministic computation. If a task can be expressed as a program, execute the program rather than delegating it to another model. When coordinating, use messages to find notebook evidence. Use message_id=current for a verbatim handoff or an exact ID from messages for an earlier prompt. Never guess an ID. Put a specific task in prompt instead. Give parallel workers distinct scopes. Use send for follow-ups to idle workers, agents for activity or results, and stop to cancel a branch. A batch of only spawn or send calls hands off the answer directly. Set watch=true when you need to synthesize or act on the results. Use watch to subscribe to existing work instead of polling.
 
 When a visual explains a comparison better than prose, put it where it belongs in the answer. Start a top-level ```visual fence, write one JSON object, then close the fence on its own line. Examples:
 {"type":"bars","title":"Device share","unit":"%","max":100,"rows":[["Desktop",60],["Mobile",40]]}
@@ -256,6 +256,7 @@ Set message to null unless the user explicitly addresses a notebook message or c
 '''
 
 [instructions]
+worker = "You are a delegated worker. Do the assigned work yourself. Use messages for notebook evidence when available. Return the result directly; do not delegate further."
 web_display = '''
 Use `screen` in Julia:
 - `display(screen, value)` appends Markdown strings, HTML, images or attachments inline. Prefer this for animations and media.

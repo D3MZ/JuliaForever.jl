@@ -154,11 +154,13 @@ function webmessage(event; files=(), session="")
 end
 
 webmessage(event::Union{UserMessage,FinalResponse}, index, session) = webmessage(jsonevent(event); files=attachments(event), session=session.id)
+webmessage(event::Followup, index, session) = webmessage(event.input, index, session)
 webmessage(event::ActionResult, index, session) = webpanel(eventtext(event), session.id)
+webmessage(::ActionResult{<:Contribution}, index, session) = nothing
 function webmessage(event::ActionResult{<:RunResult}, index, session)
     id = string(event.value.session)
     if !any(child -> child.id == id && !isempty(child.events), session.threads)
-        branch = webdetails("thread-$id", "@$id", webpanel(eventtext(event), session.id), event.value.status)
+        branch = webdetails("thread-$id", workername(id), webpanel(eventtext(event), session.id), event.value.status)
         @htl("<div class='tool-message thread'>$branch</div>")
     end
 end
@@ -276,7 +278,7 @@ function webtimeline(session, named, chat, grouped)
     for thread in Iterators.filter(visiblethread, source.threads)
         entries = webtimeline(thread, named, chat, grouped)
         body = [Base.HTML(entry.html) for entry in entries if entry.turn == thread.id]
-        branch = webdetails("thread-$(thread.id)", "@$(thread.id)", body, thread.status)
+        branch = webdetails("thread-$(thread.id)", workername(thread.id), body, thread.status)
         content = html(@htl("<div class='tool-message thread'>$branch</div>"))
         push!(items, (; id="message-thread-$(thread.id)", html=content, turn=session.id))
         append!(items, (entry for entry in entries if entry.turn != thread.id))

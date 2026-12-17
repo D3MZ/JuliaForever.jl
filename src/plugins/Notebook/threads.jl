@@ -9,7 +9,9 @@ isanswer(event::JSONEvent) = event.type == "FinalResponse"
     prompts = 0
     for index in 1:length(history)
         event = history[index]
-        if isprompt(event)
+        if event isa Followup
+            turn = id
+        elseif isprompt(event)
             prompts += 1
             index > inherited + 1 && (turn = turnid(id, prompts))
         end
@@ -38,9 +40,9 @@ function entries!(entries, session, inherited=nothing)
     id = string(session.id)
     passages(id, session.history, something(inherited, 0)) do event, index, turn
         @nospecialize event
-        if (isnothing(inherited) || turn != id) && event isa Union{UserMessage,FinalResponse,ToolRequests}
+        if (isnothing(inherited) || turn != id) && event isa Union{UserMessage,Followup,FinalResponse,ToolRequests}
             text = event isa ToolRequests ? event.content : eventtext(event)
-            isempty(text) || push!(entries, NotebookEntry("message-$id-$index", turn, !isprompt(event), text))
+            isempty(text) || push!(entries, NotebookEntry("message-$id-$index", turn, event isa Union{FinalResponse,ToolRequests}, text))
         end
     end
     entries
@@ -48,7 +50,7 @@ end
 
 function branches(state, id)
     children = branches(latest(state, id))
-    sort!([child for child in children if haskey(state.runs, child.session) && last(state.runs[child.session]).children === child.children]; by=child -> child.clock.scheduled)
+    sort!([child for child in children if child.id === child.session && haskey(state.runs, child.session) && last(state.runs[child.session]).children === child.children]; by=child -> child.clock.scheduled)
 end
 
 branches(::Nothing) = ()
@@ -76,7 +78,10 @@ function threads(state, session, ancestors=())
     ids = setdiff(union([child.session for child in children], keys(completed)), path)
     map(ids) do id
         child = threadhistory(state, id)
-        Thread(child, get(inherited, id, 0), get(completed, id, ""), threads(state, child, path))
+        prefix = get(inherited, id) do
+            count(Returns(true), Iterators.takewhile(event -> event isa ActionResult{<:Contribution}, events(child)))
+        end
+        Thread(child, prefix, get(completed, id, ""), threads(state, child, path))
     end
 end
 
@@ -111,7 +116,9 @@ function enqueue!(host, state, chat, agent, reply::ThreadReply)
         number += 1
     end
     id = Symbol(turnid(reply.id, number))
-    handle = submit(chatagent(agent, host, state, state.sessions[chat]), source, reply.input; id,
+    configured = chatagent(agent, host, state, state.sessions[chat])
+    recipient = owner(state, reply.id) === chat ? configured : worker(configured)
+    handle = submit(recipient, source, reply.input; id,
         observe=notice -> observehost!(host, routed(notice, chat, reply.id)))
     ThreadReply(chat, handle)
 end
@@ -119,6 +126,7 @@ end
 function recipients!(targets, thread::Thread)
     id = thread.session.id
     targets[lowercase(string(id))] = id
+    targets[agentid(id)] = id
     foreach(child -> recipients!(targets, child), thread.children)
     targets
 end

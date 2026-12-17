@@ -4,6 +4,8 @@ struct TerminalChat
 end
 
 chatlabel(id) = [Span(sanitize(string(id), isprint), RESET)]
+chatlabel(id, ::Nothing) = chatlabel(id)
+chatlabel(id, host::Host) = chatlabel(sessionlabel(id, latest(hoststate(host), id)))
 TerminalChat(id::Symbol) = TerminalChat([id], TabBar([chatlabel(id)]; focused=true))
 terminalowner(submit, id) = id
 terminalowner(callback::HostSubmission, id) = owner(callback.x, id)
@@ -14,7 +16,7 @@ function register!(model, id)
     index = searchsortedfirst(tabs.ids, id)
     if index > length(tabs.ids) || tabs.ids[index] !== id
         insert!(tabs.ids, index, id)
-        insert!(tabs.tabs.labels, index, chatlabel(id))
+        insert!(tabs.tabs.labels, index, chatlabel(id, agenthost(model.submit)))
         resettabs!(tabs)
     end
     model

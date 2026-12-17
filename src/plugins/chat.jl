@@ -36,15 +36,34 @@ routed(notice::Notice, chat, message) = notice.session === message ? routed(noti
 
 messageid(index) = "m$index"
 
+userinput(event::UserMessage) = event
+userinput(event::PromptRevision) = event.value
+userinput(event::Followup) = event.input
+userinput(session::Session) = userinput(latest(event -> event isa Union{UserMessage,PromptRevision,Followup}, session.history))
+eventtext(event::Followup) = eventtext(event.input)
+attachments(event::Followup) = attachments(event.input)
+messageaddress(name) = chopprefix(lowercase(strip(name)), "@")
+
+function referenced(context, name)
+    state = hoststate(context.host)
+    address = messageaddress(name)
+    id = only(id for (index, id) in enumerate(messageids(state.sessions[context.chat])) if messageid(index) == address)
+    state.sessions[id]
+end
+
 function messages(host, chat, request)
     state = hoststate(host)
-    query = lowercase(strip(request.arguments.query))
-    records = [message(state.sessions[id], index) for (index, id) in enumerate(messageids(state.sessions[chat])) if id !== request.session.id]
-    matches(record) = record.id == query || occursin(query, lowercase(record.prompt)) || occursin(query, lowercase(something(record.reply, "")))
+    query = messageaddress(request.arguments.query)
+    exact = occursin(r"^m\d+$", query)
+    records = (message(state.sessions[id], index) for (index, id) in enumerate(messageids(state.sessions[chat])) if !exact || messageid(index) == query)
+    matches(record) = exact || occursin(query, lowercase(record.prompt)) || occursin(query, lowercase(something(record.reply, "")))
     Tuple(Iterators.filter(matches, records))
 end
 
-message(session, index) = (; id=messageid(index), prompt=eventtext(first(session.history)), reply=reply(session))
+function message(session, index)
+    response = latest(event -> event isa Union{UserMessage,PromptRevision,Followup,FinalResponse}, session.history)
+    (; id=messageid(index), prompt=eventtext(userinput(session)), reply=response isa FinalResponse ? eventtext(response) : nothing)
+end
 
 @kwdef struct FindMessages <: Arguments
     query::String
@@ -53,7 +72,7 @@ end
 function chatagent(agent, host, state, chat)
     active = [messageid(index) for (index, id) in enumerate(messageids(chat)) if !isempty(pending(state, id))]
     instructions = "Handle this message independently. Use `messages` to look up other messages in this chat if needed. Chat: $(chat.id). Other messages running at submission ($(length(active))): [$(join(active, ", "))]."
-    tool = Capability(:messages, :messages, "Look up prior spoken or typed prompts and finished replies in this chat by message ID or text. Use an empty query for all messages. This never waits for a reply.", FindMessages; operation=:search)
+    tool = Capability(:messages, :messages, "Look up notebook evidence by exact message ID, text or empty query for all. Returns the latest user prompt and finished reply for each message, including the current one. Never waits.", FindMessages; operation=:search)
     plugins = merge(agent.plugins, (; messages=request -> messages(host, chat.id, request)))
     tools = merge(agent.settings.tools, (; messages=tool))
     settings = merge(agent.settings, (; system=agent.settings.system * "\n\n" * instructions, tools))

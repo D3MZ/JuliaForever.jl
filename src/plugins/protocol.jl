@@ -153,14 +153,41 @@ end
 
 Invocation{Role}(operation::Symbol, arguments, callback) where Role = Invocation{Role,typeof(arguments),typeof(callback)}(operation, arguments, callback)
 
-struct SpawnIntent
+struct SpawnIntent{T}
     session::Session
-    input::UserMessage
-    id::Symbol
+    input::UserMessage{T}
+    watch::Bool
 end
 
-struct ResultIntent
-    id::Symbol
+# A coordinator follow-up continues a worker; it is not a new notebook post.
+struct Followup{T} <: Event
+    input::UserMessage{T}
 end
 
-struct StatusIntent end
+struct SendIntent{T}
+    agent::String
+    input::UserMessage{T}
+    watch::Bool
+end
+
+struct WatchIntent
+    agent::String
+end
+
+struct StopIntent
+    agent::String
+end
+
+struct StatusIntent
+    agent::Union{Nothing,String}
+end
+
+struct Assignment
+    agent::String
+    run::Symbol
+    watch::Bool
+end
+
+struct Deliver <: Action
+    text::String
+end
