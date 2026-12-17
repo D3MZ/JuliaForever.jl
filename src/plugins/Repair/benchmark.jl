@@ -38,10 +38,11 @@ end
 
 function reproduces(attempt, stage, (index, sample))
     trace = attempt.trace
-    if trace.trigger == "failure"
+    # The original exception must escape. Upstream can instead return an explicitly wrong result.
+    if trace.trigger == "failure" && (stage === :before || isnothing(sample.result))
         log = read(artifact(attempt, "$stage-$index.log"), String)
         !iszero(sample.exitcode) && occursin(trace.exception, log) && occursin(first(trace.stack), log)
-    elseif trace.trigger == "issue"
+    elseif isnothing(trace.limit_ns)
         eligible(trace, sample) && sample.result.digest == digest(false)
     else
         eligible(trace, sample) && sample.result.duration_ns > trace.limit_ns
@@ -94,7 +95,7 @@ function resolve!(attempt::RepairAttempt, upstream)
         if passed
             url = "https://github.com/$(attempt.worker.repository.slug)/commit/$(upstream.id)"
             route = base.origin == base.installed && base.relation == "upstream_ahead" ? :upstream : :resolved
-            decision!(attempt, :resolved, true, (; route, html_url=url, base, live))
+            decision!(attempt, :resolved, true, (; route, revision=upstream.id, html_url=url, base, live))
         else
             decision!(attempt, :live, false, live)
         end
@@ -123,7 +124,7 @@ function benchmarks!(attempt, source)
     decision!(attempt, :benchmarks, passed, (; before, after, options.benchmark_trials, options.benchmark_regression_percent))
 end
 
-function exercise(attempt, source, patch)
+function exercise(attempt, source, patch, name="live")
     options = repairoptions(attempt)
     code = """
         using JuliaForever
@@ -135,7 +136,7 @@ function exercise(attempt, source, patch)
             end
         end
     """
-    live = trial(attempt, source, patch, "live", code; prepare=Fix1(preparetrial, attempt))
+    live = trial(attempt, source, patch, name, code; prepare=Fix1(preparetrial, attempt))
     passed = !isnothing(live.result) && live.result.verified === true &&
         length(live.result.samples) == options.benchmark_samples && healthy(live.result.samples, options)
     passed, live

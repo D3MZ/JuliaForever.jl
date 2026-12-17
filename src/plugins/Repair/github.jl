@@ -49,10 +49,19 @@ function contributor(repo, rights)
     end
 end
 
+function pages(repo::RepairRepository, path)
+    url = "repos/$(repo.slug)$path"
+    Iterators.flatten(JSON.parse(repo.run(`$(repo.gh) api --hostname github.com --paginate --slurp $url`)))
+end
+
 function issues(repo::RepairRepository)
-    url = "repos/$(repo.slug)/issues?state=open&sort=created&direction=asc"
-    pages = JSON.parse(repo.run(`$(repo.gh) api --hostname github.com --paginate --slurp $url`))
-    (issue for issue in Iterators.flatten(pages) if !haskey(issue, "pull_request"))
+    results = pages(repo, "/issues?state=open&sort=created&direction=asc")
+    (issue for issue in results if !haskey(issue, "pull_request"))
+end
+
+function pulls(repo, base)
+    results = pages(repo, "/pulls?state=open&base=$(HTTP.escapeuri(base))&sort=created&direction=asc")
+    Tuple((; number=row["number"], revision=row["head"]["sha"], title=row["title"], html_url=row["html_url"]) for row in results)
 end
 
 report(issue) = match(r"(?:```json\R(\{[^\r\n]*\})\R```\s*)?<!-- jf:[a-f0-9]{64} -->", something(issue["body"], ""))
@@ -128,9 +137,7 @@ function publish!(attempt::RepairAttempt)
     (; base, revision) = readjson(artifact(attempt, "base.json"))
     rights = access(repo)
     current = rights.defaultBranchRef
-    if current.name != base || current.target.oid != revision
-        decision!(attempt, :stale, false, (; revision, current))
-    else
+    current!(attempt, current) && begin
         target = contributor(repo, rights)
         pull = target isa RepairRepository ? openrepair(target, attempt, base, revision) : target
         if isnothing(pull) || denied(pull)

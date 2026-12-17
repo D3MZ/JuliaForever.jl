@@ -4,7 +4,7 @@ meshdecode(payload; assets=nothing) = meshdecode(payload, assets)
 meshtypes(types...) = NamedTuple{map(nameof, types)}(types)
 const MESHNUMBERS = meshtypes(Int8, Int16, Int32, Int64, Int128, UInt8, UInt16, UInt32, UInt64, UInt128, Float16, Float32, Float64, BigInt)
 const MESHRECORDS = meshtypes(UserMessage, FinalResponse, ToolRequests, ToolsCompleted, ActionResult, RunFailure, ChatGPTFailure, ContextSelection, Compact, MessageRef,
-    ToolCall, ToolResult, ToolFailure, RunResult, ToolExecution, AttachedMessage, TextPage, ImagePage, ShellImage, Commit, CostCheckpoint, Session)
+    ToolCall, ToolResult, ToolFailure, RunResult, Contribution, ToolExecution, AttachedMessage, TextPage, ImagePage, ShellImage, Commit, CostCheckpoint, Session)
 
 meshencode(::Nothing, assets) = nothing
 meshencode(value::Bool, assets) = value

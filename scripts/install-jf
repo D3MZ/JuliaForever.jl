@@ -44,6 +44,7 @@ printf 'jf: compiling %s (log: %s)\n' "$(git rev-parse --short "$commit")" "$log
     esac
     "$julia" --startup-file=no --project --threads=4,1 -e 'using Pkg; Pkg.instantiate()'
     "$julia" --startup-file=no --project --threads=4,1 scripts/benchmark/build.jl "$stage/app" "$root" "$commit"
+    printf '%s\n' "$root" > "$stage/app/share/source/checkout"
     cp scripts/run-jf "$stage/app/bin/jf"
     "$stage/app/bin/jf" --version
     JF_CONFIG="$stage/preferences.toml" "$stage/app/bin/jf" --settings

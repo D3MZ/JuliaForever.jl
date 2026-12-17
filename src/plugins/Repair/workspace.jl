@@ -15,11 +15,29 @@ end
 
 buildsource() = appbinary() === nothing ? packagepath() : joinpath(dirname(Sys.BINDIR), "share", "source")
 
-function snapshot(source, root)
-    for path in ("src", "ext", "Project.toml", "Manifest.toml")
+function projecttree(source, root)
+    for path in ("src", "ext", "Project.toml")
         cp(joinpath(source, path), joinpath(root, path))
     end
     root
+end
+
+function snapshot(source, root; environment=source)
+    projecttree(source, root)
+    cp(joinpath(environment, "Manifest.toml"), joinpath(root, "Manifest.toml"))
+    root
+end
+
+# Compare the source trees, including new files that don't exist in the upstream index.
+function difference(path, original, candidate, patch=())
+    mktempdir() do root
+        projecttree(original, mkdir(joinpath(root, "original")))
+        apply!(projecttree(candidate, mkdir(joinpath(root, "candidate"))), patch)
+        diff = Cmd(`git diff --no-index -- original candidate`; dir=root)
+        atomicwrite(path) do io
+            run(pipeline(ignorestatus(diff); stdout=io))
+        end
+    end
 end
 
 struct SourceChange

@@ -4,6 +4,18 @@ struct Revision
     commits::Set{String}
 end
 
+function development(settings)
+    source = buildsource()
+    link = joinpath(source, "checkout")
+    if !isempty(settings.checkout)
+        realpath(expanduser(settings.checkout))
+    elseif isfile(link)
+        realpath(readchomp(link))
+    elseif ispath(joinpath(source, ".git"))
+        realpath(source)
+    end
+end
+
 function buildrevision()
     root = buildsource()
     if !isnothing(appbinary())
@@ -58,7 +70,7 @@ end
 
 function archive!(attempt, path, source, id)
     mkdir(path)
-    run(pipeline(`git -C $(source.path) archive $id AGENTS.md Project.toml src ext`, `tar -xf - -C $path`))
+    run(pipeline(`git -C $source archive $id AGENTS.md Project.toml src ext`, `tar -xf - -C $path`))
     instantiate!(attempt, path)
 end
 
@@ -72,12 +84,17 @@ function original!(attempt, path, installed, upstream)
         cp(joinpath(installed.path, "AGENTS.md"), joinpath(path, "AGENTS.md"))
         path
     elseif id in upstream.commits
-        archive!(attempt, path, upstream, id)
+        archive!(attempt, path, upstream.path, id)
     elseif haskey(trace, :number)
         # An external report cannot select private revisions from the local repository.
         upstream.path
-    elseif id in installed.commits && ispath(joinpath(installed.path, ".git"))
-        archive!(attempt, path, installed, id)
+    else
+        # A packaged installation has history metadata, not Git objects. Recover
+        # unpublished incidents from the checkout that built the app.
+        checkout = development(repairoptions(attempt))
+        if !isnothing(checkout) && id in readlines(`git -C $checkout rev-list HEAD`)
+            archive!(attempt, path, checkout, id)
+        end
     end
 end
 
@@ -92,8 +109,7 @@ function checkout!(attempt, root, installed=installation(attempt.worker.service)
     origin = original == path ? upstream.id : attempt.trace.revision
     save!(artifact(attempt, "base.json"), (; base, revision=upstream.id, origin, comparison(installed, upstream)...))
     if !isnothing(original) && original != path
-        diff = artifact(attempt, "upstream.diff")
-        run(`git -C $path --work-tree=$original diff -R --output=$diff HEAD -- Project.toml src ext`)
+        difference(artifact(attempt, "upstream.diff"), original, path)
     end
     instantiate!(attempt, path)
     original, upstream
