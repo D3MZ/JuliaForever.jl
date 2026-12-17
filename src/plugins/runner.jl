@@ -138,7 +138,7 @@ function plan(run, session)
 end
 
 plan(event, policy, session, handle) = actions(policy, session, event)
-plan(event::FinalResponse, policy, session, handle) = handle.handoff[] ? () : finish(actions(policy, session, event), policy, handle.inbox)
+plan(event::Union{FinalResponse,ToolsCompleted}, policy, session, handle) = handle.handoff[] ? () : finish(actions(policy, session, event), policy, handle.inbox)
 actions(policy, session, event) = policy(session)
 actions(::Policy, session, event) = nextactions(event, session.history)
 finish(actions, policy, inbox) = actions

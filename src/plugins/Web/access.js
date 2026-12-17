@@ -11,8 +11,12 @@ if (remote) window.addEventListener('hashchange', () => {
 export async function claim() {
   if (ticket === null) return;
   const response = await fetch('/access', { method: 'POST', body: ticket });
-  if (response.ok) await forget();
   ticket = null;
+  if (!response.ok) showLocked();
+  else {
+    await forget();
+    return (await response.json()).session;
+  }
 }
 
 export function showLocked() {

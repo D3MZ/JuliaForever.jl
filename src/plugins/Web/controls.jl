@@ -68,3 +68,42 @@ function respond(interface, ::Val{:POST}, ::Val{:invitation}, request, path)
     link = weblink(issue!(access))
     webjson(200, (; link.url))
 end
+
+function guestname(used, label)
+    if isempty(label)
+        label = string(rand(("mint", "plum", "sunny", "peach", "cozy", "honey")), '-', rand(("otter", "finch", "panda", "fox", "bee", "puffin")))
+    end
+    names = (i == 1 ? label : "$label-$i" for i in Iterators.countfrom(1))
+    first(name for name in names if lowercase(name) != "host" && lowercase(name) ∉ used)
+end
+
+function respond(interface, ::Val{:POST}, ::Val{:guests}, request, path)
+    access = interface.service(:access)
+    session = websessionid(request)
+    label = strip(String(request.body))
+    result = lock(access.invitation) do invite
+        filter!(pair -> last(pair).expires > epoch(), access.guests)
+        members = access.guests
+        if path[2] == "invite"
+            if isempty(invite.origin)
+                (; unavailable=true)
+            else
+                name = guestname(Set(lowercase(g.name) for g in values(members)), label)
+                ticket = websecret()
+                expires = epoch() + access.validity
+                access.guests[bytes2hex(sha256(ticket))] = Guest(session, name, 0, expires)
+                (; name, url="$(invite.origin)/#access=$ticket", expires=instant(expires))
+            end
+        elseif path[2] == "drop"
+            ids = [id for (id, g) in members if lowercase(g.name) == lowercase(label)]
+            foreach(id -> delete!(access.guests, id), ids)
+            (; dropped=!isempty(ids))
+        else
+            [(; g.name, joined=instant(g.joined)) for g in values(members) if g.joined > 0]
+        end
+    end
+    if path[2] == "drop"
+        lock(() -> notify(interface.condition; all=true), interface.condition)
+    end
+    webjson(200, result)
+end

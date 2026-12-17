@@ -378,12 +378,20 @@ webgate(interface, ::Nothing, handler) = handler
 function weblisten(interface, host, port; access=nothing, max_body_bytes=nothing, options...)
     loopback = access === nothing && host in ("127.0.0.1", "localhost", "::1")
     handle = function (request)
-        response = respond(interface, request; loopback)
         if access === nothing
-            response
+            respond(interface, request; loopback)
         else
             device = webdevice(access, request)
-            device === nothing ? webunauthorized() : expiring(response, device)
+            response = if device isa Guest
+                ScopedValues.with(WEB_GUEST => true) do
+                    respond(interface, request; loopback)
+                end
+            elseif device isa Device
+                respond(interface, request; loopback)
+            else
+                webunauthorized()
+            end
+            device !== nothing && webdevice(access, request) == device ? expiring(response, device) : webunauthorized()
         end
     end
     buffered = max_body_bytes === nothing ? HTTP.streamhandler(handle) : HTTP.streamhandler(handle; max_body_bytes)

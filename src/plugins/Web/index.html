@@ -101,6 +101,15 @@
       <section id="questions" aria-live="polite" aria-label="Pending decisions" hidden></section>
     </main>
   </div>
+  <dialog class="settings-dialog" id="invite-dialog" aria-labelledby="invite-title">
+    <header class="dialog-header"><h2 id="invite-title"></h2><button class="icon-button" type="button" aria-label="Close" id="invite-close"><svg viewBox="0 0 18 18" aria-hidden="true"><use href="/icons.svg#close"></use></svg></button></header>
+    <div class="control-list">
+      <span>Only invite someone you trust. This grants full workspace access, including all chats, code execution and inviting others.</span>
+      <input readonly id="invite-url" aria-label="One-time link">
+      <small id="invite-expiry"></small>
+      <button id="invite-copy" type="button">Copy link</button>
+    </div>
+  </dialog>
   <dialog id="controls-dialog" aria-labelledby="controls-title">
     <header class="dialog-header"><h2 id="controls-title">Controls</h2><button id="close-controls" type="button" class="icon-button" aria-label="Close controls"><svg viewBox="0 0 18 18" aria-hidden="true"><use href="/icons.svg#close"></use></svg></button></header>
     <div class="control-list">

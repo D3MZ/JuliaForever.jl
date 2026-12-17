@@ -33,7 +33,15 @@ struct Device
     expires::Int
 end
 
+struct Guest
+    session::String
+    name::String
+    joined::Int
+    expires::Int
+end
+
 struct WebAccess
+    guests::Dict{String,Guest}
     invitation::Lockable{WebInvitation,ReentrantLock}
     path::Union{Nothing,String}
     devices::Vector{Device}
@@ -43,7 +51,7 @@ end
 
 websecret() = base64url(rand(RandomDevice(), UInt8, 24))
 function WebAccess(path=nothing, settings=DEFAULTS.web)
-    WebAccess(Lockable(WebInvitation("", "", 0)), path, stored(path, Vector{Device}), settings.device_seconds, settings.invitation_seconds)
+    WebAccess(Dict{String,Guest}(), Lockable(WebInvitation("", "", 0)), path, stored(path, Vector{Device}), settings.device_seconds, settings.invitation_seconds)
 end
 
 valid(invite) = !isempty(invite.token) && invite.expires > epoch()
@@ -65,6 +73,7 @@ end
 
 function publish!(access::WebAccess, origin)
     lock(access.invitation) do invite
+        empty!(access.guests)
         invite.origin = origin
         invite.token = ""
         issue!(access)
@@ -76,13 +85,17 @@ const WEB_COOKIE = "__Host-jf"
 sametoken(a, b) = ncodeunits(a) == ncodeunits(b) && iszero(mapreduce(xor, |, codeunits(a), codeunits(b); init=0x00))
 webunauthorized() = HTTP.Response(401)
 
+const WEB_GUEST = ScopedValues.ScopedValue(false)
+
 function devices(access)
+    WEB_GUEST[] && return NamedTuple[]
     lock(access.invitation) do _
         [(; device.id, device.label, device.origin, expires=instant(device.expires)) for device in access.devices if device.expires > epoch()]
     end
 end
 
 function revoke!(access, id)
+    WEB_GUEST[] && return "Guests cannot revoke paired devices."
     lock(access.invitation) do _
         index = findfirst(device -> device.id == id, access.devices)
         deleteat!(access.devices, index)
@@ -108,7 +121,17 @@ dispatchcommand(access::WebAccess, ::Val{:revoke}, id) = revoke!(access, id)
 
 function webredeem(access, request)
     lock(access.invitation) do invite
-        if valid(invite) && sametoken(String(request.body), invite.token)
+        ticket = String(request.body)
+        key = bytes2hex(sha256(ticket))
+        guest = get(access.guests, key, nothing)
+        if guest !== nothing && iszero(guest.joined) && guest.expires > epoch()
+            delete!(access.guests, key)
+            token = websecret()
+            joined = epoch()
+            expires = joined + access.lifetime
+            access.guests[bytes2hex(sha256(token))] = Guest(guest.session, guest.name, joined, expires)
+            webcookie(token, access.lifetime, expires; session=guest.session)
+        elseif valid(invite) && sametoken(ticket, invite.token)
             token = websecret()
             label = filter(isprint, HTTP.header(request, "User-Agent", "Browser"))
             expires = epoch() + access.lifetime
@@ -117,13 +140,17 @@ function webredeem(access, request)
             filter!(device -> device.expires > epoch(), access.devices)
             push!(access.devices, device)
             save!(access.path, access.devices)
-            response = webjson(200, (; authorized=true, expires))
-            HTTP.setheader(response, "Set-Cookie" => "$WEB_COOKIE=$token; Path=/; Max-Age=$(access.lifetime); HttpOnly; SameSite=Strict; Secure")
-            response
+            webcookie(token, access.lifetime, expires)
         else
             webunauthorized()
         end
     end
+end
+
+function webcookie(token, lifetime, expires; session="")
+    response = webjson(200, (; authorized=true, expires, session))
+    HTTP.setheader(response, "Set-Cookie" => "$WEB_COOKIE=$token; Path=/; Max-Age=$lifetime; HttpOnly; SameSite=Strict; Secure")
+    response
 end
 
 function webdevice(access, request)
@@ -132,6 +159,10 @@ function webdevice(access, request)
         cookies = (strip(part) for part in eachsplit(HTTP.header(request, "Cookie", ""), ';'))
         tokens = (chopprefix(cookie, prefix) for cookie in cookies if startswith(cookie, prefix))
         digest = bytes2hex(sha256(join(Iterators.take(tokens, 1))))
+        guest = get(access.guests, digest, nothing)
+        if guest !== nothing && guest.joined > 0 && guest.expires > epoch()
+            return guest
+        end
         index = findfirst(d -> d.expires > epoch() && d.origin == invite.origin && sametoken(d.digest, digest), access.devices)
         isnothing(index) ? nothing : access.devices[index]
     end

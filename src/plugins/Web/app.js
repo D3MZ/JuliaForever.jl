@@ -35,7 +35,10 @@ drafts.select(selected);
 
 async function request(path, options = {}, target = selected) {
   const response = await fetch(path, { ...options, headers: { 'X-JuliaForever': 'web', 'X-JF-Client': client, ...(instance && path.startsWith('/view') ? { 'X-JF-Instance': instance } : {}), ...(target ? { 'X-JuliaForever-Session': encodeURIComponent(target) } : {}), ...options.headers } });
-  if (remote && response.status === 401) await lock();
+  if (remote && response.status === 401) {
+    await lock();
+    throw new DOMException('Access ended', 'AbortError');
+  }
   else if (remote && response.ok) {
     const expiry = Number(response.headers.get('X-JF-Expires'));
     if (expires !== expiry) expireAt(expiry);
@@ -43,7 +46,7 @@ async function request(path, options = {}, target = selected) {
   return response.json();
 }
 
-window.addEventListener('unhandledrejection', ({ reason }) => notify(reason.message, true));
+window.addEventListener('unhandledrejection', ({ reason }) => { if (!closing) notify(reason.message, true); });
 
 function notify(text, error = false) {
   const toast = find('#toast');
@@ -221,6 +224,18 @@ async function send(command) {
   if (selected === target && session && session !== target) await select(session);
 }
 
+function recipient(turn) {
+  return current.targets.find(item => !item.peer && (turn === item.id || turn.startsWith(`${item.id}:`)));
+}
+
+find('#messages').addEventListener('click', event => {
+  const stream = event.target.closest('[data-id^="message-stream-"]');
+  if (stream && !event.target.closest('a,button,summary') && getSelection().isCollapsed) {
+    const target = recipient(stream.dataset.turn);
+    if (target) book.command(`${target.name} `);
+  }
+});
+
 async function submit(event) {
   event?.preventDefault();
   if (find('#send-button').disabled) return;
@@ -234,6 +249,11 @@ async function submit(event) {
     if (opening !== destination) return;
   }
   const target = selected;
+  const access = text.trim().match(/^\/(invite|drop)(?:\s+(.+))?$/);
+  if (access) {
+    book.command('');
+    return access[1] === 'invite' ? invite(access[2]) : drop(access[2]);
+  }
   const account = text.trim().match(/^(\/log(?:in|out))\s+(.+)$/);
   if (account) {
     book.command('');
@@ -242,7 +262,8 @@ async function submit(event) {
   if (!drafts.value().files.length && current.commands.some(item => item.name === text.trim())) return command(text.trim());
   const action = !drafts.value().files.length && current.commands.some(item => item.name === text.trim().split(/\s/)[0]);
   if (!action && current.model.login) return login('/login');
-  const staged = drafts.stage(target, text);
+  const reply = passage.turn && !action && !text.startsWith('@') && recipient(passage.turn);
+  const staged = drafts.stage(target, reply ? `${reply.name} ${text}` : text);
   const anchor = book.stage(action, staged.files.length, passage);
   outbox.set(target, staged);
   following = book.atEnd;
@@ -289,7 +310,9 @@ function menu(line) {
   if (!questions?.length) hidden.add('/questions');
   if (!model.reasoning) hidden.add('/thinking');
   if (!model.reasoning || !model.fast?.model) hidden.add('/fastthinking');
-  return (current.commands ?? []).filter(({ name }) => name === line || !hidden.has(name))
+  const commands = [...(current.commands ?? [])];
+  commands.push({ name: '/invite', description: 'Invite with full access' }, { name: '/drop', description: 'Remove a guest' });
+  return commands.filter(({ name }) => name === line || !hidden.has(name))
     .map(({ name, description }) => ({ name: description, description: name, value: name }));
 }
 
@@ -362,7 +385,47 @@ function argument(name, title) {
   return pick(title, { items: [], extra: value => value && { name: `Create “${value}”`, value }, accept: value => send(`${name} ${value}`) });
 }
 
+function guests(action, body = '', session = selected) {
+  return request(`/guests/${action}`, { method: 'POST', body }, session);
+}
+
+async function invite(label) {
+  const { name, expires, url, unavailable } = await guests('invite', label);
+  if (unavailable) return notify('Enable remote HTTPS access before inviting.', true);
+  const dialog = find('#invite-dialog');
+  find('#invite-title').textContent = `Invite ${name}`;
+  find('#invite-expiry').textContent = `Full workspace access · One use · Expires ${new Date(expires).toLocaleString()}`;
+  const link = find('#invite-url');
+  link.value = url;
+  message.blur();
+  dialog.onclose = () => {
+    link.value = '';
+    message.focus({ preventScroll: true });
+  };
+  find('#invite-copy').onclick = async () => {
+    await navigator.clipboard.writeText(link.value);
+    dialog.close();
+    notify('Invite link copied.');
+  };
+  open(dialog);
+  find('#invite-copy').focus();
+}
+
+async function drop(label) {
+  const session = selected;
+  async function remove(name) {
+    const { dropped } = await guests('drop', name, session);
+    notify(dropped ? `Dropped ${name}.` : `No guest named ${name}.`, !dropped);
+  }
+  if (label) return remove(label);
+  return pick('Drop guest', async () => ({
+    items: (await guests('list', '', session)).map(({ name, joined }) => ({ name, value: name, description: `Joined ${new Date(joined).toLocaleString()}` })),
+    empty: 'No guests have joined.', accept: remove,
+  }));
+}
+
 const local = {
+  '/invite': () => invite(), '/drop': () => drop(),
   '/new': newSession, '/switch': () => sessions(false), '/resume': () => sessions(true),
   '/fork': () => argument('/fork', 'Branch name'), '/project': () => argument('/project', 'Project name'),
   '/emit': () => pick('Trigger event', async () => {
@@ -411,6 +474,7 @@ const actions = {
   async copy(button) { button.setAttribute('aria-busy', 'true'); try { await navigator.clipboard.writeText(button.dataset.copy); notify('Copied.'); } finally { button.removeAttribute('aria-busy'); } },
 };
 const buttons = {
+  'invite-close': () => find('#invite-dialog').close(),
   'new-session': newSession,
   'stop-button': () => send('/cancel'),
   'close-sidebar': () => sidebar(false), 'sidebar-scrim': () => sidebar(false),
@@ -439,6 +503,20 @@ function emphasis(mark) {
 }
 
 message.onkeydown = event => {
+  if (event.key === 'Tab' && !event.shiftKey && !palette.completingGuest && /^\/drop(?:\s|$)/.test(book.text)) {
+    event.preventDefault();
+    palette.hide();
+    const text = book.text, session = selected;
+    const prefix = text.slice(5).trim().toLowerCase();
+    guests('list').then(items => {
+      if (session !== selected || book.text !== text) return;
+      const matches = items.filter(item => item.name.toLowerCase().startsWith(prefix));
+      if (matches.length === 1) book.command(`/drop ${matches[0].name}`);
+      else if (!matches.length) notify('No matching guests.');
+      else palette.completeGuest(matches, name => book.command(`/drop ${name}`));
+    });
+    return;
+  }
   if (event.isComposing || event.shiftKey || event.altKey) return;
   const shortcut = event.ctrlKey || event.metaKey;
   const key = event.key.toLowerCase();
@@ -556,8 +634,8 @@ async function cached(id) {
   });
 }
 async function initialSession() {
-  await claim();
-  return selected || await lastChat() || '';
+  const invited = await claim();
+  return invited || selected || await lastChat() || '';
 }
 
 function start() {

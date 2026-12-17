@@ -492,6 +492,16 @@ export function notebook(input, client, request, notify, changed) {
     if (start !== end) return { text: value.slice(start, end), end };
     if (draft) return { text: draft, end: offset };
     const row = page.anchor(start).row;
+    // Only send the user's insertion, not the surrounding assistant prose.
+    const leftAgent = row.chars.findLast(atom => atom.agent && atom.position <= start);
+    const rightAgent = row.chars.find(atom => atom.agent && atom.position > start);
+    if (leftAgent || rightAgent) {
+      const from = leftAgent?.position ?? row.start;
+      const end = rightAgent ? rightAgent.position - rightAgent.char.length : row.end;
+      const text = value.slice(from, end).trim().replace(/^<\s+/, '');
+      const { turn } = page.entries.get((leftAgent ?? rightAgent).entry);
+      return { text, end, turn };
+    }
     const before = value.slice(row.start, start);
     const line = directive(before);
     if (line && (start === row.end || value[start] === '\n')) return { text: line, end: start };

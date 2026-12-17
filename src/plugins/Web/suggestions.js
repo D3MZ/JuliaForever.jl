@@ -139,7 +139,9 @@ export function quickPick(open) {
 
 export function suggestions(input, run, view) {
   const menu = find('#suggestions'), list = listbox(input, menu);
+  let completingGuest = false;
   function hide() {
+    completingGuest = false;
     menu.hidden = true;
     list.clear();
   }
@@ -153,6 +155,7 @@ export function suggestions(input, run, view) {
     menu.classList.toggle('above', below < menu.offsetHeight && rect.top > below);
   }
   function complete() {
+    completingGuest = false;
     const left = input.value.slice(0, input.selectionStart);
     const line = left.slice(left.lastIndexOf('\n') + 1);
     if (/^\/[\w-]*$/.test(line) && (!input.value[left.length] || input.value[left.length] === '\n')) {
@@ -173,6 +176,11 @@ export function suggestions(input, run, view) {
   document.addEventListener('pointerdown', event => { if (!menu.contains(event.target)) hide(); });
   return {
     hide,
+    get completingGuest() { return completingGuest; },
+    completeGuest(guests, accept) {
+      completingGuest = true;
+      show(guests.map(({ name, joined }) => ({ name, value: name, description: new Date(joined).toLocaleString() })), accept);
+    },
     microphone() { show(view().commands.filter(item => ['/dictate', '/voice'].includes(item.value)), run, 'right'); },
     key(event) {
       if (menu.hidden) return false;

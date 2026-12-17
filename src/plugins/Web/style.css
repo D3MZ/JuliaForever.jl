@@ -194,3 +194,6 @@ dialog{color:var(--text);background:var(--bg);border:1px solid var(--border);pad
 .access-required h1{margin:0;font-size:20px;font-weight:550}
 .access-required p{color:var(--text-dim);font-size:14px}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+#invite-dialog { width: min(28rem, 92vw); }
+#invite-dialog .control-list { display: grid; gap: 1rem; }
+#invite-url { min-width: 0; width: 100%; padding: .6rem; color: inherit; background: transparent; border: 1px solid currentColor; border-radius: .5rem; }
