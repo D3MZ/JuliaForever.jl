@@ -415,7 +415,9 @@ export function notebook(input, client, request, changed) {
   }
 
   function literal(el, text, spans) {
-    el.textContent = text;
+    const node = el.firstChild;
+    if (node instanceof Text && !node.nextSibling) node.data = text;
+    else el.textContent = text;
     paint(el, text, spans);
     if (spans[0]?.start === 0 && /^[-*+] /.test(text)) {
       const mark = el.firstChild.firstChild;
@@ -432,12 +434,12 @@ export function notebook(input, client, request, changed) {
     ink.toggleAttribute('data-empty', !surface.value);
     ink.end = last.end - after.length + draft.length;
     if (!after.hidden) after.start = ink.end + 1;
-    ink.source = surface.value.slice(ink.start, ink.end);
+    ink.source = input.value.slice(ink.start - surface.offset, ink.end - surface.offset);
     const rows = before.hidden && after.hidden ? active : [excerpt(first, ink.start, ink.end)];
     literal(content, ink.source, authors(rows));
     caret();
     if (formattedCaret || document.activeElement !== input) read();
-    else preview.hidden = true;
+    else preview.toggleAttribute('hidden', true);
     stack();
     changed();
   }
