@@ -195,6 +195,8 @@ export class Page {
       const atom = stack.pop();
       const entries = replies.get(atom);
       if (entries) {
+        const source = this.entries.get(row.chars[0]?.entry);
+        atom.depth = source?.agent ? 1 + (this.turns.get(source.turn)?.depth ?? 0) : 0;
         atom.prompt = row;
         row.prompt = prompts.get(atom);
         replies.delete(atom);

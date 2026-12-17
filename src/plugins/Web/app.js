@@ -265,8 +265,8 @@ async function submit(event) {
   // gets its own run, with the quoted line and a reference to the original.
   const comment = passage.quote && !action && !text.startsWith('@');
   const source = comment && recipient(passage.turn);
-  const prompt = comment ? `${text}\n\n> ${passage.quote}${source ? ` (${source.name})` : ''}` : text;
-  const staged = drafts.stage(target, prompt);
+  const context = source ? `> ${source.name}: ${source.description}\n` : '';
+  const staged = drafts.stage(target, comment ? `${text}\n\n${context}> ${passage.quote}` : text);
   const anchor = book.stage(action, staged.files.length, passage);
   following = book.atEnd;
   controls();

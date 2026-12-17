@@ -308,17 +308,15 @@ export function notebook(input, client, request, notify, changed) {
       el.dataset.row = row.id;
       el.classList.add('writing', 'content-body');
       el.classList.toggle('passage', row.order > 1 && !row.chars[0]?.agent);
-      indent(el, row);
-      if (!el.parentNode && row.chars[0]?.agent) {
-        const entry = page.entries.get(row.chars[0].entry);
-        if (markers.get(page.turns.get(entry.turn)?.prompt.id)?.disabled) el.classList.add('arriving');
-      }
+      const parent = origin(row);
+      indent(el, parent);
+      if (!el.parentNode && row.chars[0]?.agent && markers.get(parent?.prompt.id)?.disabled) el.classList.add('arriving');
       el.style.order = row.order * 2;
       render(el, row);
       if (!el.parentNode) lines.append(el);
     }
     for (const el of old.values()) el.remove();
-    indent(editor, first);
+    indent(editor, origin(first));
     editor.style.order = first.order * 2;
     find('#live-call').style.order = editor.style.order;
     frame();
@@ -327,10 +325,14 @@ export function notebook(input, client, request, notify, changed) {
     place();
   }
 
-  function indent(el, row) {
+  function origin(row) {
     const entry = page.entries.get(row.chars[0]?.entry);
-    const source = page.turns.get(entry?.turn)?.prompt;
-    el.classList.toggle('annotation', Boolean(source?.chars[0]?.agent));
+    return page.turns.get(entry?.turn);
+  }
+
+  function indent(el, anchor) {
+    el.classList.toggle('annotation', Boolean(anchor?.depth));
+    if (anchor?.depth) el.style.setProperty('--depth', anchor.depth);
   }
 
   function literal(el, text, spans) {
@@ -378,7 +380,7 @@ export function notebook(input, client, request, notify, changed) {
       if (entry) origins.set(turn, entry.agent || !row ? entry.atoms.at(-2).row : row);
       const origin = origins.get(turn) ?? row;
       el.style.order = origin ? origin.order * 2 + 1 : '';
-      el.classList.toggle('annotation', Boolean(row?.chars[0]?.agent));
+      indent(el, anchor);
       el.hidden = Boolean(breaks.get(el.dataset.turn)?.deleted?.size);
       if (el.hidden) continue;
       const tools = el.querySelector(':scope > .tool-message');

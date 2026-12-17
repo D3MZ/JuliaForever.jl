@@ -42,8 +42,8 @@ function block(value::Markdown.Code)
 end
 
 function block(value::Markdown.List)
-    tag = Markdown.isordered(value) ? :ol : :ul
-    @htl("<$tag>$([@htl("<li>$(block(item))</li>") for item in value.items])</$tag>")
+    items = [@htl("<li>$(block(item))</li>") for item in value.items]
+    Markdown.isordered(value) ? @htl("<ol start=$(value.ordered)>$items</ol>") : @htl("<ul>$items</ul>")
 end
 
 function block(value::Markdown.Table)
@@ -121,7 +121,7 @@ richstream(text) = occursin(r"(?m)^[ \t]*(?:[-+>#]|\d+[.)])\s|[\n*`_\[|]", text)
 
 function webstreambody(text, session)
     prefix, tail = webreply(text, session; live=true)
-    isempty(prefix) && richstream(tail) ? (webmarkdown(tail), "") : (prefix, tail)
+    richstream(tail) ? ((prefix, webmarkdown(tail)), "") : (prefix, tail)
 end
 
 function webstreamcontent(text, session)
