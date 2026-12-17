@@ -1,5 +1,17 @@
 export const boundary = '\u2029';
 
+// Offsets inside a row survive edits to earlier rows.
+class Atom {
+  constructor(id, char, clock) {
+    this.id = id;
+    this.char = char;
+    this.clock = clock;
+    this.children = [];
+  }
+
+  get position() { return this.row.start + this.offset; }
+}
+
 // Replicated growable array. Journal text has stable character addresses too, so
 // editing a reply never rewrites the run or copies its contents into the edit log.
 export class Page {
@@ -13,7 +25,7 @@ export class Page {
   entries = new Map();
   deletions = new Map();
   history = [];
-  root = { id: '', children: [] };
+  root = new Atom('');
   atoms = new Map([['', this.root]]);
   rows = new Map();
 
@@ -25,7 +37,9 @@ export class Page {
 
   add({ id, turn, agent, text }) {
     const atoms = Array.from(boundary + text + boundary, (char, i) => {
-      const atom = { id: `${id}:${i}`, entry: id, char, agent, children: [] };
+      const atom = new Atom(`${id}:${i}`, char);
+      atom.entry = id;
+      atom.agent = agent;
       this.atoms.set(atom.id, atom);
       return atom;
     });
@@ -51,7 +65,7 @@ export class Page {
     return changed;
   }
 
-  apply(edit) {
+  apply(edit, added) {
     if (this.seen.has(edit.id)) return false;
     let parent = this.atoms.get(edit.after);
     if (edit.erase.length) {
@@ -71,7 +85,8 @@ export class Page {
     }
     let offset = 0;
     for (const char of edit.text) {
-      const atom = { char, id: `${edit.id}:${offset++}`, clock: edit.clock, children: [] };
+      const atom = new Atom(`${edit.id}:${offset++}`, char, edit.clock);
+      added?.push(atom);
       const siblings = parent.children;
       const before = siblings.findIndex(other => other.clock < atom.clock || other.clock === atom.clock && other.id < atom.id);
       siblings.splice(before < 0 ? siblings.length : before, 0, atom);
@@ -98,18 +113,17 @@ export class Page {
     }
     this.rows.clear();
     this.text = '';
-    this.chars = [];
-    this.anchors = new Map();
+    this.lines = [];
     const line = atom => {
       const row = { id: atom.id, start: this.text.length, order: this.rows.size + 1, chars: [] };
       this.rows.set(row.id, row);
+      this.lines.push(row);
       return row;
     };
     let row = line(this.root);
     const visit = (atom, anchor = false) => {
-      if (anchor) this.anchors.set(this.text.length, atom);
+      if (anchor) (row.anchors ??= []).push(atom);
       else if (!atom.deleted?.size) {
-        this.chars.push(atom);
         if (atom.char === boundary) {
           this.text += '\n';
           row = line(atom);
@@ -119,7 +133,7 @@ export class Page {
         }
       }
       atom.row = row;
-      atom.position = this.text.length;
+      atom.offset = this.text.length - row.start;
     };
     const stack = [this.root];
     function push(entry, bound) {
@@ -149,33 +163,70 @@ export class Page {
   }
 
   anchor(position) {
-    return this.anchors.get(position) ?? this.chars.findLast(atom => atom.position <= position) ?? this.root;
+    const row = this.lines.findLast(row => row.start <= position);
+    return row?.anchors?.findLast(atom => atom.position === position) ??
+      row?.chars.findLast(atom => atom.position <= position) ?? this.atoms.get(row?.id) ?? this.root;
   }
 
-  edit(after, erase, text, restore = null) {
+  record(after, erase, text, restore = null) {
     const edit = { after, erase, text, restore, turn: '', id: crypto.randomUUID(), clock: this.clock + 1,
       client: this.client, mobile: matchMedia('(pointer: coarse)').matches };
-    this.apply(edit);
+    const added = [];
+    this.apply(edit, added);
     this.pending.push(edit);
+    return added;
+  }
+
+  edit(after, erase, text) {
+    this.record(after, erase, text);
     this.layout();
     return this.atoms.get(this.caret);
   }
 
   replace(value, caret, history = false) {
     if (this.text === value) return;
-    const { chars } = this, next = Array.from(value);
+    const row = this.anchor(caret).row;
+    const delta = value.length - this.text.length;
+    const local = row.end + delta >= row.start &&
+      value.startsWith(this.text.slice(0, row.start)) && value.endsWith(this.text.slice(row.end));
+    const chars = local ? row.chars : this.lines.flatMap(line => line.order === 1 ? line.chars : [this.atoms.get(line.id), ...line.chars]);
+    const next = Array.from(local ? value.slice(row.start, row.end + delta) : value);
     let start = 0, end = chars.length, stop = next.length;
     const same = (atom, char) => (atom.char === boundary ? '\n' : atom.char) === char;
     while (start < end && chars[start].position <= caret && same(chars[start], next[start])) ++start;
     while (start < end && start < stop && same(chars[end - 1], next[stop - 1])) { --end; --stop; }
-    const after = this.anchor(chars[start - 1]?.position ?? 0);
+    const after = this.anchor(chars[start - 1]?.position ?? (local ? row.start : 0));
     const erase = chars.slice(start, end).map(atom => atom.id);
     const inserted = next.slice(start, stop).join('');
     // A native undo can restore a turn boundary or agent text, not just its spelling.
     const prior = this.history.at(-1);
     const restore = history && prior?.after === after.id && prior.text === inserted ? this.history.pop().id : null;
-    this.edit(after.id, erase, restore ? '' : inserted, restore);
+    const added = this.record(after.id, erase, restore ? '' : inserted, restore);
     if (erase.length) this.history.push({ id: this.pending.at(-1).id, after: after.id,
       text: chars.slice(start, end).map(a => a.char === boundary ? '\n' : a.char).join('') });
+
+    // Structural edits can reunite turns and change their anchors. A text edit
+    // only moves the suffix of this row and the origins of the following rows.
+    if (!local || restore || inserted.includes(boundary) || row.anchors?.at(-1).offset) this.layout();
+    else this.revise(row, start, end, added, value);
+  }
+
+  revise(row, start, end, added, value) {
+    const delta = value.length - this.text.length;
+    this.text = value;
+    row.end += delta;
+    row.text = value.slice(row.start, row.end);
+    row.chars = row.chars.slice(0, start).concat(added, row.chars.slice(end));
+    let offset = row.chars[start - 1]?.offset ?? 0;
+    for (let i = start; i < row.chars.length; ++i) {
+      const atom = row.chars[i];
+      offset += atom.char.length;
+      atom.row = row;
+      atom.offset = offset;
+    }
+    for (let i = row.order; i < this.lines.length; ++i) {
+      this.lines[i].start += delta;
+      this.lines[i].end += delta;
+    }
   }
 }
