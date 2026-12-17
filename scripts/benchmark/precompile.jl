@@ -66,16 +66,21 @@ function warmfrontend(path)
     host = JuliaForever.apphost(; path)
     model = JuliaForever.appterminal(host; launch=JuliaForever.Terminal)
     terminal = JuliaForever.settings(host).terminal
-    fps = terminal.fps
+    options = (; terminal.fps)
     # The registry chooses the frontend dynamically; injected replay I/O changes the keyword signature.
-    launch = (; model.bindings, model.events, model.web, describe=nothing, activity_style=Symbol(terminal.activity_style), model.mouse, model.performance.slice_events, fps)
+    launch = (; model.bindings, model.events, model.web, describe=nothing, activity_style=Symbol(terminal.activity_style), model.mouse, model.performance.slice_events)
     initial = JuliaForever.terminalview(JuliaForever.activesession(host))
-    precompile(Core.kwcall, (typeof(launch), typeof(JuliaForever.launchterminal), typeof(model.submit), typeof(initial)))
-    precompile(Core.kwcall, (typeof((; fps)), typeof(JuliaForever.appterminal), typeof(host)))
-    precompile(Core.kwcall, (typeof((; fps)), typeof(JuliaForever.terminalapp), typeof(model)))
+    precompile(merge, (typeof(launch), typeof(pairs(options))))
+    precompile(Core.kwcall, (typeof(merge(launch, options)), typeof(JuliaForever.launchterminal), typeof(model.submit), typeof(initial)))
+    precompile(Core.kwcall, (typeof(options), typeof(JuliaForever.appterminal), typeof(host)))
+    precompile(Core.kwcall, (typeof(options), typeof(JuliaForever.terminalapp), typeof(model)))
     size = @NamedTuple{rows::Int, cols::Int}
-    tty = @NamedTuple{io::IOStream, input::Base.TTY, tty_size::size, on_terminal::Nothing, on_stdout::typeof(identity), on_stderr::typeof(identity), fps::typeof(fps)}
+    tty = @NamedTuple{io::IOStream, input::Base.TTY, tty_size::size, on_terminal::Nothing, on_stdout::typeof(identity), on_stderr::typeof(identity), fps::typeof(options.fps)}
     precompile(Core.kwcall, (tty, typeof(JuliaForever.runterminal), typeof(model)))
+    precompile(Base.start_reading, (Base.TTY,))
+    precompile(bytesavailable, (Base.TTY,))
+    precompile(read, (Base.TTY, Type{UInt8}))
+    precompile(JuliaForever.Tachikoma.set_size!, (JuliaForever.Tachikoma.Terminal, size))
     precompile(JuliaForever.frames!, (typeof(model), JuliaForever.Tachikoma.Terminal, UInt64, Base.TTY, typeof(Ref(false))))
     close(host)
 end
@@ -110,6 +115,8 @@ mktempdir() do directory
         close(warmterminal(mktempdir(directory); web=false))
         root = mktempdir(directory)
         host = warmterminal(root; web=true)
+        # Restore plain and attachment-only conversations separately; mixed turn arrays specialize differently.
+        submit(host, "/new")
         icon = JuliaForever.store(hoststate(host).agent.plugins.assets, "icon.png", JuliaForever.WEBASSETS["icon-192.png"].content)
         wait(submit(host, UserMessage(AttachedMessage("Describe this icon", [icon]))))
         JuliaForever.appterminal(host; io=devnull, input=IOBuffer("/quit\r"), tty_size=(rows=36, cols=120), on_incident=nothing)
@@ -124,10 +131,13 @@ mktempdir() do directory
         performance = (; web_response_ms=defaults.performance.request_seconds * 1000)
         # Exercise production submission and journaling without starting model inference.
         limits = (; turns=zero(defaults.limits.turns))
-        for (enabled, repair) in ((false, nothing), (false, true), (true, true))
+        programs = ENV["PATH"]
+        for (enabled, repair, binaries) in ((false, nothing, programs), (false, true, ""), (false, true, programs), (true, true, programs))
             web = enabled ? (; https_origin="https://localhost", proxy_port=0) : (;)
             JuliaForever.saveapppreferences(path, protocol, (; model=defaults.app.models[protocol], defaults.theme, performance, limits, web, cloudflare=(; enabled)))
-            host = JuliaForever.apphost(; root, path, repair)
+            host = withenv("PATH" => binaries) do
+                JuliaForever.apphost(; root, path, repair)
+            end
             server = JuliaForever.appweb(host; port=0)
             try
                 url = JuliaForever.weburl(server)
