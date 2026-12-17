@@ -1,7 +1,7 @@
 const RPC_USAGE = """
 One JSON object per line. Example: {"id":1,"type":"prompt","message":"Review this project"}
 Responses: {id,type:"response",command,data}. A prompt returns {session,run,queued} before streaming.
-Events: {type:"event",session,run,kind,value}. Match run until finished {status,response}. EOF drains runs.
+Events: {type:"event",session,run,kind,value}. Match run until finished {status,response} or failed {status,error}. EOF drains runs.
 Commands: get_state, get_messages, get_tools, get_available_models, new_session [session], switch_session session,
           prompt message, abort [run], set_model model, set_thinking_level level, set_policy policy,
           answer question answer (text or 1-based choice from controls). Failures exit nonzero with diagnostics on stderr."""
@@ -29,12 +29,14 @@ function frame(handle, notice, ::Val{:finished})
     (; result.status, result.response)
 end
 
+frame(handle, notice, ::Val{:failed}) = (; status=notice.kind, error=notice.value)
+
 function publish!(rpc::RPC, notice, value)
     event = (; type=:event, notice.session, notice.run, notice.kind, value)
     lock(stream -> record(stream, event), rpc.output)
 end
 
-stream(rpc::RPC, handle, ::Val{:exec}) = wait(handle)
+stream(rpc::RPC, handle, ::Val{:exec}) = wait(handle.result)
 function stream(rpc::RPC, handle, mode)
     for notice in handle.events
         publish!(rpc, notice, frame(handle, notice, Val(notice.kind)))

@@ -146,8 +146,7 @@ function launch!(host, service, (job, chat)::Pair)
             addsession!(value, id, Session(id), chatsettings(desk, job.source))
         end
         handle = submit(host, id, UserMessage(job.prompt))
-        wait(handle)
-        status = string(runstate(handle))
+        status = string(fetch(handle.result).status)
         transaction!(service) do calendar
             index = findfirst(run -> run.chat == chat, calendar.history)
             item = calendar.history[index]

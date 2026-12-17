@@ -52,6 +52,8 @@ function execute!(rpc, mode::Union{Val{:exec},Val{:json}}, arguments, input, out
     result = fetch(handle.result)
     if mode === Val(:exec) && result.status === :complete
         println(output, result.response)
+    elseif result.status === :failed
+        println(stderr, result.error)
     end
     Int(result.status !== :complete)
 end
@@ -68,7 +70,7 @@ function launchcli(host::Host, mode=Val(:rpc), arguments=(); input=stdin, output
         end
         Threads.@spawn try
             status = execute!(rpc, mode, arguments, input, output)
-            foreach(wait, agents(hoststate(host)))
+            foreach(handle -> wait(handle.result), agents(hoststate(host)))
             status
         finally
             close(host)

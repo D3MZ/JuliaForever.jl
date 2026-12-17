@@ -75,6 +75,7 @@ preview(value, object, ::Nothing) = value
 preview(value, object, bytes::Int) = object
 preview(value::Union{AbstractString,AbstractChar,Symbol,Number,Nothing,Missing,NamedTuple,Tuple}, object, bytes::Int) = remaining(value, bytes) >= 0 && ncodeunits(tooloutput(value)) <= bytes ? value : object
 preview(value::Union{TextPage,ImagePage,ShellOutput,ShellImage,Asset}, object, bytes::Int) = value
+preview(value::ToolFailure, object, bytes::Int) = (; error=prefixbytes(value.error, bytes), ref=string(object))
 
 (code::CodeMode)(request) = withworkspace(scope -> evaluatecode(scope, request), code, request.session.id)
 

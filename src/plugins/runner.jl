@@ -80,7 +80,7 @@ struct RunHandle
 end
 
 lineage(session::Session) = session, false, Lockable(Dict{Symbol,RunHandle}()), ActionInbox()
-lineage(handle::RunHandle) = handle.initial, !istaskdone(handle.task), handle.children, handle.inbox
+lineage(handle::RunHandle) = handle.initial, !isready(handle), handle.children, handle.inbox
 
 function RunHandle(task, origin, id, input, control)
     initial, queued, children, inbox = lineage(origin)
@@ -103,8 +103,12 @@ struct Restoration{S,J}
     journal::J
 end
 
-Base.fetch(handle::RunHandle) = fetch(handle.task)
-Base.wait(handle::RunHandle) = wait(handle.task)
+Base.isready(handle::RunHandle) = isready(handle.result)
+function Base.fetch(handle::RunHandle)
+    wait(handle.result)
+    fetch(handle.task)
+end
+Base.wait(handle::RunHandle) = (fetch(handle); nothing)
 Base.put!(handle::RunHandle, result::ActionResult) = put!(handle.inbox, result)
 Base.put!(run::Run, result::ActionResult) = put!(run.handle, result)
 function stop!(handle::RunHandle)
@@ -194,7 +198,7 @@ function publish!(run::Run, session, commit::Commit)
     session
 end
 
-tracepoint(run, session, kind, fields=(;)) = rundiagnostic(logging(run.agent), session.id, run.handle.id, kind, fields)
+tracepoint(run, kind, fields=(;)) = rundiagnostic(logging(run.agent), run.handle.session, run.handle.id, kind, fields)
 
 execute(run, session, ::Infer) = inference(computer(run.agent), run, session)
 
@@ -203,7 +207,7 @@ function inferlocal(run, session, tools=toolcatalog(run.agent.capabilities))
     model = settings.model
     fields = (; model=model.model, protocol=model.protocol, thinking=model.thinking)
     started = time_ns()
-    tracepoint(run, session, :provider_started, fields)
+    tracepoint(run, :provider_started, fields)
     headers = plugins.authentication(settings.authentication)
     conversation_id = last(run.account.path)
     directory = workdir(get(plugins, :shell, nothing))
@@ -216,39 +220,49 @@ function inferlocal(run, session, tools=toolcatalog(run.agent.capabilities))
         plugins.provider(request, delta -> begin
             if !received
                 received = true
-                tracepoint(run, session, :provider_first_delta, (; duration_ms=elapsedms(started), kind=delta.kind))
+                tracepoint(run, :provider_first_delta, (; duration_ms=elapsedms(started), kind=delta.kind))
             end
             publish!(run, session, :delta, delta)
         end)
     end
-    tracepoint(run, session, :provider_finished, (; duration_ms=elapsedms(started), result_type=string(nameof(typeof(response)))))
+    tracepoint(run, :provider_finished, (; duration_ms=elapsedms(started), result_type=string(nameof(typeof(response)))))
     settings.prices === nothing ? priced(response, model, get(settings, :pricing, nothing), requested_at) : response
 end
 
 @nospecializeinfer function execute(run, session, @nospecialize(action::ExecuteTools))
-    pending = Task[]
-    calls = action.calls
+    calls, tools = action.calls, run.agent.capabilities
     tasks = Vector{Task}(undef, length(calls))
+    pending = Task[]
     for index in eachindex(tasks)
         call = calls[index]
-        tasks[index] = execute!(pending, run.agent.capabilities[call.name], run, session, call)
+        parallel = haskey(tools, call.name) && execution(tools[call.name]) isa ParallelTools
+        parallel || drain!(pending)
+        tasks[index] = submit(run.agent.scheduler, Job(executetool, run, session, call))
+        push!(pending, tasks[index])
+        parallel || drain!(pending)
     end
-    ToolsCompleted(ntuple(index -> fetch(tasks[index]), length(tasks)))
+    drain!(pending)
+    ToolsCompleted(ntuple(i -> toolresult(run, calls[i], tasks[i]), length(tasks)))
 end
 
-execute!(pending, capability::Capability, run, session, call) = execute!(pending, execution(capability), run, session, call)
-
-function execute!(pending, ::ParallelTools, run, session, call)
-    task = submit(run.agent.scheduler, Job(executetool, run, session, call))
-    push!(pending, task)
-    task
-end
-
-function execute!(pending, ::SequentialTools, run, session, call)
-    task = submit(run.agent.scheduler, Job(executetool, run, session, call; after=pending))
+# Tool ordering depends on completion, not success.
+function drain!(pending::Vector{Task})
+    foreach(task -> wait(task; throw=false), pending)
     empty!(pending)
-    wait(task)
-    task
+end
+
+diagnostic(exception) = sprint(showerror, exception; context=:limit => true)
+
+function toolresult(run, call, task)
+    if istaskfailed(task)
+        (; exception, backtrace) = last(current_exceptions(task))
+        failure = ToolFailure(diagnostic(exception), string.(stacktrace(backtrace)))
+        result = ToolResult(run, call, failure)
+        tracepoint(run, :tool_failed, (; call_id=call.id, tool=call.name, ref=string(result.value.object)))
+        result
+    else
+        fetch(task)
+    end
 end
 
 ToolResult(run::Run, call, value) = ToolResult(call.id, Output(run.agent.objects, value, resultbudget(run.agent.settings)))
@@ -256,7 +270,7 @@ ToolResult(run::Run, call, value) = ToolResult(call.id, Output(run.agent.objects
 function executetool(run, session, call)
     fields = (; call_id=call.id, tool=call.name)
     started = time_ns()
-    tracepoint(run, session, :tool_started, fields)
+    tracepoint(run, :tool_started, fields)
     invocation = parse(run.agent.capabilities[call.name], call.arguments)
     logger, sessionid, runid = logging(run.agent), session.id, run.handle.id
     trace = (kind, extra) -> rundiagnostic(logger, sessionid, runid, kind, (; fields..., extra...))
@@ -265,7 +279,7 @@ function executetool(run, session, call)
         decision === nothing ? perform(run, session, invocation, call.id) : decision
     end
     status, outcome = toolstatus(value, call)
-    tracepoint(run, session, status, (; fields..., duration_ms=elapsedms(started), outcome...))
+    tracepoint(run, status, (; fields..., duration_ms=elapsedms(started), outcome...))
     ToolResult(run, call, value)
 end
 
@@ -302,9 +316,10 @@ function realize(run, intent::ResultIntent, reply)
 end
 
 runresult(handle, event::FinalResponse) = RunResult(handle.id, handle.session, isactive(handle) ? :complete : :stopped, event.content, nothing)
+runresult(handle, event::Failure) = RunResult(handle.id, handle.session, :failed, nothing, eventtext(event))
 runresult(handle, ::Union{Event,Nothing}) = RunResult(handle.id, handle.session, :stopped, nothing, nothing)
 
-realize(run, ::StatusIntent, reply) = lock(children -> Tuple((; run=string(id), done=istaskdone(handle.task)) for (id, handle) in children), run.handle.children)
+realize(run, ::StatusIntent, reply) = lock(children -> Tuple((; run=string(id), done=isready(handle)) for (id, handle) in children), run.handle.children)
 
 drive(run::Run) = foldl((_, session) -> session, run; init=run.initial)
 
@@ -314,7 +329,10 @@ predecessor(::Session) = (; predecessor=nothing)
 predecessor(handle::RunHandle) = (; predecessor=handle.id)
 
 initialsession(session::Session) = session
-initialsession(handle::RunHandle) = fetch(handle)
+function initialsession(handle::RunHandle)
+    wait(handle.result)
+    handle.checkpoint[]
+end
 
 initialsession(session::Session, agent, ::Nothing) = session, costaccount(agent.journal)
 initialsession(source, agent, account) = initialsession(source), account[]
@@ -337,36 +355,33 @@ function execute!(handle::RunHandle, agent, source, funding, observe, driver)
     rundiagnostic(logger, session, id, :run_active, (; queued_ms=elapsedms(clock.scheduled), predecessor(previous)...))
     run = Run(agent, initial, account, handle, observe, skills(agent))
     publish!(run, initial, :account, account)
-    current = handle.checkpoint[] = driver(run)
-    outcome = isactive(handle) ? :complete : :stopped
-    tracepoint(run, current, :run_ended, (; outcome, duration_ms=elapsedms(clock.scheduled)))
-    publish!(run, current, :finished, current)
-    current
+    handle.checkpoint[] = driver(run)
 end
 
-function complete!(handle, onresult, event)
+function complete!(handle, agent, observe, onresult)
+    (; task, clock, session, id) = handle
+    wait(task; throw=false)
+    clock.finished[] = time_ns()
+    event = istaskfailed(task) ? RunFailure(diagnostic(last(current_exceptions(task)).exception)) : step(fetch(task).history)
     result = runresult(handle, event)
+    notice = result.status === :failed ? Notice(session, id, :failed, result.error) : Notice(session, id, :finished, handle.checkpoint[])
+    logger = logging(agent)
+    rundiagnostic(logger, session, id, :run_ended, (; outcome=result.status, duration_ms=elapsedms(clock.scheduled)))
+    lognotice(logger, notice)
+    emit!(handle, observe, notice)
     onresult(result)
     put!(handle.result, result)
 end
 
-function drive!(handle, agent, source, account, observe, onresult, driver)
-    session = try
-        execute!(handle, agent, source, account, observe, driver)
-    finally
-        handle.clock.finished[] = time_ns()
-    end
-    complete!(handle, onresult, step(session.history))
-    session
-end
-
 function submit(agent::Agent, source, input::Union{Event,Nothing}=nothing; id::Symbol=gensym(:run), control=(), observe=identity, account=nothing, onresult=identity, register=identity, driver=drive)
     ready = Channel{RunHandle}(1)
-    task = Threads.@spawn invokelatest(drive!, take!(ready), agent, source, account, observe, onresult, driver)
+    task = Threads.@spawn invokelatest(execute!, take!(ready), agent, source, account, observe, driver)
     previous = origin(source)
     handle = RunHandle(task, previous, id, input, control)
-    bind(handle.events, task)
-    bind(handle.result, task)
+    # Bind the streams to delivery, leaving the worker's native exception intact for fetch.
+    delivery = Threads.@spawn invokelatest(complete!, handle, agent, observe, onresult)
+    bind(handle.events, delivery)
+    bind(handle.result, delivery)
     register(handle)
     handoff!(previous)
     notice = Notice(handle.session, id, :started, handle)

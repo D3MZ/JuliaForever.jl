@@ -3,7 +3,7 @@ import Base: PersistentDict
 const RunQueues = PersistentDict{Symbol,Vector{RunHandle}}
 queue(state, id) = get(Vector{RunHandle}, state.runs, id)
 latest(state, id::Symbol, default=nothing) = last(get(state.runs, id, (default,)))
-pending(state, id) = Iterators.filter(handle -> !istaskdone(handle.task), queue(state, id))
+pending(state, id) = Iterators.filter(!isready, queue(state, id))
 
 mutable struct HostState
     @atomic value::NamedTuple
@@ -276,13 +276,10 @@ function agents(state)
 end
 
 function runstate(run)
-    done = istaskdone(run.task)
-    if istaskfailed(run.task)
-        :failed
+    if isready(run)
+        fetch(run.result).status
     elseif !isactive(run)
-        done ? :stopped : :stopping
-    elseif done
-        :complete
+        :stopping
     elseif run.queued && iszero(run.clock.started[])
         :queued
     else
