@@ -1,5 +1,7 @@
 see logs across harnesses on code style, preferences, or whenever you're missing context.
 
+Update the model prompt in `src/defaults.toml` before changing code for agent behavior. Prefer the persistent Julia workspace for computation, filtering, aggregation and tool composition. Reuse variables and stored objects, run independent computations concurrently with native tasks or the scheduler, and return only the evidence needed for the next decision. Delegate independent reasoning, not deterministic computation.
+
 Don't hardcode information if you can pull it from the API. Assume intelligent models, forward errors to them so they can respond do it within the harness, including fixing the harness itself and making a PR.
 
 All TUI work:
