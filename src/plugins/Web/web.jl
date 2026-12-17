@@ -91,7 +91,7 @@ webrecord(interface, notice, ::Val{:controls}) = webappend(interface, (; kind="c
 webrecord(interface, notice, ::Val{:provider}) = webappend(interface, (; kind="provider"))
 webrecord(interface, notice, ::Val{:navigate}) = webappend(interface, (; kind="navigate", client=notice.value, destination=string(notice.session)))
 webrecord(interface, notice, ::Val{:theme}) = webappend(interface, (; kind="theme"))
-webrecord(interface, notice, ::Val) = webappend(interface, noticeview(notice), notice)
+webrecord(interface, notice, kind::Val) = webappend(interface, noticeview(notice, kind), notice)
 
 function webobserve(interface, events::Channel)
     Threads.@spawn for notice in events

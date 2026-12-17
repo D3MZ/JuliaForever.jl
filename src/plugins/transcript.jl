@@ -12,9 +12,11 @@ function project!(views, source::Session, chat=source.id; status="")
     end
 end
 
+headline(view) = (view.status, view.lastreply, isempty(view.pending))
+
 function present!(views, previous, updated)
     views[updated.session] = updated
-    if updated.session !== updated.chat
+    if updated.session !== updated.chat && headline(previous) !== headline(updated)
         root = views[updated.chat]
         running = root.running + !isempty(updated.pending) - !isempty(previous.pending)
         lastreply = isempty(updated.lastreply) ? root.lastreply : updated.lastreply
@@ -71,17 +73,17 @@ present(snapshot, notice::Notice, kind::Val) = present(snapshot, kind, notice.va
 present(snapshot, ::Val{:snapshot}, session) = refreshview(snapshot, session, "Complete")
 function present!(views, notice::Notice{StreamDelta}, ::Val{:delta})
     snapshot = get(() -> project!(views, Session(notice.session), notice.chat), views, notice.session)
-    delta = notice.value
-    if delta.kind === :text
-        buffer = @something snapshot.buffer IOBuffer()
-        write(buffer, sanitize(delta.text))
-        # Fixed extent over the current Memory, not a live view of a growing vector.
-        streaming = StringView(view(buffer.data, 1:position(buffer)))
-        present!(views, snapshot, merge(snapshot, (; run=notice.run, buffer, streaming, status="Streaming")))
-    else
-        snapshot, snapshot
-    end
+    notice.value.kind === :text ? draft!(views, snapshot, notice) : (snapshot, snapshot)
 end
+
+function draft!(views, snapshot, notice)
+    buffer = @something snapshot.buffer IOBuffer()
+    write(buffer, sanitize(notice.value.text))
+    # Fixed extent over the current Memory, not a live view of a growing vector.
+    streaming = StringView(view(buffer.data, 1:position(buffer)))
+    present!(views, snapshot, merge(snapshot, (; run=notice.run, buffer, streaming, status="Streaming")))
+end
+
 present(snapshot, ::Val{:compaction}, status) = merge(snapshot, (; status, compaction=status))
 present(snapshot, ::Val{:tool_label}, value) = labelcard(snapshot, value)
 present(snapshot, ::Val{:status}, status) = merge(snapshot, (; status=string(status)))
