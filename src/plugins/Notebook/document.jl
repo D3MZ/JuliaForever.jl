@@ -2,8 +2,24 @@
 # Wrapping, UTF-16 indices and terminal cells never enter the edit log.
 const PARAGRAPH = '\u2029'
 
+struct Address
+    run::String
+    index::Int
+end
+
+function Base.parse(::Type{Address}, id)
+    if isempty(id)
+        Address("", 1)
+    else
+        run, offset = rsplit(id, ':'; limit=2)
+        Address(run, parse(Int, offset) + 1)
+    end
+end
+
+Base.string(a::Address) = isempty(a.run) ? "" : string(a.run, ':', a.index - 1)
+
 mutable struct Letter
-    const id::String
+    const address::Address
     const char::Char
     const clock::Int
     const source::Union{Nothing,NotebookEntry}
@@ -35,27 +51,36 @@ Base.getindex(row::PassageRow, column::Int) = iszero(column) ? row.head : row.ch
 spelling(row, columns=eachindex(row.chars)) = String([row.chars[i].char for i in columns])
 
 struct Insertion
-    client::UUID
+    client::Union{Nothing,UUID}
     added::Vector{Letter}
     erase::Vector{String}
 end
 
 mutable struct Page
     const root::Letter
-    const letters::Dict{String,Letter}
     const entries::Vector{Vector{Letter}}
     const turns::Dict{String,Letter}
     const origins::Dict{String,PassageRow}
     const boundaries::Dict{UUID,Letter}
-    const insertions::Dict{UUID,Insertion}
+    const insertions::Dict{String,Insertion}
     const rows::Vector{PassageRow}
     clock::Int
     version::Int
 end
 
 function Page()
-    root = Letter("", '\0', 0)
-    Page(root, Dict("" => root), Vector{Letter}[], Dict{String,Letter}(), Dict{String,PassageRow}(), Dict{UUID,Letter}(), Dict{UUID,Insertion}(), [PassageRow(root)], 0, 0)
+    root = Letter(Address("", 1), '\0', 0)
+    insertions = Dict("" => Insertion(nothing, [root], String[]))
+    Page(root, Vector{Letter}[], Dict{String,Letter}(), Dict{String,PassageRow}(), Dict{UUID,Letter}(), insertions, [PassageRow(root)], 0, 0)
+end
+
+Base.getindex(page::Page, a::Address) = page.insertions[a.run].added[a.index]
+Base.getindex(page::Page, id::AbstractString) = page[parse(Address, id)]
+Base.haskey(page::Page, edit::Inscription) = haskey(page.insertions, string(edit.id))
+
+function Base.get(page::Page, a::Address, default)
+    run = get(page.insertions, a.run, nothing)
+    isnothing(run) ? default : run.added[a.index]
 end
 
 function anchored(page, row, column)
@@ -69,21 +94,18 @@ function anchored(page, row, column)
     end
 end
 
-function letters!(page, id, text, clock, source=nothing)
-    chars = Vector{Letter}(undef, length(text))
-    for (i, char) in enumerate(text)
-        letter = Letter("$id:$(i-1)", char, clock, source)
-        chars[i] = page.letters[letter.id] = letter
-    end
-    chars
-end
+# Store one dictionary key per run. Materialize wire addresses only for edits
+# and cursor changes, never for the whole journal or every glyph in a paste.
+letters(id, text, clock, source=nothing) = [Letter(Address(id, i), char, clock, source) for (i, char) in enumerate(text)]
 
 function register!(page::Page, entries)
     count = length(page.entries)
     for entry in entries
-        if !haskey(page.letters, entry.id * ":0")
+        if !haskey(page.insertions, entry.id)
             text = string(PARAGRAPH, entry.text, PARAGRAPH)
-            push!(page.entries, letters!(page, entry.id, text, 0, entry))
+            added = letters(entry.id, text, 0, entry)
+            page.insertions[entry.id] = Insertion(nothing, added, String[])
+            push!(page.entries, added)
         end
     end
     count != length(page.entries)
@@ -92,7 +114,7 @@ end
 # Newer siblings precede older ones, with identical tie breaking on every replica.
 function attach!(parent::Letter, letter::Letter)
     previous, next = nothing, parent.child
-    while !isnothing(next) && (next.clock, next.id) > (letter.clock, letter.id)
+    while !isnothing(next) && (next.clock, next.address.run) > (letter.clock, letter.address.run)
         previous, next = next, next.sibling
     end
     letter.sibling = next
@@ -105,7 +127,7 @@ end
 
 # A full insertion has a UUID address. Only a partial range needs scalar
 # addresses. Undoing a paste therefore costs one address, not one per glyph.
-targets(page, id) = occursin(':', id) ? (page.letters[id],) : page.insertions[UUID(id)].added
+targets(page, id) = occursin(':', id) ? (page[id],) : page.insertions[id].added
 
 function mark!(page, ids, delta)
     for id in ids, letter in targets(page, id)
@@ -114,9 +136,9 @@ function mark!(page, ids, delta)
 end
 
 function apply!(page::Page, edit::Inscription)
-    parent = page.letters[edit.after]
+    parent = page[edit.after]
     mark!(page, edit.erase, 1)
-    isnothing(edit.restore) || mark!(page, page.insertions[edit.restore].erase, -1)
+    isnothing(edit.restore) || mark!(page, page.insertions[string(edit.restore)].erase, -1)
     if !isempty(edit.turn)
         if startswith(edit.turn, "before:")
             page.turns[chopprefix(edit.turn, "before:")] = parent
@@ -124,13 +146,14 @@ function apply!(page::Page, edit::Inscription)
             page.turns[edit.turn] = page.boundaries[edit.client]
         end
     end
-    added = letters!(page, string(edit.id), edit.text, edit.clock)
+    id = string(edit.id)
+    added = letters(id, edit.text, edit.clock)
     for letter in added
         attach!(parent, letter)
         letter.char == PARAGRAPH && (page.boundaries[edit.client] = letter)
         parent = letter
     end
-    page.insertions[edit.id] = Insertion(edit.client, added, edit.erase)
+    page.insertions[id] = Insertion(edit.client, added, edit.erase)
     page.clock = max(page.clock, edit.clock)
     added
 end
@@ -175,7 +198,7 @@ function layout!(page::Page)
             append!(stack, pop!(replies, letter))
         else
             source = letter.source
-            if letter === page.root || (!isnothing(source) && endswith(letter.id, ":0") && !haskey(page.turns, source.turn))
+            if letter === page.root || (!isnothing(source) && letter.address.index == 1 && !haskey(page.turns, source.turn))
                 push!(last(rows).anchors, letter)
                 letter.row, letter.column = length(rows), length(last(rows))
             else
@@ -196,8 +219,8 @@ end
 function mergepage!(page, entries, edits)
     changed = register!(page, entries)
     for edit in edits
-        if !haskey(page.insertions, edit.id)
-            parent = page.letters[edit.after]
+        if !haskey(page, edit)
+            parent = page[edit.after]
             if !changed && isempty(edit.erase) && edit.clock > page.clock
                 record!(page, edit, parent, parent)
             else

@@ -173,7 +173,7 @@ function drawcursors!(model, buffer, paper, viewport)
     colors = (palette.accent, palette.warning, palette.success, palette.secondary)
     localpos = coordinate(paper, author.caret)
     for (id, anchor) in model.client.peers
-        letter = get(author.page.letters, anchor, nothing)
+        letter = get(author.page, anchor, nothing)
         if !isnothing(letter)
             line, x = coordinate(paper, letter)
             color = colors[1 + Int(id.value % length(colors))]

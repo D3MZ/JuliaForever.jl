@@ -11,7 +11,7 @@ function revise!(writer::Writer, turn)
 end
 
 function ismine(writer, letter)
-    isnothing(letter.source) && writer.page.insertions[UUID(first(eachsplit(letter.id, ':')))].client == writer.client
+    writer.page.insertions[letter.address.run].client == writer.client
 end
 
 function clearpassage!(author)
@@ -28,9 +28,9 @@ function Base.replace!(writer::Writer, text)
     left, right = selection(writer)
     if !isempty(text) || isselected(writer)
         turn = writer.page.rows[left.row].prompt
-        erase = [letter.id for letter in selectedletters(writer.page, left, right)]
+        erase = [string(letter.address) for letter in selectedletters(writer.page, left, right)]
         after = anchored(writer.page, location(left)...)
-        edit = inscription(writer, after.id, erase, text)
+        edit = inscription(writer, string(after.address), erase, text)
         point!(writer, record!(writer.page, edit, after, right))
         push!(writer.pending, edit)
         empty!(writer.redo)
@@ -47,12 +47,12 @@ function invert!(writer, from, to)
         prior = pop!(from)
         page = writer.page
         erase = isempty(prior.text) ? String[] : [string(prior.id)]
-        isnothing(prior.restore) || append!(erase, page.insertions[prior.restore].erase)
+        isnothing(prior.restore) || append!(erase, page.insertions[string(prior.restore)].erase)
         restore = isempty(prior.erase) ? nothing : prior.id
         edit = inscription(writer, prior.after, erase, "", restore)
         apply!(page, edit)
         layout!(page)
-        point!(writer, isnothing(restore) ? page.letters[prior.after] : last(targets(page, last(prior.erase))))
+        point!(writer, isnothing(restore) ? page[prior.after] : last(targets(page, last(prior.erase))))
         push!(writer.pending, edit)
         push!(to, edit)
         revise!(writer, paragraph(writer).prompt)
@@ -63,11 +63,11 @@ end
 function stage!(writer, stop)
     row = writer.page.rows[stop.row]
     left = stop.column
-    erase = left < length(row) && isnewline(row[left+1]) ? [row[left+1].id] : String[]
+    erase = left < length(row) && isnewline(row[left+1]) ? [string(row[left+1].address)] : String[]
     after = anchored(writer.page, location(stop)...)
-    edit = inscription(writer, after.id, erase, string(PARAGRAPH))
+    edit = inscription(writer, string(after.address), erase, string(PARAGRAPH))
     anchor = record!(writer.page, edit, after, stop)
     push!(writer.pending, edit)
     point!(writer, anchor)
-    anchor.id
+    string(anchor.address)
 end

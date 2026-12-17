@@ -424,7 +424,7 @@ export function notebook(input, client, request, changed) {
       const origin = origins.get(turn) ?? row;
       el.style.order = origin ? origin.order * 2 + 1 : '';
       indent(el, anchor);
-      el.hidden = Boolean((anchor ?? page.journalBreaks.get(turn))?.deleted?.size);
+      el.hidden = Boolean((anchor ?? page.journalBreaks.get(turn))?.deleted);
       if (el.hidden) continue;
       const tools = el.querySelector(':scope > .tool-message');
       if (row) {
@@ -459,7 +459,7 @@ export function notebook(input, client, request, changed) {
       const items = activity.get(id);
       const active = running.has(id);
       const fold = items && complete.has(id) && !active;
-      const atom = page.atoms.get(id);
+      const atom = page.atom(id);
       const open = expanded.has(atom);
       for (const item of items ?? []) item.hidden = fold && !open;
       let marker = markers.get(id);
@@ -617,7 +617,7 @@ export function notebook(input, client, request, changed) {
       const showLocal = formattedCaret && !preview.hidden && document.activeElement === input;
       if (!showLocal) local.remove();
       for (const cursor of showLocal ? [local, ...peers.values()] : peers.values()) {
-        const atom = cursor === local ? { row: first, position: input.selectionStart } : page.atoms.get(cursor.anchor);
+        const atom = cursor === local ? { row: first, position: input.selectionStart } : page.atom(cursor.anchor);
         if (!atom?.row) { cursor.remove(); continue; }
         const pos = atom.position;
         let el;
@@ -689,7 +689,7 @@ export function notebook(input, client, request, changed) {
       page.layout();
       offset = slash.position;
       if (initial && bookmark) {
-        const position = id => page.atoms.get(id).position;
+        const position = id => page.atom(id).position;
         display(position(bookmark.start), position(bookmark.end), bookmark.direction);
         if (bookmark.focused) input.focus({ preventScroll: true });
       } else if (initial) display(page.text.length);
@@ -913,7 +913,7 @@ export function notebook(input, client, request, changed) {
     },
     reject(session, anchor) {
       const book = pages.get(session);
-      if (book.starting.delete(book.atoms.get(anchor)) && book === page) place();
+      if (book.starting.delete(book.atom(anchor)) && book === page) place();
     },
     key(event) {
       if (event.key !== 'Escape') return false;

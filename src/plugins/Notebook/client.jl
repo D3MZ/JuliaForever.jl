@@ -5,7 +5,7 @@ mutable struct NotebookClient{J}
     const writers::Dict{Symbol,Writer}
     const heartbeat::Int
     const lifetime::Int
-    const peers::Dict{UUID,String}
+    const peers::Dict{UUID,Address}
     presence::Int
     sent::Union{Nothing,Letter}
     renew::Int
@@ -13,7 +13,7 @@ end
 
 function NotebookClient(notebook, journal, settings)
     NotebookClient(notebook, journal, uuid4(), Dict{Symbol,Writer}(), settings.heartbeat_seconds, settings.caret_seconds,
-        Dict{UUID,String}(), 0, nothing, 0)
+        Dict{UUID,Address}(), 0, nothing, 0)
 end
 
 function writer!(entries, client::NotebookClient, session)
@@ -38,7 +38,7 @@ function sync!(entries, client::NotebookClient, writer, refresh)
     notebook = client.notebook
     now = epoch()
     if client.sent !== writer.caret || now >= client.renew
-        move!(notebook, client.id, writer.session, writer.caret.id, client.lifetime)
+        move!(notebook, client.id, writer.session, string(writer.caret.address), client.lifetime)
         client.sent = writer.caret
         client.renew = now + client.heartbeat
     end
@@ -48,7 +48,7 @@ function sync!(entries, client::NotebookClient, writer, refresh)
             empty!(client.peers)
             for (id, caret) in presence.clients
                 if id != client.id && caret.session == writer.session
-                    client.peers[id] = caret.anchor
+                    client.peers[id] = parse(Address, caret.anchor)
                 end
             end
             client.presence = presence.revision
@@ -57,7 +57,7 @@ function sync!(entries, client::NotebookClient, writer, refresh)
         if length(log) != writer.revision
             batch = log[writer.revision+1:end]
             writer.revision = length(log)
-            filter!(edit -> !haskey(writer.page.insertions, edit.id), batch)
+            filter!(edit -> !haskey(writer.page, edit), batch)
         end
     end
     if refresh || !isnothing(edits) && !isempty(edits)
@@ -69,7 +69,7 @@ function sync!(entries, client::NotebookClient, writer, refresh)
 end
 
 function requiresentry(page, edit)
-    missing(id) = startswith(id, "message-") && !haskey(page.letters, id)
+    missing(id) = startswith(id, "message-") && !haskey(page.insertions, parse(Address, id).run)
     missing(edit.after) || any(missing, edit.erase)
 end
 

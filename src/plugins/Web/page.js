@@ -2,13 +2,15 @@ export const boundary = '\u2029';
 
 // Offsets inside a row survive edits to earlier rows.
 class Atom {
-  constructor(id, char, clock) {
-    this.id = id;
+  constructor(run, index, char, clock) {
+    this.run = run;
+    this.index = index;
     this.char = char;
     this.clock = clock;
-    this.children = [];
+    this.deleted = 0;
   }
 
+  get id() { return this.run && this.run + ':' + this.index; }
   get position() { return this.row.start + this.offset; }
 }
 
@@ -36,7 +38,6 @@ export class Page {
   undo = [];
   redo = [];
   root = new Atom('');
-  atoms = new Map([['', this.root]]);
   rows = new Map();
 
   constructor(session, client) {
@@ -85,24 +86,24 @@ export class Page {
       }
     }
     const after = this.anchor(position).id;
-    const added = this.record(after, erase, text);
+    this.record(after, erase, text);
     this.layout();
     const id = this.pending.at(-1).id;
-    this.inverse = { id, after, restore: erase.length ? id : null, erase: added.map(atom => atom.id) };
+    this.inverse = { id, after, restore: erase.length ? id : null, erase: text ? [id] : [] };
     return { undo: id, total: this.lines.length };
   }
 
   add({ id, turn, agent, text }) {
     this.snapshot = this.inverse = null;
     const atoms = Array.from(boundary + text + boundary, (char, i) => {
-      const atom = new Atom(`${id}:${i}`, char);
+      const atom = new Atom(id, i, char);
       atom.entry = id;
       atom.agent = agent;
-      this.atoms.set(atom.id, atom);
       return atom;
     });
     const entry = { turn, agent, atoms, text };
     this.entries.set(id, entry);
+    this.insertions.set(id, { added: atoms });
     if (!this.journalBreaks.has(turn)) this.journalBreaks.set(turn, atoms.at(-1));
     return entry;
   }
@@ -124,20 +125,26 @@ export class Page {
     return changed;
   }
 
-  targets(id) {
-    return id.includes(':') ? [this.atoms.get(id)] : this.insertions.get(id).added;
+  atom(id) {
+    if (!id) return this.root;
+    const colon = id.lastIndexOf(':');
+    return this.insertions.get(id.slice(0, colon))?.added[id.slice(colon + 1)];
   }
 
-  apply(edit, added = []) {
-    if (this.insertions.has(edit.id)) return false;
+  targets(id) {
+    return id.includes(':') ? [this.atom(id)] : this.insertions.get(id).added;
+  }
+
+  apply(edit) {
+    if (this.insertions.has(edit.id)) return;
     this.snapshot = this.inverse = null;
-    let parent = this.atoms.get(edit.after);
+    let parent = this.atom(edit.after);
     for (const id of edit.erase) {
-      for (const atom of this.targets(id)) (atom.deleted ??= new Set()).add(edit.id);
+      for (const atom of this.targets(id)) ++atom.deleted;
     }
     if (edit.restore) {
       for (const id of this.insertions.get(edit.restore).erase) {
-        for (const atom of this.targets(id)) atom.deleted.delete(edit.restore);
+        for (const atom of this.targets(id)) --atom.deleted;
       }
     }
     if (edit.turn) {
@@ -145,21 +152,24 @@ export class Page {
       if (edit.turn.startsWith('before:')) this.turns.set(edit.turn.slice(7), parent);
       else this.turns.set(edit.turn, this.boundaries.get(edit.client));
     }
-    let offset = 0;
+    const added = [];
     for (const char of edit.text) {
-      const atom = new Atom(`${edit.id}:${offset++}`, char, edit.clock);
+      const atom = new Atom(edit.id, added.length, char, edit.clock);
       added.push(atom);
-      const siblings = parent.children;
-      const before = siblings.findIndex(other => other.clock < atom.clock || other.clock === atom.clock && other.id < atom.id);
-      siblings.splice(before < 0 ? siblings.length : before, 0, atom);
-      this.atoms.set(atom.id, atom);
+      let previous, next = parent.child;
+      while (next && (next.clock > atom.clock || next.clock === atom.clock && next.run > atom.run)) {
+        previous = next;
+        next = next.sibling;
+      }
+      atom.sibling = next;
+      if (previous) previous.sibling = atom;
+      else parent.child = atom;
       if (char === boundary) this.boundaries.set(edit.client, atom);
       parent = atom;
     }
     this.insertions.set(edit.id, { added, erase: edit.erase });
     this.clock = Math.max(this.clock, edit.clock);
-    this.caret = parent.id;
-    return true;
+    return added;
   }
 
   // Lay out each completed answer immediately before its submission break.
@@ -185,7 +195,7 @@ export class Page {
     let row = line(this.root);
     const visit = (atom, anchor = false) => {
       if (anchor) (row.anchors ??= []).push(atom);
-      else if (!atom.deleted?.size) {
+      else if (!atom.deleted) {
         if (atom.char === boundary) {
           this.text += '\n';
           row = line(atom);
@@ -217,7 +227,8 @@ export class Page {
         for (let i = entries.length - 1; i >= 0; --i) push(entries[i], true);
       } else {
         visit(atom, atom === this.root || atom.anchor);
-        for (let i = atom.children.length - 1; i >= 0; --i) stack.push(atom.children[i]);
+        if (atom.sibling) stack.push(atom.sibling);
+        if (atom.child) stack.push(atom.child);
       }
     }
     for (const row of this.rows.values()) {
@@ -229,22 +240,21 @@ export class Page {
   anchor(position) {
     const row = this.lines.findLast(row => row.start <= position);
     return row?.anchors?.findLast(atom => atom.position === position) ??
-      row?.chars.findLast(atom => atom.position <= position) ?? this.atoms.get(row?.id) ?? this.root;
+      row?.chars.findLast(atom => atom.position <= position) ?? this.atom(row?.id);
   }
 
   record(after, erase, text, restore = null) {
     const edit = { after, erase, text, restore, turn: '', id: crypto.randomUUID(), clock: this.clock + 1,
       client: this.client, mobile: matchMedia('(pointer: coarse)').matches };
-    const added = [];
-    this.apply(edit, added);
+    const added = this.apply(edit);
     this.pending.push(edit);
     return added;
   }
 
   edit(after, erase, text) {
-    this.record(after, erase, text);
+    const added = this.record(after, erase, text);
     this.layout();
-    return this.atoms.get(this.caret);
+    return added.at(-1) ?? this.atom(after);
   }
 
   // A remote merge replaces the textarea's value and clears native undo.
@@ -260,7 +270,7 @@ export class Page {
       this.layout();
       const edit = this.pending.at(-1);
       to.push(edit);
-      const caret = restore ? this.targets(prior.erase.at(-1)).at(-1) : this.atoms.get(prior.after);
+      const caret = restore ? this.targets(prior.erase.at(-1)).at(-1) : this.atom(prior.after);
       if (caret.row.prompt) this.revisions.set(edit, { turn: caret.row.prompt.turn, text: prompt(caret.row) });
       return caret.position;
     }
@@ -272,7 +282,7 @@ export class Page {
     const delta = value.length - this.text.length;
     const local = row.end + delta >= row.start &&
       value.startsWith(this.text.slice(0, row.start)) && value.endsWith(this.text.slice(row.end));
-    const chars = local ? row.chars : this.lines.flatMap(line => line.order === 1 ? line.chars : [this.atoms.get(line.id), ...line.chars]);
+    const chars = local ? row.chars : this.lines.flatMap(line => line.order === 1 ? line.chars : [this.atom(line.id), ...line.chars]);
     const next = Array.from(local ? value.slice(row.start, row.end + delta) : value);
     let start = 0, end = chars.length, stop = next.length;
     const same = (atom, char) => (atom.char === boundary ? '\n' : atom.char) === char;
