@@ -107,9 +107,9 @@ export class Page {
     return entry;
   }
 
-  register(messages) {
+  register(rows) {
     let changed = false;
-    for (const el of messages.children) {
+    for (const el of rows) {
       const { id, turn } = el.dataset;
       const article = el.querySelector(':scope > [data-message-type]');
       if (!article || this.entries.get(id)?.body) continue;

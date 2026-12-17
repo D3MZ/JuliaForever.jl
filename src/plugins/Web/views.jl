@@ -325,6 +325,7 @@ end
 
 webfilters(choice) = [@htl("<button aria-pressed=$(string(name == choice)) data-action='filter' data-filter=$name>$name</button>") for name in ("All", "Enabled", "Disabled")]
 
+totals(usage) = NamedTuple{keys(EMPTYUSAGE)}(usage)
 webusage(::Nothing) = ""
 function webusage(usage)
     cached = usage.cached > 0 ? " · $(usage.cached) cached" : ""
@@ -355,7 +356,7 @@ function webviews(snapshot; componentquery="", componentfilter="All")
         "component-count" => length(snapshot.components), "session-count" => length(snapshot.sessions), "catalogue-total" => length(snapshot.components),
         "enabled-count" => "$(count(component -> component.enabled, snapshot.components)) enabled",
     )
-    (; active=selected.id, running=webisrunning(selected.status), usage=webusage(get(selected, :usage, nothing)), title, model=snapshot.model, timeline, streaming, commands, targets=get(selected, :targets, ()), now_ms=time_ns() ÷ 10^6,
+    (; active=selected.id, running=webisrunning(selected.status), usage=webusage(get(selected, :usage, nothing)), totals=get(selected, :usage, nothing), title, model=snapshot.model, timeline, streaming, commands, targets=get(selected, :targets, ()), now_ms=time_ns() ÷ 10^6,
         screen=get(snapshot, :screen, false), assets=get(snapshot, :assets, false), interactions=get(snapshot, :interactions, ()), patches=Dict(id => html(content) for (id, content) in patches))
 end
 

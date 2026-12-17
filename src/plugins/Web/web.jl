@@ -279,15 +279,15 @@ function respond(interface, ::Val{:GET}, route::Union{Val{:view},Val{:notebook}}
     book = (route === Val(:notebook) || haskey(query, "notebook")) && haskey(interface.targeted, :host)
     started, cursor, changes = webbatch(interface, offset, waiting, selected, revision, presence) do cursor, events, dropped
         started = time_ns()
-        delta = waiting && !book && !isempty(selected) && iszero(dropped) && offset <= cursor && all(event -> event.kind in ("delta", "account"), events)
-        started, cursor, delta ? webchanges(interface, selected, events, revision) : nothing
+        incremental = waiting && !book && !isempty(selected) && iszero(dropped) && offset <= cursor
+        started, cursor, incremental ? webchanges(interface, selected, events, revision, haskey(query, "turns")) : nothing
     end
     view = if book
         fetch(Threads.@spawn notebook(interface, selected))
     elseif isnothing(changes)
         webfullview(interface, selected, query, offset, revision)
     else
-        webdeltaview(selected, cursor, changes...)
+        changes(selected, cursor)
     end
     if !isnothing(presence)
         peers = lock(interface.condition) do
@@ -305,11 +305,18 @@ function respond(interface, ::Val{:GET}, route::Union{Val{:view},Val{:notebook}}
     response
 end
 
-function webchanges(interface, selected, events, revision)
-    text = [event for event in events if event.kind == "delta" && event.chat == selected && event.value.kind == "text"]
-    drafts = Dict(id => draft for id in unique(event.session for event in text) for draft in (interface.projections[Symbol(id)].streaming,) if richstream(draft))
-    text, drafts, pagechanges(interface, selected, revision)
+function webchanges(interface, selected, events, revision, turns)
+    if all(event -> event.kind in ("delta", "account"), events)
+        text = [event for event in events if event.kind == "delta" && event.chat == selected && event.value.kind == "text"]
+        drafts = Dict(id => draft for id in unique(event.session for event in text) for draft in (interface.projections[Symbol(id)].streaming,) if richstream(draft))
+        page = pagechanges(interface, selected, revision)
+        (id, cursor) -> webdeltaview(id, cursor, text, drafts, page)
+    elseif turns && haskey(interface.targeted, :workspace) && all(event -> isturn(event, selected), events)
+        turnchanges(interface, selected, events, revision)
+    end
 end
+
+isturn(event, chat) = event.kind in ("started", "account", "delta", "commit", "usage", "tool_label", "finished", "failed", "compaction") && event.chat == chat && event.session != chat
 
 function webfullview(interface, selected, query, offset, revision)
     frame = Threads.@spawn begin

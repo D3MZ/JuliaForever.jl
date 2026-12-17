@@ -112,8 +112,37 @@ function restoreScroll() {
   transcript.scrollTop = following ? transcript.scrollHeight : bookmark.top;
 }
 
+const usages = new Map();
+function applyTurns(view) {
+  cursor = view.cursor;
+  for (const target of view.targets) if (!usages.has(target.id)) current.targets.push(target);
+  for (const { id, usage } of view.updates) {
+    pendingDelta.delete(id);
+    const previous = usages.get(id);
+    for (const key of ['input', 'output', 'cached']) current.totals[key] += usage[key] - (previous?.[key] ?? 0);
+    usages.set(id, usage);
+  }
+  const { input, output, cached } = current.totals;
+  const usage = input + output ? `${input} in · ${output} out${cached ? ` · ${cached} cached` : ''}` : '';
+  Object.assign(current, { running: view.running, title: view.title, usage });
+  document.title = find('#session-title').textContent = view.title;
+  find('#announcements').textContent = view.announcement;
+  patches.delete('session-title');
+  patches.delete('announcements');
+  find('#sessions [aria-current="true"]').outerHTML = view.session;
+  patches.delete('sessions');
+  filterSessions();
+  book.apply({ ...view, usage }, expires, null, screen.update(view));
+  controls();
+  scrolldown();
+  cachePage(false);
+}
+
 function apply(view) {
   if ('delta' in view) { applyDelta(view); return; }
+  if (view.updates) { applyTurns(view); return; }
+  usages.clear();
+  for (const target of view.targets ?? []) if (target.usage) usages.set(target.id, target.usage);
   if (find('#cached')) { find('#cached').remove(); patches.clear(); }
   const switched = view.active !== current.active, opened = Boolean(current.entries);
   const initial = current.active === undefined;
@@ -169,7 +198,10 @@ function viewpath(waiting = false, bootstrap = false) {
   const query = new URLSearchParams({ components: find('#component-search').value, filter });
   query.set('revision', book.revision(selected));
   query.set('presence', book.presence(selected));
-  if (waiting) query.set('wait', 'true');
+  if (waiting) {
+    query.set('wait', 'true');
+    query.set('turns', 'true');
+  }
   return `/view${bootstrap ? '' : `/${cursor}`}?${query}`;
 }
 

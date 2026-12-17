@@ -77,7 +77,7 @@ function webslot(state, session, workspace)
     id, entries = jsonview(session)
     files = Dict(index => attached for (index, event) in enumerate(events(session)) for attached in (attachments(event),) if !isempty(attached))
     display = workspace === nothing ? nothing : scene(workspace, session.id)
-    (; id, title=webtitle(entries, id), events=entries, files, display, status=sessionstatus(handle), run=sessionrun(handle), pending=ids)
+    (; id, title=webtitle(entries, id), events=entries, files, display, status=sessionstatus(handle), run=sessionrun(handle), pending=ids, usage=usage(state.agent, session.history))
 end
 
 function webthread(state, thread, workspace)
@@ -93,8 +93,13 @@ function descendants(turn)
     Iterators.flatmap(child -> Iterators.flatten(((child,), descendants(child))), get(turn, :threads, ()))
 end
 
+function webtarget(index, id, title, usage)
+    name = "@$(messageid(index))"
+    (; name, description=title, value=name, id, peer=false, usage)
+end
+
 function webtargets(turns, peers)
-    messages = ((; name="@$(messageid(i))", description=turn.title, value="@$(messageid(i))", id=turn.id, peer=false) for (i, turn) in enumerate(turns))
+    messages = (webtarget(i, turn.id, turn.title, turn.usage) for (i, turn) in enumerate(turns))
     threads = ((; name="@$(child.id)", description=child.status, value="@$(child.id)", id=child.id, peer=false) for turn in turns for child in descendants(turn))
     computers = ((; name="@$id", description=endpoint, value="@$id", id, peer=true) for (id, endpoint) in peers)
     collect(Iterators.flatten((threads, computers, messages)))
@@ -108,8 +113,52 @@ function webconversation(state, session, workspace)
     slots = Iterators.flatten((turns, Iterators.flatmap(descendants, turns)))
     pending = collect(String, Iterators.flatten((view.pending, (id for slot in slots for id in slot.pending))))
     status = isempty(turns) ? view.status : (isempty(pending) ? "Complete" : (any(slot -> slot.status == "Running", slots) ? "Running" : "Stopping"))
-    history = collect(Event, Iterators.flatmap(events, Iterators.flatten(((session,), prompts))))
-    merge(view, (; turns, targets, pending, status, usage=usage(state.agent, history)))
+    total = foldl(turns; init=view.usage) do sum, turn
+        (; map(+, totals(sum), totals(turn.usage))..., cost=addcost(sum.cost, turn.usage.cost))
+    end
+    merge(view, (; turns, targets, pending, status, usage=total))
+end
+
+# The projection and the feed cursor are captured together. HTML generation never
+# holds the producer lock, and a turn cannot observe a newer token mid-render.
+function turnchanges(interface, selected, events, revision)
+    state = hoststate(interface.targeted.host)
+    chat = Symbol(selected)
+    ids = unique(Symbol(event.session) for event in events)
+    views = [interface.projections[id] for id in ids]
+    root = state.sessions[chat]
+    firstevent = get(root.history, 1, nothing)
+    linked(view) = owner(state, view.session) === chat && isempty(branches(state, view.session)) && !any(event -> event isa ActionResult{<:RunResult}, view.source.history)
+    if firstevent isa MessageRef && all(linked, views)
+        started = Set(Symbol(event.session) for event in events if event.kind == "started" && event.session == event.run)
+        page = pagechanges(interface, selected, revision)
+        running = interface.projections[chat].running
+        title = webtitle(SessionEvents(state.sessions[firstevent.id]), selected)
+        workspace = interface.targeted.workspace
+        panels = scene(workspace, chat).panels
+        turns = [(; view, display=scene(workspace, view.session)) for view in views]
+        function render(active, cursor)
+            grouped = activitygrouped(Symbol(state.agent.settings.terminal.activity_style))
+            updates = map(turns) do turn
+                view = turn.view
+                id, entries = jsonview(view.source)
+                session = (; id, events=entries, activity=view, turn.display, view.status, view.streaming)
+                timeline = webtimeline(session, panels, active, grouped)
+                (; id, title=webtitle(entries, id), timeline, usage=usage(state.agent, view.source.history))
+            end
+            # Only new submissions acquire a message number. Use the journal's
+            # order, not the order in which concurrent workers happened to start.
+            targets = if isempty(started)
+                ()
+            else
+                fresh = Dict(Symbol(update.id) => update for update in updates if Symbol(update.id) in started)
+                [webtarget(i, fresh[id].id, fresh[id].title, fresh[id].usage) for (i, id) in enumerate(messageids(root)) if id in started]
+            end
+            status = iszero(running) ? "Complete" : "Running"
+            session = html(websession((; id=active, title, status), active))
+            (; active, cursor, title, updates, targets, session, running=running > 0, announcement=runlabel(status, running), now_ms=time_ns() ÷ 10^6, page...)
+        end
+    end
 end
 
 dispatchcommand(host, selected, action, argument, workspace::WebWorkspace, signal) = dispatchcommand(host, selected, action, argument)
@@ -152,7 +201,7 @@ function serveweb(harness::Host; controller=ComponentController(harness), events
     signal = session -> publishhost!(harness, Notice(session, :display, :workspace, nothing))
     send = (session, payload) -> submit(harness, session, payload, workspace, signal)
     voice = (open, session, client) -> withvoice(open, harness, session, client, agent -> webagent(agent, workspace, session, signal))
-    targeted = (; host=harness, voice, submit=send, snapshot=session -> webstate(controller, session; workspace),
+    targeted = (; host=harness, workspace, voice, submit=send, snapshot=session -> webstate(controller, session; workspace),
         asset=(session, id) -> webfindasset(harness, workspace, session, id), exists=session -> haskey(hoststate(harness).sessions, session), chat=session -> owner(harness, session))
     adapter = hoststate(harness).agent.plugins.web
     service = name -> webservice(harness, Val(name))

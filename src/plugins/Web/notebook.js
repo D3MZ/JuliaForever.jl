@@ -131,6 +131,7 @@ export function notebook(input, client, request, changed) {
   tail.className = 'tail';
   ink.append(content, tail);
   let first, last, draft = '', offset = 0, stacking;
+  let hosts = new Map(), blocks = new Map(), span;
 
   function caret() {
     share();
@@ -139,6 +140,7 @@ export function notebook(input, client, request, changed) {
   }
 
   function reflow() {
+    mirror.source = undefined;
     resize();
     align();
   }
@@ -147,12 +149,21 @@ export function notebook(input, client, request, changed) {
   // rows are exposed; the other rows can render Markdown, galleries and tools.
   function resize() {
     if (!first) return;
-    mirror.removeAttribute('style');
-    mirror.style.width = getComputedStyle(input).width;
-    mirror.textContent = ink.start ? input.value.slice(0, ink.start - 1) + '\u200b' : '';
-    input.style.setProperty('--prefix', `${mirror.getBoundingClientRect().height}px`);
+    const end = ink.end === input.value.length && CSS.supports('field-sizing:content');
+    input.toggleAttribute('data-end', end);
+    if (!end) measure();
     input.scrollTop = 0;
     stack();
+  }
+
+  function measure() {
+    const width = getComputedStyle(input).width;
+    const prefix = ink.start ? input.value.slice(0, ink.start - 1) + '\u200b' : '';
+    if (mirror.style.width !== width || mirror.source !== prefix) {
+      mirror.style.width = width;
+      mirror.textContent = mirror.source = prefix;
+      input.style.setProperty('--prefix', `${mirror.getBoundingClientRect().height}px`);
+    }
   }
 
   function stack() {
@@ -229,10 +240,14 @@ export function notebook(input, client, request, changed) {
     arrange();
   }
 
+  function unchanged(el, row) {
+    return el.source === row.text && el.chars?.length === row.chars.length && row.chars.every((atom, i) => atom === el.chars[i]);
+  }
+
   function render(el, row) {
     const { text, chars } = row;
     el.start = row.start;
-    if (el.source === text && el.chars?.length === chars.length && chars.every((atom, i) => atom === el.chars[i])) return;
+    if (unchanged(el, row)) return;
     el.chars = chars;
     const toggle = el.querySelector(':scope > .activity-toggle');
     el.source = text;
@@ -311,13 +326,32 @@ export function notebook(input, client, request, changed) {
 
   function arrange() {
     [first, last] = selection();
-    const old = new Map([...lines.children].map(el => [el.dataset.row, el]));
+    const old = hosts, prior = blocks;
+    hosts = new Map();
+    blocks = new Map();
+    span = Math.max(1, Math.ceil(lines.parentElement.clientHeight / parseFloat(getComputedStyle(ink).lineHeight)));
     const active = [];
     for (const row of page.rows.values()) {
       if (row.order >= first.order && row.order <= last.order) { active.push(row); continue; }
       const el = old.get(row.id) ?? document.createElement('div');
       old.delete(row.id);
+      hosts.set(row.id, el);
+      const index = Math.floor((row.order - 1) / span);
+      if (!blocks.has(index)) {
+        const block = prior.get(index) ?? document.createElement('div');
+        prior.delete(index);
+        block.style.order = row.order * 2;
+        block.style.setProperty('--rows', span);
+        if (!block.parentNode) lines.append(block);
+        blocks.set(index, block);
+      }
+      const block = blocks.get(index);
+      if (el.parentNode === block && el.order === row.order && unchanged(el, row)) {
+        el.start = row.start;
+        continue;
+      }
       el.dataset.row = row.id;
+      el.order = row.order;
       el.classList.add('writing', 'content-body');
       el.classList.toggle('passage', row.order > 1 && !row.chars[0]?.agent);
       const parent = origin(row);
@@ -325,9 +359,10 @@ export function notebook(input, client, request, changed) {
       if (!el.parentNode && row.chars[0]?.agent && markers.get(parent?.prompt.id)?.disabled) el.classList.add('arriving');
       el.style.order = row.order * 2;
       render(el, row);
-      if (!el.parentNode) lines.append(el);
+      if (el.parentNode !== block) block.append(el);
     }
     for (const el of old.values()) el.remove();
+    for (const el of prior.values()) el.remove();
     indent(editor, origin(first));
     editor.style.order = first.order * 2;
     find('#live-call').style.order = editor.style.order;
@@ -379,7 +414,8 @@ export function notebook(input, client, request, changed) {
   function place() {
     const prompts = new Map(), running = new Map(), complete = new Set(), activity = new Map();
     const origins = new Map();
-    for (const el of messages.children) {
+    const split = new Set([Math.floor((first.order - 1) / span), Math.floor((last.order - 1) / span)]);
+    for (const el of messages.querySelectorAll(':scope > :not(.archived)')) {
       const { id, turn } = el.dataset;
       const entry = page.entries.get(id);
       const anchor = page.turns.get(turn);
@@ -405,15 +441,19 @@ export function notebook(input, client, request, changed) {
       if (article && (row || page.entries.has(el.dataset.id))) {
         article.hidden = !article.querySelector('.sent-files');
         article.classList.toggle('files-only', !article.hidden);
+        if (article.hidden && !tools) el.hidden = true;
       }
+      if (origin && !el.hidden) split.add(Math.floor((origin.order - 1) / span));
     }
+    // Keep groups containing inline outputs in the transcript's flex order.
+    for (const [index, block] of blocks) block.classList.toggle('split', split.has(index));
     // The server binds the run to this same break, so its marker never restarts.
     for (const [anchor, { prompt, status }] of page.starting) {
       const row = page.anchor(anchor.position - 1).row;
+      if (anchor.prompt?.prompt) { page.starting.delete(anchor); continue; }
       prompts.set(row.id, prompt);
       running.set(row.id, status);
     }
-    const hosts = new Map([...lines.children].map(el => [el.dataset.row, el]));
     let ordinal = 0;
     for (const id of new Set([...markers.keys(), ...running.keys(), ...activity.keys()])) {
       const items = activity.get(id);
@@ -563,7 +603,7 @@ export function notebook(input, client, request, changed) {
         const pos = atom.position;
         let el;
         if (atom.row.order < first.order || atom.row.order > last.order) {
-          el = [...lines.children].find(row => row.dataset.row === atom.row.id);
+          el = hosts.get(atom.row.id);
         } else if (pos < ink.start) el = before;
         else if (pos > position(ink.end)) el = after;
         else el = preview.hidden ? ink : preview;
@@ -730,7 +770,7 @@ export function notebook(input, client, request, changed) {
       online = value;
       rich = formatted;
       if (resumed) {
-        for (const el of lines.children) render(el, page.rows.get(el.dataset.row));
+        for (const [id, el] of hosts) render(el, page.rows.get(id));
         frame();
         if (document.activeElement !== input) read();
       }
@@ -760,7 +800,7 @@ export function notebook(input, client, request, changed) {
     rows(format) { return rows(page, format); },
     presence(session) { return pages.get(session)?.presence ?? 0; },
     revision(session) { return pages.get(session)?.revision ?? 0; },
-    apply(view, expires, bookmark) {
+    apply(view, expires, bookmark, rows = messages.children) {
       const initial = page?.session !== view.active;
       const typed = !page?.session && input.value;
       const queued = page?.queued;
@@ -781,7 +821,7 @@ export function notebook(input, client, request, changed) {
         draft = '';
       }
       if (!('delta' in view)) page.usage = view.usage;
-      const registered = !('delta' in view) && page.register(messages);
+      const registered = !('delta' in view) && page.register(rows);
       if (composing) {
         composing.edits.push(...view.edits);
         composing.registered ||= registered;
