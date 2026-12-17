@@ -36,7 +36,8 @@ function warmterminal(root; web)
             settings = JuliaForever.settings(model.submit.x)
             catalogue = JuliaForever.ModelCatalogue([JuliaForever.ModelEntry(settings.model.model)])
             model.catalogues[JuliaForever.modelroute(settings)] = catalogue
-            write(input, " /settings model\r\r\e[27u\e[27u/settings thinking\r\r\e[27u\e[27u/fastmodel\r\e[27u/agents\r\e[27uPrecompile submission\r")
+            write(input, " /settings model\r\r\e[27u\e[27u/settings thinking\r\r\e[27u\e[27u/fastmodel\r\e[27u/agents\r\e[27u")
+            write(input, "\e[200~Precompile submission\e[201~\x1a\x19\e[1;2D\e[C\r")
             flush(input)
             while isopen(input) && model.submission === nothing
                 sleep(interval)
