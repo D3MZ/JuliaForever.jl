@@ -6,8 +6,6 @@
 @font-face{font-family:IBM Plex Mono;src:url(/ibm-plex-mono.woff2);font-weight:500;font-display:swap}
 
 :is([data-theme=bubblegum],[data-theme=tidepool],[data-theme=apricot],[data-theme=pocket]){
-  --mono:"JetBrains Mono",monospace;
-  --sans:Manrope,sans-serif;
   --surface:color-mix(in srgb,var(--accent) 13%,var(--bg));
   --raised:color-mix(in srgb,var(--accent) 19%,var(--bg));
   --line:color-mix(in srgb,var(--accent) 28%,var(--bg));
@@ -15,7 +13,6 @@
   .workspace{
     --edge:clamp(36px,7.6vw,92px);
     --pad:clamp(18px,4.7vw,80px);
-    --body:clamp(17px,2.65vw,22px);
     --gutter:min(var(--edge),2.35em);
     isolation:isolate;
   }
@@ -23,8 +20,6 @@
   .transcript{
     padding-top:clamp(66px,9.6vw,126px);
     padding-right:max(var(--pad),env(safe-area-inset-right));
-    font:var(--weight) var(--body)/1.58 var(--type);
-    letter-spacing:var(--spacing);
   }
   .transcript ::selection{background:color-mix(in srgb,var(--accent) 32%,transparent)}
   .passage{margin-top:1.45em}
@@ -82,7 +77,7 @@
 @keyframes level{from{scale:1 .3}to{scale:1 1.14}}
 
 [data-theme=bubblegum]{
-  --type:var(--mono);--weight:440;--spacing:-.028em;--button:7px;--menu:#2b1f40;
+  --button:7px;--menu:#2b1f40;
   --bar:5px;--radius:1.5px;--cursor:.55em;
   .activity-toggle .braille{display:block}
   .braille circle{animation:braille .8s linear infinite}
@@ -101,7 +96,7 @@
 @keyframes braille{0%,34%{opacity:1}55%{opacity:.52}68%,99%{opacity:.18}}
 
 [data-theme=tidepool]{
-  --type:var(--sans);--weight:510;--spacing:-.015em;--bar:2px;--menu:#102637;
+  --bar:2px;--menu:#102637;
   .workspace:before{content:"";background:radial-gradient(ellipse 54% 81% at 95% 9%,#187d875f,transparent 77%),radial-gradient(ellipse 55% 92% at 70% 116%,#4c45ab5f,transparent 80%),linear-gradient(125deg,#07141e,#0d1a2e 73%,#161e3b)}
   .workspace:after{content:"";left:42%;background:url(/tide.svg) center/100% 84% no-repeat}
   .workspace:has(.activity-toggle:disabled,.wave:not([hidden])):after{animation:flow 5s ease-in-out alternate infinite}
@@ -114,9 +109,8 @@
 @keyframes glint{from{opacity:.55;scale:.8;rotate:-12deg}to{opacity:1;scale:1.08;rotate:16deg}}
 
 [data-theme=apricot]{
-  --type:Fraunces,serif;--weight:435;--spacing:-.023em;--menu:#fff9ed;
+  --menu:#fff9ed;
   .workspace:before{content:"";background:url("data:image/svg+xml,%3Csvg width='170' height='170' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.78' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect height='100%25' width='100%25' filter='url(%23n)'/%3E%3C/svg%3E");opacity:.16;mix-blend-mode:multiply}
-  .writing:not(#ink) .agent,.message.assistant{font-style:italic}
   .activity-toggle .blossom{display:block;transform-origin:center;animation:twirl 6s infinite linear}
   .alternate .blossom{animation-direction:reverse}
   .writing mark{background:linear-gradient(transparent 32%,#ffc75d 32%);color:var(--text);box-shadow:none}
@@ -125,7 +119,7 @@
 @keyframes twirl{to{rotate:360deg}}
 
 [data-theme=pocket]{
-  --type:"Space Grotesk",sans-serif;--mono:"IBM Plex Mono",monospace;--weight:510;--spacing:-.021em;--menu:#f9f7ff;
+  --menu:#f9f7ff;
   --button:5px;--bar:6px;--radius:0;--height:.16em;--cursor:.53em;
   .workspace:before{content:"";background:radial-gradient(circle,#6255b644 1px,transparent 1.1px) center/11px 11px;mask-image:linear-gradient(113deg,transparent 46%,#0007 100%)}
   .activity-toggle .hourglass{display:block;transform-origin:center;animation:flip 2.4s steps(1) infinite}

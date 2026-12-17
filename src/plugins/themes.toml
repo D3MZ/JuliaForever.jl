@@ -1,5 +1,27 @@
+[writing.system]
+sans = 'Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif'
+mono = '"SFMono-Regular",Consolas,"Liberation Mono",monospace'
+type = '-apple-system,BlinkMacSystemFont,"Helvetica Neue",sans-serif'
+body = "clamp(17px,2vw,20px)"
+weight = 400
+leading = "1.62"
+spacing = "-.012em"
+
+[writing.bundled]
+sans = "Manrope,sans-serif"
+mono = '"JetBrains Mono",monospace'
+body = "clamp(17px,2.65vw,22px)"
+leading = "1.58"
+
+[workspace.paper]
+bg = "#fefefd"
+text = "#373638"
+text_bright = "#242427"
+accent = "#dd4c40"
+
 [[dark]]
 name = "bubblegum"
+writing = { type = "var(--mono)", weight = 440, spacing = "-.028em" }
 bg = "#20182e"
 border = "#674966"
 border_focus = "#be9bff"
@@ -16,6 +38,7 @@ title = "#ff78ba"
 
 [[dark]]
 name = "tidepool"
+writing = { type = "var(--sans)", weight = 510, spacing = "-.015em" }
 bg = "#091524"
 border = "#315069"
 border_focus = "#73f6e1"
@@ -32,6 +55,7 @@ title = "#73f6e1"
 
 [[light]]
 name = "apricot"
+writing = { type = "Fraunces,serif", weight = 435, spacing = "-.023em", agent_style = "italic" }
 bg = "#fff4df"
 border = "#ddbea9"
 border_focus = "#d74821"
@@ -48,6 +72,7 @@ title = "#ac4023"
 
 [[light]]
 name = "pocket"
+writing = { type = '"Space Grotesk",sans-serif', mono = '"IBM Plex Mono",monospace', weight = 510, spacing = "-.021em" }
 bg = "#edeaff"
 border = "#b4a8de"
 border_focus = "#5233e2"
