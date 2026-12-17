@@ -41,9 +41,7 @@ function headless(mode, arguments, id, env)
 end
 
 function clihost(id; root=pwd(), options...)
-    registry = PluginRegistry()
-    agent = appagent(; registry, root, directory=joinpath(root, ".juliaforever", "cli"), options...)
-    Host(agent; registry, session=Session(agent.journal, id))
+    apphost(; session=id, root, directory=joinpath(root, ".juliaforever", "cli"), options...)
 end
 
 function execute!(rpc, mode::Union{Val{:exec},Val{:json}}, arguments, input, output)

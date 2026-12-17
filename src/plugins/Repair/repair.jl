@@ -30,16 +30,19 @@ mitigation(::Incident) = ReportOnly()
 budget(::RuntimeTrace, settings) = settings.web_response_ms * 10^6
 budget(::FailureTrace, settings) = nothing
 
-struct RepairService{R,S}
+struct RepairService{R,S,L}
     revision::R
     settings::S
+    launch::L
     directory::String
     jobs::Lockable{Dict{String,Channel{RepairAction}},ReentrantLock}
 end
 
-function RepairService(settings=DEFAULTS.performance; env=ENV, revision=buildrevision,
-                       directory=joinpath(get(env, "XDG_STATE_HOME", joinpath(homedir(), ".local", "state")), "jf", "repair"))
-    RepairService(revision, settings, joinpath(directory, "queue", split(settings.repository, '/')...), Lockable(Dict{String,Channel{RepairAction}}()))
+statehome(env) = get(env, "XDG_STATE_HOME", joinpath(homedir(), ".local", "state"))
+
+function RepairService(settings=DEFAULTS.performance; env=ENV, revision=buildrevision, launch=identity,
+                       directory=joinpath(statehome(env), "jf", "repair"))
+    RepairService(revision, settings, launch, joinpath(directory, "queue", split(settings.repository, '/')...), Lockable(Dict{String,Channel{RepairAction}}()))
 end
 
 struct RepairSink{S}
@@ -49,6 +52,7 @@ end
 repairoptions(sink) = DEFAULTS.performance
 repairoptions(sink::RepairSink) = sink.service.settings
 repairsink(model) = nothing
+repairsink(callback::Fix1) = repairsink(callback.x)
 repairsink(host::Host) = repairsink(host, host.repair)
 repairsink(host, ::Nothing) = nothing
 repairsink(host, service::RepairService) = RepairSink(service)
@@ -70,6 +74,7 @@ function incident!(sink::RepairSink, trace::Incident)
                     data = (; revision, julia=string(VERSION), os=string(Sys.KERNEL), arch=string(Sys.ARCH),
                         title=incidenttitle(trace), action=actionname(action), limit_ns=budget(trace, service.settings), tracedata(trace)...)
                     enqueue!(service, digest((revision, incidentkey(trace))), data)
+                    service.launch(service)
                 end
                 put!(answer, action)
             end
@@ -94,10 +99,11 @@ end
 record!(sink::RepairSink, task::Task) = record!(sink, last(current_exceptions(task))...)
 record!(sink::RepairSink, error::TaskFailedException, backtrace) = record!(sink, error.task)
 function record!(sink::RepairSink, error, backtrace)
-    frames = [string(basename(string(frame.file)), ':', frame.line) for frame in stacktrace(backtrace) if occursin("/src/plugins/", string(frame.file))]
+    frames = [string(basename(string(frame.file)), ':', frame.line) for frame in stacktrace(backtrace) if parentmodule(frame) === @__MODULE__]
     isempty(frames) || fetch(incident!(sink, FailureTrace(nameof(typeof(error)), frames)))
 end
 
+include("logger.jl")
 include("workspace.jl")
 include("observe.jl")
 include("queue.jl")

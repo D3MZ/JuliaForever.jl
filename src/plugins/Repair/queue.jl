@@ -10,6 +10,43 @@ function enqueue!(service::RepairService, id, data)
     directory
 end
 
+function incidents(service::RepairService)
+    directories = readdir(mkpath(service.directory; mode=0o700); join=true)
+    sort!(filter!(dir -> isfile(joinpath(dir, "task.json")), directories); by=dir -> mtime(joinpath(dir, "task.json")))
+end
+
+pending(service::RepairService) = filter!(dir -> !isfile(joinpath(dir, "outcome.json")), incidents(service))
+
+struct RepairLaunch
+    preferences::String
+    home::String
+end
+
+repaircommand(::Nothing) = `$(Base.julia_cmd()) --startup-file=no --project=$(packagepath()) -m JuliaForever repair --once`
+repaircommand(binary) = `$binary repair --once`
+
+# Serialize wakeups across windows. The detached worker outlives the UI.
+function (launch::RepairLaunch)(service)
+    errormonitor(Threads.@spawn begin
+        directory = service.directory
+        mkpidlock(joinpath(directory, "launch.pid"); stale_age=service.settings.poll_seconds) do
+            if !isempty(pending(service))
+                command = addenv(repaircommand(appbinary()), "JF_CONFIG" => launch.preferences, "XDG_STATE_HOME" => launch.home, "JF_REPAIR" => "1")
+                open(joinpath(directory, "worker.log"), "a") do log
+                    wait(shellexec(Cmd(command; dir=directory, detach=true), log))
+                end
+            end
+        end
+    end)
+end
+
+function appservice(settings, path, env)
+    launch = settings.background_repair && path !== nothing ? RepairLaunch(abspath(path), abspath(statehome(env))) : identity
+    service = RepairService(settings; env, launch)
+    isdir(service.directory) && launch(service)
+    service
+end
+
 struct RepairWorker{A,R,S}
     agent::A
     repository::R
@@ -50,7 +87,7 @@ function process!(attempt::RepairAttempt)
     elseif result.stage == "dispatch"
         observe!(attempt, result.evidence)
     else
-        result.stage == "release" && result.passed
+        result.stage in ("release", "pull", "report") && result.passed
     end
 end
 
@@ -61,9 +98,9 @@ function process!(worker::RepairWorker, directory)
         if !isfile(outcome)
             trace = readjson(joinpath(directory, "task.json"))
             attempts = (RepairAttempt(worker, trace, attemptpath(directory, n), n) for n in 1:options.repair_attempts)
-            released = any(process!, attempts)
+            published = any(process!, attempts)
             reports = [readjson(artifact(attempt, "decision.json")) for attempt in attempts if isdir(attempt.directory)]
-            publication = released ? last(reports).evidence : escalate!(worker.repository, trace, reports, basename(directory))
+            publication = published ? last(reports).evidence : escalate!(worker.repository, trace, reports, basename(directory))
             save!(outcome, (; attempts=length(reports), publication, reports))
         end
     end
@@ -72,17 +109,54 @@ end
 function drain!(worker)
     service = worker.service
     ingest!(service, worker.repository)
-    jobs = filter(directory -> isfile(joinpath(directory, "task.json")) && !isfile(joinpath(directory, "outcome.json")), readdir(mkpath(service.directory; mode=0o700); join=true))
-    foreach(directory -> process!(worker, directory), sort!(jobs; by=directory -> mtime(joinpath(directory, "task.json"))))
+    jobs = pending(service)
+    while !isempty(jobs)
+        foreach(directory -> process!(worker, directory), jobs)
+        jobs = pending(service)
+    end
 end
+
+function repairstatus(directory)
+    trace = readjson(joinpath(directory, "task.json"))
+    outcome = joinpath(directory, "outcome.json")
+    attempts = count(startswith("attempt-"), readdir(directory))
+    file = joinpath(attemptpath(directory, attempts), "decision.json")
+    stage = isfile(file) ? readjson(file).stage : "queued"
+    publication = isfile(outcome) ? readjson(outcome).publication : nothing
+    (; trace.title, revision=get(trace, :revision, basename(directory)), attempts, stage, publication, directory)
+end
+
+function repairline(row)
+    status = isnothing(row.publication) ? row.stage : string(row.publication.route)
+    url = isnothing(row.publication) ? "" : get(row.publication, :html_url, "")
+    join(filter(!isempty, (uppercasefirst(status), first(row.revision, 8), sanitize(row.title), url)), " · ")
+end
+
+repairs(::Nothing) = "Disabled"
+function repairs(service::RepairService)
+    jobs = incidents(service)
+    isempty(jobs) ? "No repairs." : join((repairline(repairstatus(dir)) for dir in Iterators.reverse(jobs)), '\n')
+end
+
+dispatchcommand(host, selected, ::Val{:repairs}, argument) = repairs(host.repair)
 
 function appcommand(::Val{:repair}, arguments::Union{Tuple{},Tuple{AbstractString}})
     agent = appagent()
-    options = agent.settings.performance
+    service = RepairService(agent.settings.performance)
+    mode = isempty(arguments) ? :watch : Symbol(only(arguments))
+    repair!(service, agent, Val(mode))
+end
+
+function repair!(service::RepairService, agent, ::Val{Symbol("--status")})
+    appprint(JSON.json(map(repairstatus, incidents(service))))
+end
+
+function repair!(service::RepairService, agent, mode::Union{Val{:watch},Val{Symbol("--once")}})
+    options = service.settings
     repo = RepairRepository(Sys.which("gh"), options.repository, commandoutput)
-    worker = RepairWorker(agent, repo, RepairService(options), RepairRuntime(options))
+    worker = RepairWorker(agent, repo, service, RepairRuntime(options))
     drain!(worker)
-    for _ in Iterators.takewhile(_ -> isempty(arguments), Iterators.repeated(worker))
+    for _ in Iterators.takewhile(_ -> mode === Val(:watch), Iterators.repeated(worker))
         sleep(options.poll_seconds)
         drain!(worker)
     end

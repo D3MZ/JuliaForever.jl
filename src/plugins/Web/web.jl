@@ -320,6 +320,7 @@ function webauthorized(request::HTTP.Request, loopback::Bool; upgrade=false)
 end
 
 webpath(request) = first(eachsplit(request.target, '?'; limit=2))
+webarea(route) = route in (:index, :state, :view, :events, :runs, :components) ? route : :request
 
 function respond(interface, request; loopback=false)
     webauthorized(request, loopback) ? webroute(interface, request) : HTTP.Response(403)
@@ -328,7 +329,7 @@ end
 function webroute(interface, request)
     path = split(webpath(request), '/'; keepempty=false)
     route = Symbol(get(path, 1, "index"))
-    area = route in (:index, :state, :view, :events, :runs, :components) ? route : :request
+    area = webarea(route)
     waiting = startswith(request.target, "/login/wait/") || area in (:events, :view) && occursin("wait=true", request.target)
     started = time_ns()
     response = ScopedValues.with(WEB_CLIENT => webclient(HTTP.header(request, "X-JF-Client", ""))) do

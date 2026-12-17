@@ -5,6 +5,7 @@ const COMMANDS = map(((argument, description),) -> (; argument, description), (
     thinking=("LEVEL", "Thinking effort"),
     themes=(nothing, "Change theme"),
     agents=(nothing, "View agent runs"),
+    repairs=(nothing, "View background repairs"),
     cancel=(nothing, "Stop running agents"),
     questions=(nothing, "Review requests"),
     answer=("ID ANSWER", "Reply with text or a choice number"),

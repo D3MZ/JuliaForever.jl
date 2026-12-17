@@ -363,7 +363,7 @@ function submitdraft!(model, event, draft, text, parsed)
         push!(model.history, draft)
     elseif parsed.name === :agents && agenthost(model.submit) !== nothing
         picker!(model, AgentsPanel())
-    elseif parsed.name in (:questions, :schedules, :connections, :devices) && isempty(strip(parsed.argument))
+    elseif parsed.name in (:questions, :schedules, :connections, :devices, :repairs) && isempty(strip(parsed.argument))
         review!(model, parsed.name, draft)
     elseif parsed.name === :voice
         act!(model, Val(:voice), event)

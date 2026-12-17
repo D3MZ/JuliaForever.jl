@@ -122,12 +122,14 @@ function queuelabels!(send, describe, slots, notice)
     for event in Iterators.filter(event -> !(event isa MessageRef), commit.events)
         index += 1
         for call in eventcalls(event)
-            errormonitor(Threads.@spawn let index = $index
+            task = Threads.@spawn let index = $index
                 label = Base.acquire(() -> invokelatest(describe, call), slots)
                 if label isa AbstractString && !isempty(label)
                     send(Notice(notice.session, notice.run, :tool_label, (index, call, String(label)), time_ns(), notice.chat))
                 end
-            end)
+            end
+            monitor!(repairsink(send), task)
+            errormonitor(task)
         end
     end
 end

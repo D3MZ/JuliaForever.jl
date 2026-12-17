@@ -54,7 +54,9 @@ function evaluatecode(scope, request)
     ScopedValues.with(TOOL_SCOPE => ToolScope(request.run, request.session, request.call_id)) do
         Core.eval(scope, Expr(:(=), :agent, QuoteNode(agent)))
         Core.eval(scope, Expr(:(=), :objects, QuoteNode(agent.objects)))
-        value = Core.eval(scope, Meta.parseall(request.arguments.code))
+        value = withincidents(TOOL_SCOPE[]) do
+            Core.eval(scope, Meta.parseall(request.arguments.code))
+        end
         invokelatest(Output, agent.objects, value, resultbudget(agent.settings), Val(something(request.arguments.display, false)))
     end
 end

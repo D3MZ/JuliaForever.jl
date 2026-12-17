@@ -97,7 +97,8 @@ function consult!(attempt, source, role)
         if success(process)
             result = readjson(joinpath(work, "response.json"))
             passed = result.status == "complete" && collect!(attempt, Val(role), source, work, result.diagnosis)
-            decision!(attempt, role, passed, (; result.status, diagnosis=prefixbytes(result.diagnosis, settings.diagnosis_bytes)))
+            diagnosis = prefixbytes(something(result.error, result.diagnosis), settings.diagnosis_bytes)
+            decision!(attempt, role, passed, (; result.status, diagnosis))
         else
             decision!(attempt, role, false, (; process.exitcode, process.termsignal, output=prefixbytes(read(log, String), settings.diagnosis_bytes)))
         end

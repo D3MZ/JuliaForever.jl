@@ -6,11 +6,11 @@ end
 
 function measure(trace, ::Val{:slow}, reproduce, validate)
     interface, request = reproduce()
-    route = get(split(webpath(request), '/'; keepempty=false), 1, "index")
+    route = Symbol(get(split(webpath(request), '/'; keepempty=false), 1, "index"))
     started = time_ns()
     response = respond(interface, request)
     duration_ns = time_ns() - started
-    (; duration_ns, value=validate(response), eligible=route == trace.operation && 200 <= response.status < 400)
+    (; duration_ns, value=validate(response), eligible=webarea(route) === Symbol(trace.operation) && 200 <= response.status < 400)
 end
 
 function measure(trace, ::Union{Val{:stall},Val{:sustained}}, reproduce, validate)
@@ -58,9 +58,11 @@ function measurements(attempt, source, patch, stage)
 end
 
 eligible(sample) = sample.result !== nothing && sample.result.eligible
-function reproduces(trace, sample)
+function reproduces(attempt, (index, sample))
+    trace = attempt.trace
     if trace.trigger == "failure"
-        !iszero(sample.exitcode) && occursin(trace.exception, sample.output) && occursin(first(trace.stack), sample.output)
+        log = read(artifact(attempt, "before-$index.log"), String)
+        !iszero(sample.exitcode) && occursin(trace.exception, log) && occursin(first(trace.stack), log)
     elseif trace.trigger == "issue"
         eligible(sample) && sample.result.digest == digest(false)
     else
@@ -71,7 +73,7 @@ end
 function baseline!(attempt, source)
     samples = measurements(attempt, source, (), :before)
     sha = bytes2hex(sha256(read(artifact(attempt, "reproduce.jl"))))
-    passed = !isempty(samples) && all(sample -> reproduces(attempt.trace, sample), samples)
+    passed = !isempty(samples) && all(Fix1(reproduces, attempt), enumerate(samples))
     decision!(attempt, :baseline, passed, (; sha, samples))
 end
 
@@ -91,18 +93,20 @@ function benchmarks!(attempt, source)
     options = repairoptions(attempt)
     code = """
         include("refactor.jl")
-        results = mktempdir(root -> benchmark(root, $(options.benchmark_samples)))
+        results = mktempdir(root -> benchmark(root, $(options.benchmark_trials)))
         JuliaForever.save!("measurement.json", [(; row.name, row.nanoseconds, row.bytes) for row in results])
     """
     prepare = root -> cp(joinpath(source, "scripts", "benchmark", "refactor.jl"), joinpath(root, "refactor.jl"))
-    before = trial(attempt, source, (), "reference", code; prepare)
+    # Pair isolated runs under the same machine load.
+    reference = Threads.@spawn trial(attempt, source, (), "reference", code; prepare)
     after = trial(attempt, source, candidate(attempt), "candidate", code; prepare)
+    before = fetch(reference)
     factor = 1 + options.benchmark_regression_percent // 100
     passed = !isnothing(before.result) && !isnothing(after.result) && !isempty(before.result) &&
         length(before.result) == length(after.result) && all(zip(before.result, after.result)) do (a, b)
             a.name == b.name && 0 < b.nanoseconds <= a.nanoseconds * factor && 0 <= b.bytes <= a.bytes * factor
         end
-    decision!(attempt, :benchmarks, passed, (; before, after, options.benchmark_regression_percent))
+    decision!(attempt, :benchmarks, passed, (; before, after, options.benchmark_trials, options.benchmark_regression_percent))
 end
 
 function live!(attempt, source)

@@ -21,7 +21,7 @@ function buildrevision()
     end
 end
 
-function api(repo::RepairRepository, method, path; body=nothing)
+function api(repo::RepairRepository, method, path; body=nothing, permission=false)
     command = `$(repo.gh) api --hostname github.com -H 'X-GitHub-Api-Version: 2026-03-10' --method $method repos/$(repo.slug)$path`
     response = if body === nothing
         repo.run(command)
@@ -29,10 +29,39 @@ function api(repo::RepairRepository, method, path; body=nothing)
         mktemp() do file, stream
             JSON.print(stream, body)
             close(stream)
-            repo.run(`$command --input $file`)
+            request = `$command --input $file`
+            repo.run(permission ? ignorestatus(request) : request)
         end
     end
     jsoninput(response)
+end
+
+# A repository role alone does not imply that the token can dispatch Actions,
+# write a branch, create a fork or open an issue. Keep GitHub's permission
+# decisions as data, including the original response in the local record.
+denied(response) = get(response, :status, "") in ("403", "404", "422")
+
+function access(repo::RepairRepository)
+    owner, name = split(repo.slug, '/')
+    query = raw"""query($owner: String!, $name: String!) {
+      repository(owner: $owner, name: $name) {
+        viewerPermission viewerCanCreateIssues forkingAllowed isArchived
+        defaultBranchRef { name target { oid } }
+      }
+    }"""
+    data = jsoninput(repo.run(`$(repo.gh) api --hostname github.com graphql -f query=$query -f owner=$owner -f name=$name`))
+    data.data.repository
+end
+
+function contributor(repo, rights)
+    if !rights.isArchived
+        if rights.viewerPermission in ("ADMIN", "MAINTAIN", "WRITE")
+            repo
+        elseif rights.forkingAllowed
+            fork = api(repo, "POST", "/forks"; body=(; default_branch_only=true), permission=true)
+            denied(fork) ? fork : RepairRepository(repo.gh, fork.full_name, repo.run)
+        end
+    end
 end
 
 function ingest!(service, repo)
@@ -59,48 +88,78 @@ end
 function commit!(repo, attempt, revision, title)
     file = artifact(attempt, "commit.json")
     if !isfile(file)
-        parent = api(repo, "GET", "/git/commits/$revision")
+        parent = api(attempt.worker.repository, "GET", "/git/commits/$revision")
         entries = [(; change.path, mode="100644", type="blob", change.content) for change in candidate(attempt)]
-        tree = api(repo, "POST", "/git/trees"; body=(; base_tree=parent.tree.sha, tree=entries))
-        commit = api(repo, "POST", "/git/commits"; body=(; message=title, tree=tree.sha, parents=[revision]))
-        save!(file, (; commit.sha))
+        tree = api(repo, "POST", "/git/trees"; body=(; base_tree=parent.tree.sha, tree=entries), permission=true)
+        commit = denied(tree) ? tree : api(repo, "POST", "/git/commits"; body=(; message=title, tree=tree.sha, parents=[revision]), permission=true)
+        denied(commit) || save!(file, (; commit.sha))
+        commit
+    else
+        readjson(file)
     end
-    readjson(file).sha
 end
 
-function openrepair(repo, attempt, base, revision)
-    trace = attempt.trace
-    title = "Fix " * trace.title
-    sha = commit!(repo, attempt, revision, title)
-    head = "jf/repair-$sha"
-    refs = api(repo, "GET", "/git/matching-refs/heads/$head")
-    isempty(refs) && api(repo, "POST", "/git/refs"; body=(ref="refs/heads/$head", sha=sha))
-    owner = first(split(repo.slug, '/'))
-    pulls = api(repo, "GET", "/pulls?state=all&head=$owner:$head")
+function openrepair(target::RepairRepository, attempt, base, revision)
+    title = "Fix " * attempt.trace.title
+    commit = commit!(target, attempt, revision, title)
+    if denied(commit)
+        commit
+    else
+        head = "jf/repair-$(commit.sha)"
+        refs = api(target, "GET", "/git/matching-refs/heads/$head")
+        ref = isempty(refs) ? api(target, "POST", "/git/refs"; body=(ref="refs/heads/$head", sha=commit.sha), permission=true) : only(refs)
+        denied(ref) ? ref : pullrequest(target, attempt, base, title, head, commit.sha)
+    end
+end
+
+function pullrequest(target, attempt, base, title, branch, sha)
+    repo = attempt.worker.repository
+    owner = first(split(target.slug, '/'))
+    pulls = api(repo, "GET", "/pulls?state=all&head=$owner:$branch")
     pull = if isempty(pulls)
         hash = readjson(artifact(attempt, "baseline.json")).evidence.sha
-        issue = haskey(trace, :number) ? "\n\nRefs #$(trace.number)" : ""
-        body = "Independent JF review: approved. Reproduction SHA-256: `$hash`. Attempt $(attempt.number).$issue"
-        api(repo, "POST", "/pulls"; body=(; title, body, base, head))
+        issue = haskey(attempt.trace, :number) ? "\n\nRefs #$(attempt.trace.number)" : ""
+        body = "Independent JF review, replay, benchmarks and live verification passed. Reproduction SHA-256: `$hash`. Attempt $(attempt.number).$issue"
+        head = target.slug == repo.slug ? branch : "$owner:$branch"
+        api(repo, "POST", "/pulls"; body=(; title, body, base, head), permission=true)
     else
         only(pulls)
     end
-    (; pull.number, pull.html_url, sha)
+    denied(pull) ? pull : (; pull.number, pull.html_url, sha)
 end
 
 function publish!(attempt::RepairAttempt)
     repo = attempt.worker.repository
     (; base, revision) = readjson(artifact(attempt, "base.json"))
-    current = api(repo, "GET", "/git/ref/heads/$(HTTP.escapeuri(base))").object.sha
-    if current == revision
-        pull = openrepair(repo, attempt, base, revision)
-        inputs = (; pull=string(pull.number), head=pull.sha, base=revision)
-        run = api(repo, "POST", "/actions/workflows/repair.yml/dispatches"; body=(; ref=base, inputs))
+    rights = access(repo)
+    current = rights.defaultBranchRef
+    if current.name != base || current.target.oid != revision
+        decision!(attempt, :stale, false, (; revision, current))
+    else
+        target = contributor(repo, rights)
+        pull = target isa RepairRepository ? openrepair(target, attempt, base, revision) : target
+        if isnothing(pull) || denied(pull)
+            id = basename(dirname(attempt.directory))
+            report = issue!(repo, attempt.trace, id, "JF verified a repair but could not submit a pull request.", rights)
+            decision!(attempt, :report, true, (; report..., permission=pull))
+        elseif target.slug != repo.slug
+            decision!(attempt, :pull, true, (; route=:pull, pull.html_url, pull))
+        else
+            dispatch!(attempt, base, revision, pull)
+        end
+    end
+end
+
+function dispatch!(attempt, base, revision, pull)
+    repo = attempt.worker.repository
+    inputs = (; pull=string(pull.number), head=pull.sha, base=revision)
+    run = api(repo, "POST", "/actions/workflows/repair.yml/dispatches"; body=(; ref=base, inputs), permission=true)
+    if denied(run)
+        decision!(attempt, :pull, true, (; route=:pull, pull.html_url, pull, permission=run))
+    else
         dispatch = (; pull, run.workflow_run_id, run.html_url)
         decision!(attempt, :dispatch, true, dispatch)
         observe!(attempt, dispatch)
-    else
-        decision!(attempt, :stale, false, (; revision, current))
     end
 end
 
@@ -113,10 +172,14 @@ function observe!(attempt::RepairAttempt, dispatch)
         sleep(repairoptions(attempt).poll_seconds)
         run = api(repo, "GET", path)
     end
-    jobs = [(; job.name, job.conclusion, job.html_url) for job in api(repo, "GET", "$path/jobs").jobs]
+    runs = api(repo, "GET", "$path/jobs").jobs
+    jobs = [(; job.name, job.conclusion, job.html_url) for job in runs]
     released = run.conclusion == "success" && any(job -> job.name == "Release" && job.conclusion == "success", jobs)
     pull = api(repo, "GET", "/pulls/$(dispatch.pull.number)")
-    if pull.state == "open" && pull.head.sha == dispatch.pull.sha
+    unchanged = pull.head.sha == dispatch.pull.sha
+    held = pull.state == "open" && unchanged && any(job -> job.name == "merge" && job.conclusion == "failure" &&
+        any(step -> step.name == "Merge verified repair" && step.conclusion == "failure", job.steps), runs)
+    if !held && pull.state == "open" && unchanged
         api(repo, "PATCH", "/pulls/$(pull.number)"; body=(; state="closed"))
     end
     logs = if any(job -> job.conclusion == "failure", jobs)
@@ -124,18 +187,32 @@ function observe!(attempt::RepairAttempt, dispatch)
         write(artifact(attempt, "workflow.log"), output)
         last(output, repairoptions(attempt).diagnosis_bytes)
     end
-    evidence = (; dispatch, run.conclusion, jobs, logs, pull.merged, pull.merge_commit_sha)
-    decision!(attempt, :release, released && pull.merged && pull.head.sha == dispatch.pull.sha, evidence)
+    evidence = (; pull.html_url, dispatch, run.conclusion, jobs, logs, pull.merged, pull.merge_commit_sha)
+    if held
+        decision!(attempt, :pull, true, (; route=:pull, evidence...))
+    else
+        decision!(attempt, :release, released && pull.merged && unchanged, (; route=:merge, evidence...))
+    end
 end
 
 function escalate!(repo, trace, reports, id)
     stages = join((report.stage for report in reports), ", ")
     runs = join((report.evidence.dispatch.html_url for report in reports if report.stage == "release"), '\n')
-    body = "JF exhausted $(length(reports)) attempts. Stages: $stages.\n\n$runs\n\n<!-- jf:$id -->"
-    issue = if haskey(trace, :number)
-        api(repo, "POST", "/issues/$(trace.number)/comments"; body=(; body))
+    issue!(repo, trace, id, "JF exhausted $(length(reports)) attempts. Stages: $stages.\n\n$runs", access(repo))
+end
+
+function issue!(repo, trace, id, summary, rights)
+    if rights.viewerCanCreateIssues || haskey(trace, :number)
+        fields = (:revision, :julia, :os, :arch, :trigger, :operation, :duration_ns, :limit_ns, :exception, :stack)
+        details = JSON.json((; (key => trace[key] for key in fields if haskey(trace, key))...))
+        body = "$summary\n\n```json\n$details\n```\n\n<!-- jf:$id -->"
+        issue = if haskey(trace, :number)
+            api(repo, "POST", "/issues/$(trace.number)/comments"; body=(; body), permission=true)
+        else
+            api(repo, "POST", "/issues"; body=(; trace.title, body), permission=true)
+        end
+        denied(issue) ? (; route=:local, permission=issue) : (; route=:issue, issue.html_url)
     else
-        api(repo, "POST", "/issues"; body=(; trace.title, body))
+        (; route=:local, rights)
     end
-    (; issue.html_url)
 end

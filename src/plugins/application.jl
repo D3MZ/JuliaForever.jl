@@ -48,12 +48,12 @@ function appagent(; registry=PluginRegistry(), path=apppreferences(), saved=load
     composeagent(merge(cloudflareplugins(cloudflare, env), plugins), merge(values, (; cloudflare)); env, root, directory, pluginbase, registry)
 end
 
-function apphost(; path=apppreferences(), env=ENV, repair=haskey(env, "JF_REPAIR") ? nothing : true, options...)
+function apphost(; path=apppreferences(), env=ENV, session=:main, repair=haskey(env, "JF_REPAIR") ? nothing : true, options...)
     save = path === nothing ? lastargument : Fix1(saveapppreferences, abspath(path))
     registry = PluginRegistry()
     agent = appagent(; path, env, registry, options...)
-    service = repair === true ? RepairService(agent.settings.performance; env) : repair
-    Host(agent; registry, savepreferences=save, repair=service)
+    service = repair === true ? appservice(agent.settings.performance, path, env) : repair
+    Host(agent; session=Session(agent.journal, session), registry, savepreferences=save, repair=service)
 end
 
 lastargument(arguments...) = last(arguments)
@@ -116,7 +116,7 @@ function appweb(harness=apphost(; directory=joinpath(pwd(), ".juliaforever", "we
     startweb(harness, port, Fix1(announceweb, output))
 end
 
-const APP_USAGE = "Usage: jf [web [PORT] | repair [--once] | mesh CONFIG | keychain add NAME METHOD HTTPS_URL | keychain remove NAME | login | logout | --help | --version | --settings]\n`jf login`: sign in. `jf web`: browser. `jf repair`: maintainer queue worker. `jf mesh CONFIG`: peer daemon. No arguments: terminal."
+const APP_USAGE = "Usage: jf [web [PORT] | repair [--once | --status] | mesh CONFIG | keychain add NAME METHOD HTTPS_URL | keychain remove NAME | login | logout | --help | --version | --settings]\n`jf login`: sign in. `jf web`: browser. `jf repair`: poll incidents and labeled issues. `jf repair --status`: show repair progress. `jf mesh CONFIG`: peer daemon. No arguments: terminal."
 
 function appauth(operation, success; output=stdout)::Cint
     operation()

@@ -60,18 +60,19 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
+      actions: read
       checks: read
       statuses: read
     outputs:
       sha: ${{ steps.merge.outputs.sha }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      PR: ${{ inputs.pull }}
+      HEAD_SHA: ${{ inputs.head }}
+      BRANCH: ${{ github.event.repository.default_branch }}
     steps:
-      - id: merge
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          PR: ${{ inputs.pull }}
-          HEAD_SHA: ${{ inputs.head }}
-          BRANCH: ${{ github.event.repository.default_branch }}
+      - name: Check pull request
         shell: bash
         run: |
           gh pr checks "$PR" --watch --fail-fast
@@ -80,10 +81,16 @@ jobs:
               (.status == "added" or .status == "modified") and
               (.filename | test("^(src|ext)/(?!plugins/Repair/)([\\w-]+/)*[\\w-]+\\.(jl|js|css|html)$"; "i")))'
           gh api "repos/$GH_REPO/pulls/$PR" | jq -e '
-            .state == "open" and (.draft | not) and .mergeable_state == "clean" and
+            .state == "open" and (.draft | not) and
             .head.repo.full_name == env.GH_REPO and .head.ref == ("jf/repair-" + env.HEAD_SHA) and
             .head.sha == env.HEAD_SHA and .base.ref == env.BRANCH and .base.sha == env.GITHUB_SHA'
-          gh api -X PUT "repos/$GH_REPO/pulls/$PR/merge" -f sha="$HEAD_SHA" -f merge_method=squash |
+      - id: merge
+        name: Merge verified repair
+        shell: bash
+        run: |
+          gh api "repos/$GH_REPO/pulls/$PR" | jq -e '.mergeable_state == "clean" and .base.sha == env.GITHUB_SHA'
+          method=$(gh api "repos/$GH_REPO" --jq 'if .allow_squash_merge then "squash" elif .allow_merge_commit then "merge" else "rebase" end')
+          gh api -X PUT "repos/$GH_REPO/pulls/$PR/merge" -f sha="$HEAD_SHA" -f merge_method="$method" |
             jq -er 'select(.merged) | "sha=\(.sha)"' >> "$GITHUB_OUTPUT"
 
   canary:

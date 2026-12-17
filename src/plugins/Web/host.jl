@@ -205,7 +205,9 @@ function serveweb(harness::Host; controller=ComponentController(harness), events
     adapter = hoststate(harness).agent.plugins.web
     service = name -> webservice(harness, Val(name))
     monitoring = adapter === serveweb ? (; on_incident=repairsink(harness)) : (;)
-    server = Base.invokelatest(adapter, Fix1(send, nothing); events=stream, snapshot=() -> webstate(controller; workspace), catalogue=() -> componentcatalog(controller), configure=(name, enabled) -> setcomponent!(controller, name, enabled), targeted, service, monitoring..., options...)
+    server = withincidents(repairsink(harness)) do
+        Base.invokelatest(adapter, Fix1(send, nothing); events=stream, snapshot=() -> webstate(controller; workspace), catalogue=() -> componentcatalog(controller), configure=(name, enabled) -> setcomponent!(controller, name, enabled), targeted, service, monitoring..., options...)
+    end
     Threads.@spawn begin
         wait(server)
         events === nothing && unsubscribe!(harness, stream)
