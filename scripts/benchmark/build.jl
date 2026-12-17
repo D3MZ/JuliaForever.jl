@@ -13,8 +13,11 @@ mktempdir() do staging
     run(pipeline(`git -C $repository rev-list $revision`; stdout=joinpath(app, "commits")))
     manifest = joinpath(root, "Manifest.toml")
     isfile(manifest) && cp(manifest, joinpath(app, "Manifest.toml"))
+    # PackageCompiler records the notebook workload in its own trace, not the staging package cache.
+    preferences = joinpath(app, "LocalPreferences.toml")
+    write(preferences, "[JuliaForever]\nprecompile_workload = false\n")
     Pkg.activate(app)
-    Pkg.instantiate()
+    Pkg.instantiate(; allow_autoprecomp=false)
     compiler = joinpath(staging, "compiler")
     Pkg.activate(compiler)
     Pkg.add(Pkg.PackageSpec(name="PackageCompiler", version="2.4.5"))
@@ -29,5 +32,6 @@ mktempdir() do staging
         """
     precompile = joinpath(@__DIR__, "precompile.jl")
     run(`$(Base.julia_cmd()) --startup-file=no --project=$compiler -e $compile $app $destination $precompile`)
+    rm(preferences)
     cp(app, joinpath(destination, "share", "source"))
 end

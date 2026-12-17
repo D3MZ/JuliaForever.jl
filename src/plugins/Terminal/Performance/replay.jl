@@ -17,15 +17,15 @@ end
 function replayterminal(capture, model, size, fps; capacity=0, options...)
     monitor = performance(model)
     monitor.enabled = false
-    captured = Ref{Union{Nothing,ReplayScore}}(nothing)
+    captured = Ref{Task}()
     input = Base.BufferStream()
     width, height = size
     try
         terminalapp(model; fps, io=devnull, input, tty_size=(cols=width, rows=height), on_incident=nothing, options...,
             on_terminal=t -> begin
                 resize!(monitor.frames, max(length(monitor.frames), capacity))
-                @async try
-                    captured[] = capture(model, monitor, input)
+                captured[] = @async try
+                    capture(model, monitor, input)
                 finally
                     model.quit = true
                 end
@@ -33,7 +33,7 @@ function replayterminal(capture, model, size, fps; capacity=0, options...)
     finally
         close(input)
     end
-    captured[]
+    fetch(captured[])
 end
 
 function waitframe(monitor, input, frame, fps)

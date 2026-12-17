@@ -42,7 +42,7 @@ printf 'jf: compiling %s (log: %s)\n' "$(git rev-parse --short "$commit")" "$log
             if [ "${JULIA_DEPOT_PATH:-}" = "$JULIA_LOAD_PATH" ]; then unset JULIA_DEPOT_PATH; fi
             unset JULIA_LOAD_PATH ;;
     esac
-    "$julia" --startup-file=no --project --threads=4,1 -e 'using Pkg; Pkg.instantiate()'
+    "$julia" --startup-file=no --project --threads=4,1 -e 'using Pkg; Pkg.instantiate(; allow_autoprecomp=false)'
     "$julia" --startup-file=no --project --threads=4,1 scripts/benchmark/build.jl "$stage/app" "$root" "$commit"
     printf '%s\n' "$root" > "$stage/app/share/source/checkout"
     cp scripts/run-jf "$stage/app/bin/jf"

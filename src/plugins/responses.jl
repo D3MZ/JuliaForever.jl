@@ -87,7 +87,7 @@ responseblock(protocol, item) = item.type == "reasoning" ? item : Base.structdif
 
 function responsesreply(model::Model, response)
     wire = responseevent(Responses(), response)
-    blocks = map(item -> responseblock(Val(model.protocol), item), response.output)
+    blocks = NamedTuple[responseblock(Val(model.protocol), item) for item in response.output]
     native = merge(wire.native, (; protocol=model.protocol === :chatgpt ? :openai_subscription : model.protocol,
         source=responsesource(model), blocks, model_id=model.model))
     modelreply(wire.content, eventcalls(wire), wire.usage, native)
@@ -106,8 +106,9 @@ const RESPONSE_TERMINALS = ("response.completed", "response.done", "response.inc
 end
 
 function responseitems(url, headers, body, settings, emit; post=HTTP.post)
-    completed = NamedTuple[]
-    receive = receiver(emit) do chunk
+    # Do not specialize the stream or the journal on provider-specific metadata and item IDs.
+    completed = JSON.Object{String,Any}[]
+    receive = receiver(emit, JSON.parse) do chunk
         kind = chunk.type
         (kind == "response.output_item.done" || kind in RESPONSE_TERMINALS) && push!(completed, chunk)
         responsedeltas(Val(Symbol(kind)), chunk)

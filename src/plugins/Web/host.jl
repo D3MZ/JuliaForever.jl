@@ -22,7 +22,7 @@ function ComponentController(host::Host; metadata=(;))
 end
 
 pluginmetadata(loader, source::PluginSource, entries, name) = declaration(loader, loader.cache, source).metadata
-pluginmetadata(loader, config, entries, name) = haskey(entries, name) ? entries[name].metadata : pluginmetadata(name)
+@nospecializeinfer pluginmetadata(loader, @nospecialize(config), @nospecialize(entries), name) = haskey(entries, name) ? entries[name].metadata : pluginmetadata(name)
 
 dependencies(::Type{ComponentController}) = (dependencies(Host)..., dependencies(Web)..., :web)
 
@@ -125,7 +125,9 @@ function turnchanges(interface, selected, events, revision)
     state = hoststate(interface.targeted.host)
     chat = Symbol(selected)
     ids = unique(Symbol(event.session) for event in events)
-    views = [interface.projections[id] for id in ids]
+    # Cost and usage arrive separately. Neither changes the timeline's rendering type.
+    fields = (:session, :source, :status, :streaming, :rows, :cards, :groups, :clocks, :labels)
+    views = [interface.projections[id][fields] for id in ids]
     root = state.sessions[chat]
     firstevent = get(root.history, 1, nothing)
     linked(view) = owner(state, view.session) === chat && isempty(branches(state, view.session)) && !any(event -> event isa ActionResult{<:RunResult}, view.source.history)

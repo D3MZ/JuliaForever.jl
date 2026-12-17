@@ -166,7 +166,7 @@ end
 function output!(paper, model, id, layout)
     view = model.views[id]
     if !isempty(view.cards)
-        appendtools!(paper, view, layout.width, layout.activity.grouped)
+        appendtools!(paper, view[(:cards, :groups, :labels, :expanded)], layout.width, layout.activity.grouped)
     end
     decoration = get(model.display.sessions, id, nothing)
     if !isnothing(decoration)

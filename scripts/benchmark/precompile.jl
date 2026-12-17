@@ -33,6 +33,7 @@ function warmterminal(root; web)
         end
         if isopen(input)
             model = JuliaForever.booted(intro)
+            precompile(JuliaForever.relay!, (typeof(model), JuliaForever.MouseEvent))
             settings = JuliaForever.settings(model.submit.x)
             catalogue = JuliaForever.ModelCatalogue([JuliaForever.ModelEntry(settings.model.model)])
             model.catalogues[JuliaForever.modelroute(settings)] = catalogue
@@ -68,6 +69,7 @@ mktempdir() do directory
             JuliaForever.appterminal(host; launch=JuliaForever.Terminal)
             close(host)
         end
+        JuliaForever.warmnotebooks(directory)
         warmcli(mktempdir(directory))
         close(warmterminal(mktempdir(directory); web=false))
         root = mktempdir(directory)
@@ -93,16 +95,8 @@ mktempdir() do directory
             server = JuliaForever.appweb(host; port=0)
             try
                 url = JuliaForever.weburl(server)
-                JuliaForever.HTTP.get(url * "/")
-                JuliaForever.HTTP.get(url * "/app.js")
-                headers = ["X-JuliaForever-Session" => string(hoststate(host).active), "X-JF-Client" => string(JuliaForever.uuid4())]
-                JuliaForever.HTTP.get(url * "/notebook", [headers; "Accept-Encoding" => "gzip"])
-                JuliaForever.HTTP.post(url * "/caret", headers, "\"\"")
-                JuliaForever.HTTP.get(url * "/view?revision=0&presence=0", [headers; "Accept-Encoding" => "gzip"])
+                headers = JuliaForever.warmweb(url, hoststate(host).active)
                 updates = url * "/view/0?revision=0&presence=0&wait=true&turns=true"
-                JuliaForever.HTTP.get(updates, headers)
-                JuliaForever.HTTP.post(url * "/notebook", headers, """{"edits":[],"revisions":{}}""")
-                JuliaForever.HTTP.post(url * "/markdown", headers, "**Precompile**")
                 response = JuliaForever.HTTP.post(url * "/runs", [headers; "Content-Type" => "application/json"], """{"text":"Precompile submission","edits":[]}""")
                 id = Symbol(JuliaForever.JSON.parse(response.body)["run"])
                 wait(JuliaForever.latest(hoststate(host), id))

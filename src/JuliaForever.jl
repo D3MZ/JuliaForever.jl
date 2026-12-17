@@ -2,6 +2,7 @@ module JuliaForever
 
 include("Cordis.jl")
 include("plugins/load.jl")
+include("precompile.jl")
 
 function __init__()
     # Julia serialization keys existing journal objects by both package UUID and name.

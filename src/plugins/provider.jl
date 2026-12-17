@@ -250,10 +250,16 @@ end
 
 function streamresponse(::Responses, chunks)
     response = last(chunk.response for chunk in chunks if chunk.type ∈ RESPONSE_TERMINALS)
-    items = Dict{Int,NamedTuple}(chunk.output_index + 1 => chunk.item for chunk in chunks if chunk.type == "response.output_item.done")
-    merge!(items, pairs(response.output))
-    merge(response, (; output=Tuple(items[index] for index in sort!(collect(keys(items))))))
+    items = Dict{Int,NamedTuple}(chunk.output_index + 1 => symbolkeys(chunk.item) for chunk in chunks if chunk.type == "response.output_item.done")
+    for (index, item) in pairs(response.output)
+        items[index] = symbolkeys(item)
+    end
+    responseoutput(response, (items[index] for index in sort!(collect(keys(items)))))
 end
+
+responseoutput(response, items) = merge(response, (; output=Tuple(items)))
+responseoutput(response::JSON.Object, items) = setindex!(copy(response), collect(NamedTuple, items), "output")
+
 claudefragments(chunks, index) = Tuple(chunk.delta for chunk in chunks if get(chunk, :type, "") == "content_block_delta" && chunk.index == index)
 claudeblock(start, deltas) = claudeblock(Val(Symbol(start.type)), start, deltas)
 claudeblock(kind, start, deltas) = start
@@ -285,9 +291,9 @@ streamheaders(headers...) = ["Content-Type" => "application/json", "Accept" => "
 
 @nospecializeinfer provider(@nospecialize(request), emit) = provider(Val(request.model.protocol), request, emit)
 
-function receiver(reduce, emit)
+function receiver(reduce, emit, parse=jsoninput)
     event -> if event.data ∉ ("", "[DONE]")
-        foreach(emit, reduce(jsoninput(event.data)))
+        foreach(emit, reduce(parse(event.data)))
     end
 end
 
