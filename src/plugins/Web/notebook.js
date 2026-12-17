@@ -111,7 +111,13 @@ export function notebook(input, client, request, notify, changed) {
     try {
       while (book.pending.length) {
         const batch = book.pending.slice();
-        await request('/notebook', { method: 'POST', body: JSON.stringify(batch), keepalive: document.hidden }, book.session);
+        const revisions = new Map();
+        for (const edit of batch) {
+          const revision = book.revisions.get(edit);
+          if (revision) revisions.set(revision.turn, revision.text);
+        }
+        const body = JSON.stringify({ edits: batch, revisions: Object.fromEntries(revisions) });
+        await request('/notebook', { method: 'POST', body, keepalive: document.hidden }, book.session);
         acknowledge(book, batch);
       }
     } finally { book.saving = false; }
@@ -536,6 +542,20 @@ export function notebook(input, client, request, notify, changed) {
   document.addEventListener('visibilitychange', event => { if (document.hidden) preserve(event); });
 
   return {
+    async control(session, value) {
+      if (!online || page.session !== session || composing || draft || page.starting.size || page.pending.length)
+        throw new Error('Notebook inactive or busy; retry after sync.');
+      const book = page, a = page.anchor(input.selectionStart), b = page.anchor(input.selectionEnd);
+      const result = book.control(JSON.parse(value));
+      if (book.pending.length) {
+        display(a.position, b.position, input.selectionDirection);
+        place();
+        changed();
+        await flush(book);
+        if (book.pending.length) throw new Error('Save not confirmed; inspect before retrying.');
+      }
+      return result;
+    },
     begin() {
       online = rich = false;
       page = new Page('', client);

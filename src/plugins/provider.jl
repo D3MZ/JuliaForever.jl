@@ -305,3 +305,6 @@ struct Provider <: Component end
 implementation(::Provider) = provider
 
 componenttitle(::Type{Provider}) = "Model provider"
+
+wiremessages(protocol, event::PromptRevision, history) =
+    wiremessages(protocol, UserMessage("I edited my submitted prompt. Use this updated wording instead:\n" * event.value.content), history)

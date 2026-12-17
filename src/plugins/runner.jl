@@ -9,6 +9,10 @@ struct ToolRequest{A,F,R}
     run::R
 end
 
+const PromptRevision = ActionResult{UserMessage{String}}
+isaction(::PromptRevision) = true
+nextactions(::FinalResponse, ::PromptRevision) = (Infer(),)
+
 struct PendingReply
     id::Symbol
 end
@@ -30,7 +34,9 @@ receive!(inbox::ActionInbox, ::RunWake) = ()
 
 function Base.take!(inbox::ActionInbox)
     messages = (take!(inbox.events) for _ in Iterators.takewhile(_ -> isready(inbox.events), Iterators.repeated(inbox)))
-    Tuple(Iterators.flatmap(event -> receive!(inbox, event), messages))
+    events = collect(Iterators.flatmap(event -> receive!(inbox, event), messages))
+    lastedit = findlast(event -> event isa PromptRevision, events)
+    Tuple(event for (i, event) in enumerate(events) if !(event isa PromptRevision) || i == lastedit)
 end
 
 struct Reply
@@ -149,7 +155,11 @@ Base.eltype(::Type{<:Run}) = Session
 Base.isdone(::Run) = false
 Base.isdone(run::Run, session::Session) = isempty(run.handle.inbox) && plan(run, session) === ()
 Base.iterate(run::Run) = beginrun!(run, run.handle.input)
-Base.iterate(run::Run, session::Session) = receive!(run, session, take!(run.handle.inbox))
+# Keep tool requests adjacent to their results before delivering user edits.
+function Base.iterate(run::Run, session::Session)
+    events = step(session.history) isa ToolRequests ? () : take!(run.handle.inbox)
+    receive!(run, session, events)
+end
 
 beginrun!(run, input::Event) = commit!(run, run.initial, (input,))
 beginrun!(run, ::Nothing) = (run.initial, run.initial)

@@ -74,11 +74,22 @@ function inscribe!(result, interface, session, edits)
 end
 
 function respond(interface, ::Val{:POST}, ::Val{:notebook}, request, path)
-    edits = JSON.parse(String(request.body), Vector{Inscription})
-    inscribe!(interface, websessionid(request), edits) do revision
+    body = String(request.body)
+    batch = startswith(body, "[") ? (; edits=JSON.parse(body, Vector{Inscription}), revisions=Dict{String,String}()) :
+        JSON.parse(body, @NamedTuple{edits::Vector{Inscription}, revisions::Dict{String,String}})
+    chat = websessionid(request)
+    inscribe!(interface, chat, batch.edits) do revision
+        state = hoststate(interface.targeted.host)
+        for (turn, text) in batch.revisions, handle in pending(state, Symbol(turn))
+            if owner(state, handle.session) === Symbol(chat) && string(handle.id) == turn
+                put!(handle, ActionResult(:revision, UserMessage(text)))
+            end
+        end
         webjson(200, (; revision))
     end
 end
+
+webmessage(::PromptRevision, index, session) = nothing
 
 struct NotebookEntry
     id::String

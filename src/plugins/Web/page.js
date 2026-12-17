@@ -19,6 +19,7 @@ export class Page {
   clock = 0;
   seen = new Set();
   pending = [];
+  revisions = new WeakMap();
   turns = new Map();
   starting = new Map();
   boundaries = new Map();
@@ -35,7 +36,49 @@ export class Page {
     this.layout();
   }
 
+  // Snapshot tokens bind an edit to the exact layout seen in this tab. Reuse
+  // the native deletion sets so undo preserves original authors and anchors.
+  control(command) {
+    if (!Object.keys(command).length) {
+      this.snapshot = crypto.randomUUID();
+      return { snapshot: this.snapshot, rows: this.lines.map(row => [row.order, row.text]) };
+    }
+    if (command.undo) {
+      const prior = this.inverse;
+      if (command.undo !== prior?.id) throw new Error('Undo unavailable after intervening changes.');
+      this.record(prior.after, prior.erase, '', prior.id);
+      this.layout();
+      return { restored: true };
+    }
+    const { snapshot, start, count, rows } = command;
+    if (!snapshot || snapshot !== this.snapshot) throw new Error('Read a fresh notebook snapshot.');
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(count) || start < 1 || count < 0 ||
+        start - 1 + count > this.lines.length || !Array.isArray(rows) ||
+        rows.some(text => typeof text !== 'string' || /[\r\u2029]/.test(text))) throw new Error('Invalid notebook range or rows.');
+    const i = start - 1, end = i + count;
+    const removed = this.lines.slice(i, end);
+    if (count === rows.length && removed.every((row, j) => row.text === rows[j])) return { unchanged: true };
+    const erase = removed.flatMap((row, j) => [...(j ? [row.id] : []), ...row.chars.map(atom => atom.id)]);
+    let position = this.lines[i]?.start ?? this.text.length;
+    let text = rows.join(boundary);
+    if (!count) text = i === this.lines.length ? boundary + text : text + boundary;
+    else if (!rows.length) {
+      if (end < this.lines.length) erase.push(this.lines[end].id);
+      else if (i) {
+        erase.push(this.lines[i].id);
+        position = this.lines[i - 1].end;
+      }
+    }
+    const after = this.anchor(position).id;
+    const added = this.record(after, erase, text);
+    this.layout();
+    const id = this.pending.at(-1).id;
+    this.inverse = { id, after, erase: added.map(atom => atom.id) };
+    return { undo: id, total: this.lines.length };
+  }
+
   add({ id, turn, agent, text }) {
+    this.snapshot = this.inverse = null;
     const atoms = Array.from(boundary + text + boundary, (char, i) => {
       const atom = new Atom(`${id}:${i}`, char);
       atom.entry = id;
@@ -67,6 +110,7 @@ export class Page {
 
   apply(edit, added) {
     if (this.seen.has(edit.id)) return false;
+    this.snapshot = this.inverse = null;
     let parent = this.atoms.get(edit.after);
     if (edit.erase.length) {
       const removed = edit.erase.map(id => this.atoms.get(id));
@@ -201,6 +245,8 @@ export class Page {
     // A native undo can restore a turn boundary or agent text, not just its spelling.
     const prior = this.history.at(-1);
     const restore = history && prior?.after === after.id && prior.text === inserted ? this.history.pop().id : null;
+    const paragraph = row.text.lastIndexOf('\n\n');
+    const prompt = local && row.prompt && (paragraph < 0 || after.position >= row.start + paragraph + 2);
     const added = this.record(after.id, erase, restore ? '' : inserted, restore);
     if (erase.length) this.history.push({ id: this.pending.at(-1).id, after: after.id,
       text: chars.slice(start, end).map(a => a.char === boundary ? '\n' : a.char).join('') });
@@ -209,6 +255,12 @@ export class Page {
     // only moves the suffix of this row and the origins of the following rows.
     if (!local || restore || inserted.includes(boundary) || row.anchors?.at(-1).offset) this.layout();
     else this.revise(row, start, end, added, value);
+    if (prompt && !row.chars.some(atom => atom.agent)) {
+      const { turn } = row.prompt;
+      const current = this.turns.get(turn).prompt;
+      const passage = current.text.split('\n\n').at(-1).trim();
+      this.revisions.set(this.pending.at(-1), { turn, text: passage });
+    }
   }
 
   revise(row, start, end, added, value) {
