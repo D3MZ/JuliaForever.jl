@@ -60,7 +60,7 @@ function warmterminal(root; web)
 end
 
 mktempdir() do directory
-    withenv("XDG_STATE_HOME" => directory) do
+    withenv("XDG_STATE_HOME" => directory, "TACHIKOMA_WIN_CONSOLE_INPUT" => "0") do
         cd(mktempdir(directory)) do
             host = JuliaForever.apphost(; path=joinpath(pwd(), "preferences.toml"), saved=(; intro=(; enabled=false)))
             JuliaForever.appterminal(host; launch=JuliaForever.Terminal)
