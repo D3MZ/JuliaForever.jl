@@ -1,6 +1,12 @@
 #!/bin/sh
 set -eu
 [ "$(git symbolic-ref --quiet --short HEAD || :)" = main ] || exit 0
-# Read the whole installer before a concurrent edit can change it mid-build.
-installer=$(git show HEAD:scripts/install-jf)
-exec /bin/sh -c "$installer" scripts/install-jf
+# Queue concurrent commits, then read the complete installer from the latest HEAD.
+install=${JF_INSTALL_DIR:-${XDG_DATA_HOME:-"$HOME/.local/share"}/jf}
+mkdir -p "$install"
+exec "${JF_JULIA:-julia}" --startup-file=no -e '
+using FileWatching.Pidfile: mkpidlock
+mkpidlock(only(ARGS)) do
+    installer = read(`git show HEAD:scripts/install-jf`, String)
+    run(`/bin/sh -c $installer scripts/install-jf`)
+end' "$install/commit.pid"
