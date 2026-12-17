@@ -44,8 +44,15 @@ function replyparts(text::String; live=false)
             if visualfence(opener)
                 opener.offset > start && push!(parts, SubString(text, start, prevind(text, opener.offset)))
                 body = SubString(text, opener.offset + ncodeunits(opener.match), prevind(text, fence.offset))
-                push!(parts, parsevisual(body))
                 start = fence.offset + ncodeunits(fence.match)
+                part = try
+                    parsevisual(body)
+                catch err
+                    err isa KeyError || rethrow()
+                    # Preserve incomplete visuals as fenced text.
+                    SubString(text, opener.offset, prevind(text, start))
+                end
+                push!(parts, part)
             end
             opener = nothing
         end
