@@ -20,7 +20,7 @@ struct GalleryImage
 end
 
 struct Gallery
-    title::String
+    title::Union{Nothing,String}
     images::Vector{GalleryImage}
 end
 
@@ -75,7 +75,13 @@ end
 barvalue(value, unit) = string(value, isempty(unit) || startswith(unit, '%') ? "" : " ", unit)
 
 galleryimage(row) = GalleryImage(UUID(row["asset"]), sanitize(row["caption"]), sanitize(row["alt"]), visualsource(get(row, "source", nothing)))
-visual(::Val{:gallery}, value) = Gallery(sanitize(value["title"]), GalleryImage[galleryimage(row) for row in value["images"]])
+gallerytitle(::Nothing) = nothing
+gallerytitle(title) = sanitize(title)
+
+function visual(::Val{:gallery}, value)
+    title = gallerytitle(get(value, "title", nothing))
+    Gallery(title, GalleryImage[galleryimage(row) for row in value["images"]])
+end
 
 visualassets(session::Session) = Iterators.flatmap(visualassets, events(session))
 visualassets(event) = Iterators.filter(isimage, attachments(event))

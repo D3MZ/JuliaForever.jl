@@ -194,7 +194,7 @@ end
 function appendvisual!(lines, figures, layout, gallery::Gallery)
     width = layout.width
     visualrow!(lines, width, Span[])
-    visualrow!(lines, width, [Span(gallery.title, tstyle(:text_bright; bold=true))])
+    isnothing(gallery.title) || visualrow!(lines, width, [Span(gallery.title, tstyle(:text_bright; bold=true))])
     inset = min(2, width - 1)
     gap = 2
     if length(gallery.images) == 2 && 2 * maximum(image -> textwidth(image.caption), gallery.images) + inset + gap <= width

@@ -102,11 +102,14 @@ function webphoto(image, session)
     @htl("<a class='visual-photo' href=$url target='_blank' rel='noopener' aria-label=$label><img src=$url alt=$(image.alt) decoding='async'></a>")
 end
 
+webcaption(::Nothing) = nothing
+webcaption(text) = @htl("<figcaption>$text</figcaption>")
+
 function webvisual(gallery::Gallery, session)
     items = map(gallery.images) do image
-        @htl("<figure>$(webphoto(image, session))<figcaption>$(image.caption)</figcaption>$(websource(image.source))</figure>")
+        @htl("<figure>$(webphoto(image, session))$(webcaption(image.caption))$(websource(image.source))</figure>")
     end
-    @htl("<figure class='reply-visual reply-gallery'><figcaption>$(gallery.title)</figcaption><div class='visual-grid'>$items</div></figure>")
+    @htl("<figure class='reply-visual reply-gallery'>$(webcaption(gallery.title))<div class='visual-grid'>$items</div></figure>")
 end
 
 function webreply(text, session; live=false)
