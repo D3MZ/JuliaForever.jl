@@ -1,3 +1,5 @@
+using FileWatching.Pidfile: trymkpidlock
+
 digest(value) = bytes2hex(sha256(JSON.json(value)))
 readjson(path) = jsoninput(read(path, String))
 
@@ -15,16 +17,26 @@ function incidents(service::RepairService)
     sort!(filter!(dir -> isfile(joinpath(dir, "task.json")), directories); by=dir -> mtime(joinpath(dir, "task.json")))
 end
 
-# Previously captured variants and imported reports have independent directories.
-# Keep the original evidence and attempts, but schedule each failure site only once.
-function jobs(service::RepairService)
-    unique!(incidents(service)) do dir
-        trace = JSON.parsefile(joinpath(dir, "task.json"))
-        trace.trigger == "failure" ? incidentid(trace.revision, site(trace)) : basename(dir)
-    end
+struct RepairJob
+    directory::String
+    key::String
+    failure::Bool
 end
 
-pending(service::RepairService) = filter!(dir -> !isfile(joinpath(dir, "outcome.json")), jobs(service))
+function RepairJob(directory)
+    trace = JSON.parsefile(joinpath(directory, "task.json"))
+    failure = trace.trigger == "failure"
+    key = failure ? incidentid(trace.revision, site(trace)) : basename(directory)
+    RepairJob(directory, key, failure)
+end
+
+# Previously captured variants and imported reports have independent directories.
+jobs(service::RepairService) = unique!(job -> job.key, RepairJob.(incidents(service)))
+
+function pending(service::RepairService)
+    queued = filter!(job -> !isfile(joinpath(job.directory, "outcome.json")), jobs(service))
+    [job.directory for job in sort!(queued; by=job -> !job.failure)]
+end
 
 struct RepairLaunch
     preferences::String
@@ -100,40 +112,42 @@ function process!(attempt::RepairAttempt)
     end
 end
 
+attemptcount(directory) = count(startswith("attempt-"), readdir(directory))
+
 function process!(worker::RepairWorker, directory)
     options = worker.service.settings
-    mkpidlock(joinpath(directory, "worker.pid"); stale_age=options.poll_seconds) do
+    trymkpidlock(joinpath(directory, "worker.pid"); stale_age=options.poll_seconds) do
         outcome = joinpath(directory, "outcome.json")
         if !isfile(outcome)
             trace = readjson(joinpath(directory, "task.json"))
-            attempts = (RepairAttempt(worker, trace, attemptpath(directory, n), n) for n in 1:options.repair_attempts)
+            limit = min(attemptcount(directory) + 1, options.repair_attempts)
+            attempts = (RepairAttempt(worker, trace, attemptpath(directory, n), n) for n in 1:limit)
             finished = any(process!, attempts)
-            reports = [readjson(artifact(attempt, "decision.json")) for attempt in attempts if isdir(attempt.directory)]
-            publication = finished ? last(reports).evidence : escalate!(worker.repository, trace, reports, basename(directory))
-            save!(outcome, (; attempts=length(reports), publication, reports))
+            if finished || limit == options.repair_attempts
+                reports = [readjson(artifact(attempt, "decision.json")) for attempt in attempts if isdir(attempt.directory)]
+                publication = finished ? last(reports).evidence : escalate!(worker.repository, trace, reports, basename(directory))
+                save!(outcome, (; attempts=length(reports), publication, reports))
+            end
         end
+        true
     end
 end
 
 function drain!(worker)
     service = worker.service
     ingest!(service, worker.repository)
-    slots = Base.Semaphore(service.settings.repair_concurrency)
-    jobs = pending(service)
-    while !isempty(jobs)
-        @sync for directory in jobs
-            Threads.@spawn Base.acquire(slots) do
-                process!(worker, directory)
-            end
+    # Each free slot takes the first unlocked job, reconsidering priority between attempts.
+    @sync for _ in 1:service.settings.repair_concurrency
+        Threads.@spawn while any(Fix1(process!, worker), pending(service))
         end
-        jobs = pending(service)
     end
 end
 
+repairstatus(job::RepairJob) = repairstatus(job.directory)
 function repairstatus(directory)
     trace = readjson(joinpath(directory, "task.json"))
     outcome = joinpath(directory, "outcome.json")
-    attempts = count(startswith("attempt-"), readdir(directory))
+    attempts = attemptcount(directory)
     file = joinpath(attemptpath(directory, attempts), "decision.json")
     stage = isfile(file) ? readjson(file).stage : "queued"
     publication = isfile(outcome) ? readjson(outcome).publication : nothing
@@ -149,8 +163,8 @@ end
 
 repairs(::Nothing) = "Disabled"
 function repairs(service::RepairService)
-    directories = jobs(service)
-    isempty(directories) ? "No repairs." : join((repairline(repairstatus(dir)) for dir in Iterators.reverse(directories)), '\n')
+    history = jobs(service)
+    isempty(history) ? "No repairs." : join((repairline(repairstatus(job)) for job in Iterators.reverse(history)), '\n')
 end
 
 dispatchcommand(host, selected, ::Val{:repairs}, argument) = repairs(host.repair)
