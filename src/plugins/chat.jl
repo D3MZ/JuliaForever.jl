@@ -1,3 +1,57 @@
+struct Conversation
+    host::Host
+    chat::Symbol
+    client::String
+end
+const CONVERSATION = ScopedValues.ScopedValue{Union{Nothing,Conversation}}(nothing)
+
+struct ChatSettings
+    project::String
+end
+
+struct Desk
+    path::Union{Nothing,String}
+    chats::Dict{String,ChatSettings}
+end
+
+function Desk(journal)
+    path = storage(journal, "chats.json")
+    Desk(path, stored(path, Dict{String,ChatSettings}))
+end
+
+chatsettings(desk, chat) = get(desk.chats, string(chat), ChatSettings(""))
+function registerchat!(desk, chat, options)
+    name = string(chat)
+    save!(desk.path, merge(desk.chats, Dict(name => options)))
+    desk.chats[name] = options
+    options
+end
+
+restore(journal, chat::Session) = (restore(journal(:load, id)) for id in messageids(chat))
+
+function restore(journal::Journal, chat::Session)
+    ids = collect(Symbol, messageids(chat))
+    turns = similar(ids, Session)
+    Threads.@threads for i in eachindex(ids)
+        turns[i] = Session(journal, ids[i])
+    end
+    turns
+end
+
+function restorechats(journal, desk, initial)
+    sessions = PersistentDict{Symbol,Session}()
+    owners = PersistentDict{Symbol,Symbol}()
+    chats = (Session(journal, id) for id in Iterators.map(Symbol, keys(desk.chats)) if id !== initial.id)
+    for chat in Iterators.flatten(((initial,), chats))
+        sessions = PersistentDict(sessions, chat.id, chat)
+        for turn in restore(journal, chat)
+            sessions = PersistentDict(sessions, turn.id, turn)
+            owners = PersistentDict(owners, turn.id, chat.id)
+        end
+    end
+    sessions, owners
+end
+
 struct MessageRef <: Event
     id::Symbol
 end

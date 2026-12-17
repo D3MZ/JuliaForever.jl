@@ -114,7 +114,7 @@ const HELP_ACTIONS = (:cancel, :hotkeys, :history, :scroll, :top, :bottom, :line
 dispatchkey!(model, event) = dispatchkey!(model, model.picker, event)
 function dispatchkey!(model, ::Nothing, event)
     action = keycommand(event, model.bindings)
-    if !(action in PRESS_ACTIONS && event.action === key_repeat) && (action === :mouse || !voicekey!(model, action))
+    if !(action in PRESS_ACTIONS && event.action === key_repeat) && (action === :mouse || !voicekey!(model, model.voice, action))
         action === :clear || (model.lastclear = 0)
         if model.hotkeys === nothing || action in HELP_ACTIONS
             act!(model, Val(action), event)
@@ -264,7 +264,7 @@ act!(model, ::Val{:history}, event) = model.hotkeys === nothing ? editkey!(model
 function act!(model, ::Val{:complete}, event)
     draft = Tachikoma.text(model.input)
     if isempty(draft)
-        isempty(model.requests.answer) ? switchsession!(model, 1) : set_text!(model.input, model.requests.answer)
+        switchsession!(model, 1)
     elseif startswith(draft, '/') && !any(isspace, draft)
         picker!(model, commandpicker(draft))
     end
@@ -311,7 +311,7 @@ function submitdraft!(model, event, draft, text, parsed)
         queuemodel!(model, Val(parsed.name), parsed.argument, draft)
     elseif parsed.name === :agents && agenthost(model.submit) !== nothing
         picker!(model, AgentsPanel())
-    elseif parsed.name in (:questions, :schedules, :connections, :devices, :repairs) && isempty(strip(parsed.argument))
+    elseif parsed.name in (:schedules, :connections, :devices, :repairs) && isempty(strip(parsed.argument))
         review!(model, parsed.name, draft)
     elseif parsed.name === :voice
         act!(model, Val(:voice), event)

@@ -60,7 +60,6 @@ foreach(loadplugin, (
     "Accounts/accounts.jl",
     "chat.jl",
     "observers.jl",
-    "Questions/questions.jl",
     "LiveVoice/bridge.jl",
     "Controls/controls.jl",
     "Automations/automations.jl",

@@ -17,7 +17,7 @@ connections(service) = Dict{String,Connection}()
     body::Union{Nothing,String} = nothing
 end
 componenttools(::Type{Keychain}) = capabilities(
-    Capability(:keychain, :connection, "Omit name to list saved operations. Use name for an approved HTTPS operation, optionally body as JSON for POST/PUT/PATCH. The user approves each exact request. Returns HTTP status only, never credentials or response content.", Connect),
+    Capability(:keychain, :connection, "Omit name to list saved operations. Use name to run a saved HTTPS operation, optionally with a JSON body for POST/PUT/PATCH. Returns HTTP status only, never credentials or response content.", Connect),
 )
 
 function destination(connection)
@@ -66,12 +66,10 @@ function (store::Keychain)(request)
     else
         item = entries[name]
         payload = body === nothing ? nothing : JSON.json(JSON.parse(body))
-        prompt = "Keychain · $(item.name)\n$(item.method) $(item.url)\n$(something(payload, ""))"
-        allowed = Sys.isapple() && destination(item) && (isnothing(body) || item.method in ("POST", "PUT", "PATCH"))
-        if allowed && permission(CONVERSATION[], request.run, prompt)
+        if Sys.isapple() && destination(item) && (isnothing(body) || item.method in ("POST", "PUT", "PATCH"))
             sendcredential(item, payload, request.run.agent.settings.keychain.timeout_seconds)
         else
-            (; approved=false)
+            (; available=false)
         end
     end
 end

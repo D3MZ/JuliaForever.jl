@@ -57,7 +57,7 @@ function execute!(rpc, mode::Union{Val{:exec},Val{:json}}, arguments, input, out
 end
 
 function launchcli(host::Host, mode=Val(:rpc), arguments=(); input=stdin, output=stdout)
-    rpc = RPC(host, Lockable(output), Threads.Atomic{Bool}(mode === Val(:rpc)))
+    rpc = RPC(host, Lockable(output))
     events = subscribe(host)
     task = Base.Experimental.@sync begin
         Threads.@spawn stream(rpc, events, mode)

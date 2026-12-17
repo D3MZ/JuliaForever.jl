@@ -33,7 +33,7 @@ function restoreturns!(model, host::Host)
         end
     end
     model.transcript.refresh = true
-    refreshrequests!(model, host)
+    refreshscreens!(model, host)
 end
 
 resettabs!(chat) = empty!(chat.tabs._tab_rects)

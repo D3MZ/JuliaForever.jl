@@ -290,8 +290,7 @@ function executetool(run, session, call)
     logger, sessionid, runid = logging(run.agent), session.id, run.handle.id
     trace = (kind, extra) -> rundiagnostic(logger, sessionid, runid, kind, (; fields..., extra...))
     value = ScopedValues.with(TOOL_TRACE => trace) do
-        decision = authorize(CONVERSATION[], run, call)
-        decision === nothing ? perform(run, session, invocation, call.id) : decision
+        isactive(run) ? perform(run, session, invocation, call.id) : (; status=:stopped)
     end
     status, outcome = toolstatus(value, call)
     tracepoint(run, status, (; fields..., duration_ms=elapsedms(started), outcome...))

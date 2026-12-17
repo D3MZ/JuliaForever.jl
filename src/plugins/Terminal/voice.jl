@@ -150,7 +150,6 @@ function acceptvoice!(model, voice, kind, value)
     model
 end
 
-voicekey!(model, action) = (isempty(model.requests.banner) || action === :voice || action === :cancel) && voicekey!(model, model.voice, action)
 voicekey!(model, ::Nothing, action) = false
 function voicekey!(model, voice, action)
     if action ∈ (:cancel, :clear) || (voice.mode === :voice && action === :voice)

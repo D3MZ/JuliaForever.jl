@@ -20,7 +20,7 @@ include("model.jl")
 include("settings.jl")
 include("accounts.jl")
 include("agents.jl")
-include("decisions.jl")
+include("controls.jl")
 
 abstract type TerminalInterface <: Tachikoma.Model end
 
@@ -55,7 +55,8 @@ mutable struct Terminal{F,B,E,A,P,C} <: TerminalInterface
     catalogues::ModelCatalogues
     voice::Union{Nothing,TerminalVoice}
     web::P
-    requests::Requests
+    screens::Vector{ScreenRequest}
+    composer::Rect
     quit::Bool
 end
 
@@ -70,7 +71,7 @@ function Terminal(submit, snapshot::NamedTuple; bindings=DEFAULTKEYBINDINGS, eve
     model = Terminal(submit, Dict{Symbol,NamedTuple}(snapshot.session => snapshot), TerminalChat(snapshot.session), snapshot.session,
         Dict{Symbol,ScrollPane}(), TextArea(), NotebookClient(agenthost(submit)), UInt64(0),
         nothing, nothing, nothing, mouse, false, nothing, keys, keyhints(keys), Channel{Notice}(Inf), nothing, events,
-        Lockable(Ref{Function}(Returns(false))), TerminalDisplay(), Performance(slice_events), TerminalActivity(describe, activity_style), TerminalPointer(), TerminalTranscript(), terminaltheme(submit), nothing, ModelCatalogues(), nothing, web, Requests(), false)
+        Lockable(Ref{Function}(Returns(false))), TerminalDisplay(), Performance(slice_events), TerminalActivity(describe, activity_style), TerminalPointer(), TerminalTranscript(), terminaltheme(submit), nothing, ModelCatalogues(), nothing, web, ScreenRequest[], Rect(), false)
     author = openpage!(model)
     isempty(snapshot.draft) || replace!(author, snapshot.draft)
     model
@@ -253,7 +254,7 @@ function Tachikoma.view(model::TerminalInterface, frame::Frame)
 end
 
 function drawterminal!(model, frame)
-    model.requests.composer = Rect()
+    model.composer = Rect()
     resettabs!(model.chat)
     resetweb!(model.web)
     decoration = get(model.display.sessions, model.selected, nothing)
@@ -263,7 +264,7 @@ function drawterminal!(model, frame)
         painted = drawsurface(model, frame, decoration, picker)
         painted isa Union{TerminalViewport,ScrollPane} || reset!(model.pointer)
         backdrop!(frame, theme)
-        isempty(model.requests.screens) || capture!(model.requests, frame, model.requests.composer)
+        isempty(model.screens) || capture!(model, frame)
     end
 end
 
@@ -275,13 +276,12 @@ drawsurface(model, frame, decoration, panel::AgentsPanel) = drawagents!(model, p
 
 function drawterminalchat(model, frame, area)
     snapshot = model.views[model.selected]
-    banner = model.requests.banner
-    voice = model.voice !== nothing && isempty(banner)
+    voice = model.voice !== nothing
     command = commanding(model)
     height = voice || command ? 1 : 0
     header, footer = area.height > height+2, area.height > height+1
-    parts = [Fixed(Int(header)), Fill(), Fixed(min(length(banner), max(0, area.height - height - 3))), Fixed(height), Fixed(Int(footer))]
-    title, transcript, decision, inputarea, foot = split_layout(Layout(Vertical, parts), area)
+    parts = [Fixed(Int(header)), Fill(), Fixed(height), Fixed(Int(footer))]
+    title, transcript, inputarea, foot = split_layout(Layout(Vertical, parts), area)
     decoration = get(model.display.sessions, model.selected, nothing)
     accent, muted = tstyle(:primary), tstyle(:text_dim)
     if header
@@ -302,7 +302,6 @@ function drawterminalchat(model, frame, area)
         drawworkspace!(model, decoration, panel, frame, transcript)
     end
     status = terminalstatus(snapshot)
-    isempty(banner) || drawscreenlines!(frame.buffer, decision, banner, tstyle(:accent))
     if command && !voice
         if inputarea.width >= 2
             set_string!(frame.buffer, inputarea.x, inputarea.y, "❯ ", accent, inputarea)
@@ -310,7 +309,7 @@ function drawterminalchat(model, frame, area)
         end
         model.input.style = tstyle(:text)
         model.input.cursor_style = Style(; fg=theme().bg, bg=accent.fg)
-        model.requests.composer = inputarea
+        model.composer = inputarea
         render(model.input, inputarea, frame.buffer)
     elseif voice
         drawvoice!(model.voice, frame.buffer, inputarea)

@@ -41,8 +41,7 @@ function visible(sound) {
 
 export function controlsPanel(request, send, open, select, notify, refresh, book, sound) {
   const operations = new Set();
-  const panel = find('#controls-dialog'), inbox = find('#questions');
-  const policy = find('#approval-policy');
+  const panel = find('#controls-dialog');
   let current, generation = 0;
   function button(label, action) {
     const button = node('button', label);
@@ -54,28 +53,7 @@ export function controlsPanel(request, send, open, select, notify, refresh, book
     };
     return button;
   }
-  function question(item) {
-    const card = node('form');
-    card.dataset.id = item.id;
-    card.append(node('strong', `${item.kind === 'approval' ? 'Approval' : 'Question'} · ${item.chat}`), node('p', item.prompt));
-    const submit = async value => {
-      await send(`/answer ${item.id} ${value}`);
-      await refresh();
-    };
-    if (item.choices.length) {
-      item.choices.forEach((choice, index) => card.append(button(choice, () => submit(index + 1))));
-    } else {
-      const input = node('input');
-      input.setAttribute('aria-label', item.prompt);
-      input.required = true;
-      input.autocomplete = 'off';
-      card.append(input, node('button', 'Reply'));
-      card.onsubmit = event => { event.preventDefault(); submit(input.value); };
-    }
-    return card;
-  }
   const change = async command => { await send(command); await refresh(); await load(); };
-  policy.onchange = () => change(`/policy ${policy.value}`);
   function row(label, detail, ...actions) {
     const article = node('article');
     article.append(node('strong', label), node('p', detail), ...actions);
@@ -94,10 +72,8 @@ export function controlsPanel(request, send, open, select, notify, refresh, book
   }
   async function load() {
     const revision = ++generation;
-    const { jobs, devices, saved, policies } = await request('/controls');
+    const { jobs, devices, saved } = await request('/controls');
     if (generation !== revision) return;
-    policy.replaceChildren(...policies.map(value => new Option(value, value)));
-    policy.value = current.policy;
     find('#schedules').replaceChildren(...(jobs?.schedules.map(schedule) ?? []));
     find('#schedule-history').replaceChildren(...(jobs?.history.map(history) ?? []));
     find('#devices').replaceChildren(...devices.map(device => row(device.label, `Expires ${device.expires} · ${device.id}`,
@@ -115,7 +91,6 @@ export function controlsPanel(request, send, open, select, notify, refresh, book
   function show(command) {
     const section = panel.querySelector(`[data-command="${command}"]`);
     find('#controls-title').textContent = section ? section.querySelector('h3').textContent : 'Controls';
-    policy.parentElement.hidden = Boolean(section);
     for (const item of panel.querySelectorAll('section')) {
       item.hidden = section && item !== section;
       item.querySelector('h3').hidden = Boolean(section);
@@ -128,17 +103,8 @@ export function controlsPanel(request, send, open, select, notify, refresh, book
   find('#close-controls').onclick = () => panel.close();
   return {
     show,
-    questions() {
-      const first = inbox.querySelector('input, button');
-      if (first) first.focus();
-      else notify('No pending requests.');
-    },
     apply(view) {
       current = view;
-      const pending = view.questions ?? [];
-      for (const card of [...inbox.children]) if (!pending.some(q => q.id === card.dataset.id)) card.remove();
-      for (const item of pending) if (!inbox.querySelector(`[data-id="${item.id}"]`)) inbox.append(question(item));
-      inbox.hidden = !pending.length;
       if (panel.open) load();
       const jobs = view.notebooks ?? [];
       for (const id of operations.keys()) if (!jobs.some(job => job.id === id)) operations.delete(id);

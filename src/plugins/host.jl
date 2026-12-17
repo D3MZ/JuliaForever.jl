@@ -25,10 +25,11 @@ Session(id::Symbol, ::Nothing) = Session(id)
 Session(id::Symbol, record::Union{Commit,CostCheckpoint}) = Session(id, restore(checkpoint(record)).history)
 
 function Host(agent::Agent=Agent(); session=Session(agent.journal, :main), registry=get(PluginRegistry, agent.settings, :pluginregistry), savepreferences=(_, patch) -> patch, repair=nothing)
-    desk = Desk(agent.journal, agent.settings)
+    desk = Desk(agent.journal)
     sessions, owners = restorechats(agent.journal, desk, session)
     access = WebAccess(storage(agent.journal, "devices.json"), agent.settings.web)
-    state = (; agent, active=session.id, sessions, runs=RunQueues(), owners, desk, access)
+    screens = Dict{Tuple{String,UUID},ScreenRequest}()
+    state = (; agent, active=session.id, sessions, runs=RunQueues(), owners, desk, access, screens)
     host = Host(Lockable(HostState(state), registry.snapshot.lock), Channel{Notice}[], registry, savepreferences, repair)
     install!(host, agent; source=registry)
     host

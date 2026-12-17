@@ -3,7 +3,7 @@ componentname(::Type{WebSearch}) = :web_search
 componenttitle(::Type{WebSearch}) = "Web search"
 dependencies(::Type{WebSearch}) = (:provider, :authentication)
 
-ishosted(agent) = haskey(agent.plugins, :web_search) && agent.settings.web_search.native && toolpolicy(CONVERSATION[], agent.settings) == "allow"
+ishosted(agent) = haskey(agent.plugins, :web_search) && agent.settings.web_search.native
 hosted(agent::Agent) = ishosted(agent) ? agent.plugins.web_search(agent) : (;)
 
 hosted(body, request) = body

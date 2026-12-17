@@ -321,7 +321,7 @@ function webfullview(interface, selected, query, offset, revision)
     frame = Threads.@spawn begin
         snapshot = websnapshot(interface, selected, revision, offset)
         view = webviews(snapshot; componentquery=get(query, "components", ""), componentfilter=get(query, "filter", "All"))
-        controls = webcontrols(interface, snapshot.active, snapshot.signals)
+        controls = webcontrols(interface, snapshot.signals)
         merge(view, controls, (; instance=string(interface.instance), snapshot.cursor, snapshot.revision, snapshot.edits, theme=webtheme(interface).name, notices=[event.value for event in snapshot.signals if event.kind == "status"]))
     end
     fetch(frame)

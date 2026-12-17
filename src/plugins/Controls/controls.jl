@@ -4,6 +4,9 @@ end
 component(::Type{Controls}, options) = Controls(abspath(options.root))
 componenttitle(::Type{Controls}) = "Application controls"
 
+changed!(host, chat) = publishhost!(host, Notice(chat, :controls, :controls, nothing))
+include("screen.jl")
+
 @kwdef struct Operation <: Arguments
     action::String
     value::Union{Nothing,String} = nothing
@@ -28,8 +31,9 @@ function operate(control, context, request, ::Val{:help}, value)
     commands = Tuple(commandsyntax(name) for name in (NAVIGATION..., PREFERENCES...))
     schedules = haskey(tools, :schedule) ? ("schedules",) : ()
     repairs = isnothing(context.host.repair) ? () : ("repairs",)
+    screens = isempty(context.client) ? () : ("screen",)
     notebooks = hasnotebook(context) ? ("notebook",) : ()
-    (; actions=("help", "screen", notebooks..., "conversations", "settings", repairs..., schedules..., commands...), notebook="Web tab only. Empty value reads numbered rows (including saved drafts; ask before reading). JSON value {snapshot,start,count,rows} replaces count rows from 1-based start with Markdown strings; count 0 inserts, [] removes. {undo:token} reverses the last edit. Re-read after edits or timeout. Journal unchanged.", usage="Use the command name without / as action and its argument as value.", tools=keys(tools))
+    (; actions=("help", screens..., notebooks..., "conversations", "settings", repairs..., schedules..., commands...), notebook="Web tab only. Empty value reads numbered rows, including saved drafts. JSON value {snapshot,start,count,rows} replaces count rows from 1-based start with Markdown strings; count 0 inserts, [] removes. {undo:token} reverses the last edit. Re-read after edits or timeout. Journal unchanged.", usage="Use the command name without / as action and its argument as value.", tools=keys(tools))
 end
 
 function operate(control, context, request, ::Val{:repairs}, value)
@@ -50,7 +54,7 @@ function operate(control, context, request, ::Val{:conversations}, value)
 end
 
 function operate(control, context, request, ::Val{:screen}, value)
-    inquire(context, request.run, :screen, "", String[]; client=context.client)
+    isempty(context.client) ? (; available=false) : capture(context, request.run, "")
 end
 
 function operate(control, context, request, action::Val{name}, value) where name
@@ -80,8 +84,7 @@ function dispatchcommand(host, selected, ::Val{:project}, argument)
             switchsession!(value, selected, state.sessions[id])
         else
             mkdir(joinpath(control.root, name))
-            options = ChatSettings(chatsettings(state.desk, target(state, selected)).policy, name)
-            addsession!(value, selected, Session(id), options)
+            addsession!(value, selected, Session(id), ChatSettings(name))
         end
     end
 end
@@ -105,8 +108,7 @@ end
 function operate(control, context, request, ::Val{:notebook}, value)
     if hasnotebook(context)
         command = isempty(value) ? "{}" : JSON.json(JSON.parse(value))
-        result = inquire(context, request.run, :screen, command, String[]; client=context.client)
-        isempty(result) ? (; confirmed=false) : result
+        capture(context, request.run, command)
     else
         (; available=false)
     end

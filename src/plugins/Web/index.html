@@ -101,7 +101,6 @@
         </div>
         <div id="call-captions" class="call-captions writing" role="status" aria-live="polite"><span></span></div>
       </section>
-      <section id="questions" aria-live="polite" aria-label="Pending decisions" hidden></section>
     </main>
   </div>
   <dialog class="settings-dialog" id="invite-dialog" aria-labelledby="invite-title">
@@ -116,7 +115,6 @@
   <dialog id="controls-dialog" aria-labelledby="controls-title">
     <header class="dialog-header"><h2 id="controls-title">Controls</h2><button id="close-controls" type="button" class="icon-button" aria-label="Close controls"><svg viewBox="0 0 18 18" aria-hidden="true"><use href="/icons.svg#close"></use></svg></button></header>
     <div class="control-list">
-      <label>Tool approvals <select id="approval-policy"></select></label>
       <section data-command="/schedules"><h3>Automations</h3><div id="schedules"></div><div id="schedule-history"></div></section>
       <section data-command="/connections"><h3>Keychain</h3><div id="connections"></div></section>
       <section data-command="/devices"><h3>Paired devices</h3><div id="devices"></div><button id="pair-device" hidden title="Grants device access to this workspace and opens the current notebook">Copy pairing link</button></section>

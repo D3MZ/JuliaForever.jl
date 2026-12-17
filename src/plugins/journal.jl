@@ -140,6 +140,12 @@ end
 
 MemoryJournal() = MemoryJournal(Lockable(Dict{Symbol,Union{Commit,CostCheckpoint}}()), MemoryObjects(), costbooks())
 
+storage(journal::Journal, file) = joinpath(journal.directory, file)
+storage(::MemoryJournal, file) = nothing
+stored(path, type) = path !== nothing && isfile(path) ? JSON.parse(read(path, String), type) : type()
+save!(path::AbstractString, data) = atomicwrite(io -> JSON.print(io, data), path)
+save!(::Nothing, data) = nothing
+
 function journaloperation(journal::MemoryJournal, ::Val{:append}, record)
     lock(values -> setindex!(values, record, checkpoint(record).previous.id), journal.records)
     record

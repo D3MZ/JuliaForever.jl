@@ -336,10 +336,9 @@ function newSession() {
 }
 
 function menu(line) {
-  const { model, questions, running } = current;
-  const hidden = new Set(['/answer', '/help']);
+  const { model, running } = current;
+  const hidden = new Set(['/help']);
   if (!running) hidden.add('/cancel');
-  if (!questions?.length) hidden.add('/questions');
   if (!model.reasoning) hidden.add('/thinking');
   if (!model.reasoning || !model.fast?.model) hidden.add('/fastthinking');
   const commands = [...(current.commands ?? [])];
@@ -354,11 +353,11 @@ function commands() {
 }
 
 function settings() {
-  const { model, theme, policy } = current;
+  const { model, theme } = current;
   const values = {
     '/model': model.id, '/thinking': model.thinking || 'Default',
     '/fastmodel': model.fast.model || 'Off', '/fastthinking': model.fast.thinking || 'Default',
-    '/themes': theme, '/policy': policy, '/skills': '', '/components': '', '/controls': '',
+    '/themes': theme, '/skills': '', '/components': '', '/controls': '',
   };
   const items = menu().filter(item => item.value in values).map(item => ({ ...item, description: values[item.value] }));
   items.unshift({ name: 'Provider', description: model.provider, value: '/login' });
@@ -470,11 +469,6 @@ const local = {
   '/model': model, '/fastmodel': model, '/thinking': model, '/fastthinking': model,
   '/settings': settings, '/skills': skills, '/themes': appearance.show, '/help': commands,
   '/login': login, '/logout': login,
-  '/questions': panel.questions, '/answer': panel.questions,
-  '/policy': () => pick('Tool approvals', async () => ({
-    items: (await request('/controls')).policies.map(name => ({ name, value: name, checked: name === current.policy })),
-    accept: value => send(`/policy ${value}`),
-  })),
   '/agents': () => pick('Agents', async () => ({ items: await request('/agents'), empty: 'No agent runs.', accept: select })),
   '/schedules': panel.show, '/connections': panel.show, '/devices': panel.show, '/controls': panel.show,
   '/components': catalogue, '/attach': () => drafts.pick(),

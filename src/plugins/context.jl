@@ -32,6 +32,14 @@ chosen(::Nothing) = ContextSelection(Int[], "", 0)
 
 iscontext(::Event) = true
 iscontext(::Union{ContextSelection,ActionResult{ContextSelection},ActionResult{<:ToolExecution}}) = false
+iscontext(history, index, event=history[index]) = iscontext(event)
+
+# A restart can leave a tool call in the journal without its result. Only
+# complete exchanges belong in the next model request.
+function iscontext(history, index, ::ToolRequests)
+    following = Iterators.dropwhile(isreceipt, @view history[index+1:end])
+    any(event -> event isa ToolsCompleted, Iterators.take(following, 1))
+end
 
 ispaired(::Event, ::Event) = false
 ispaired(request::ToolRequests, completed::ToolsCompleted) = issetequal((call.id for call in request.calls), (result.id for result in completed.results))
@@ -54,8 +62,8 @@ function contexthistory(history::AbstractVector{<:Event}, bytes=nothing)
     indices = (chosen.indices, (chosen.through + 1):length(history))
     projected = sizehint!(Event[], sum(length, indices) + 1)
     foreach(content -> push!(projected, UserMessage(content)), Iterators.filter(!isempty, (chosen.summary,)))
-    events = (history[i] for i in Iterators.flatten(indices))
-    foldl(contextstep!, Iterators.filter(iscontext, events); init=projected)
+    events = (history[i] for i in Iterators.flatten(indices) if iscontext(history, i))
+    foldl(contextstep!, events; init=projected)
 end
 
 replyvalue(value) = value
@@ -84,7 +92,7 @@ Context() = Context(contexthistory)
 function select(::Context, session::Session, indices, summary)
     history = session.history
     pending = Tuple(i for i in recent(history, !isreceipt) if history[i] isa ToolRequests)
-    retained = Iterators.flatmap(i -> select(history, i, history[i]), setdiff(indices, pending))
+    retained = Iterators.flatten(select(history, i, history[i]) for i in setdiff(indices, pending) if iscontext(history, i))
     users = recent(history, event -> event isa Union{UserMessage,PromptRevision,Followup})
     selected = union!(Int[], retained, pending, users)
     ContextSelection(sort!(selected), String(summary), length(history))
@@ -131,7 +139,7 @@ function historypage(history, input::HistoryInput, settings)
     rows = min(input.limit, settings.max_lines, max(0, length(history) - input.offset + 1))
     labels = map(input.offset:(input.offset + rows - 1)) do index
         event = history[index]
-        active = iscontext(event) && (index > chosen.through || index in retained)
+        active = iscontext(history, index, event) && (index > chosen.through || index in retained)
         "$index $(nameof(typeof(event))) $(active ? "active" : "archived") "
     end
     shown, available = pagebudget((label, _) -> ncodeunits(label) + 1, labels, settings.max_bytes)

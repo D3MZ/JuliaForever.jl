@@ -1,17 +1,16 @@
 const WEB_CLIENT = ScopedValues.ScopedValue("")
 webclient(id) = isempty(id) ? "" : "web:$(UUID(id))"
 
-function webcontrols(interface, selected, signals)
+function webcontrols(interface, signals)
     if haskey(interface.targeted, :host)
         host = interface.targeted.host
         client = WEB_CLIENT[]
         navigation = [event.destination for event in signals if event.kind == "navigate" && !isempty(client) && event.client == client]
         lock(host.state) do value
-            desk = value[].desk
-            requests = [item for item in desk.pending if item.kind == :screen && item.client == client]
-            screens = [item.id for item in requests if isempty(item.prompt)]
-            notebooks = [(; item.id, session=string(owner(value[], item.chat)), value=item.prompt) for item in requests if !isempty(item.prompt)]
-            (; screens, notebooks, navigation, questions=decisionview.(questions(desk)), chatsettings(desk, selected).policy)
+            requests = screens(value[], client)
+            captures = [id for (id, item) in requests if isempty(item.command)]
+            notebooks = [(; id, session=string(owner(value[], item.chat)), value=item.command) for (id, item) in requests if !isempty(item.command)]
+            (; screens=captures, notebooks, navigation)
         end
     else
         (;)
@@ -54,12 +53,14 @@ function respond(interface, ::Val{:GET}, ::Val{:controls}, request, path)
     jobs = agenda(get(plugins, :automations, nothing))
     saved = collect(values(connections(get(plugins, :keychain, nothing))))
     access = interface.service(:access)
-    webjson(200, (; jobs, saved, devices=devices(access), policies=POLICIES))
+    webjson(200, (; jobs, saved, devices=devices(access)))
 end
 
 function respond(interface, ::Val{:POST}, ::Val{:screen}, request, path)
-    client = "web:$(UUID(HTTP.header(request, "X-JF-Client")))"
-    answer!(interface.targeted.host, path[2], String(request.body); client)
+    key = (WEB_CLIENT[], UUID(path[2]))
+    lock(interface.targeted.host.state) do value
+        put!(value[].screens[key], String(request.body))
+    end
     webjson(200, (; received=true))
 end
 

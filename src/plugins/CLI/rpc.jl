@@ -3,13 +3,11 @@ One JSON object per line. Example: {"id":1,"type":"prompt","message":"Review thi
 Responses: {id,type:"response",command,data}. A prompt returns {session,run,queued} before streaming.
 Events: {type:"event",session,run,kind,value}. Match run until finished {status,response} or failed {status,error}. EOF drains runs.
 Commands: get_state, get_messages, get_tools, get_available_models, new_session [session], switch_session session,
-          prompt message, abort [run], set_model model, set_thinking_level level, set_policy policy,
-          answer question answer (text or 1-based choice from controls). Failures exit nonzero with diagnostics on stderr."""
+          prompt message, abort [run], set_model model, set_thinking_level level. Failures exit nonzero with diagnostics on stderr."""
 
 struct RPC{H,O}
     host::H
     output::O
-    reading::Threads.Atomic{Bool}
 end
 
 function record(io, frame)
@@ -40,9 +38,7 @@ end
 function stream(rpc::RPC, events, mode)
     active = Dict{Symbol,RunHandle}()
     for notice in events
-        if notice.kind === :controls
-            decisions!(rpc, notice)
-        elseif mode !== Val(:exec)
+        if mode !== Val(:exec)
             notice.kind === :started && (active[notice.run] = notice.value)
             if haskey(active, notice.run)
                 handle = active[notice.run]
@@ -57,16 +53,6 @@ function stream(rpc::RPC, events, mode)
     end
 end
 
-pending(rpc::RPC) = lock(state -> copy(state[].desk.pending), rpc.host.state)
-dismiss!(rpc::RPC) = foreach(item -> notify(item.ready), pending(rpc))
-function decisions!(rpc, notice)
-    if rpc.reading[]
-        publish!(rpc, notice, map(decisionview, pending(rpc)))
-    else
-        dismiss!(rpc)
-    end
-end
-
 prompt!(host, message) = submit(host, UserMessage(message))
 
 function request!(host, ::Val{:prompt}, request)
@@ -77,10 +63,9 @@ end
 function request!(host, ::Val{:get_state}, request)
     state = hoststate(host)
     model = state.agent.settings.model
-    policy = lock(value -> chatsettings(value[].desk, state.active).policy, host.state)
     runs = [(; run=h.id, session=owner(state, h.session), status=runstate(h)) for h in agents(state)]
     (; version=APP_VERSION, session=state.active, sessions=map(session -> session.id, conversations(state)),
-       provider=model.protocol, model.model, model.thinking, policy, runs)
+       provider=model.protocol, model.model, model.thinking, runs)
 end
 
 function request!(host, ::Val{:get_messages}, request)
@@ -100,8 +85,6 @@ request!(host, ::Val{:switch_session}, request) = (; session=dispatchcommand(hos
 request!(host, ::Val{:abort}, request) = abort!(host, get(request, :run, nothing))
 request!(host, ::Val{:set_model}, request) = dispatchcommand(host, nothing, Val(:model), request.model)
 request!(host, ::Val{:set_thinking_level}, request) = dispatchcommand(host, nothing, Val(:thinking), request.level)
-request!(host, ::Val{:set_policy}, request) = dispatchcommand(host, nothing, Val(:policy), request.policy)
-request!(host, ::Val{:answer}, request) = answer!(host, request.question, string(request.answer))
 
 abort!(host, ::Nothing) = dispatchcommand(host, nothing, Val(:cancel), "")
 function abort!(host, run)
@@ -118,7 +101,5 @@ function execute!(rpc, ::Val{:rpc}, ::Tuple{}, input, output)
             record(stream, (; id=get(request, :id, nothing), type=:response, command=request.type, data))
         end
     end
-    rpc.reading[] = false
-    dismiss!(rpc)
     0
 end
