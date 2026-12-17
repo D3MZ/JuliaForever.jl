@@ -106,7 +106,7 @@ def session(name, command, env, workspace, log):
     if name == "Julia Forever":
 
         config = home / "jf.toml"
-        config.write_text("[intro]\nenabled = false\n")
+        config.write_text("[intro]\nenabled = false\n[cloudflare]\nenabled = false\n")
         env["JF_CONFIG"] = str(config)
     if name == "Pi":
         config = home / ".pi/agent/settings.json"
@@ -172,7 +172,7 @@ def rss(pid):
     return sum(sizes)
 
 READY = {
-    "Julia Forever": r"(?m)^(?:\[main\]|Julia Forever)[\s\S]*^ *❯",
+    "Julia Forever": r"(?m)^\[main\][\s\S]*\bEnter send\b",
     "Pi": r"/ commands[\s\S]*─{10}",
     "DSH": r"(?m)^ *│ *❯[^\n]*\n[\s\S]*dsh-tui v\d",
     "Claude Code": r"(?m)Claude Code v\d[\s\S]*^ *❯",
@@ -185,7 +185,7 @@ ONBOARDING = re.compile(r"(?i)(Welcome to dsh-TUI\s+Step|Choose the text style|"
 def terminal(name, command, environment, workspace, screenpath):
     screen = pyte.Screen(COLUMNS, ROWS)
     stream = pyte.ByteStream(screen)
-    first, erased, idle = None, False, None
+    first, echoed, idle = None, None, None
     display = ""
     start = time.monotonic()
     pid, descriptor = pty.fork()
@@ -208,25 +208,30 @@ def terminal(name, command, environment, workspace, screenpath):
                     raise
                 if not data:
                     break
+                received = time.monotonic()
                 stream.feed(data)
                 display = "\n".join(screen.display)
             if not re.search(READY[name], display) or ONBOARDING.search(display):
                 idle = None
                 continue
-            now = time.monotonic()
             if first is None and not termios.tcgetattr(descriptor)[3] & termios.ECHO:
-
-                first = (now - start) * 1000
+                initial = display
+                first = received
+                sent = time.monotonic()
                 os.write(descriptor, SENTINEL.encode())
-            elif first is not None and not erased and SENTINEL in display:
+            elif first is not None and echoed is None and SENTINEL in display:
+                offset = display.index(SENTINEL)
+                cells = slice(offset, offset + len(SENTINEL))
+                echoed = received
+                erased = time.monotonic()
                 os.write(descriptor, b"\x7f" * len(SENTINEL))
-                erased = True
-            elif erased and SENTINEL not in display:
+            elif echoed is not None and SENTINEL not in display and display[cells] == initial[cells]:
                 if idle is None:
-                    idle = now
-                elif now - idle >= 2:
-                    return {"first_paint_ms": first, "rss_bytes": rss(pid)}
-        return {"paint_seen": first is not None, "input_seen": erased}
+                    idle = received
+                elif time.monotonic() - idle >= 2:
+                    return {"first_paint_ms": (first - start) * 1000, "input_to_echo_ms": (echoed - sent) * 1000,
+                            "erase_ms": (idle - erased) * 1000, "rss_bytes": rss(pid)}
+        return {"paint_seen": first is not None, "input_seen": echoed is not None}
     finally:
         try:
             os.killpg(pid, signal.SIGKILL)
@@ -246,8 +251,8 @@ def formatted(value, divisor, unit):
     return "—" if value is None else f"{value / divisor:,.2f} {unit}"
 
 def table(results):
-    lines = ["| Agent | Commit | Cold start | First TUI paint | Session RSS |",
-             "|---|---|---:|---:|---:|"]
+    lines = ["| Agent | Commit | Cold start | First TUI paint | Probe echo | Erase | Session RSS |",
+             "|---|---|---:|---:|---:|---:|---:|"]
     for row in results:
         name = row["name"]
         title = "**Julia Forever**" if name == "Julia Forever" else f"[{name}](https://www.npmjs.com/package/{PACKAGES[name]})"
@@ -255,6 +260,8 @@ def table(results):
         coldtrials, tuitrials = row.get("cold", []), row.get("tui", [])
         values = [formatted(med(coldtrials, "milliseconds"), 1, "ms"),
                   formatted(med(tuitrials, "first_paint_ms"), 1, "ms"),
+                  formatted(med(tuitrials, "input_to_echo_ms"), 1, "ms"),
+                  formatted(med(tuitrials, "erase_ms"), 1, "ms"),
                   formatted(med(tuitrials, "rss_bytes"), 2**20, "MiB")]
         lines.append("| " + " | ".join([title, commits or "—", *values]) + " |")
     return "\n".join(lines) + "\n"
@@ -296,6 +303,8 @@ def main():
     parser.add_argument("app", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--trials", type=int, default=10)
+    agents = ["Julia Forever", *PACKAGES]
+    parser.add_argument("--agents", nargs="+", choices=agents, default=agents)
     arguments = parser.parse_args()
     if arguments.trials < 1:
         parser.exit(2)
@@ -311,7 +320,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="harness-benchmark-") as temporary:
         directory = Path(temporary).resolve()
         results = []
-        for name in ["Julia Forever", *PACKAGES]:
+        for name in arguments.agents:
             row = run(name, app, outputdir, directory, arguments.trials, metadata["source"])
             results.append(row)
             print(json.dumps(row), flush=True)

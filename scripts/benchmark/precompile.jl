@@ -62,12 +62,28 @@ function warmterminal(root; web)
     host
 end
 
+function warmstart()
+    path = joinpath(pwd(), "preferences.toml")
+    write(path, "[intro]\nenabled = false\n")
+    host = JuliaForever.apphost(; path)
+    model = JuliaForever.appterminal(host; launch=JuliaForever.Terminal)
+    fps = JuliaForever.DEFAULTS.terminal.fps
+    precompile(Core.kwcall, (typeof((; fps)), typeof(JuliaForever.appterminal), typeof(host)))
+    precompile(Core.kwcall, (typeof((; fps)), typeof(JuliaForever.terminalapp), typeof(model)))
+    precompile(JuliaForever.frames!, (typeof(model), JuliaForever.Tachikoma.Terminal, UInt64, Base.TTY, typeof(Ref(false))))
+    close(host)
+    path
+end
+
 mktempdir() do directory
     withenv("XDG_STATE_HOME" => directory, "TACHIKOMA_WIN_CONSOLE_INPUT" => "0") do
-        cd(mktempdir(directory)) do
-            host = JuliaForever.apphost(; path=joinpath(pwd(), "preferences.toml"), saved=(; intro=(; enabled=false)))
-            JuliaForever.appterminal(host; launch=JuliaForever.Terminal)
-            close(host)
+        cd(warmstart, mktempdir(directory))
+        # Also compile a clean install without optional executables from the build host.
+        withenv("PATH" => "") do
+            cd(mktempdir(directory)) do
+                path = warmstart()
+                JuliaForever.appterminal(; path, io=devnull, input=IOBuffer("a\x7f/quit\r"), tty_size=(rows=36, cols=120), on_incident=nothing)
+            end
         end
         JuliaForever.warmnotebooks(directory)
         warmcli(mktempdir(directory))
