@@ -115,7 +115,7 @@ function formatted!(block, row, layout, source)
                 found = leading ? nothing : findnext(letter -> letter.char == char, row.chars, column+1)
                 if !isnothing(found)
                     column = found - 1
-                    offsets[end] = column
+                    isspace(char) || (offsets[end] = column)
                 end
                 for _ in 1:textwidth(char)
                     push!(offsets, column)
