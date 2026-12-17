@@ -57,7 +57,7 @@ function sync!(entries, client::NotebookClient, writer, refresh)
         if length(log) != writer.revision
             batch = log[writer.revision+1:end]
             writer.revision = length(log)
-            filter!(edit -> edit.id ∉ writer.page.seen, batch)
+            filter!(edit -> !haskey(writer.page.insertions, edit.id), batch)
         end
     end
     if refresh || !isnothing(edits) && !isempty(edits)

@@ -34,6 +34,12 @@ Base.length(row::PassageRow) = length(row.chars)
 Base.getindex(row::PassageRow, column::Int) = iszero(column) ? row.head : row.chars[column]
 spelling(row, columns=eachindex(row.chars)) = String([row.chars[i].char for i in columns])
 
+struct Insertion
+    client::UUID
+    added::Vector{Letter}
+    erase::Vector{String}
+end
+
 mutable struct Page
     const root::Letter
     const letters::Dict{String,Letter}
@@ -41,8 +47,7 @@ mutable struct Page
     const turns::Dict{String,Letter}
     const origins::Dict{String,PassageRow}
     const boundaries::Dict{UUID,Letter}
-    const removed::Dict{UUID,Vector{Letter}}
-    const seen::Set{UUID}
+    const insertions::Dict{UUID,Insertion}
     const rows::Vector{PassageRow}
     clock::Int
     version::Int
@@ -50,7 +55,7 @@ end
 
 function Page()
     root = Letter("", '\0', 0)
-    Page(root, Dict("" => root), Vector{Letter}[], Dict{String,Letter}(), Dict{String,PassageRow}(), Dict{UUID,Letter}(), Dict{UUID,Vector{Letter}}(), Set{UUID}(), [PassageRow(root)], 0, 0)
+    Page(root, Dict("" => root), Vector{Letter}[], Dict{String,Letter}(), Dict{String,PassageRow}(), Dict{UUID,Letter}(), Dict{UUID,Insertion}(), [PassageRow(root)], 0, 0)
 end
 
 function anchored(page, row, column)
@@ -98,19 +103,20 @@ function attach!(parent::Letter, letter::Letter)
     end
 end
 
+# A full insertion has a UUID address. Only a partial range needs scalar
+# addresses. Undoing a paste therefore costs one address, not one per glyph.
+targets(page, id) = occursin(':', id) ? (page.letters[id],) : page.insertions[UUID(id)].added
+
+function mark!(page, ids, delta)
+    for id in ids, letter in targets(page, id)
+        letter.deleted += delta
+    end
+end
+
 function apply!(page::Page, edit::Inscription)
     parent = page.letters[edit.after]
-    if !isempty(edit.erase)
-        removed = page.removed[edit.id] = [page.letters[id] for id in edit.erase]
-        for letter in removed
-            letter.deleted += 1
-        end
-    end
-    if !isnothing(edit.restore)
-        for letter in page.removed[edit.restore]
-            letter.deleted -= 1
-        end
-    end
+    mark!(page, edit.erase, 1)
+    isnothing(edit.restore) || mark!(page, page.insertions[edit.restore].erase, -1)
     if !isempty(edit.turn)
         if startswith(edit.turn, "before:")
             page.turns[chopprefix(edit.turn, "before:")] = parent
@@ -124,7 +130,7 @@ function apply!(page::Page, edit::Inscription)
         letter.char == PARAGRAPH && (page.boundaries[edit.client] = letter)
         parent = letter
     end
-    push!(page.seen, edit.id)
+    page.insertions[edit.id] = Insertion(edit.client, added, edit.erase)
     page.clock = max(page.clock, edit.clock)
     added
 end
@@ -190,7 +196,7 @@ end
 function mergepage!(page, entries, edits)
     changed = register!(page, entries)
     for edit in edits
-        if edit.id ∉ page.seen
+        if !haskey(page.insertions, edit.id)
             parent = page.letters[edit.after]
             if !changed && isempty(edit.erase) && edit.clock > page.clock
                 record!(page, edit, parent, parent)

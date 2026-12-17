@@ -10,6 +10,20 @@ function revise!(writer::Writer, turn)
     end
 end
 
+function ismine(writer, letter)
+    isnothing(letter.source) && writer.page.insertions[UUID(first(eachsplit(letter.id, ':')))].client == writer.client
+end
+
+function clearpassage!(author)
+    row = paragraph(author)
+    left, right = passage(row, author.caret.column)
+    if isempty(row.prompt) && all(i -> ismine(author, row[i]), left+1:right)
+        point!(author, row[left])
+        point!(author, row[right]; extend=true)
+        replace!(author, "")
+    end
+end
+
 function Base.replace!(writer::Writer, text)
     left, right = selection(writer)
     if !isempty(text) || isselected(writer)
@@ -32,15 +46,13 @@ function invert!(writer, from, to)
     if !isempty(from)
         prior = pop!(from)
         page = writer.page
-        erase = ["$(prior.id):$(i-1)" for i in 1:length(prior.text)]
-        if !isnothing(prior.restore)
-            append!(erase, (letter.id for letter in page.removed[prior.restore]))
-        end
+        erase = isempty(prior.text) ? String[] : [string(prior.id)]
+        isnothing(prior.restore) || append!(erase, page.insertions[prior.restore].erase)
         restore = isempty(prior.erase) ? nothing : prior.id
         edit = inscription(writer, prior.after, erase, "", restore)
         apply!(page, edit)
         layout!(page)
-        point!(writer, isnothing(restore) ? page.letters[prior.after] : last(page.removed[restore]))
+        point!(writer, isnothing(restore) ? page.letters[prior.after] : last(targets(page, last(prior.erase))))
         push!(writer.pending, edit)
         push!(to, edit)
         revise!(writer, paragraph(writer).prompt)

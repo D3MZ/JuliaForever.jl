@@ -92,8 +92,14 @@ function excerpt(writer::Writer)
     else
         column = writer.caret.column
         left, right = passage(row, column)
+        start, stop = linebounds(row, column)
+        if column == stop && start < column && row[start+1].char == '@' && !isagent(row[start+1])
+            left, right = start, stop
+        elseif iszero(stop - start) && start > 0 && stop < length(row)
+            left = right = column
+        end
         text = spelling(row, left+1:right)
-        origin = isagent(row[left]) ? row[left].source : right < length(row) ? row[right+1].source : nothing
+        origin = left > 0 && isagent(row[left]) ? row[left].source : right < length(row) ? row[right+1].source : nothing
         if !isnothing(origin) && origin.agent
             start, stop = first(linebounds(row, left)), last(linebounds(row, right))
             citation = strip(spelling(row, start+1:left) * spelling(row, right+1:stop))
@@ -104,7 +110,7 @@ function excerpt(writer::Writer)
     end
 end
 
-function prompt(excerpt::Excerpt, turns, views)
+function prompt(excerpt::Excerpt, turns, page::Page)
     text = excerpt.text
     if isempty(excerpt.citation) || startswith(text, '@')
         text
@@ -114,8 +120,8 @@ function prompt(excerpt::Excerpt, turns, views)
         reference = if isnothing(index)
             ""
         else
-            original = eventtext(first(views[source].source.history))
-            "> @$(messageid(index)): $(first(eachsplit(original, '\n')))\n"
+            originals = (first(run).source for run in page.entries)
+            join("> @$(messageid(index)): $(first(eachsplit(entry.text, '\n')))\n" for entry in originals if !entry.agent && entry.turn == string(source))
         end
         string(text, "\n\n", reference, "> ", excerpt.citation)
     end

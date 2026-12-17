@@ -208,7 +208,7 @@ function drawtranscriptrows!(model, snapshot, area, frame)
         cache.key = key
     end
     author = writer(model)
-    rows = typeset!(cache, model, author.page, max(1, area.width - 1))
+    rows = typeset!(cache, model, author.page, max(1, area.width - 1 - pane.show_scrollbar))
     gutter = pane.show_scrollbar && length(rows.lines) > area.height && area.width > 1
     set_content!(pane, rows.lines)
     pane.scrollbar_style = tstyle(:text_dim; dim=true)

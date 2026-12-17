@@ -54,8 +54,12 @@ function terminalstats(snapshot, settings, usage)
     join(parts, ' ')
 end
 
-function terminalfooter(snapshot, settings)
+function terminalfooter(snapshot, settings, status, width)
+    state = status == "Complete" ? "" : status
     stats = terminalstats(snapshot, settings)
     model = settings === nothing ? "" : modeldescription(settings.model)
-    join(filter(!isempty, (stats, model)), " | ")
+    details = join(filter(!isempty, (stats, model)), " | ")
+    room = width - textwidth(state) - 2 * !isempty(state)
+    visible = textwidth(details) <= room ? details : fit((field => textwidth(field) for field in eachsplit(stats)), room)
+    join(filter(!isempty, (state, visible)), "  ")
 end

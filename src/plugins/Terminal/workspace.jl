@@ -129,7 +129,7 @@ end
 function send!(model, callback::HostSubmission, ::Val{:submit}, text, _)
     author = writer(model)
     passage = excerpt(author)
-    message = ChatMessage(UserMessage(prompt(passage, model.views[model.selected].turns, model.views)))
+    message = ChatMessage(UserMessage(prompt(passage, model.views[model.selected].turns, author.page)))
     anchor = stage!(author, passage.stop)
     publish!(model)
     chat, generation = model.selected, model.display.generation[]

@@ -25,7 +25,7 @@ export function prompt(row) {
 export class Page {
   revision = 0;
   clock = 0;
-  seen = new Set();
+  insertions = new Map();
   pending = [];
   revisions = new WeakMap();
   turns = new Map();
@@ -33,7 +33,6 @@ export class Page {
   starting = new Map();
   boundaries = new Map();
   entries = new Map();
-  deletions = new Map();
   undo = [];
   redo = [];
   root = new Atom('');
@@ -125,17 +124,21 @@ export class Page {
     return changed;
   }
 
-  apply(edit, added) {
-    if (this.seen.has(edit.id)) return false;
+  targets(id) {
+    return id.includes(':') ? [this.atoms.get(id)] : this.insertions.get(id).added;
+  }
+
+  apply(edit, added = []) {
+    if (this.insertions.has(edit.id)) return false;
     this.snapshot = this.inverse = null;
     let parent = this.atoms.get(edit.after);
-    if (edit.erase.length) {
-      const removed = edit.erase.map(id => this.atoms.get(id));
-      this.deletions.set(edit.id, removed);
-      for (const atom of removed) (atom.deleted ??= new Set()).add(edit.id);
+    for (const id of edit.erase) {
+      for (const atom of this.targets(id)) (atom.deleted ??= new Set()).add(edit.id);
     }
     if (edit.restore) {
-      for (const atom of this.deletions.get(edit.restore)) atom.deleted.delete(edit.restore);
+      for (const id of this.insertions.get(edit.restore).erase) {
+        for (const atom of this.targets(id)) atom.deleted.delete(edit.restore);
+      }
     }
     if (edit.turn) {
       // Older clients tagged the start of a prompt just after creating its break.
@@ -145,7 +148,7 @@ export class Page {
     let offset = 0;
     for (const char of edit.text) {
       const atom = new Atom(`${edit.id}:${offset++}`, char, edit.clock);
-      added?.push(atom);
+      added.push(atom);
       const siblings = parent.children;
       const before = siblings.findIndex(other => other.clock < atom.clock || other.clock === atom.clock && other.id < atom.id);
       siblings.splice(before < 0 ? siblings.length : before, 0, atom);
@@ -153,7 +156,7 @@ export class Page {
       if (char === boundary) this.boundaries.set(edit.client, atom);
       parent = atom;
     }
-    this.seen.add(edit.id);
+    this.insertions.set(edit.id, { added, erase: edit.erase });
     this.clock = Math.max(this.clock, edit.clock);
     this.caret = parent.id;
     return true;
@@ -250,14 +253,14 @@ export class Page {
     const [from, to] = redo ? [this.redo, this.undo] : [this.undo, this.redo];
     const prior = from.pop();
     if (prior) {
-      const erase = Array.from(prior.text, (_, i) => `${prior.id}:${i}`);
-      if (prior.restore) for (const atom of this.deletions.get(prior.restore)) erase.push(atom.id);
+      const erase = prior.text ? [prior.id] : [];
+      if (prior.restore) for (const id of this.insertions.get(prior.restore).erase) erase.push(id);
       const restore = prior.erase.length ? prior.id : null;
       this.record(prior.after, erase, '', restore);
       this.layout();
       const edit = this.pending.at(-1);
       to.push(edit);
-      const caret = restore ? this.deletions.get(restore).at(-1) : this.atoms.get(prior.after);
+      const caret = restore ? this.targets(prior.erase.at(-1)).at(-1) : this.atoms.get(prior.after);
       if (caret.row.prompt) this.revisions.set(edit, { turn: caret.row.prompt.turn, text: prompt(caret.row) });
       return caret.position;
     }

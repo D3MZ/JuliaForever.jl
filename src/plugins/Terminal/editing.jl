@@ -22,16 +22,6 @@ function insertdictation!(author::Writer, text)
     replace!(author, before * text * after)
 end
 
-function clearpassage!(author)
-    row = paragraph(author)
-    left, right = passage(row, author.caret.column)
-    if isempty(row.prompt) && all(i -> isnothing(row[i].source), left+1:right)
-        point!(author, row[left])
-        point!(author, row[right]; extend=true)
-        replace!(author, "")
-    end
-end
-
 function vertical(model, direction)
     author = writer(model)
     paper = model.transcript.paper

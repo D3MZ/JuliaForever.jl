@@ -191,7 +191,7 @@ function pump!(model::Terminal)
         count += 1
     end
     monitor.notices += count
-    model
+    sync!(model)
 end
 
 update!(model::Terminal, notice::Notice) = receive!(model, notice, Val(notice.kind))
@@ -253,7 +253,6 @@ function Tachikoma.view(model::TerminalInterface, frame::Frame)
 end
 
 function drawterminal!(model, frame)
-    sync!(model)
     model.requests.composer = Rect()
     resettabs!(model.chat)
     resetweb!(model.web)
@@ -317,10 +316,9 @@ function drawterminalchat(model, frame, area)
         drawvoice!(model.voice, frame.buffer, inputarea)
     end
     if footer
-        stats = terminalfooter(latestview(model, snapshot), terminalsettings(model.submit))
+        stats = terminalfooter(latestview(model, snapshot), terminalsettings(model.submit), status, foot.width)
         mouse = model.terminal !== nothing && model.terminal.mouse_enabled
         selecting = isselected(writer(model))
-        stats = isempty(status) || status == "Complete" ? stats : "$status  $stats"
         shortcuts = fit(model.hints[1 + mouse + 2selecting], foot.width - textwidth(stats) - 2)
         render(StatusBar(left=[Span(stats, muted)], right=[Span(shortcuts, muted)]), foot, frame.buffer)
     end
