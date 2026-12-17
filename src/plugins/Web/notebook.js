@@ -314,6 +314,12 @@ export function notebook(input, client, request, notify, changed) {
   // Turn IDs reference the original, immutable journal entries, not their current wording.
   function place() {
     const prompts = new Map(), running = new Map(), complete = new Set(), activity = new Map();
+    // Inline outputs and uploads live outside the editor. Follow the turn break
+    // through deletion and undo, including journal turns without a submission.
+    const breaks = new Map(page.turns);
+    for (const entry of page.entries.values()) {
+      if (!breaks.has(entry.turn)) breaks.set(entry.turn, entry.atoms.at(-1));
+    }
     let journal;
     for (const el of messages.children) {
       const entry = page.entries.get(el.dataset.id);
@@ -321,6 +327,8 @@ export function notebook(input, client, request, notify, changed) {
       const row = page.turns.get(el.dataset.turn)?.prompt;
       const origin = row ?? journal;
       el.style.order = origin ? origin.order * 2 + 1 : '';
+      el.hidden = Boolean(breaks.get(el.dataset.turn)?.deleted?.size);
+      if (el.hidden) continue;
       const tools = el.querySelector(':scope > .tool-message');
       if (row) {
         if (entry && !entry.agent) prompts.set(row.id, entry.text.trim());
