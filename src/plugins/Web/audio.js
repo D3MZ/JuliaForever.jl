@@ -15,9 +15,20 @@ export function audio(request, drafts, notify, changed, client) {
   const mute = document.querySelector('#mute-call');
   const enable = document.querySelector('#enable-audio');
   let recording, call, actions = [], connected = false;
+  const events = [];
+  let previous;
+  function trace(event) {
+    events.push(`${new Date().toISOString()} ${event}`);
+  }
   const liveVoice = () => actions.find(action => action.id === 'live_voice' && action.kind === 'session');
 
   function render() {
+    const stage = recording?.stage ?? call?.stage;
+    if (stage !== previous) {
+      if (!previous) events.length = 0;
+      trace(stage ? `${call ? 'Live voice' : 'Dictation'}: ${stage}` : 'Stopped');
+      previous = stage;
+    }
     const dictation = actions.find(action => action.id === 'dictation' && action.kind === 'draft');
     const live = liveVoice();
     dictate.hidden = !recording && !dictation;
@@ -150,6 +161,7 @@ export function audio(request, drafts, notify, changed, client) {
       render();
     } else if (packet.kind === 'caption') {
       captions.append(plainMessage(packet.text, packet.role === 'You'));
+      trace(`Caption ${captions.childElementCount}: ${packet.role}`);
       captions.scrollTop = captions.scrollHeight;
     } else if (packet.kind === 'error') end(packet.text);
   }
@@ -259,6 +271,7 @@ export function audio(request, drafts, notify, changed, client) {
   mute.onclick = () => {
     if (call?.stream) {
       call.muted = !call.muted;
+      trace(call.muted ? 'Muted' : 'Unmuted');
       call.stream.getAudioTracks().forEach(track => { track.enabled = !call.muted && (!call.peer || call.joined); });
       if (!call.muted) resumeAudio(call);
       render();
@@ -269,7 +282,8 @@ export function audio(request, drafts, notify, changed, client) {
   window.addEventListener('pagehide', () => { stopRecording(); end(); });
 
   return {
-    record, start, stop() { stopRecording(); end(); },
+    record, start, stop() { stopRecording(); end(); events.length = 0; },
+    get log() { return events; },
     configure(contributions, online) { actions = contributions; connected = online; render(); },
     get status() { return recording?.stage ?? ''; },
   };

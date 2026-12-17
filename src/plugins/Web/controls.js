@@ -8,7 +8,7 @@ function node(tag, text) {
 }
 
 // Ask the originating tab for rendered, unclipped text. Never inspect drafts or input values.
-function visible() {
+function visible(sound) {
   const root = find('dialog[open]') || (find('#sidebar').dataset.open === 'true' ? find('#sidebar') : find('.app-shell'));
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   const lines = [];
@@ -24,6 +24,7 @@ function visible() {
       return r.width && r.height && parent.contains(document.elementFromPoint(x, y));
     });
     if (!rendered.length) continue;
+    if (parent.closest('#call-captions')) lines.push(`[Live caption: ${parent.getAttribute('aria-label')}]`);
     if (rendered.length === rects.length) lines.push(text.data.trim());
     else for (const rect of rendered) {
       const y = rect.y + rect.height / 2;
@@ -33,10 +34,11 @@ function visible() {
       if (start && end) lines.push(text.data.slice(offset(start), offset(end)));
     }
   }
+  if (sound.log.length) lines.push('[Audio log]', ...sound.log);
   return lines.join('\n');
 }
 
-export function controlsPanel(request, send, open, select, notify, refresh, book) {
+export function controlsPanel(request, send, open, select, notify, refresh, book, sound) {
   const operations = new Set();
   const panel = find('#controls-dialog'), inbox = find('#questions');
   const policy = find('#approval-policy');
@@ -146,7 +148,7 @@ export function controlsPanel(request, send, open, select, notify, refresh, book
         }
       }
       for (const id of view.screens ?? []) requestAnimationFrame(() => {
-        request(`/screen/${id}`, { method: 'POST', body: visible() });
+        request(`/screen/${id}`, { method: 'POST', body: visible(sound) });
       });
       if (view.navigation?.length) queueMicrotask(() => select(view.navigation.at(-1)));
     },
