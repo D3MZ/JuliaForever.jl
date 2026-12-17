@@ -20,7 +20,7 @@ let current = { running: false, model: {}, interactions: [], targets: [] }, subs
 let streamFrame = 0, opening;
 const bookmark = history.state?.notebook;
 const pendingDelta = new Map();
-const drafts = composer(find('#composer'), message, controls, notify, open);
+const drafts = composer(find('#composer'), message, controls, notify, open, (event, row) => book.drop(event, row));
 const screen = workspace(transcript);
 const client = crypto.randomUUID();
 let expires, instance, expiryTimer;

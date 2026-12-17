@@ -1,6 +1,6 @@
 const imageTypes = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/heic', 'image/heif']);
 
-export function composer(form, message, changed, announce, open) {
+export function composer(form, message, changed, announce, open, place) {
   const picker = form.querySelector('#attachment-input');
   const list = form.querySelector('#draft-files');
   const preview = document.querySelector('#attachment-dialog');
@@ -74,15 +74,37 @@ export function composer(form, message, changed, announce, open) {
   }
 
   picker.onchange = () => { add(picker.files); picker.value = ''; };
-  form.ondragover = event => {
-    if (attachments && event.dataTransfer.types.includes('Files')) {
-      event.preventDefault();
-      event.dataTransfer.dropEffect = 'copy';
-      form.dataset.drag = 'true';
+  const transcript = form.closest('#transcript');
+  let highlighted;
+  function highlight(element) {
+    if (highlighted === element) return;
+    if (highlighted) delete highlighted.dataset.drag;
+    highlighted = element;
+    if (element) element.dataset.drag = 'true';
+  }
+
+  function drag(event) {
+    const transfer = event.dataTransfer;
+    if (!transfer.types.includes('Files') && !transfer.files.length) return;
+    event.preventDefault();
+    const enabled = attachments && !message.disabled;
+    const row = event.target.closest('[data-row], #composer');
+    if (event.type === 'drop') {
+      highlight(null);
+      if (!enabled || !transfer.files.length) return;
+      place(event, row);
+      add(transfer.files);
+    } else {
+      transfer.dropEffect = enabled ? 'copy' : 'none';
+      highlight(enabled ? row ?? transcript : null);
     }
-  };
-  form.ondragleave = event => { if (!form.contains(event.relatedTarget)) delete form.dataset.drag; };
-  form.ondrop = event => { event.preventDefault(); delete form.dataset.drag; add(event.dataTransfer.files); };
+  }
+  transcript.addEventListener('dragover', drag);
+  transcript.addEventListener('drop', drag);
+  transcript.addEventListener('dragleave', event => {
+    if (!transcript.contains(event.relatedTarget)) highlight(null);
+  });
+  document.addEventListener('dragend', () => highlight(null));
   message.addEventListener('paste', event => {
     if (attachments && event.clipboardData.files.length) { event.preventDefault(); add(event.clipboardData.files); }
   });

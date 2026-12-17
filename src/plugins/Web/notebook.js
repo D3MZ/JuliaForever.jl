@@ -399,23 +399,28 @@ export function notebook(input, client, request, notify, changed) {
     const el = event.target.closest('[data-row],#reading');
     if (!el || event.target.closest('a,button,summary') || event.button || !getSelection().isCollapsed) return;
     event.preventDefault();
+    focus(point(event, el));
+  };
+
+  function point(event, el) {
     const row = page.rows.get(el.dataset.row) ?? first;
+    const text = el === ink ? ink.source : row.text;
     const range = document.caretPositionFromPoint?.(event.clientX, event.clientY);
     const caret = range ?? document.caretRangeFromPoint?.(event.clientX, event.clientY);
     const node = range?.offsetNode ?? caret?.startContainer;
-    let pos = row.text.length;
+    let pos = text.length;
     if (node && el.contains(node)) {
       const start = document.createRange();
       start.selectNodeContents(el);
       start.setEnd(node, range?.offset ?? caret.startOffset);
       pos = start.toString().length;
-      if (el.textContent !== row.text && node.nodeType === Node.TEXT_NODE) {
-        const source = row.text.indexOf(node.data, pos - (range?.offset ?? caret.startOffset));
+      if (el.textContent !== text && node.nodeType === Node.TEXT_NODE) {
+        const source = text.indexOf(node.data, pos - (range?.offset ?? caret.startOffset));
         if (source >= 0) pos = source + (range?.offset ?? caret.startOffset);
       }
     }
-    focus(Math.min(row.start + pos, row.end));
-  };
+    return row.start + Math.min(pos, text.length);
+  }
 
   let insertion;
   input.addEventListener('beforeinput', event => {
@@ -542,6 +547,19 @@ export function notebook(input, client, request, notify, changed) {
   document.addEventListener('visibilitychange', event => { if (document.hidden) preserve(event); });
 
   return {
+    drop(event, row) {
+      if (!page || composing || draft) return;
+      if (!row) return focus(page.text.length);
+      if (row.dataset.row !== undefined) return focus(point(event, row));
+      if (!event.target.closest('.editing, #reading')) return;
+      // Hit-test the painted text rather than the transparent full-page textarea.
+      input.style.pointerEvents = 'none';
+      ink.style.pointerEvents = 'auto';
+      const at = point(event, preview.hidden ? ink : preview);
+      input.style.removeProperty('pointer-events');
+      ink.style.removeProperty('pointer-events');
+      if (at < input.selectionStart || at > input.selectionEnd) focus(at);
+    },
     async control(session, value) {
       if (!online || page.session !== session || composing || draft || page.starting.size || page.pending.length)
         throw new Error('Notebook inactive or busy; retry after sync.');

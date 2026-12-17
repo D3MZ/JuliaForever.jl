@@ -132,7 +132,8 @@ dialog{color:var(--text);background:var(--bg);border:1px solid var(--border);pad
 .composer-control:hover,.composer-control[aria-pressed=true]{background:var(--raised);color:var(--accent)}
 .composer-control:disabled:not([aria-pressed=true]){opacity:.4}
 .send-controls{margin-left:auto;display:flex;gap:5px}
-.composer[data-drag]{outline:2px dashed var(--secondary);outline-offset:3px}
+.transcript[data-drag]{box-shadow:inset 0 0 0 2px var(--secondary)}
+#lines>[data-drag],.composer[data-drag]{outline:2px dashed var(--secondary);outline-offset:3px}
 .composer-caption button{color:var(--accent)}
 .draft-files{display:flex;gap:6px;max-width:100%;overflow-x:auto;list-style:none;padding:0;margin:8px 0 2px;scrollbar-width:thin}
 .draft-files li{display:flex;flex:0 0 auto;max-width:100%;align-items:center;background:var(--raised);border:1px solid var(--border);border-radius:8px}
