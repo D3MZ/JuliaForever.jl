@@ -41,6 +41,7 @@ export function workspace(transcript) {
         const expanded = new Set([...node.querySelectorAll('[data-tool][open]')].map(row => row.dataset.tool));
         node.html = html;
         node.innerHTML = html;
+        if (id.startsWith('message-stream-')) positionCursor(node.firstElementChild);
         for (const row of node.querySelectorAll('[data-tool]')) row.open = expanded.has(row.dataset.tool);
       }
       if (node !== position) messages.insertBefore(node, position);
@@ -66,6 +67,13 @@ export function workspace(transcript) {
     draw();
   }
 
+  function positionCursor(row) {
+    const block = prefix(row).lastElementChild;
+    const end = block?.matches('ul,ol') ? block.lastElementChild.lastElementChild : block;
+    const line = !tail(row).textContent && end?.matches('p,h1,h2,h3,h4,h5,h6');
+    (line ? end : row).append(row.cursor ??= row.querySelector('.streaming-cursor'));
+  }
+
   function streamContent(row, { html, text }) {
     const body = prefix(row);
     const changed = body.html !== html || tail(row).textContent !== text;
@@ -74,6 +82,7 @@ export function workspace(transcript) {
       body.innerHTML = html;
     }
     tail(row).textContent = text;
+    if (changed) positionCursor(row);
     return changed;
   }
 

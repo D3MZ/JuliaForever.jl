@@ -12,6 +12,13 @@ class Atom {
   get position() { return this.row.start + this.offset; }
 }
 
+export const comment = text => text.trim().replace(/^<\s+/, '');
+
+export function prompt(row) {
+  const agent = row.chars.findLast(atom => atom.agent);
+  return agent ? comment(row.text.slice(agent.position - row.start)) : row.text.split('\n\n').at(-1).trim();
+}
+
 // Replicated growable array. Journal text has stable character addresses too, so
 // editing a reply never rewrites the run or copies its contents into the edit log.
 export class Page {
@@ -122,10 +129,8 @@ export class Page {
     }
     if (edit.turn) {
       // Older clients tagged the start of a prompt just after creating its break.
-      if (edit.turn.startsWith('before:')) {
-        this.turns.set(edit.turn.slice(7), parent);
-        if (edit.client === this.client) this.starting.delete(parent);
-      } else this.turns.set(edit.turn, this.boundaries.get(edit.client));
+      if (edit.turn.startsWith('before:')) this.turns.set(edit.turn.slice(7), parent);
+      else this.turns.set(edit.turn, this.boundaries.get(edit.client));
     }
     let offset = 0;
     for (const char of edit.text) {
@@ -246,7 +251,8 @@ export class Page {
     const prior = this.history.at(-1);
     const restore = history && prior?.after === after.id && prior.text === inserted ? this.history.pop().id : null;
     const paragraph = row.text.lastIndexOf('\n\n');
-    const prompt = local && row.prompt && (paragraph < 0 || after.position >= row.start + paragraph + 2);
+    const agent = row.prompt && row.chars.findLast(atom => atom.agent);
+    const revise = local && row.prompt && after.position >= (agent?.position ?? row.start + (paragraph < 0 ? 0 : paragraph + 2));
     const added = this.record(after.id, erase, restore ? '' : inserted, restore);
     if (erase.length) this.history.push({ id: this.pending.at(-1).id, after: after.id,
       text: chars.slice(start, end).map(a => a.char === boundary ? '\n' : a.char).join('') });
@@ -255,11 +261,9 @@ export class Page {
     // only moves the suffix of this row and the origins of the following rows.
     if (!local || restore || inserted.includes(boundary) || row.anchors?.at(-1).offset) this.layout();
     else this.revise(row, start, end, added, value);
-    if (prompt && !row.chars.some(atom => atom.agent)) {
+    if (revise) {
       const { turn } = row.prompt;
-      const current = this.turns.get(turn).prompt;
-      const passage = current.text.split('\n\n').at(-1).trim();
-      this.revisions.set(this.pending.at(-1), { turn, text: passage });
+      this.revisions.set(this.pending.at(-1), { turn, text: prompt(this.turns.get(turn).prompt) });
     }
   }
 

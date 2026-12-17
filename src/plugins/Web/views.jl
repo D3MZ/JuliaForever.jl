@@ -117,8 +117,15 @@ function webreply(text, session; live=false)
     map(part -> webvisual(part, session), parts), live ? tail : webmarkdown(tail)
 end
 
-function webstreamcontent(text, session)
+richstream(text) = occursin(r"(?m)^[ \t]*(?:[-+>#]|\d+[.)])\s|[\n*`_\[|]", text)
+
+function webstreambody(text, session)
     prefix, tail = webreply(text, session; live=true)
+    isempty(prefix) && richstream(tail) ? (webmarkdown(tail), "") : (prefix, tail)
+end
+
+function webstreamcontent(text, session)
+    prefix, tail = webstreambody(text, session)
     (; html=html(prefix), text=tail)
 end
 
@@ -282,12 +289,12 @@ function webtimeline(session, named, chat, grouped)
 end
 
 function webstream(id, prefix, tail, hidden)
-    @htl("<article id=$id class='message assistant content-body' aria-label='Assistant response' hidden=$hidden><div data-stream-prefix>$prefix</div><span data-stream-tail>$tail</span><span class='streaming-cursor' aria-label='Streaming'></span></article>")
+    @htl("<article id=$id class='message assistant content-body' aria-label='Assistant response' hidden=$hidden><div class='content-body' data-stream-prefix>$prefix</div><span data-stream-tail>$tail</span><span class='streaming-cursor' aria-label='Streaming'></span></article>")
 end
 
 function webstream(session, chat, turn::String)
     id = "message-stream-$(session.id)"
-    prefix, tail = webreply(session.streaming, chat; live=true)
+    prefix, tail = webstreambody(session.streaming, chat)
     (; id, html=html(webstream(id, prefix, tail, isempty(session.streaming))), turn)
 end
 

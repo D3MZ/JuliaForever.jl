@@ -13,7 +13,7 @@ const find = selector => document.querySelector(selector);
 const message = find('#message');
 const transcript = find('#transcript');
 const dialogs = [...document.querySelectorAll('dialog')];
-const patches = new Map(), outbox = new Map();
+const patches = new Map();
 let selected = new URLSearchParams(location.search).get('session') ?? '';
 let cursor = 0, revision = 0, filter = 'All', connected = false, closing = false, following = true;
 let current = { running: false, model: {}, interactions: [], targets: [] }, subscription, toastTimer;
@@ -59,9 +59,8 @@ function notify(text, error = false) {
 
 function controls() {
   const draft = drafts.value(selected);
-  const pending = outbox.get(selected);
   const running = current.active === selected && current.running;
-  find('#send-button').disabled = !(book.text.trim() || draft.files.length) || !navigator.onLine || message.disabled || Boolean(book.queued || pending) || (draft.files.length > 0 && !current.assets);
+  find('#send-button').disabled = !(book.text.trim() || draft.files.length) || !navigator.onLine || message.disabled || Boolean(book.queued) || (draft.files.length > 0 && !current.assets);
   find('#stop-button').hidden = !running;
   find('#attach-file').hidden = !current.assets;
   find('#microphone').hidden = !connected || Boolean(sound.status) || !find('#live-call').hidden || (find('#dictate-button').hidden && find('#voice-button').hidden);
@@ -225,7 +224,7 @@ async function send(command) {
 }
 
 function recipient(turn) {
-  return current.targets.find(item => !item.peer && (turn === item.id || turn.startsWith(`${item.id}:`)));
+  return current.targets?.find(item => !item.peer && (turn === item.id || turn.startsWith(`${item.id}:`)));
 }
 
 find('#messages').addEventListener('click', event => {
@@ -262,10 +261,13 @@ async function submit(event) {
   if (!drafts.value().files.length && current.commands.some(item => item.name === text.trim())) return command(text.trim());
   const action = !drafts.value().files.length && current.commands.some(item => item.name === text.trim().split(/\s/)[0]);
   if (!action && current.model.login) return login('/login');
-  const reply = passage.turn && !action && !text.startsWith('@') && recipient(passage.turn);
-  const staged = drafts.stage(target, reply ? `${reply.name} ${text}` : text);
+  // Only an explicit @address continues an agent's queue. A note on a line
+  // gets its own run, with the quoted line and a reference to the original.
+  const comment = passage.quote && !action && !text.startsWith('@');
+  const source = comment && recipient(passage.turn);
+  const prompt = comment ? `${text}\n\n> ${passage.quote}${source ? ` (${source.name})` : ''}` : text;
+  const staged = drafts.stage(target, prompt);
   const anchor = book.stage(action, staged.files.length, passage);
-  outbox.set(target, staged);
   following = book.atEnd;
   controls();
   scrolldown();
@@ -280,7 +282,6 @@ async function submit(event) {
       drafts.restore(target, staged);
       if (action && selected === target && !book.text.startsWith('/')) book.command(text);
     }
-    outbox.delete(target);
     controls();
   }
   if (selected === target && result.session && result.session !== target) await select(result.session);

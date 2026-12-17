@@ -275,7 +275,7 @@ function webviewresponse(interface, batch, selected, query, offset, waiting, rev
         text = [event for event in batch.events if event.kind == "delta" && event.chat == selected && event.value.kind == "text"]
         changes = lock(interface.condition) do
             if batch.cursor == length(interface.feed)
-                drafts = Dict(id => draft for id in unique(event.session for event in text) for draft in (interface.projections[Symbol(id)].streaming,) if hasvisual(draft))
+                drafts = Dict(id => draft for id in unique(event.session for event in text) for draft in (interface.projections[Symbol(id)].streaming,) if richstream(draft))
                 (drafts, pagechanges(interface, selected, revision))
             end
         end

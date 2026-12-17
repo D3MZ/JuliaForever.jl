@@ -56,6 +56,11 @@
 .tail:before{content:"\200b"}
 .activity-toggle svg,.wave{display:none}
 .writing .agent{color:var(--text-bright)}
+.bullet{position:relative;color:transparent}
+.bullet:before{content:"•";position:absolute;color:var(--secondary)}
+.annotation{margin-inline-start:1.15em}
+.writing.annotation,.annotation>.message:not([hidden]){margin-bottom:.4em}
+.writing.content-body>:has(+.activity-toggle){margin-bottom:0}
 .writing mark{color:var(--accent);background:var(--surface)}
 .composer-area{position:relative;min-width:0}
 .composer{position:relative}
