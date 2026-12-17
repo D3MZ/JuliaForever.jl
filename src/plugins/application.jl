@@ -119,7 +119,7 @@ function appweb(harness=apphost(; directory=joinpath(pwd(), ".juliaforever", "we
     startweb(harness, port, Fix1(announceweb, output))
 end
 
-const APP_USAGE = "Usage: jf [web [PORT] | repair [--once | --status] | mesh CONFIG | keychain add NAME METHOD HTTPS_URL | keychain remove NAME | login | logout | --help | --version | --settings]\n`jf login`: sign in. `jf web`: browser. `jf repair`: poll incidents and labeled issues. `jf repair --status`: show repair progress. `jf mesh CONFIG`: peer daemon. No arguments: terminal."
+const APP_USAGE = "Usage: jf [web [PORT] | repair [--once | --status] | mesh CONFIG | keychain add NAME METHOD HTTPS_URL | keychain remove NAME | login | logout | --help | --version | --settings]\n`jf login`: sign in. `jf web`: browser. `jf repair`: poll incidents, JF reports and labeled issues. `jf repair --status`: show repair progress. `jf mesh CONFIG`: peer daemon. No arguments: terminal."
 
 function appauth(operation, success; output=stdout)::Cint
     operation()

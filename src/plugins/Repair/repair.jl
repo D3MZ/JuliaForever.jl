@@ -126,6 +126,7 @@ end
 
 include("logger.jl")
 include("workspace.jl")
+include("revision.jl")
 include("observe.jl")
 include("queue.jl")
 include("benchmark.jl")

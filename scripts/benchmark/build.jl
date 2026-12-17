@@ -2,12 +2,15 @@ using Pkg
 
 root = normpath(joinpath(@__DIR__, "..", ".."))
 destination = abspath(get(ARGS, 1, joinpath(root, "build", "juliaforever")))
+repository = get(ARGS, 2, root)
+revision = get(ARGS, 3, "HEAD")
 mktempdir() do staging
     app = joinpath(staging, "app")
     mkpath(app)
-    for name in ("Project.toml", "src", "ext")
+    for name in ("Project.toml", "src", "ext", "AGENTS.md")
         cp(joinpath(root, name), joinpath(app, name))
     end
+    run(pipeline(`git -C $repository rev-list $revision`; stdout=joinpath(app, "commits")))
     manifest = joinpath(root, "Manifest.toml")
     isfile(manifest) && cp(manifest, joinpath(app, "Manifest.toml"))
     Pkg.activate(app)

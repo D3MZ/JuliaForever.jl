@@ -76,9 +76,9 @@ function process!(attempt::RepairAttempt)
     decision = artifact(attempt, "decision.json")
     isfile(decision) || decision!(attempt, :started, true, (; attempt.number))
     if readjson(decision).stage == "started"
-        mktempdir() do source
-            checkout!(attempt, source)
-            verify!(attempt, source)
+        mktempdir() do root
+            original, upstream = checkout!(attempt, root)
+            verify!(attempt, original, upstream)
         end
     end
     result = readjson(decision)
@@ -87,7 +87,7 @@ function process!(attempt::RepairAttempt)
     elseif result.stage == "dispatch"
         observe!(attempt, result.evidence)
     else
-        result.stage in ("release", "pull", "report") && result.passed
+        result.stage == "local" || result.stage in ("resolved", "release", "pull", "report") && result.passed
     end
 end
 
@@ -98,9 +98,9 @@ function process!(worker::RepairWorker, directory)
         if !isfile(outcome)
             trace = readjson(joinpath(directory, "task.json"))
             attempts = (RepairAttempt(worker, trace, attemptpath(directory, n), n) for n in 1:options.repair_attempts)
-            published = any(process!, attempts)
+            finished = any(process!, attempts)
             reports = [readjson(artifact(attempt, "decision.json")) for attempt in attempts if isdir(attempt.directory)]
-            publication = published ? last(reports).evidence : escalate!(worker.repository, trace, reports, basename(directory))
+            publication = finished ? last(reports).evidence : escalate!(worker.repository, trace, reports, basename(directory))
             save!(outcome, (; attempts=length(reports), publication, reports))
         end
     end

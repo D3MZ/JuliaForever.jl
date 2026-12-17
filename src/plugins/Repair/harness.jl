@@ -5,11 +5,11 @@ workload(::Union{Val{:stall},Val{:sustained}}) = "Return (frames, result): actua
 
 function assignment(::Val{:reproduce}, trace)
     """
-    Independently reproduce the original defect BEFORE any patch. Inspect source and write only reproduce.jl, defining reproduce() without calling it. Use JuliaForever and realistic synthetic inputs, not artificial errors or delays. Keep setup outside the measured operation. $(workload(Val(Symbol(trace.trigger)))) Also define verify(host, url) to exercise the affected feature in the live application. It receives a fresh JF host with a deterministic provider and its local web server URL. Return true only for the actual expected result, including its content and placement, not just a successful status or an unaffected part of the output. The verifier runs these functions in fresh processes. Do not propose a fix.
+    Independently reproduce the original defect BEFORE any patch. Inspect this source, base.json (revisions and ancestry) and any upstream.diff (original to upstream). Write only reproduce.jl, defining reproduce() without calling it. The same file must exercise both revisions without branching on versions. Use JuliaForever and realistic synthetic inputs, not artificial errors or delays. Keep setup outside the measured operation. $(workload(Val(Symbol(trace.trigger)))) Also define verify(host, url) to exercise the affected feature in the live application. It receives a fresh JF host with a deterministic provider and its local web server URL. Return true only for the actual expected result, including its content and placement, not just a successful status or an unaffected part of the output. The verifier runs these functions in fresh processes. Do not propose a fix.
     """
 end
 assignment(::Val{:implement}, trace) = """
-    Repair the root cause with minimal edits under src/ or ext/ (not plugins/Repair, configuration or verification code). Read the independently verified reproduce.jl and baseline.json first. Do not change the reproducer, hardcode inputs, hide failures, disable functionality or weaken performance measurements. The verifier runs separately. Leave source edits in place and describe the change.
+    Repair the root cause with minimal edits under src/ or ext/ (not plugins/Repair, configuration or verification code). Read base.json, reproduce.jl, baseline.json and any upstream.json first. Work against the upstream snapshot, not private installation changes. Do not change the reproducer, hardcode inputs, hide failures, disable functionality or weaken performance measurements. The verifier runs separately. Leave source edits in place and describe the change.
     """
 assignment(::Val{:review}, trace) = """
     Independently review candidate.diff against the original source, its engineering instructions, reproduce.jl, baseline.json and incident. Reject violations of those instructions or established architecture. Check that both reproduce and verify exercise the affected feature and distinguish the correct result from missing, hidden or substituted output. Reject an unrealistic reproduction, incomplete fix, regressions, security or privacy risks, verifier manipulation, disabled features or suspect measurements. Do not make edits. Reply with exactly APPROVE only if you approve both reproduction and patch. Otherwise give specific findings with source locations.
@@ -54,7 +54,7 @@ function prepare!(attempt, role, root)
         cp(joinpath(dirname(attempt.directory), attempt.trace.log), log)
     end
     for file in readdir(artifact(attempt, "."))
-        if file in ("reproduce.jl", "baseline.json", "candidate.diff")
+        if file in ("base.json", "reproduce.jl", "baseline.json", "upstream.json", "candidate.diff") || role === :reproduce && file == "upstream.diff"
             cp(artifact(attempt, file), joinpath(root, file))
         end
     end
@@ -116,7 +116,19 @@ function consult!(attempt, source, role)
     end
 end
 
-function verify!(attempt, source)
-    stages = (:reproduce, baseline!, :implement, :review, replay!, benchmarks!, live!)
+function implement!(attempt, source)
+    stages = (:implement, :review, replay!, benchmarks!, live!)
     all(stage -> stage isa Symbol ? consult!(attempt, source, stage) : stage(attempt, source), stages)
+end
+
+function verify!(attempt, original, upstream)
+    established = consult!(attempt, original, :reproduce) && baseline!(attempt, original)
+    if established && (original == upstream.path || persists!(attempt, upstream))
+        implement!(attempt, upstream.path)
+    end
+end
+
+function verify!(attempt, ::Nothing, upstream)
+    base = readjson(artifact(attempt, "base.json"))
+    decision!(attempt, :local, false, (; route=:local, reason=:unavailable, base))
 end

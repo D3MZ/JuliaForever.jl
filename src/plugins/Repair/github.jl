@@ -6,21 +6,6 @@ end
 
 commandoutput(command) = read(command, String)
 
-function buildrevision()
-    if isnothing(appbinary())
-        root = packagepath()
-        if ispath(joinpath(root, ".git"))
-            head = readchomp(`git -C $root rev-parse HEAD`)
-            dirty = commandoutput(`git -C $root status --porcelain -- src Project.toml ext`)
-            isempty(dirty) ? head : "$head-dirty"
-        else
-            APP_VERSION
-        end
-    else
-        basename(dirname(Sys.BINDIR))
-    end
-end
-
 function api(repo::RepairRepository, method, path; body=nothing, permission=false)
     command = `$(repo.gh) api --hostname github.com -H 'X-GitHub-Api-Version: 2026-03-10' --method $method repos/$(repo.slug)$path`
     response = if body === nothing
@@ -64,25 +49,35 @@ function contributor(repo, rights)
     end
 end
 
-function ingest!(service, repo)
-    label = HTTP.escapeuri(service.settings.issue_label)
-    url = "repos/$(repo.slug)/issues?state=open&labels=$label"
-    pages = jsoninput(repo.run(`$(repo.gh) api --hostname github.com --paginate --slurp $url`))
-    for issue in Iterators.flatten(pages)
-        if !haskey(issue, :pull_request)
-            trace = (; component=:github, trigger=:issue, limit_ns=nothing, issue.number, issue.title, issue.body, issue.html_url)
-            enqueue!(service, "issue-$(issue.number)", trace)
-        end
+function issues(repo::RepairRepository)
+    url = "repos/$(repo.slug)/issues?state=open&sort=created&direction=asc"
+    pages = JSON.parse(repo.run(`$(repo.gh) api --hostname github.com --paginate --slurp $url`))
+    (issue for issue in Iterators.flatten(pages) if !haskey(issue, "pull_request"))
+end
+
+report(issue) = match(r"(?:```json\R(\{[^\r\n]*\})\R```\s*)?<!-- jf:[a-f0-9]{64} -->", something(issue["body"], ""))
+
+function issuetrace(issue, marker)
+    source = (; component=:github, number=issue["number"], title=issue["title"], body=issue["body"], html_url=issue["html_url"])
+    # Only project public incident fields; a report cannot supply a private log path.
+    data = isnothing(marker) || isnothing(marker[1]) ? (;) : jsoninput(marker[1])
+    if get(data, :trigger, "") == "slow"
+        (; source..., data.revision, data.trigger, data.operation, data.duration_ns, data.limit_ns)
+    elseif get(data, :trigger, "") == "failure"
+        (; source..., data.revision, data.trigger, data.exception, data.stack, limit_ns=nothing)
+    else
+        (; source..., trigger=:issue, limit_ns=nothing)
     end
 end
 
-function checkout!(attempt, source)
-    repo = attempt.worker.repository
-    repo.run(`$(repo.gh) repo clone github.com/$(repo.slug) $source -- --depth=1`)
-    revision = readchomp(`git -C $source rev-parse HEAD`)
-    base = readchomp(`git -C $source branch --show-current`)
-    save!(artifact(attempt, "base.json"), (; revision, base))
-    run(external(`$(attempt.worker.runtime.julia) --startup-file=no --project=$source -e 'using Pkg; Pkg.instantiate()'`))
+function ingest!(service, repo)
+    for issue in issues(repo)
+        marker = report(issue)
+        if !isnothing(marker) || any(label -> label["name"] == service.settings.issue_label, issue["labels"])
+            trace = issuetrace(issue, marker)
+            enqueue!(service, "issue-$(trace.number)", trace)
+        end
+    end
 end
 
 function commit!(repo, attempt, revision, title)
@@ -204,11 +199,7 @@ function escalate!(repo, trace, reports, id)
 end
 
 function slowissue(repo, title)
-    url = "repos/$(repo.slug)/issues?state=open&sort=created&direction=asc"
-    pages = JSON.parse(repo.run(`$(repo.gh) api --hostname github.com --paginate --slurp $url`))
-    issues = Iterators.flatten(pages)
-    matches = (issue["number"] for issue in issues if !haskey(issue, "pull_request") &&
-        issue["title"] == title && !isnothing(issue["body"]) && occursin(r"<!-- jf:[a-f0-9]{64} -->", issue["body"]))
+    matches = (issue["number"] for issue in issues(repo) if issue["title"] == title && !isnothing(report(issue)))
     match = iterate(matches)
     isnothing(match) ? nothing : first(match)
 end

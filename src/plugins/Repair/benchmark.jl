@@ -1,35 +1,3 @@
-function measure(trace, ::Union{Val{:failure},Val{:issue}}, reproduce, validate)
-    started = time_ns()
-    value = reproduce()
-    (; duration_ns=time_ns() - started, value, eligible=value isa Bool)
-end
-
-function measure(trace, ::Val{:slow}, reproduce, validate)
-    interface, request = reproduce()
-    route = Symbol(get(split(webpath(request), '/'; keepempty=false), 1, "index"))
-    started = time_ns()
-    response = respond(interface, request)
-    duration_ns = time_ns() - started
-    (; duration_ns, value=validate(response), eligible=webarea(route) === Symbol(trace.operation) && 200 <= response.status < 400)
-end
-
-function measure(trace, ::Union{Val{:stall},Val{:sustained}}, reproduce, validate)
-    frames, value = reproduce()
-    times = [frametime(frame, Val(Symbol(trace.stage))) for frame in frames if string(phase(frame.phase)) == trace.phase]
-    (; duration_ns=maximum(times), value, eligible=true)
-end
-
-frametime(frame, ::Val{:prepare}) = frame.prepare
-frametime(frame, ::Val{:draw}) = frame.view
-frametime(frame, ::Val{:output}) = frame.output
-frametime(frame, ::Val{:post}) = frame.previous_finish
-frametime(frame, ::Val{:schedule}) = max(frame.interval, frame.input)
-
-function benchmark(trace, reproduce, validate)
-    result = measure(trace, Val(Symbol(trace.trigger)), reproduce, validate)
-    save!("measurement.json", (; result.duration_ns, digest=digest(result.value), eligible=result.eligible && !isnothing(result.value)))
-end
-
 function trial(attempt, source, patch, name, code; credentials=Dict{String,String}(), prepare=identity)
     settings = repairoptions(attempt)
     mktempdir() do root
@@ -45,6 +13,9 @@ function trial(attempt, source, patch, name, code; credentials=Dict{String,Strin
 end
 
 function preparetrial(attempt, root)
+    for file in ("probe.jl", "observe.jl")
+        cp(joinpath(buildsource(), "src", "plugins", "Repair", file), joinpath(root, file))
+    end
     cp(artifact(attempt, "reproduce.jl"), joinpath(root, "reproduce.jl"))
     save!(joinpath(root, "trace.json"), attempt.trace)
 end
@@ -52,43 +23,84 @@ end
 function measurements(attempt, source, patch, stage)
     code = """
         using JuliaForever
+        include("probe.jl")
         include("reproduce.jl")
-        JuliaForever.benchmark(JuliaForever.readjson("trace.json"), reproduce, @isdefined(validate) ? validate : nothing)
+        Probe.benchmark(JuliaForever.readjson("trace.json"), reproduce, @isdefined(validate) ? validate : nothing)
     """
     prepare = Fix1(preparetrial, attempt)
     [trial(attempt, source, patch, "$stage-$n", code; prepare) for n in 1:repairoptions(attempt).benchmark_samples]
 end
 
-eligible(sample) = sample.result !== nothing && sample.result.eligible
-function reproduces(attempt, (index, sample))
+function eligible(trace, sample)
+    !isnothing(sample.result) && sample.result.eligible &&
+        (trace.trigger != "slow" || webarea(Symbol(sample.result.route)) === Symbol(trace.operation))
+end
+
+function reproduces(attempt, stage, (index, sample))
     trace = attempt.trace
     if trace.trigger == "failure"
-        log = read(artifact(attempt, "before-$index.log"), String)
+        log = read(artifact(attempt, "$stage-$index.log"), String)
         !iszero(sample.exitcode) && occursin(trace.exception, log) && occursin(first(trace.stack), log)
     elseif trace.trigger == "issue"
-        eligible(sample) && sample.result.digest == digest(false)
+        eligible(trace, sample) && sample.result.digest == digest(false)
     else
-        eligible(sample) && sample.result.duration_ns > trace.limit_ns
+        eligible(trace, sample) && sample.result.duration_ns > trace.limit_ns
     end
+end
+
+function reproduced(attempt, stage, samples)
+    !isempty(samples) && all(pair -> reproduces(attempt, stage, pair), enumerate(samples))
 end
 
 function baseline!(attempt, source)
     samples = measurements(attempt, source, (), :before)
     sha = bytes2hex(sha256(read(artifact(attempt, "reproduce.jl"))))
-    passed = !isempty(samples) && all(Fix1(reproduces, attempt), enumerate(samples))
+    passed = reproduced(attempt, :before, samples)
     decision!(attempt, :baseline, passed, (; sha, samples))
+end
+
+function replay(baseline, after, trace)
+    limit = trace.limit_ns
+    expected = isnothing(limit) ? digest(true) : first(baseline.samples).result.digest
+    stable = isnothing(limit) || all(sample -> sample.result.digest == expected, baseline.samples)
+    passed = stable && !isempty(after) && all(after) do sample
+        eligible(trace, sample) && sample.result.digest == expected && (isnothing(limit) || 0 < sample.result.duration_ns <= limit)
+    end
+    passed, (; baseline, after, expected, limit)
 end
 
 function replay!(attempt, source)
     baseline = readjson(artifact(attempt, "baseline.json")).evidence
     after = measurements(attempt, source, candidate(attempt), :after)
-    limit = attempt.trace.limit_ns
-    expected = isnothing(limit) ? digest(true) : first(baseline.samples).result.digest
-    stable = isnothing(limit) || all(sample -> sample.result.digest == expected, baseline.samples)
-    passed = stable && all(after) do sample
-        eligible(sample) && sample.result.digest == expected && (isnothing(limit) || 0 < sample.result.duration_ns <= limit)
+    decision!(attempt, :replay, replay(baseline, after, attempt.trace)...)
+end
+
+function persists!(attempt, upstream)
+    baseline = readjson(artifact(attempt, "baseline.json")).evidence
+    samples = measurements(attempt, upstream.path, (), :upstream)
+    persists = reproduced(attempt, :upstream, samples)
+    correct, evidence = replay(baseline, samples, attempt.trace)
+    decision!(attempt, :upstream, persists || correct, (; persists, correct, evidence...))
+    correct && resolve!(attempt, upstream)
+    persists
+end
+
+function resolve!(attempt::RepairAttempt, upstream)
+    base = readjson(artifact(attempt, "base.json"))
+    # A public report can be resolved at its own revision without recommending an installation change.
+    applicable = base.origin in upstream.commits && (haskey(attempt.trace, :number) || base.relation in ("upstream_ahead", "same"))
+    if applicable
+        passed, live = exercise(attempt, upstream.path, ())
+        if passed
+            url = "https://github.com/$(attempt.worker.repository.slug)/commit/$(upstream.id)"
+            route = base.origin == base.installed && base.relation == "upstream_ahead" ? :upstream : :resolved
+            decision!(attempt, :resolved, true, (; route, html_url=url, base, live))
+        else
+            decision!(attempt, :live, false, live)
+        end
+    else
+        decision!(attempt, :local, false, (; route=:local, base))
     end
-    decision!(attempt, :replay, passed, (; baseline, after, expected, limit))
 end
 
 function benchmarks!(attempt, source)
@@ -111,19 +123,22 @@ function benchmarks!(attempt, source)
     decision!(attempt, :benchmarks, passed, (; before, after, options.benchmark_trials, options.benchmark_regression_percent))
 end
 
-function live!(attempt, source)
+function exercise(attempt, source, patch)
     options = repairoptions(attempt)
     code = """
         using JuliaForever
+        include("probe.jl")
         include("reproduce.jl")
         mktempdir() do root
-            JuliaForever.observeapp(root, $(options.benchmark_samples)) do host, url, samples
+            Probe.observeapp(root, $(options.benchmark_samples)) do host, url, samples
                 JuliaForever.save!("measurement.json", (; samples, verified=verify(host, url)))
             end
         end
     """
-    live = trial(attempt, source, candidate(attempt), "live", code; prepare=Fix1(preparetrial, attempt))
+    live = trial(attempt, source, patch, "live", code; prepare=Fix1(preparetrial, attempt))
     passed = !isnothing(live.result) && live.result.verified === true &&
         length(live.result.samples) == options.benchmark_samples && healthy(live.result.samples, options)
-    decision!(attempt, :live, passed, live)
+    passed, live
 end
+
+live!(attempt, source) = decision!(attempt, :live, exercise(attempt, source, candidate(attempt))...)
