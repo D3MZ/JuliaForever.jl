@@ -82,7 +82,8 @@
 .send-button:hover,.stop-button:hover{background:var(--surface)}
 .composer-caption{display:flex;align-items:center;gap:8px;color:var(--text-dim);font:13px var(--sans)}
 .composer-caption:has(#composer-context:not(:empty)){padding-top:6px}
-.jump-bottom{position:absolute;z-index:2;bottom:max(12px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);display:grid;place-items:center;width:44px;height:44px;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:50%}
+.jump-bottom{position:absolute;z-index:2;bottom:max(12px,env(safe-area-inset-bottom));right:max(env(safe-area-inset-right),calc((var(--edge) - 32px)/2));display:grid;place-items:center end;width:44px;height:44px;color:var(--text)}
+.jump-bottom svg{width:min(32px,var(--edge));height:auto;padding:5px;background:var(--surface);border:1px solid var(--border);border-radius:50%}
 .activity-toggle{position:absolute;right:100%;top:.5lh;translate:0 -50%;width:min(var(--edge),44px);height:44px;display:grid;place-items:center;padding:0;color:var(--text-dim);border-radius:50%}
 .activity-toggle:before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor;opacity:.65}
 .composer-area:has(#message:focus)>.activity-toggle:enabled:not(:hover):before{display:none}

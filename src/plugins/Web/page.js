@@ -135,8 +135,31 @@ export class Page {
     return id.includes(':') ? [this.atom(id)] : this.insertions.get(id).added;
   }
 
+  // Splice newer, contiguous peer edits into the same rows as local typing.
+  // Ties, joins, undo and journal updates need the full ordered traversal.
+  receive(edits, rebuild) {
+    const touched = new Set();
+    for (const edit of edits) {
+      if (this.insertions.has(edit.id)) continue;
+      const parent = this.atom(edit.after);
+      const row = parent.row;
+      const start = parent.offset ? row.chars.indexOf(parent) + 1 : 0;
+      rebuild ||= edit.clock <= this.clock || edit.turn || edit.restore || parent.deleted ||
+        edit.text.includes(boundary) || row.anchors?.at(-1).offset ||
+        edit.erase.some((id, i) => row.chars[start + i]?.id !== id);
+      const added = this.apply(edit);
+      if (!rebuild) {
+        const end = start + edit.erase.length;
+        const stop = row.chars[end - 1]?.position ?? row.start;
+        this.revise(row, start, end, added, this.text.slice(0, parent.position) + edit.text + this.text.slice(stop));
+        touched.add(row);
+      }
+    }
+    if (rebuild) this.layout();
+    else return touched;
+  }
+
   apply(edit) {
-    if (this.insertions.has(edit.id)) return;
     this.snapshot = this.inverse = null;
     let parent = this.atom(edit.after);
     for (const id of edit.erase) {

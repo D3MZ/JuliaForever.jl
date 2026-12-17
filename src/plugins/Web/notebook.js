@@ -1,5 +1,6 @@
 import { Page, boundary, comment, prompt } from './page.js';
 import { presence } from './presence.js';
+import { TextWindow } from './window.js';
 
 const find = selector => document.querySelector(selector);
 const directive = text => /^[/@][^\s/@]*(?:[ \t].*)?$/.exec(text.slice(text.lastIndexOf('\n') + 1))?.[0];
@@ -90,6 +91,7 @@ export function clearRecovery() {
 }
 
 export function notebook(input, client, request, changed) {
+  const surface = new TextWindow(input);
   const pages = new Map(), lines = find('#lines'), editor = find('.composer-area');
   const { share, syncPeers, peers, ranges } = presence(client, request, mark, drawPeers);
   const mirror = document.createElement('div');
@@ -138,7 +140,7 @@ export function notebook(input, client, request, changed) {
   function caret() {
     share();
     drawPeers();
-    ink.toggleAttribute('data-tail', input.selectionStart === input.selectionEnd && input.selectionEnd === ink.end);
+    ink.toggleAttribute('data-tail', surface.start === surface.end && surface.end === ink.end);
   }
 
   function reflow() {
@@ -147,11 +149,11 @@ export function notebook(input, client, request, changed) {
     align();
   }
 
-  // The native textarea always contains the whole notebook. Only its selected
-  // rows are exposed; the other rows can render Markdown, galleries and tools.
+  // Clip the native editing window to its active rows; surrounding passages
+  // can render Markdown, galleries and tools.
   function resize() {
     if (!first) return;
-    const end = ink.end === input.value.length && CSS.supports('field-sizing:content');
+    const end = ink.end === surface.offset + input.value.length && CSS.supports('field-sizing:content');
     input.toggleAttribute('data-end', end);
     if (!end) measure();
     input.scrollTop = 0;
@@ -160,7 +162,8 @@ export function notebook(input, client, request, changed) {
 
   function measure() {
     const width = getComputedStyle(input).width;
-    const prefix = ink.start ? input.value.slice(0, ink.start - 1) + '\u200b' : '';
+    const length = ink.start - surface.offset;
+    const prefix = length ? input.value.slice(0, length - 1) + '\u200b' : '';
     if (mirror.style.width !== width || mirror.source !== prefix) {
       mirror.style.width = width;
       mirror.textContent = mirror.source = prefix;
@@ -229,27 +232,64 @@ export function notebook(input, client, request, changed) {
     return index - Math.min(draft.length, Math.max(0, index - offset));
   }
 
-  function selection() {
-    const start = page.anchor(position(input.selectionStart)).row;
-    const end = page.anchor(position(input.selectionEnd)).row;
-    return [start, end];
+  function selection(start = surface.start, end = surface.end) {
+    return [page.anchor(position(start)).row, page.anchor(position(end)).row];
   }
 
-  function display(start, end = start, direction) {
+  function expose(start, end, direction) {
+    const left = page.lines[Math.max(0, first.order - span - 1)].start;
+    const right = page.lines[Math.min(page.lines.length, last.order + span) - 1].end + draft.length;
     const value = page.text.slice(0, offset) + draft + page.text.slice(offset);
-    if (input.value !== value) input.value = value;
-    if (start !== undefined) input.setSelectionRange(start, end, direction);
-    arrange();
+    surface.show(value, left, right, start, end, direction);
+  }
+
+  function display(start, end = start, direction, touched) {
+    if (!touched) arrange(start, end, direction);
+    else {
+      expose(start, end, direction);
+      for (const row of touched) {
+        if (row.order < first.order || row.order > last.order) render(hosts.get(row.id), row);
+      }
+      frame();
+      write(page.lines.slice(first.order - 1, last.order));
+      resize();
+      if (markers.size) place();
+    }
   }
 
   function unchanged(el, row) {
     return el.source === row.text && el.chars?.length === row.chars.length && row.chars.every((atom, i) => atom === el.chars[i]);
   }
 
+  function format(el, body) {
+    if (body.querySelector(':not(p)')) {
+      el.replaceChildren(body, ...el.querySelectorAll(':scope > .activity-toggle'));
+      paint(el, el.source, colors.get(el.chars));
+      align();
+    }
+  }
+
+  // Rows outside the viewport retain their literal text. Opening a large
+  // notebook must not enqueue a Markdown request for every unseen passage.
+  const visible = new IntersectionObserver(entries => {
+    for (const { target, isIntersecting } of entries) if (isIntersecting) {
+      visible.unobserve(target);
+      const { chars, source } = target;
+      request('/markdown', { method: 'POST', body: source }).then(({ html }) => {
+        if (target.chars !== chars) return;
+        const template = document.createElement('template');
+        template.innerHTML = html;
+        parsed.set(chars, template.content);
+        format(target, template.content.cloneNode(true));
+      });
+    }
+  });
+
   function render(el, row) {
     const { text, chars } = row;
     el.start = row.start;
     if (unchanged(el, row)) return;
+    visible.unobserve(el);
     el.chars = chars;
     const toggle = el.querySelector(':scope > .activity-toggle');
     el.source = text;
@@ -258,26 +298,11 @@ export function notebook(input, client, request, changed) {
     if (toggle) el.append(toggle);
     const body = original(page, row);
     if (!body && (!rich || !text)) { el.chars = null; return; }
-    function format(body) {
-      if (el.chars !== chars || !body.querySelector(':not(p)')) return;
-      el.replaceChildren(body, ...el.querySelectorAll(':scope > .activity-toggle'));
-      paint(el, text, spans);
-      align();
-    }
-    if (body) format(body.cloneNode(true));
-    else request('/markdown', { method: 'POST', body: text }).then(({ html }) => {
-      const template = document.createElement('template');
-      template.innerHTML = html;
-      // Reuse edited Markdown when moving between the line and the editor.
-      // A new character array automatically invalidates the parsed fragment.
-      if (el.chars !== chars) return;
-      parsed.set(chars, template.content);
-      format(template.content.cloneNode(true));
-    });
+    if (body) format(el, body.cloneNode(true));
+    else visible.observe(el);
   }
 
-  // The textarea keeps native selection and undo across the notebook. Expose
-  // just the selected lines of an answer, keeping the rest in reading mode.
+  // Expose just the selected lines of an answer, keeping the rest in reading mode.
   function excerpt(row, start, end) {
     return {
       start, text: page.text.slice(start, end),
@@ -294,10 +319,10 @@ export function notebook(input, client, request, changed) {
   function frame(editing = false) {
     ink.start = first.start;
     after.length = 0;
-    formattedCaret = !editing && !draft && first === last && input.selectionStart === input.selectionEnd &&
+    formattedCaret = !editing && !draft && first === last && surface.start === surface.end &&
       Boolean(original(page, first)?.querySelector(':not(p)'));
     if (!formattedCaret && first === last && first.chars.some(atom => atom.agent)) {
-      const start = position(input.selectionStart), end = position(input.selectionEnd);
+      const start = position(surface.start), end = position(surface.end);
       ink.start = Math.max(first.start, page.text.lastIndexOf('\n', start - 1) + 1);
       const stop = page.text.indexOf('\n', end);
       if (stop >= 0 && stop < last.end) after.length = last.end - stop;
@@ -318,20 +343,23 @@ export function notebook(input, client, request, changed) {
     if (!page || composing || document.activeElement !== input) return;
     caret();
     const [start, end] = selection();
-    if (draft && input.selectionStart === input.selectionEnd && (input.selectionStart < offset || input.selectionEnd > offset + draft.length)) {
-      const a = position(input.selectionStart), b = position(input.selectionEnd);
+    if (draft && surface.start === surface.end && (surface.start < offset || surface.end > offset + draft.length)) {
+      const a = position(surface.start), b = position(surface.end);
       draft = '';
       display(a, b, input.selectionDirection);
-    } else if ((formattedCaret && input.selectionStart !== input.selectionEnd) || start !== first || end !== last || input.selectionStart < ink.start || input.selectionEnd > ink.end) arrange();
-    else changed();
+    } else if ((formattedCaret && surface.start !== surface.end) || start !== first || end !== last || surface.start < ink.start || surface.end > ink.end) {
+      arrange();
+      input.form.scrollIntoView({ block: 'nearest' });
+    } else changed();
   });
 
-  function arrange() {
-    [first, last] = selection();
+  function arrange(start = surface.start, end = surface.end, direction = input.selectionDirection) {
+    [first, last] = selection(start, end);
     const old = hosts, prior = blocks;
     hosts = new Map();
     blocks = new Map();
     span = Math.max(1, Math.ceil(lines.parentElement.clientHeight / parseFloat(getComputedStyle(ink).lineHeight)));
+    expose(start, end, direction);
     const active = [];
     for (const row of page.rows.values()) {
       if (row.order >= first.order && row.order <= last.order) { active.push(row); continue; }
@@ -363,7 +391,10 @@ export function notebook(input, client, request, changed) {
       render(el, row);
       if (el.parentNode !== block) block.append(el);
     }
-    for (const el of old.values()) el.remove();
+    for (const el of old.values()) {
+      visible.unobserve(el);
+      el.remove();
+    }
     for (const el of prior.values()) el.remove();
     indent(editor, origin(first));
     editor.style.order = first.order * 2;
@@ -399,10 +430,10 @@ export function notebook(input, client, request, changed) {
 
   function write(active) {
     editor.classList.toggle('passage', first.order > 1 && !first.chars[0]?.agent);
-    ink.toggleAttribute('data-empty', !input.value);
+    ink.toggleAttribute('data-empty', !surface.value);
     ink.end = last.end - after.length + draft.length;
     if (!after.hidden) after.start = ink.end + 1;
-    ink.source = input.value.slice(ink.start, ink.end);
+    ink.source = surface.value.slice(ink.start, ink.end);
     const rows = before.hidden && after.hidden ? active : [excerpt(first, ink.start, ink.end)];
     literal(content, ink.source, authors(rows));
     caret();
@@ -514,6 +545,10 @@ export function notebook(input, client, request, changed) {
     focus(point(event, el));
   };
 
+  function startOf(el) {
+    return el.dataset.row === undefined ? el.start : page.rows.get(el.dataset.row).start;
+  }
+
   function point(event, el) {
     const text = el.source;
     const range = document.caretPositionFromPoint?.(event.clientX, event.clientY);
@@ -533,8 +568,7 @@ export function notebook(input, client, request, changed) {
         }
       }
     }
-    const start = el.dataset.row === undefined ? el.start : page.rows.get(el.dataset.row).start;
-    return start + Math.min(pos, text.length);
+    return startOf(el) + Math.min(pos, text.length);
   }
 
   let insertion;
@@ -557,6 +591,17 @@ export function notebook(input, client, request, changed) {
     if (!draft && !composing && (event.metaKey || event.ctrlKey) && !event.altKey) {
       const key = event.key.toLowerCase();
       if (key === 'z' || key === 'y') invert(event, key === 'y' || event.shiftKey);
+      else if (key === 'a') {
+        event.preventDefault();
+        display(0, page.text.length);
+      } else if (key === 'home' || key === 'end' || (event.metaKey && ['arrowup', 'arrowdown'].includes(key))) {
+        event.preventDefault();
+        const end = key === 'home' || key === 'arrowup' ? 0 : page.text.length;
+        const anchor = input.selectionDirection === 'backward' ? surface.end : surface.start;
+        const start = event.shiftKey ? anchor : end;
+        display(Math.min(start, end), Math.max(start, end), start > end ? 'backward' : 'forward');
+        input.form.scrollIntoView({ block: end ? 'end' : 'start' });
+      }
     }
   });
   input.addEventListener('compositionstart', exposeSource);
@@ -566,18 +611,18 @@ export function notebook(input, client, request, changed) {
       return;
     }
     exposeSource();
-    insertion = event.inputType.startsWith('insert') ? input.selectionStart : undefined;
+    insertion = event.inputType.startsWith('insert') ? surface.start : undefined;
   });
 
   function edit(event) {
     if (formattedCaret) { formattedCaret = false; preview.hidden = true; }
     if (composing) {
-      content.textContent = input.value.slice(ink.start, ink.end + input.value.length - page.text.length);
+      content.textContent = surface.value.slice(ink.start, ink.end + surface.value.length - page.text.length);
       ink.removeAttribute('data-tail');
       stack();
       return;
     }
-    const { value, selectionStart: caret } = input;
+    const { value, start: caret } = surface;
     const line = directive(value.slice(0, caret));
     draft = line?.startsWith('/') && (!value[caret] || value[caret] === '\n') ? line : '';
     offset = caret - draft.length;
@@ -592,8 +637,8 @@ export function notebook(input, client, request, changed) {
 
   function mark() {
     if (!online || !page?.session || composing) return;
-    const start = page.anchor(position(input.selectionStart)).id;
-    const end = page.anchor(position(input.selectionEnd)).id;
+    const start = page.anchor(position(surface.start)).id;
+    const end = page.anchor(position(surface.end)).id;
     const backward = input.selectionDirection === 'backward';
     return { session: page.session, anchor: backward ? end : start, caret: backward ? start : end };
   }
@@ -603,7 +648,7 @@ export function notebook(input, client, request, changed) {
   function highlight(a, b) {
     const [left, right] = a.position < b.position ? [a, b] : [b, a];
     function shade(el) {
-      const index = pos => pos - el.start + (el === ink && pos > offset ? draft.length : 0);
+      const index = pos => pos - startOf(el) + (el === ink && pos > offset ? draft.length : 0);
       const from = index(left.position), to = index(right.position);
       for (const { node, start, end } of fragments(el, el.source)) {
         if (start >= to) break;
@@ -635,7 +680,7 @@ export function notebook(input, client, request, changed) {
       const showLocal = formattedCaret && !preview.hidden && document.activeElement === input;
       if (!showLocal) local.remove();
       for (const cursor of showLocal ? [local, ...peers.values()] : peers.values()) {
-        const atom = cursor === local ? { row: first, position: input.selectionStart } : page.atom(cursor.caret);
+        const atom = cursor === local ? { row: first, position: surface.start } : page.atom(cursor.caret);
         if (!atom?.row) { cursor.remove(); continue; }
         const anchor = cursor.anchor !== undefined && page.atom(cursor.anchor);
         if (anchor?.row && anchor.position !== atom.position) highlight(anchor, atom);
@@ -647,7 +692,7 @@ export function notebook(input, client, request, changed) {
         else if (pos > position(ink.end)) el = after;
         else el = preview.hidden ? ink : preview;
         if (!el) { cursor.remove(); continue; }
-        const index = pos - el.start + (el === ink && pos > offset ? draft.length : 0);
+        const index = pos - startOf(el) + (el === ink && pos > offset ? draft.length : 0);
         // Measure the actual painted text so wrapping and Markdown use the same layout.
         let rect;
         if (el === ink && index === ink.source.length) rect = tail.getBoundingClientRect();
@@ -669,7 +714,7 @@ export function notebook(input, client, request, changed) {
         const height = rect?.height || parseFloat(getComputedStyle(el).fontSize);
         // Leave the native caret visible when both writers are at the same offset.
         const shared = el === ink && input === document.activeElement &&
-          input.selectionStart === input.selectionEnd && input.selectionStart === ink.start + index;
+          surface.start === surface.end && surface.start === ink.start + index;
         const left = rect?.height ? rect.left - box.left : 0;
         cursor.style.left = `${left + (shared ? 3 : 0)}px`;
         cursor.style.top = `${rect?.height ? rect.top - box.top : 0}px`;
@@ -680,28 +725,24 @@ export function notebook(input, client, request, changed) {
   }
 
   function merge(edits, initial, registered = false, bookmark) {
-    const a = page.anchor(position(input.selectionStart)), b = page.anchor(position(input.selectionEnd));
+    const a = page.anchor(position(surface.start)), b = page.anchor(position(surface.end));
     const slash = page.anchor(offset);
-    for (const edit of edits) {
-      if (!page.apply(edit)) continue;
-      registered = true;
-    }
-    if (initial || registered) {
-      page.layout();
+    const touched = page.receive(edits, initial || registered);
+    if (!touched || touched.size) {
       offset = slash.position;
       if (initial && bookmark) {
         const position = id => page.atom(id).position;
         display(position(bookmark.start), position(bookmark.end), bookmark.direction);
         if (bookmark.focused) input.focus({ preventScroll: true });
       } else if (initial) display(page.text.length);
-      else display(a.position + draft.length, b.position + draft.length, input.selectionDirection);
+      else display(a.position + draft.length, b.position + draft.length, input.selectionDirection, touched);
     }
   }
 
   // Run an explicit selection, otherwise the paragraph at the caret. A blank
   // line, a prior submission or a reply ends a paragraph.
   function target() {
-    const { value, selectionStart: start, selectionEnd: end } = input;
+    const { value, start, end } = surface;
     if (!page) return { text: '' };
     if (start !== end) return { text: value.slice(start, end), end };
     if (draft) return { text: draft, end: offset };
@@ -755,13 +796,13 @@ export function notebook(input, client, request, changed) {
       const at = point(event, preview.hidden ? ink : preview);
       input.style.removeProperty('pointer-events');
       ink.style.removeProperty('pointer-events');
-      if (at < input.selectionStart || at > input.selectionEnd) focus(at);
+      if (at < surface.start || at > surface.end) focus(at);
     },
     async control(session, value) {
       const active = page.session === session;
       const pending = page.starting.size + page.pending.length;
       if (online && active && !composing && !draft && !pending) {
-        const book = page, a = page.anchor(input.selectionStart), b = page.anchor(input.selectionEnd);
+        const book = page, a = page.anchor(surface.start), b = page.anchor(surface.end);
         const result = book.control(JSON.parse(value));
         if (book.pending.length) {
           display(a.position, b.position, input.selectionDirection);
@@ -814,7 +855,7 @@ export function notebook(input, client, request, changed) {
     },
     bookmark() {
       const id = index => page.anchor(position(index)).id;
-      return { start: id(input.selectionStart), end: id(input.selectionEnd), direction: input.selectionDirection, focused: document.activeElement === input };
+      return { start: id(surface.start), end: id(surface.end), direction: input.selectionDirection, focused: document.activeElement === input };
     },
     forget() { pages.clear(); },
     rows(format) { return rows(page, format); },
@@ -822,9 +863,10 @@ export function notebook(input, client, request, changed) {
     revision(session) { return pages.get(session)?.revision ?? 0; },
     apply(view, expires, bookmark, rows = messages.children) {
       const initial = page?.session !== view.active;
-      const typed = !page?.session && input.value;
+      const typed = !page?.session && surface.value;
       const queued = page?.queued;
-      const { selectionStart, selectionEnd, selectionDirection } = input;
+      const { start: selectionStart, end: selectionEnd } = surface;
+      const { selectionDirection } = input;
       if (initial) {
         page = pages.get(view.active);
         if (!page) {
@@ -852,20 +894,20 @@ export function notebook(input, client, request, changed) {
         const start = page.text.length;
         this.command(typed);
         if (queued) queued.end += start;
-        input.setSelectionRange(start + selectionStart, start + selectionEnd, selectionDirection);
+        surface.select(start + selectionStart, start + selectionEnd, selectionDirection);
       }
       if (view.carets) {
         page.presence = view.presence;
         syncPeers(view.carets, view.selections);
       }
       page.revision = view.revision;
-      if (initial && !input.value && !document.querySelector('dialog[open]') && !matchMedia('(pointer: coarse)').matches) input.focus({ preventScroll: true });
+      if (initial && !surface.value && !document.querySelector('dialog[open]') && !matchMedia('(pointer: coarse)').matches) input.focus({ preventScroll: true });
       if (!('delta' in view)) place();
     },
     passage() {
       const passage = target();
       if (passage.turn) {
-        const { from, end } = passage, { value } = input;
+        const { from, end } = passage, { value } = surface;
         const left = value.slice(value.lastIndexOf('\n', from - 1) + 1, from);
         const stop = value.indexOf('\n', end);
         passage.quote = (left + value.slice(end, stop < 0 ? value.length : stop)).trim();
@@ -879,14 +921,14 @@ export function notebook(input, client, request, changed) {
     },
     get queued() { return page?.queued; },
     get text() { return target().text; },
-    get atEnd() { return input.selectionEnd === input.value.length; },
+    get atEnd() { return surface.end === surface.value.length; },
     get active() { return first?.id; },
-    get position() { return input.selectionStart - first.start; },
+    get position() { return surface.start - first.start; },
     command(text) {
-      const start = draft ? offset : input.selectionStart;
-      const end = draft ? offset + draft.length : input.selectionEnd;
-      const prefix = text && start && input.value[start - 1] !== '\n' ? '\n' : '';
-      input.setRangeText(prefix + text, start, end, 'end');
+      const start = draft ? offset : surface.start;
+      const end = draft ? offset + draft.length : surface.end;
+      const prefix = text && start && surface.value[start - 1] !== '\n' ? '\n' : '';
+      surface.replace(prefix + text, start, end);
       input.focus();
       edit();
     },
@@ -901,8 +943,8 @@ export function notebook(input, client, request, changed) {
     stage(command, files, { text, end }) {
       if (command) { this.command(''); return; }
       draft = '';
-      page.replace(input.value, end);
-      const continued = input.selectionEnd > end && page.anchor(input.selectionEnd);
+      page.replace(surface.value, end);
+      const continued = surface.end > end && page.anchor(surface.end);
       const next = page.text[end] === '\n' ? page.anchor(end + 1) : null;
       // An answer's closing break belongs to its parent, not a comment on
       // its final line. Keep it and insert the new turn inside the answer.
