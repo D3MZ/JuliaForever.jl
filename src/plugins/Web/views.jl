@@ -238,26 +238,6 @@ end
 weboutput(text::String, session) = webmarkdown(text)
 webpanel(content, session) = @htl("<section class='inline-output content-body' aria-label='Output'>$(weboutput(content, session))</section>")
 
-isprompt(event::Event) = event isa UserMessage
-isprompt(event::JSONEvent) = event.type == "UserMessage"
-isanswer(event::Event) = event isa FinalResponse
-isanswer(event::JSONEvent) = event.type == "FinalResponse"
-
-# The editor and the rich timeline must address the same journal characters.
-@nospecializeinfer function passages(visit, id, @nospecialize(history), inherited=0)
-    turn = id
-    prompts = 0
-    for index in 1:length(history)
-        event = history[index]
-        if isprompt(event)
-            prompts += 1
-            index > inherited + 1 && (turn = webturn(id, prompts))
-        end
-        index > inherited && visit(event, index, turn)
-    end
-    turn
-end
-
 function weboutputs(session, named)
     display = webdisplay(session)
     panels = (output for (_, output) in named if output.session === Symbol(session.id))

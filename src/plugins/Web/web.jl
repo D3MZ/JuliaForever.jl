@@ -2,7 +2,6 @@ using CodecZlib: GzipCompressor
 
 @settings WebSettings web(enabled, port, standalone_port, device_seconds, invitation_seconds, guest_adjectives, guest_animals, heartbeat_seconds, caret_seconds, poll_seconds, replay_events, https_origin, proxy_port)
 
-include("presence.jl")
 include("workspace.jl")
 include("notebook.jl")
 include("assets.jl")
@@ -55,8 +54,7 @@ struct Web{F,E,S,C,U,T,P,I}
     incidents::I
     feed::WebFeed
     projections::Dict{Symbol,NamedTuple}
-    books::Dict{String,Notebook}
-    presence::Presence
+    notebook::Notebook
     settings::WebSettings
     logins::Lockable{Dict{Tuple{String,UUID},Login},ReentrantLock}
     condition::Threads.Condition
@@ -67,10 +65,10 @@ const WebInterface = Web
 websnapshot() = (active="main", sessions=(), model=(id="", protocol=""), tools=())
 webcatalogue() = (components=(), generation=0)
 
-function Web(submit; events=nothing, snapshot=websnapshot, catalogue=webcatalogue, configure=nothing, targeted=nothing, service=Returns(nothing), on_incident=nothing, settings=WebSettings())
+function Web(submit; events=nothing, snapshot=websnapshot, catalogue=webcatalogue, configure=nothing, targeted=nothing, service=Returns(nothing), on_incident=nothing, settings=WebSettings(), notebook=Notebook())
     fallback = (; voice=(open, session, client) -> open(), submit=(session, text) -> submit(text), snapshot=session -> snapshot(), asset=(session, id) -> nothing, exists=Returns(true), chat=identity)
     scoped = merge(fallback, something(targeted, (;)))
-    Web(submit, events, snapshot, catalogue, configure, scoped, service, on_incident, WebFeed(), Dict{Symbol,NamedTuple}(), Dict{String,Notebook}(), Presence(), settings, Lockable(Dict{Tuple{String,UUID},Login}()), Threads.Condition(), uuid4())
+    Web(submit, events, snapshot, catalogue, configure, scoped, service, on_incident, WebFeed(), Dict{Symbol,NamedTuple}(), notebook, settings, Lockable(Dict{Tuple{String,UUID},Login}()), notebook.condition, uuid4())
 end
 
 function webappend(interface, event, source=nothing)
@@ -254,8 +252,8 @@ end
 
 function webbatch(f, interface, offset::Int, waiting, session="", revision=0, presence=nothing)
     lock(interface.condition) do
-        changed = haskey(interface.books, session) && length(interface.books[session].edits) != revision
-        changed |= presence !== nothing && expire!(interface.presence) != presence
+        changed = haskey(interface.notebook.books, session) && length(interface.notebook.books[session].edits) != revision
+        changed |= presence !== nothing && expire!(interface.notebook.presence) != presence
         webwait(interface, offset, waiting && !changed)
         feed = interface.feed
         f(feed.sequence, replay(feed, offset), max(0, discarded(feed) - offset))
@@ -293,7 +291,7 @@ function respond(interface, ::Val{:GET}, route::Union{Val{:view},Val{:notebook}}
     end
     if !isnothing(presence)
         peers = lock(interface.condition) do
-            cursors!(interface.presence, view.active, waiting, presence)
+            cursors!(interface.notebook.presence, view.active, waiting, presence)
         end
         view = merge(view, peers)
     end
@@ -467,8 +465,8 @@ function webpublish(interface, server, publish, announce; options...)
     PublishedWeb(server, origin, tunnel, access)
 end
 
-function serveweb(submit; host="127.0.0.1", port=DEFAULTS.web.standalone_port, events=nothing, snapshot=websnapshot, catalogue=webcatalogue, configure=nothing, targeted=nothing, service=Returns(nothing), on_incident=nothing, settings=WebSettings(), publisher=nothing, announce=(kind, link) -> link, options...)
-    interface = Web(submit; events, snapshot, catalogue, configure, targeted, service, on_incident, settings)
+function serveweb(submit; host="127.0.0.1", port=DEFAULTS.web.standalone_port, events=nothing, snapshot=websnapshot, catalogue=webcatalogue, configure=nothing, targeted=nothing, service=Returns(nothing), on_incident=nothing, settings=WebSettings(), notebook=Notebook(), publisher=nothing, announce=(kind, link) -> link, options...)
+    interface = Web(submit; events, snapshot, catalogue, configure, targeted, service, on_incident, settings, notebook)
     server = weblisten(interface, host, port; options...)
     webobserve(interface, events)
     announce(Val(:local), WebLink(weburl(server, host)))
@@ -476,5 +474,5 @@ function serveweb(submit; host="127.0.0.1", port=DEFAULTS.web.standalone_port, e
 end
 
 component(::Type{Web}, options) = serveweb
-dependencies(::Type{Web}) = (:commands,)
+dependencies(::Type{Web}) = (:commands, :notebook)
 componentcategory(::Type{Web}) = "Interfaces"

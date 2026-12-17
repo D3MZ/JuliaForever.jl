@@ -29,24 +29,20 @@ function cursors!(presence, session, waiting, revision)
     end
 end
 
-function respond(interface, ::Val{:POST}, ::Val{:caret}, request, path)
-    client = UUID(HTTP.header(request, "X-JF-Client"))
-    session = websessionid(request)
-    anchor = JSON.parse(String(request.body), Union{Nothing,String})
-    lock(interface.condition) do
-        presence = interface.presence
+function move!(notebook, client, session, anchor, lifetime)
+    lock(notebook.condition) do
+        presence = notebook.presence
         previous = get(presence.clients, client, nothing)
         moved = if isnothing(anchor)
             delete!(presence.clients, client)
             !isnothing(previous)
         else
-            presence.clients[client] = Caret(session, anchor, epoch() + interface.settings.caret_seconds)
+            presence.clients[client] = Caret(session, anchor, epoch() + lifetime)
             isnothing(previous) || previous.session != session || previous.anchor != anchor
         end
         if moved
             presence.revision += 1
-            notify(interface.condition; all=true)
+            notify(notebook.condition; all=true)
         end
     end
-    webjson(200, (;))
 end

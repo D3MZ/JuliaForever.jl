@@ -24,7 +24,7 @@ end
 pluginmetadata(loader, source::PluginSource, entries, name) = declaration(loader, loader.cache, source).metadata
 pluginmetadata(loader, config, entries, name) = haskey(entries, name) ? entries[name].metadata : pluginmetadata(name)
 
-dependencies(::Type{ComponentController}) = (dependencies(Host)..., :web)
+dependencies(::Type{ComponentController}) = (dependencies(Host)..., dependencies(Web)..., :web)
 
 function componentcatalog(controller::ComponentController)
     registry = controller.host.registry
@@ -80,34 +80,14 @@ function webslot(state, session, workspace)
     (; id, title=webtitle(entries, id), events=entries, files, display, status=sessionstatus(handle), run=sessionrun(handle), pending=ids)
 end
 
-function webchildren(state, id)
-    children = webchildren(latest(state, id))
-    sort!([child for child in children if haskey(state.runs, child.session) && last(state.runs[child.session]).children === child.children]; by=child -> child.clock.scheduled)
+function webthread(state, thread, workspace)
+    slot = webslot(state, thread.session, workspace)
+    status = slot.run === nothing ? thread.status : slot.status
+    children = [webthread(state, child, workspace) for child in thread.children]
+    merge(slot, (; status, thread.inherited, threads=children))
 end
 
-webchildren(::Nothing) = ()
-webchildren(run::RunHandle) = lock(entries -> Tuple(values(entries)), run.children)
-webhistory(state, id) = get(() -> Session(state.agent.journal, id), state.sessions, id)
-
-function webthreads(state, session, workspace, ancestors=())
-    children = webchildren(state, session.id)
-    inherited = Dict(child.session => length(child.initial.history) for child in children)
-    completed = Dict{Symbol,String}()
-    for event in events(session)
-        if event isa ActionResult{<:RunResult}
-            child = event.value
-            completed[child.session] = uppercasefirst(string(child.status))
-        end
-    end
-    path = (ancestors..., session.id)
-    ids = setdiff(union([child.session for child in children], keys(completed)), path)
-    map(ids) do id
-        child = webhistory(state, id)
-        slot = webslot(state, child, workspace)
-        status = slot.run === nothing ? completed[id] : slot.status
-        merge(slot, (; status, inherited=get(inherited, id, 0), threads=webthreads(state, child, workspace, path)))
-    end
-end
+webthreads(state, session, workspace) = [webthread(state, child, workspace) for child in threads(state, session)]
 
 function descendants(turn)
     Iterators.flatmap(child -> Iterators.flatten(((child,), descendants(child))), get(turn, :threads, ()))
@@ -136,46 +116,12 @@ dispatchcommand(host, selected, action, argument, workspace::WebWorkspace, signa
 dispatchcommand(host, selected, ::Val{:submit}, text, workspace::WebWorkspace, signal) = webprompt(host, selected, text, workspace, signal)
 submit(host::Host, selected, message::AttachedMessage, workspace::WebWorkspace, signal) = webprompt(host, selected, message, workspace, signal)
 
-webturn(id, number) = "$id:$number"
-
-struct WebReply{T}
-    id::Symbol
-    input::T
-end
-
-function enqueue!(host, state, chat, agent, reply::WebReply)
-    history = webhistory(state, reply.id)
-    source = latest(state, reply.id, history)
-    number = count(event -> event isa UserMessage, events(history)) + 1
-    runs = queue(state, reply.id)
-    while any(run -> string(run.id) == webturn(reply.id, number), runs)
-        number += 1
-    end
-    id = Symbol(webturn(reply.id, number))
-    handle = submit(chatagent(agent, host, state, state.sessions[chat]), source, reply.input; id,
-        observe=notice -> observehost!(host, routed(notice, chat, reply.id)))
-    WebReply(chat, handle)
-end
-
-websubmission(interface, reply::WebReply) = (; session=string(reply.id), run=webtrack(interface, reply.input))
+websubmission(interface, reply::ThreadReply) = (; session=string(reply.id), run=webtrack(interface, reply.input))
 
 function webprompt(host, selected, message, workspace, signal)
-    state = hoststate(host)
-    session = target(state, selected)
-    input = UserMessage(message)
-    address = match(r"^@(\S+)(?:\s|$)", eventtext(input))
+    session = target(hoststate(host), selected)
     adapt = agent -> webagent(agent, workspace, session, signal)
-    if isnothing(address)
-        submit(host, session, input; client=WEB_CLIENT[], adapt)
-    else
-        targets = webconversation(state, state.sessions[session], nothing).targets
-        recipient = only(item for item in targets if lowercase(item.name) == lowercase("@$(address[1])"))
-        if recipient.peer
-            enqueue!(host, session, PeerMessage(recipient.id, ChatMessage(input)), identity; client=WEB_CLIENT[])
-        else
-            enqueue!(host, session, WebReply(Symbol(recipient.id), input), adapt; client=WEB_CLIENT[])
-        end
-    end
+    dispatchprompt(host, session, ChatMessage(UserMessage(message)), adapt, WEB_CLIENT[])
 end
 
 function dispatchcommand(host, selected, ::Val{Symbol("reset-ui")}, argument, workspace::WebWorkspace, signal)
@@ -210,7 +156,7 @@ function serveweb(harness::Host; controller=ComponentController(harness), events
         asset=(session, id) -> webfindasset(harness, workspace, session, id), exists=session -> haskey(hoststate(harness).sessions, session), chat=session -> owner(harness, session))
     adapter = hoststate(harness).agent.plugins.web
     service = name -> webservice(harness, Val(name))
-    monitoring = adapter === serveweb ? (; on_incident=repairsink(harness), settings=settings(harness).web) : (;)
+    monitoring = adapter === serveweb ? (; on_incident=repairsink(harness), settings=settings(harness).web, notebook=service(:notebook)) : (;)
     server = withincidents(repairsink(harness)) do
         Base.invokelatest(adapter, Fix1(send, nothing); events=stream, snapshot=() -> webstate(controller; workspace), catalogue=() -> componentcatalog(controller), configure=(name, enabled) -> setcomponent!(controller, name, enabled), targeted, service, monitoring..., options...)
     end

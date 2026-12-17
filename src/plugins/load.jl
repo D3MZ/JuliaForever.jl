@@ -67,6 +67,7 @@ foreach(loadplugin, (
     "Keychain/keychain.jl",
     "Repair/repair.jl",
     "themes.jl",
+    "Notebook/notebook.jl",
     "Web/web.jl",
     "Cloudflare/cloudflare.jl",
     "activity.jl",
