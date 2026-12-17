@@ -23,6 +23,7 @@ eventrecord(event::ToolRequests) = (; type=:ToolRequests, event.content, event.c
 eventrecord(event::ToolsCompleted) = (; type=:ToolsCompleted, results=map(result -> (; result.id, output=tooloutput(result.value)), event.results))
 
 frame(handle, notice, kind) = noticevalue(kind, notice.value)
+frame(handle, notice, ::Val{:started}) = (; session=notice.chat, run=notice.run)
 frame(handle, notice, ::Val{:commit}) = (; events=map(eventrecord, notice.value.events))
 function frame(handle, notice, ::Val{:finished})
     result = fetch(handle.result)
@@ -31,15 +32,20 @@ end
 
 frame(handle, notice, ::Val{:failed}) = (; status=notice.kind, error=notice.value)
 
-function publish!(rpc::RPC, notice, value)
-    event = (; type=:event, notice.session, notice.run, notice.kind, value)
+function publish!(rpc::RPC, notice, value; kind=notice.kind)
+    event = (; type=:event, session=notice.chat, notice.run, kind, value)
     lock(stream -> record(stream, event), rpc.output)
 end
 
 stream(rpc::RPC, handle, ::Val{:exec}) = wait(handle.result)
 function stream(rpc::RPC, handle, mode)
-    for notice in handle.events
+    chat = owner(rpc.host, handle.session)
+    for event in handle.events
+        notice = routed(event, chat)
         publish!(rpc, notice, frame(handle, notice, Val(notice.kind)))
+        if notice.kind === :started && chat !== handle.session
+            publish!(rpc, notice, (; events=map(eventrecord, handle.initial.history)); kind=:commit)
+        end
     end
 end
 
@@ -53,24 +59,33 @@ function decisions!(rpc, notice)
     end
 end
 
-prompt!(host, message) = enqueue!(host, nothing, UserMessage(message), identity)
+prompt!(host, message) = submit(host, UserMessage(message))
 
 function request!(host, ::Val{:prompt}, request)
     handle = prompt!(host, request.message)
-    (; session=handle.session, run=handle.id, handle.queued)
+    (; session=owner(host, handle.session), run=handle.id, handle.queued)
 end
 
 function request!(host, ::Val{:get_state}, request)
     state = hoststate(host)
     model = state.agent.settings.model
     policy = lock(value -> chatsettings(value[].desk, state.active).policy, host.state)
-    runs = [(; run=h.id, h.session, status=runstate(h)) for h in agents(state)]
+    runs = [(; run=h.id, session=owner(state, h.session), status=runstate(h)) for h in agents(state)]
     (; version=APP_VERSION, session=state.active, sessions=map(session -> session.id, conversations(state)),
        provider=model.protocol, model.model, model.thinking, policy, runs)
 end
 
-request!(host, ::Val{:get_messages}, request) = [eventrecord(event) for event in events(activesession(host))]
-request!(host, ::Val{:get_tools}, request) = toolcatalog(hoststate(host).agent.capabilities)
+function request!(host, ::Val{:get_messages}, request)
+    state = hoststate(host)
+    [eventrecord(event) for event in events(state, state.sessions[state.active])]
+end
+
+function request!(host, ::Val{:get_tools}, request)
+    state = hoststate(host)
+    agent = chatagent(state.agent, host, state, state.sessions[state.active])
+    toolcatalog(agent.capabilities)
+end
+
 request!(host, ::Val{:get_available_models}, request) = modelcatalogue(hoststate(host).agent).entries
 request!(host, ::Val{:new_session}, request) = (; session=dispatchcommand(host, nothing, Val(:new), get(request, :session, "")).id)
 request!(host, ::Val{:switch_session}, request) = (; session=dispatchcommand(host, nothing, Val(:switch), request.session).id)
@@ -84,7 +99,7 @@ abort!(host, ::Nothing) = dispatchcommand(host, nothing, Val(:cancel), "")
 function abort!(host, run)
     handle = only(h for h in agents(hoststate(host)) if string(h.id) == run)
     stop!(handle)
-    (; run, session=handle.session)
+    (; run, session=owner(host, handle.session))
 end
 
 function execute!(rpc, ::Val{:rpc}, ::Tuple{}, input, output)

@@ -7,6 +7,9 @@ conversations(state) = sort!([session for session in values(state.sessions) if o
 runlabel(status, active) = active > 1 ? "$active running" : (active == 1 ? "Running" : status)
 messageids(session) = (event.id for event in events(session) if event isa MessageRef)
 messages(state, session::Session) = (state.sessions[id] for id in messageids(session))
+events(state, session::Session) = Iterators.flatmap(event -> events(state, event), events(session))
+events(state, event::Event) = (event,)
+events(state, ref::MessageRef) = events(state.sessions[ref.id])
 slots(session::Session) = Iterators.flatten(((session.id,), messageids(session)))
 slots(view::NamedTuple) = Iterators.flatten(((view.session,), view.turns))
 visible(session::Session) = visible(session, latest(event -> event isa MessageRef, session.history))
@@ -93,11 +96,39 @@ function recordmessage!(host, chat, agent, message, events)
     journal(:append, prompt)
     journal(:append, link)
     initial = restore(prompt)
-    updatehost!(host, state -> begin
-        sessions = PersistentDict(PersistentDict(state.sessions, chat.id, restore(link)), id, initial)
-        merge(state, (; sessions, owners=PersistentDict(state.owners, id, chat.id)))
-    end)
+    updatehost!(host, state -> remember(state, restore(link), (initial,)))
     initial
+end
+
+function remember(state, chat::Session, turns)
+    sessions = PersistentDict(state.sessions, chat.id, chat)
+    owners = state.owners
+    for turn in turns
+        sessions = PersistentDict(sessions, turn.id, turn)
+        owners = PersistentDict(owners, turn.id, chat.id)
+    end
+    merge(state, (; sessions, owners))
+end
+
+function snapshots!(host, chat, turns)
+    for turn in turns
+        publishhost!(host, routed(Notice(turn.id, turn.id, :snapshot, turn), chat.id))
+    end
+end
+
+fork!(turns, state, event::Event) = event
+function fork!(turns, state, ref::MessageRef)
+    turn = fork(state.sessions[ref.id], Symbol(uuid4()))
+    push!(turns, turn)
+    MessageRef(turn.id)
+end
+
+function fork!(turns, state, source::Session)
+    chat = Session(source.id, Tuple(fork!(turns, state, event) for event in events(source)))
+    for slot in Iterators.flatten((turns, (chat,)))
+        state.agent.journal(:append, Commit(slot.id, Session(slot.id), slot.history))
+    end
+    remember(state, chat, turns)
 end
 
 observechat(host, journal, notice, ::Val) = observehost!(host, notice)
@@ -109,17 +140,10 @@ function observechat(host, journal, notice, ::Val{:finished})
     restored = [restore(journal(:load, id)) for id in messageids(chat) if !haskey(known, id)]
     lock(host.state) do value
         state = value[]
-        sessions, owners = state.sessions, state.owners
-        for message in restored
-            sessions = PersistentDict(sessions, message.id, message)
-            owners = PersistentDict(owners, message.id, chat.id)
-        end
         current = state.sessions[chat.id]
         chat = appendhistory(chat, Tuple(MessageRef(id) for id in messageids(current) if id ∉ ids))
-        value[] = merge(state, (; sessions, owners))
-        for message in restored
-            publishhost!(host, routed(Notice(message.id, message.id, :snapshot, message), chat.id))
-        end
+        value[] = remember(state, chat, restored)
+        snapshots!(host, chat, restored)
         observehost!(host, Notice(chat.id, notice.run, :finished, chat, notice.at_ns))
     end
 end

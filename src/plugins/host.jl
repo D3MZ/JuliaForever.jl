@@ -39,7 +39,7 @@ dependencies(::Type{<:Host}) = (dependencies(Agent)..., :commands, :keybindings,
 componententries(host::Host) = componententries(settings(host))
 hoststate(host) = host.state.value[]
 settings(host::Host) = host.state.value[].agent.settings
-activesession(host) = lock(value -> visible(value[].sessions[value[].active]), host.state)
+activesession(host) = lock(value -> value[].sessions[value[].active], host.state)
 
 function updatehost!(host, change)
     lock(host.state) do value
@@ -146,19 +146,17 @@ end
 
 function switchsession!(value, selected, session::Session)
     activate!(value, selected, session.id)
-    visible(session)
+    session
 end
 
-function addsession!(value, selected, session, options=chatsettings(value[].desk, session.id))
+function addsession!(value, selected, session, options=chatsettings(value[].desk, session.id); create=remember)
     state = value[]
-    if haskey(state.sessions, session.id)
-        switchsession!(value, selected, state.sessions[session.id])
-    else
+    if !haskey(state.sessions, session.id)
+        created = create(state, session)
         registerchat!(state.desk, session.id, options)
-        value[] = remember(state, session)
-        activate!(value, selected, session.id)
-        session
+        value[] = created
     end
+    switchsession!(value, selected, value[].sessions[session.id])
 end
 
 function dispatchcommand(host, selected, ::Val{:new}, name)
@@ -169,10 +167,14 @@ end
 function dispatchcommand(host, selected, ::Val{:fork}, argument)
     arguments = split(argument)
     lock(host.state) do value
-        parent = visible(value[].sessions[target(value[], selected)])
-        through = parse(Int, get(arguments, 2, string(length(parent.history))))
+        state = value[]
+        parent = state.sessions[target(state, selected)]
+        through = length(arguments) == 1 ? length(parent.history) : parse(Int, arguments[2])
         child = fork(parent, Symbol(first(arguments)); select=history -> Tuple(Iterators.take(history, through)))
-        addsession!(value, selected, child)
+        turns = Session[]
+        chat = addsession!(value, selected, child, chatsettings(state.desk, parent.id); create=Fix1(fork!, turns))
+        snapshots!(host, chat, turns)
+        chat
     end
 end
 
