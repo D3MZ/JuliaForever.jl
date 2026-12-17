@@ -188,8 +188,11 @@ dialog{color:var(--text);background:var(--bg);border:1px solid var(--border);pad
 .agent-media{max-height:100dvh}
 .live-call{position:relative;align-self:center;flex:none;margin-bottom:max(12px,env(safe-area-inset-bottom));z-index:2}
 .live-header{display:flex;align-items:center;gap:8px;padding:5px 5px 5px 15px;border-radius:32px;background:var(--surface)}
-.live-symbol{display:grid;place-content:center;color:var(--primary)}
-#call-status{font:12px var(--mono);margin-right:6px}
+#call-status:not(.visually-hidden),#call-waveform{width:96px;margin-right:6px}
+#call-status{font:12px var(--mono);text-align:center}
+#call-status:not(.visually-hidden)+#call-waveform{display:none}
+#call-waveform{height:32px;color:var(--primary);stroke-width:.55}
+.live-header:has(#mute-call[aria-pressed=true]) #call-waveform{opacity:.4}
 .live-header button{display:grid;place-items:center;width:44px;height:44px;border-radius:50%;color:var(--text);background:var(--raised)}
 .live-header button:disabled{opacity:.4}
 #end-call{color:var(--bg);background:var(--error)}

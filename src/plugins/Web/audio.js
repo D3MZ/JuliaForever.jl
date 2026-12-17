@@ -3,6 +3,51 @@ const Audio = window.AudioContext ?? window.webkitAudioContext;
 const microphone = () => navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
 const release = stream => stream?.getTracks().forEach(track => track.stop());
 
+function waveform(input, svg) {
+  const analyser = input.connect(input.context.createAnalyser());
+  const samples = new Uint8Array(analyser.fftSize);
+  const { width, height } = svg.viewBox.baseVal;
+  const levels = new Float32Array(width);
+  const bars = Array.from(levels, (_, i) => {
+    const bar = document.createElementNS(svg.namespaceURI, 'line');
+    bar.x1.baseVal.value = bar.x2.baseVal.value = i + .5;
+    return bar;
+  });
+  svg.replaceChildren(...bars);
+  let frame;
+
+  function paint() {
+    for (let i = 0; i < bars.length; i++) {
+      const bar = bars[i];
+      if (bar.y2.baseVal.value !== levels[i]) {
+        bar.y1.baseVal.value = -levels[i];
+        bar.y2.baseVal.value = levels[i];
+      }
+    }
+  }
+
+  function draw() {
+    analyser.getByteTimeDomainData(samples);
+    let peak = 0;
+    // The two byte values straddling zero are the quiet baseline.
+    for (let i = 0; i < samples.length; i++) peak = Math.max(peak, samples[i] - 128, 127 - samples[i]);
+    levels.copyWithin(0, 1);
+    levels[width - 1] = Math.sqrt(peak / 127) * (height - 1) / 2;
+    paint();
+    frame = requestAnimationFrame(draw);
+  }
+
+  return active => {
+    if (active) frame ??= requestAnimationFrame(draw);
+    else {
+      cancelAnimationFrame(frame);
+      frame = undefined;
+      levels.fill(0);
+      paint();
+    }
+  };
+}
+
 export function audio(request, drafts, notify, changed, client) {
   const dictate = document.querySelector('#dictate-button');
   const voice = document.querySelector('#voice-button');
@@ -21,7 +66,8 @@ export function audio(request, drafts, notify, changed, client) {
   const liveVoice = () => actions.find(action => action.id === 'live_voice' && action.kind === 'session');
 
   function render() {
-    const stage = recording?.stage ?? call?.stage;
+    const listening = Boolean(call?.joined && !call.awaitingAudio);
+    const stage = call?.joined ? (listening ? 'Listening' : 'Audio paused') : recording?.stage ?? call?.stage;
     if (stage !== previous) {
       if (!previous) events.length = 0;
       trace(stage ? `${call ? 'Live voice' : 'Dictation'}: ${stage}` : 'Stopped');
@@ -41,7 +87,10 @@ export function audio(request, drafts, notify, changed, client) {
     voice.ariaPressed = String(Boolean(call));
     voice.setAttribute('aria-label', live?.label ?? 'Live voice');
     panel.hidden = !call;
-    status.textContent = call?.stage ?? '';
+    const announcement = listening && call.muted ? 'Muted' : stage ?? '';
+    if (status.textContent !== announcement) status.textContent = announcement;
+    status.classList.toggle('visually-hidden', listening);
+    call?.waveform?.(listening && !call.muted);
     enable.hidden = !call?.awaitingAudio;
     mute.hidden = Boolean(call?.awaitingAudio);
     mute.disabled = !call?.stream;
@@ -108,6 +157,7 @@ export function audio(request, drafts, notify, changed, client) {
     if (state) {
       captions.firstElementChild.textContent = '';
       captions.removeAttribute('aria-label');
+      state.waveform?.(false);
       release(state.stream);
       state.capture?.disconnect();
       state.socket?.close();
@@ -138,7 +188,6 @@ export function audio(request, drafts, notify, changed, client) {
     if (call !== state || !state.started || state.peer.connectionState !== 'connected') return;
     state.stream.getAudioTracks().forEach(track => { track.enabled = !state.muted; });
     state.joined = true;
-    state.stage = state.awaitingAudio ? 'Audio paused' : 'Listening';
     render();
   }
 
@@ -155,9 +204,9 @@ export function audio(request, drafts, notify, changed, client) {
       state.rate = packet.rate;
       state.capture = new AudioWorkletNode(state.context, 'capture', { processorOptions: { rate: state.rate } });
       state.capture.port.onmessage = ({ data }) => { if (state.socket.readyState === WebSocket.OPEN) state.socket.send(data); };
-      state.context.createMediaStreamSource(state.stream).connect(state.capture);
+      state.input.connect(state.capture);
       state.capture.connect(state.context.destination);
-      state.stage = 'Listening';
+      state.joined = true;
       render();
     } else if (packet.kind === 'caption') {
       if (captions.ariaLabel !== packet.role) {
@@ -184,14 +233,14 @@ export function audio(request, drafts, notify, changed, client) {
   async function resumeAudio(state) {
     if (state.player) {
       try {
-        await state.player.play();
+        await Promise.all([state.context.resume(), state.player.play()]);
         state.awaitingAudio = false;
       } catch (error) {
         if (error.name === 'NotAllowedError') state.awaitingAudio = true;
         else if (call === state) end(error.message);
       }
       connectedPeer(state);
-    } else await state.context?.resume();
+    } else await state.context.resume();
   }
 
   async function startPeer(state, session) {
@@ -233,11 +282,10 @@ export function audio(request, drafts, notify, changed, client) {
   }
 
   async function startPcm(state, session) {
-    const context = state.context = new Audio();
+    const { context } = state;
     context.onstatechange = () => {
       if (call === state && state.capture) {
         state.awaitingAudio = context.state !== 'running';
-        state.stage = state.awaitingAudio ? 'Audio paused' : 'Listening';
         render();
       }
     };
@@ -257,9 +305,12 @@ export function audio(request, drafts, notify, changed, client) {
     state.session = session;
     render();
     try {
+      state.context = new Audio();
       const stream = await microphone();
       if (call !== state) { release(stream); return; }
       state.stream = stream;
+      state.input = state.context.createMediaStreamSource(stream);
+      state.waveform = waveform(state.input, panel.querySelector('#call-waveform'));
       stream.getAudioTracks().forEach(track => track.addEventListener('ended', () => { if (call === state) end(track.readyState); }));
       state.stage = 'Connecting…';
       render();
