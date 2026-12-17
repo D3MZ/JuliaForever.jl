@@ -331,10 +331,6 @@ export function notebook(input, client, request, notify, changed) {
         article.classList.toggle('files-only', !article.hidden);
       }
     }
-    if (page.queued) {
-      prompts.set(first.id, page.queued.text);
-      running.set(first.id, 'Sending');
-    }
     // The server binds the run to this same break, so its marker never restarts.
     for (const [anchor, { prompt, status }] of page.starting) {
       const row = page.anchor(anchor.position - 1).row;
@@ -615,8 +611,8 @@ export function notebook(input, client, request, notify, changed) {
       const passage = target();
       if (!page.session) {
         page.queued = passage;
-        place();
-        changed();
+        if (draft) changed();
+        else this.stage(false, 0, passage);
       }
       return passage;
     },
