@@ -173,7 +173,7 @@ def rss(pid):
 
 READY = {
     "Julia Forever": r"(?m)^\[main\][\s\S]*\bEnter send\b",
-    "Pi": r"/ commands[\s\S]*─{10}",
+    "Pi": r"(?m)^─{10,} *\n[^\n]*\n─{10,}",
     "DSH": r"(?m)^ *│ *❯[^\n]*\n[\s\S]*dsh-tui v\d",
     "Claude Code": r"(?m)Claude Code v\d[\s\S]*^ *❯",
     "Codex": r"(?m)OpenAI Codex \(v\d[^)\n]*\) *\n[^\n]*\bworkspace\b[\s\S]*^ *›",
@@ -208,8 +208,12 @@ def terminal(name, command, environment, workspace, screenpath):
                     raise
                 if not data:
                     break
+                # A frame can span several PTY reads. Don't charge the app for
+                # reconstructing every row in the emulator between chunks.
                 received = time.monotonic()
                 stream.feed(data)
+                if select.select([descriptor], [], [], 0)[0]:
+                    continue
                 display = "\n".join(screen.display)
             if not re.search(READY[name], display) or ONBOARDING.search(display):
                 idle = None
@@ -229,8 +233,8 @@ def terminal(name, command, environment, workspace, screenpath):
                 if idle is None:
                     idle = received
                 elif time.monotonic() - idle >= 2:
-                    return {"first_paint_ms": (first - start) * 1000, "input_to_echo_ms": (echoed - sent) * 1000,
-                            "erase_ms": (idle - erased) * 1000, "rss_bytes": rss(pid)}
+                    return {"first_paint_ms": (first - start) * 1000, "launch_to_echo_ms": (echoed - start) * 1000,
+                            "input_to_echo_ms": (echoed - sent) * 1000, "erase_ms": (idle - erased) * 1000, "rss_bytes": rss(pid)}
         return {"paint_seen": first is not None, "input_seen": echoed is not None}
     finally:
         try:

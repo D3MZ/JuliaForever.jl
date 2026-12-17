@@ -324,7 +324,7 @@ function drawterminalchat(model, frame, area)
     painted
 end
 
-function launchterminal(submit, initial=Session(:main); bindings=DEFAULTKEYBINDINGS, events=nothing, describe=nothing, activity_style=Symbol(DEFAULTS.terminal.activity_style), mouse::Bool=DEFAULTS.terminal.mouse, web=nothing, slice_events=DEFAULTS.terminal.slice_events, options...)
+function launchterminal(submit::F, initial=Session(:main); bindings=DEFAULTKEYBINDINGS, events=nothing, describe=nothing, activity_style=Symbol(DEFAULTS.terminal.activity_style), mouse::Bool=DEFAULTS.terminal.mouse, web=nothing, slice_events=DEFAULTS.terminal.slice_events, options...) where F
     model = Terminal(submit, initial; bindings, events, describe, activity_style, mouse, web, slice_events)
     try
         terminalapp(model; options...)

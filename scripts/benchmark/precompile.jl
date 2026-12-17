@@ -62,29 +62,49 @@ function warmterminal(root; web)
     host
 end
 
-function warmstart()
-    path = joinpath(pwd(), "preferences.toml")
-    write(path, "[intro]\nenabled = false\n")
+function warmfrontend(path)
     host = JuliaForever.apphost(; path)
     model = JuliaForever.appterminal(host; launch=JuliaForever.Terminal)
-    fps = JuliaForever.DEFAULTS.terminal.fps
+    terminal = JuliaForever.settings(host).terminal
+    fps = terminal.fps
+    # The registry chooses the frontend dynamically; injected replay I/O changes the keyword signature.
+    launch = (; model.bindings, model.events, model.web, describe=nothing, activity_style=Symbol(terminal.activity_style), model.mouse, model.performance.slice_events, fps)
+    initial = JuliaForever.terminalview(JuliaForever.activesession(host))
+    precompile(Core.kwcall, (typeof(launch), typeof(JuliaForever.launchterminal), typeof(model.submit), typeof(initial)))
     precompile(Core.kwcall, (typeof((; fps)), typeof(JuliaForever.appterminal), typeof(host)))
     precompile(Core.kwcall, (typeof((; fps)), typeof(JuliaForever.terminalapp), typeof(model)))
+    size = @NamedTuple{rows::Int, cols::Int}
+    tty = @NamedTuple{io::IOStream, input::Base.TTY, tty_size::size, on_terminal::Nothing, on_stdout::typeof(identity), on_stderr::typeof(identity), fps::typeof(fps)}
+    precompile(Core.kwcall, (tty, typeof(JuliaForever.runterminal), typeof(model)))
     precompile(JuliaForever.frames!, (typeof(model), JuliaForever.Tachikoma.Terminal, UInt64, Base.TTY, typeof(Ref(false))))
     close(host)
-    path
+end
+
+function warmstart()
+    path = joinpath(pwd(), "preferences.toml")
+    defaults = JuliaForever.DEFAULTS
+    options = defaults.performance
+    size = (rows=options.replay_rows, cols=options.replay_columns)
+    run(keys) = JuliaForever.appterminal(; path, io=devnull, input=IOBuffer(keys), tty_size=size, on_incident=nothing)
+    # A fresh installation has no preferences or optional executables.
+    withenv("PATH" => "") do
+        run("\x03")
+        write(path, "[intro]\nenabled = false\n")
+        warmfrontend(path)
+        run("a\x7f/quit\r")
+    end
+    warmfrontend(path)
+    open(path, "a") do io
+        println(io, "[cloudflare]\nenabled = false")
+    end
+    withenv("JULIAFOREVER_MODEL" => defaults.app.models[Symbol(defaults.app.protocol)].model) do
+        run("/quit\r")
+    end
 end
 
 mktempdir() do directory
     withenv("XDG_STATE_HOME" => directory, "TACHIKOMA_WIN_CONSOLE_INPUT" => "0") do
         cd(warmstart, mktempdir(directory))
-        # Also compile a clean install without optional executables from the build host.
-        withenv("PATH" => "") do
-            cd(mktempdir(directory)) do
-                path = warmstart()
-                JuliaForever.appterminal(; path, io=devnull, input=IOBuffer("a\x7f/quit\r"), tty_size=(rows=36, cols=120), on_incident=nothing)
-            end
-        end
         JuliaForever.warmnotebooks(directory)
         warmcli(mktempdir(directory))
         close(warmterminal(mktempdir(directory); web=false))
