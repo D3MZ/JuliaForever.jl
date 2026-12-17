@@ -1,9 +1,10 @@
 struct ScreenOutput{T}
     id::UUID
+    session::Symbol
     anchor::Int
     content::T
 end
-ScreenOutput(anchor, content) = ScreenOutput(uuid4(), anchor, content)
+ScreenOutput(screen, content) = ScreenOutput(uuid4(), screen.session, screen.anchor, content)
 const BrowserOutput = Union{ScreenOutput{String},ScreenOutput{Asset}}
 
 const WebScene = Scene{BrowserOutput,BrowserOutput}
@@ -59,8 +60,8 @@ function browsercontent(assets::Assets, value)
     end
 end
 
-output(screen::WebScreen, value) = ScreenOutput(screen.anchor, browsercontent(screen.assets, value))
-output(screen::WebScreen, asset::Asset) = ScreenOutput(screen.anchor, asset)
+output(screen::WebScreen, value) = ScreenOutput(screen, browsercontent(screen.assets, value))
+output(screen::WebScreen, asset::Asset) = ScreenOutput(screen, asset)
 Base.display(screen::WebScreen, value) = publishscreen(screen, output(screen, value))
 Base.display(screen::WebScreen, (name, value)::Pair{Symbol}) = publishscreen(screen, name => output(screen, value))
 Base.display(screen::WebScreen, entry::Pair{Symbol,Nothing}) = publishscreen(screen, entry)

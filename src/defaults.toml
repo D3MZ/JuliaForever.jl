@@ -229,7 +229,7 @@ codex_instructions = "You are Julia Forever. Keep spoken replies concise. Delega
 web_display = '''
 Use `screen` in Julia:
 - `display(screen, value)` appends Markdown strings or rich PNG/HTML show output.
-- `display(screen, :name => value)` replaces that panel; `:workspace` fills the workspace while preserving host controls. `:name => nothing` removes it.
+- `display(screen, :name => value)` replaces a named inline view at this turn. `:name => nothing` removes it.
 - `HTML(...)` permits isolated scripts and styles, without network or host APIs.
 - `attachments()` lists this turn's submitted files; `attachment(uuid)` reads their bytes.
 '''

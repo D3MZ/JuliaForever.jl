@@ -224,13 +224,19 @@ isanswer(event::JSONEvent) = event.type == "FinalResponse"
     turn
 end
 
-function webtimeline(session, display, chat, grouped)
+function weboutputs(session, named)
+    display = webdisplay(session)
+    panels = (output for (_, output) in named if output.session === Symbol(session.id))
+    isempty(panels) ? display.inline : foldl(push!, panels; init=copy(display)).inline
+end
+
+function webtimeline(session, named, chat, grouped)
     items = @NamedTuple{id::String, html::String, turn::String}[]
     inherited = get(session, :inherited, 0)
     activity = get(() -> session.events isa SessionEvents ? conversationview(session.events.source) : nothing, session, :activity)
     source = (; id=chat, activity, grouped, threads=get(session, :threads, ()))
     history = activity === nothing ? session.events : activity.source.history
-    outputs = display.inline
+    outputs = weboutputs(session, named)
     position = Ref(1)
     function panels(index, turn)
         while position[] <= length(outputs) && outputs[position[]].anchor <= index
@@ -254,7 +260,7 @@ function webtimeline(session, display, chat, grouped)
     end
     visiblethread(thread) = !isempty(thread.events) || webisrunning(thread.status)
     for thread in Iterators.filter(visiblethread, source.threads)
-        entries = webtimeline(thread, webdisplay(thread), chat, grouped)
+        entries = webtimeline(thread, named, chat, grouped)
         body = [Base.HTML(entry.html) for entry in entries if entry.turn == thread.id]
         branch = webdetails("thread-$(thread.id)", "@$(thread.id)", body, thread.status)
         content = html(@htl("<div class='tool-message thread'>$branch</div>"))
@@ -272,13 +278,6 @@ function webstream(session, chat, turn::String)
     id = "message-stream-$(session.id)"
     prefix, tail = webreply(session.streaming, chat; live=true)
     (; id, html=html(webstream(id, prefix, tail, isempty(session.streaming))), turn)
-end
-
-function webpanels(display, session)
-    map(display.panels) do (name, output)
-        content = @htl("<section class='content-body' aria-label=$name>$(weboutput(output.content, session))</section>")
-        (; id=string(output.id), name=string(name), html=html(content))
-    end
 end
 
 webcomponentfilter(::Val, component) = true
@@ -326,13 +325,12 @@ function webviews(snapshot; componentquery="", componentfilter="All")
     title = webtitle(selected)
     subtitle = title == selected.id || startswith(selected.id, "session-") ? "" : selected.id
     modelname = get(snapshot.model, :login, false) ? "Sign in" : isempty(snapshot.model.id) ? "Choose model" : snapshot.model.id
-    display = webdisplay(selected)
+    named = webdisplay(selected).panels
     grouped = get(snapshot, :grouped, activitygrouped(Symbol(DEFAULTS.terminal.activity_style)))
-    timeline = webtimeline(selected, display, selected.id, grouped)
+    timeline = webtimeline(selected, named, selected.id, grouped)
     for turn in get(selected, :turns, ())
-        append!(timeline, webtimeline(turn, webdisplay(turn), selected.id, grouped))
+        append!(timeline, webtimeline(turn, named, selected.id, grouped))
     end
-    panels = webpanels(display, selected.id)
     streaming = webstreamcontent(selected.streaming, selected.id)
     commands = webcommands(snapshot)
     patches = (
@@ -343,7 +341,7 @@ function webviews(snapshot; componentquery="", componentfilter="All")
         "component-count" => length(snapshot.components), "session-count" => length(snapshot.sessions), "catalogue-total" => length(snapshot.components),
         "enabled-count" => "$(count(component -> component.enabled, snapshot.components)) enabled",
     )
-    (; active=selected.id, running=webisrunning(selected.status), usage=webusage(get(selected, :usage, nothing)), title, model=snapshot.model, timeline, panels, streaming, commands, targets=get(selected, :targets, ()), now_ms=time_ns() ÷ 10^6,
+    (; active=selected.id, running=webisrunning(selected.status), usage=webusage(get(selected, :usage, nothing)), title, model=snapshot.model, timeline, panels=(), streaming, commands, targets=get(selected, :targets, ()), now_ms=time_ns() ÷ 10^6,
         screen=get(snapshot, :screen, false), assets=get(snapshot, :assets, false), interactions=get(snapshot, :interactions, ()), patches=Dict(id => html(content) for (id, content) in patches))
 end
 

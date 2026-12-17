@@ -171,11 +171,8 @@ dialog{color:var(--text);background:var(--bg);border:1px solid var(--border);pad
 .visual-source a{color:var(--primary);text-underline-offset:.2em}
 #outbox .message{opacity:.7}
 .transcript[data-switching]>*{visibility:hidden}
-.screen-panels{display:grid;gap:14px;margin:12px 0;width:100%}
-.screen-panels[data-takeover=true]{min-height:calc(100% - 24px);align-content:start}
-.screen-panels[data-takeover=true]>:not([data-panel=workspace]){display:none}
-.agent-view{display:block;width:100%;height:min(var(--view-height,50dvh),70dvh);border:0;border-radius:7px;background:var(--bg)}
-[data-panel=workspace] .agent-view{min-height:50dvh}
+.inline-output{margin-top:.5em}
+.agent-view{display:block;width:100%;height:var(--view-height,50dvh);border:0;border-radius:7px;background:var(--bg)}
 .agent-image{display:block;width:100%;height:auto;border-radius:4px}
 .live-call{margin:.5em 0;display:flex;flex-direction:column-reverse}
 .live-header{display:flex;align-items:center;gap:8px}
