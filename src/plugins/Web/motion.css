@@ -61,7 +61,7 @@
     .tail{position:relative}
     .editing:focus-within #ink[data-tail] .tail:after{
       content:"";position:absolute;left:.04em;bottom:var(--baseline,.12em);width:var(--cursor,.09em);height:var(--height,1.1em);
-      background:var(--accent);animation:blink .55s ease-in-out infinite alternate;will-change:opacity;
+      background:var(--accent);animation:blink .55s ease-in-out .55s infinite alternate;will-change:opacity;
     }
   }
   @media (max-width:600px),(hover:none){

@@ -605,6 +605,8 @@ export function notebook(input, client, request, changed) {
   });
   input.addEventListener('compositionstart', exposeSource);
   input.addEventListener('beforeinput', event => {
+    // Keep the caret solid between keystrokes and resume blinking when typing stops.
+    for (const blink of tail.getAnimations({ subtree: true })) blink.currentTime = 0;
     if (!draft && !composing && event.cancelable && event.inputType.startsWith('history')) {
       invert(event, event.inputType === 'historyRedo');
       return;
