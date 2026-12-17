@@ -148,28 +148,37 @@ websessionid(request) = HTTP.unescapeuri(HTTP.header(request, "X-JuliaForever-Se
 
 respond(interface, ::Val{:GET}, ::Val{:state}, request, path) = webjson(200, websnapshot(interface, websessionid(request)))
 
-function websnapshot(interface, selected=""; render=false)
-    lock(interface.condition) do
-        snapshot, active = if isempty(selected)
-            current = interface.snapshot()
-            current, current.active
-        else
-            interface.targeted.snapshot(Symbol(selected)), selected
-        end
-        sources = Dict{String,NamedTuple}(session.id => session for session in snapshot.sessions)
-        for (id, view) in interface.projections
-            id === view.chat && get!(() -> webslot(interface.projections, view), sources, string(id))
-        end
-        sessions = map(session -> webmergeprojection(interface, session, render), sort!(collect(values(sources)); by=session -> session.id))
-        haskey(sources, active) || (active = isempty(sessions) ? snapshot.active : first(sessions).id)
-        merge(snapshot, interface.catalogue(), (; active, sessions, cursor=length(interface.feed)))
+# A new turn extends its chat in place; the renderer must see only the captured turns.
+function webprojections(views)
+    projections = copy(views)
+    for (id, view) in views
+        id === view.chat && (projections[id] = merge(view, (; turns=copy(view.turns))))
     end
+    projections
 end
 
-function webmergeprojection(interface, session, render)
-    view = get(interface.projections, Symbol(session.id), nothing)
-    turns = map(turn -> webmergeprojection(interface, turn, render), get(session, :turns, ()))
-    threads = map(child -> webmergeprojection(interface, child, render), get(session, :threads, ()))
+function websnapshot(interface, selected="", revision=nothing)
+    render = !isnothing(revision)
+    # The lazy conversations, edits and projections must share a cursor.
+    snapshot, active, projections, cursor, page = lock(interface.condition) do
+        source = isempty(selected) ? interface.snapshot() : interface.targeted.snapshot(Symbol(selected))
+        id = isempty(selected) ? source.active : selected
+        edits = render ? pagechanges(interface, id, revision) : (;)
+        source, id, webprojections(interface.projections), length(interface.feed), edits
+    end
+    sources = Dict{String,NamedTuple}(session.id => session for session in snapshot.sessions)
+    for (id, view) in projections
+        id === view.chat && get!(() -> webslot(projections, view), sources, string(id))
+    end
+    sessions = map(session -> webmergeprojection(projections, session, render), sort!(collect(values(sources)); by=session -> session.id))
+    haskey(sources, active) || (active = isempty(sessions) ? snapshot.active : first(sessions).id)
+    merge(snapshot, interface.catalogue(), (; active, sessions, cursor), page)
+end
+
+function webmergeprojection(projections, session, render)
+    view = get(projections, Symbol(session.id), nothing)
+    turns = map(turn -> webmergeprojection(projections, turn, render), get(session, :turns, ()))
+    threads = map(child -> webmergeprojection(projections, child, render), get(session, :threads, ()))
     title = webtitle(session.events, isempty(turns) ? get(session, :title, session.id) : first(turns).title)
     live = view !== nothing && string(view.run) == session.run && webisrunning(session.status)
     streaming = live ? view.streaming : ""
@@ -246,7 +255,7 @@ function respond(interface, ::Val{:GET}, route::Union{Val{:view},Val{:notebook}}
     batch = webbatch(interface, offset, waiting, selected, revision)
     started = time_ns()
     view = if (route === Val(:notebook) || haskey(query, "notebook")) && haskey(interface.targeted, :host)
-        notebook(interface, selected)
+        fetch(Threads.@spawn notebook(interface, selected))
     else
         webviewresponse(interface, batch, selected, query, offset, waiting, revision)
     end
@@ -277,14 +286,13 @@ function webviewresponse(interface, batch, selected, query, offset, waiting, rev
 end
 
 function webfullview(interface, selected, query, offset, revision)
-    # An edit can point into a reply. Capture both at the same cursor before rendering.
-    snapshot, page = lock(interface.condition) do
-        snapshot = websnapshot(interface, selected; render=true)
-        snapshot, pagechanges(interface, snapshot.active, revision)
+    frame = Threads.@spawn begin
+        snapshot = websnapshot(interface, selected, revision)
+        view = webviews(snapshot; componentquery=get(query, "components", ""), componentfilter=get(query, "filter", "All"))
+        controls = webcontrols(interface, snapshot.active, offset, snapshot.cursor)
+        merge(view, controls, (; instance=string(interface.instance), snapshot.cursor, snapshot.revision, snapshot.edits, theme=webtheme(interface).name, notices=webnotices(interface, offset, snapshot.cursor)))
     end
-    view = webviews(snapshot; componentquery=get(query, "components", ""), componentfilter=get(query, "filter", "All"))
-    controls = webcontrols(interface, snapshot.active, offset, snapshot.cursor)
-    merge(view, controls, page, (; instance=string(interface.instance), snapshot.cursor, theme=webtheme(interface).name, notices=webnotices(interface, offset, snapshot.cursor)))
+    fetch(frame)
 end
 
 function webdeltaview(selected, cursor, events, drafts, page)

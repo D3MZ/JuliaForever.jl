@@ -62,11 +62,11 @@ function webcomposer(agent)
     (; model=selection, assets=get(agent.plugins, :assets, nothing) isa Assets)
 end
 
-function webstate(controller::ComponentController; workspace=nothing)
+function webstate(controller::ComponentController, selected=nothing; workspace=nothing)
     state = hoststate(controller.host)
-    sessions = map(session -> webconversation(state, session, workspace), conversations(state))
+    sessions = (webconversation(state, session, workspace) for session in conversations(state))
     agent = state.agent
-    (; active=string(state.active), sessions, grouped=activitygrouped(Symbol(agent.settings.terminal.activity_style)), webcomposer(agent)..., tools=toolcatalog(agent.capabilities), screen=get(agent.plugins, :screen, nothing) isa Screen)
+    (; active=string(target(state, selected)), sessions, grouped=activitygrouped(Symbol(agent.settings.terminal.activity_style)), webcomposer(agent)..., tools=toolcatalog(agent.capabilities), screen=get(agent.plugins, :screen, nothing) isa Screen)
 end
 
 function webslot(state, session, workspace)
@@ -124,12 +124,6 @@ function webconversation(state, session, workspace)
     status = isempty(turns) ? view.status : (isempty(pending) ? "Complete" : (any(slot -> slot.status == "Running", slots) ? "Running" : "Stopping"))
     history = collect(Event, Iterators.flatmap(events, Iterators.flatten(((session,), prompts))))
     merge(view, (; turns, targets, pending, status, usage=usage(state.agent, history)))
-end
-
-function webstate(controller::ComponentController, selected::Symbol; workspace=nothing)
-    snapshot = webstate(controller; workspace)
-    session = only(session for session in snapshot.sessions if session.id == string(selected))
-    merge(snapshot, (; active=session.id))
 end
 
 dispatchcommand(host, selected, action, argument, workspace::WebWorkspace, signal) = dispatchcommand(host, selected, action, argument)
