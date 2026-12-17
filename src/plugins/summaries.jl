@@ -19,15 +19,8 @@ function sanitize(text, keep=c -> !iscntrl(c) || c in ('\n', '\t'))
     all(allowed, text) ? String(text) : filter(allowed, text)
 end
 
-describecall(agent, call::ToolCall) = fastenabled(agent.settings) ? describecall(agent, call, get(agent.settings, :instructions, DEFAULTS.instructions)) : ""
-
-function describecall(agent, call, instructions)
-    reply = fastreply(agent, instructions.tool_label, "$(call.name): $(first(tooloutput(call.arguments), instructions.tool_label_chars))")
-    isempty(reply) ? "" : calllabel(JSON.parse(reply))
-end
-
-calllabel(entry) = ""
-function calllabel(entry::AbstractDict)
-    label = get(entry, "label", "")
-    length(entry) == 1 && label isa AbstractString ? String(strip(sanitize(label))) : ""
+function describecall(agent, call::ToolCall)
+    instructions = get(agent.settings, :instructions, DEFAULTS.instructions)
+    input = "$(call.name): $(first(tooloutput(call.arguments), instructions.tool_label_chars))"
+    join(split(sanitize(fastreply(agent, instructions.tool_label, input))), ' ')
 end
