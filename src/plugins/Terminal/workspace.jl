@@ -127,22 +127,27 @@ function submit(callback::HostSubmission, model, action, argument, draft)
 end
 
 function send!(model, callback::HostSubmission, ::Val{:submit}, text, _)
-    message = ChatMessage(UserMessage(text))
+    author = writer(model)
+    passage = excerpt(author)
+    message = ChatMessage(UserMessage(prompt(passage, model.views[model.selected].turns, model.views)))
+    anchor = stage!(author, passage.stop)
+    publish!(model)
     chat, generation = model.selected, model.display.generation[]
-    snapshot = project!(model.views, Session(message), chat; status="Queued")
-    present!(model.views, snapshot, snapshot)
-    empty!(model.transcript.layouts)
-    handle_key!(transcriptpane(model), KeyEvent(:end_key))
-
     previous = model.submission
     model.submission = Threads.@spawn begin
         drain(previous)
-        invokelatest(submit!, model, callback.x, chat, message, generation)
+        invokelatest(submit!, model, callback.x, chat, message, generation, anchor)
     end
     model
 end
 
-function submit!(model::Terminal, host, chat, message, generation)
-    handle = submit(host, chat, message; client="terminal", adapt=agent -> terminalagent(agent, model, generation))
+submitted(handle::RunHandle) = handle
+submitted(reply::ThreadReply) = reply.input
+
+function submit!(model::Terminal, host, chat, message, generation, anchor)
+    adapt = agent -> terminalagent(agent, model, generation)
+    handle = submitted(dispatchprompt(host, chat, message, adapt, "terminal"))
+    client = model.client
+    anchor!(client.notebook, client.journal, string(chat), client.id, anchor, handle.id)
     attach!(model, handle, model.events)
 end

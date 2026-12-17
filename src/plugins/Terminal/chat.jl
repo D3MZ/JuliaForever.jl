@@ -30,7 +30,7 @@ function restoreturns!(model, host::Host)
             project!(model.views, message, session.id; status="Complete")
         end
     end
-    empty!(model.transcript.layouts)
+    model.transcript.refresh = true
     refreshrequests!(model, host)
 end
 

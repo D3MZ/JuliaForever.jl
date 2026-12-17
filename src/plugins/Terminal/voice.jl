@@ -143,7 +143,7 @@ end
 function acceptvoice!(model, voice, kind, value)
     model.voice = nothing
     if voice.mode === :dictate
-        insertdictation!(model.input, value)
+        insertdictation!(writer(model), value)
     else
         attach!(model, "Live voice ended.")
     end

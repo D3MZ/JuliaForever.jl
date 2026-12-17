@@ -79,3 +79,7 @@ function pagechanges(notebook::Notebook, journal, session, since)
 end
 
 include("threads.jl")
+include("document.jl")
+include("selection.jl")
+include("edits.jl")
+include("client.jl")

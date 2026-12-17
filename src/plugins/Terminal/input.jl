@@ -62,7 +62,7 @@ function paste!(model, raw)
     model
 end
 
-pasteinto!(model, ::Nothing, draft) = model.input.focused && insertdraft!(model.input, draft)
+pasteinto!(model, ::Nothing, draft) = model.input.focused && insertdraft!(model, draft)
 pasteinto!(model, ::ThemePicker, draft) = model
 
 function keyevent(event, raw)
@@ -163,6 +163,8 @@ function terminalkey(key, chord::RegexMatch)
         (:alt, key[1] === :left ? 'b' : 'f')
     elseif modifiers == 4 && haskey(CONTROL_KEYS, key[1])
         (CONTROL_KEYS[key[1]], '\0')
+    elseif modifiers == 1 && key[1] in (:left, :right, :up, :down, :home, :end_key)
+        (Symbol("shift_", key[1]), '\0')
     elseif modifiers == 1 && key[1] === :tab
         (:backtab, '\0')
     else
@@ -173,7 +175,7 @@ end
 act!(model, ::Val{:dictate}, event) = startvoice!(model, :dictate)
 act!(model, ::Val{:voice}, event) = startvoice!(model, :voice)
 act!(model, ::Val{:tool_details}, event) = tooltoggle!(model, nothing)
-act!(model, ::Val{:edit}, event) = handle_key!(model.input, event)
+act!(model, ::Val{:edit}, event) = editkey!(model, event)
 act!(model, ::Val{:scroll}, event) = scrollkey!(model, event)
 act!(model, ::Val{:top}, event) = scrollkey!(model, :home)
 act!(model, ::Val{:bottom}, event) = scrollkey!(model, :end_key)
@@ -191,8 +193,10 @@ act!(model, ::Val{:previous}, event) = switchsession!(model, -1)
 act!(model, ::Val{:thinking}, event) = queuemodel!(model, Val(:thinking), "--next", "/thinking --next")
 
 function act!(model, ::Val{:cancel}, event)
-    if model.pointer.gesture !== nothing
-        model.pointer.gesture = nothing
+    if isselected(writer(model))
+        point!(writer(model), writer(model).caret)
+    elseif commanding(model)
+        clear!(model.input)
     else
         model.hotkeys === nothing ? attach!(model, submit(model.submit, model, Val(:cancel), "", "/cancel")) : hotkeys!(model, nothing)
     end
@@ -205,13 +209,12 @@ function act!(model, ::Val{:clear}, event)
     elseif !iszero(model.lastclear) && time_ns() - model.lastclear < 500_000_000
         model.quit = true
     else
-        clear!(model.input)
-        model.historyindex = length(model.history) + 1
+        commanding(model) ? clear!(model.input) : clearpassage!(writer(model))
         model.lastclear = time_ns()
     end
 end
 
-act!(model, ::Val{:exit}, event) = isempty(text(model.input)) ? (model.quit = true) : editkey!(model, :delete)
+act!(model, ::Val{:exit}, event) = !commanding(model) && isempty(excerpt(writer(model)).text) ? (model.quit = true) : editkey!(model, :delete)
 
 function hotkeys!(model, pane)
     reset!(model.pointer)
@@ -228,12 +231,11 @@ end
 act!(model, ::Val{:model}, event) = pickmodel!(model, :model)
 
 function act!(model, ::Val{:copy}, event)
-    terminal = model.terminal
-    range = selection(model.pointer.gesture)
-    if range === nothing
-        copytext!(model, model.views[model.selected].lastreply, "last assistant reply")
+    author = writer(model)
+    if isselected(author)
+        copytext!(model, selectiontext(author), "selected text")
     else
-        copytext!(model, selectiontext(previous_buf(terminal), model.pointer.viewport.area, range), "selected text")
+        copytext!(model, model.views[model.selected].lastreply, "last assistant reply")
     end
 end
 
@@ -243,25 +245,7 @@ function copytext!(model, text, label)
     end
 end
 
-act!(model, ::Val{:history}, event) = model.hotkeys === nothing ? historykey!(model, event) : scrollkey!(model, event.key)
-
-function historykey!(model, event)
-    input = model.input
-    step = event.key === :up ? -1 : 1
-    if checkbounds(Bool, input.lines, input.cursor_row + step)
-        handle_key!(input, event)
-    else
-        endindex = length(model.history) + 1
-        index = clamp(model.historyindex + step, 1, endindex)
-        if index != model.historyindex
-            model.historyindex == endindex && (model.unsent = text(input))
-            model.historyindex = index
-            set_text!(input, index == endindex ? model.unsent : model.history[index])
-            step < 0 && (input.cursor_row = 1; input.cursor_col = length(first(input.lines)))
-        end
-    end
-    model
-end
+act!(model, ::Val{:history}, event) = model.hotkeys === nothing ? editkey!(model, event) : scrollkey!(model, event.key)
 
 function act!(model, ::Val{:complete}, event)
     draft = Tachikoma.text(model.input)
@@ -273,64 +257,15 @@ function act!(model, ::Val{:complete}, event)
     model
 end
 
-editkey!(model, key) = handle_key!(model.input, KeyEvent(key))
+include("editing.jl")
 act!(model, ::Val{:newline}, event) = editkey!(model, :enter)
 act!(model, ::Val{:left}, event) = editkey!(model, :left)
 act!(model, ::Val{:right}, event) = editkey!(model, :right)
 act!(model, ::Val{:line_start}, event) = model.hotkeys === nothing ? editkey!(model, :home) : scrollkey!(model, :home)
 act!(model, ::Val{:line_end}, event) = model.hotkeys === nothing ? editkey!(model, :end_key) : scrollkey!(model, :end_key)
 
-wordchar(char) = isletter(char) || isnumeric(char) || char == '_'
-function wordboundary(line, col, direction)
-    inbounds(column) = direction == -1 ? column > 0 : column < length(line)
-    nextchar(column) = line[column + (direction == 1)]
-    while inbounds(col) && !wordchar(nextchar(col))
-        col += direction
-    end
-    while inbounds(col) && wordchar(nextchar(col))
-        col += direction
-    end
-    col
-end
-
-cursorline(input) = input.lines[input.cursor_row]
-act!(model, ::Val{:word_left}, event) = moveword!(model.input, -1)
-act!(model, ::Val{:word_right}, event) = moveword!(model.input, 1)
-moveword!(input, direction) = input.cursor_col = wordboundary(cursorline(input), input.cursor_col, direction)
-act!(model, ::Val{:delete_word_left}, event) = deletedraft!(model.input, wordboundary(cursorline(model.input), model.input.cursor_col, -1))
-act!(model, ::Val{:delete_word_right}, event) = deletedraft!(model.input, wordboundary(cursorline(model.input), model.input.cursor_col, 1))
-act!(model, ::Val{:delete_to_start}, event) = deletedraft!(model.input, 0)
-act!(model, ::Val{:delete_to_end}, event) = deletedraft!(model.input, length(cursorline(model.input)))
-
-function deletedraft!(input, to)
-    left, right = minmax(input.cursor_col, to)
-    deleteat!(cursorline(input), (left + 1):right)
-    input.cursor_col = left
-end
-
-function insertdraft!(input, draft)
-
-    clean = replace(draft, "\r\n" => "\n", '\r' => '\n', '\t' => "    ")
-    lines = collect.(split(filter(c -> isvalid(c) && (!iscntrl(c) || c == '\n'), clean), '\n'; keepempty=true))
-    line, row, col = cursorline(input), input.cursor_row, input.cursor_col
-    tail = length(last(lines))
-    prepend!(first(lines), line[1:col])
-    append!(last(lines), line[(col + 1):end])
-    splice!(input.lines, row:row, lines)
-    input.cursor_row += length(lines) - 1
-    input.cursor_col = length(lines) == 1 ? col + tail : tail
-end
-
-function insertdictation!(input, text)
-    line, column = cursorline(input), input.cursor_col
-    before = column > 0 && !isspace(line[column]) ? " " : ""
-    after = column < length(line) && !isspace(line[column + 1]) ? " " : ""
-    insertdraft!(input, before * text * after)
-    input
-end
-
 function act!(model, ::Val{:submit}, event)
-    draft = Tachikoma.text(model.input)
+    draft = commanding(model) ? Tachikoma.text(model.input) : excerpt(writer(model)).text
     text = strip(draft)
     if !isempty(text)
         parsed = parsecommand(model.submit, draft)
@@ -360,7 +295,6 @@ function submitdraft!(model, event, draft, text, parsed)
         pickmodel!(model, parsed.name === :model ? :model : :fast)
     elseif parsed.name in (:model, :fastmodel, :thinking, :fastthinking)
         queuemodel!(model, Val(parsed.name), parsed.argument, draft)
-        push!(model.history, draft)
     elseif parsed.name === :agents && agenthost(model.submit) !== nothing
         picker!(model, AgentsPanel())
     elseif parsed.name in (:questions, :schedules, :connections, :devices, :repairs) && isempty(strip(parsed.argument))
@@ -368,10 +302,9 @@ function submitdraft!(model, event, draft, text, parsed)
     elseif parsed.name === :voice
         act!(model, Val(:voice), event)
     elseif !webcommand!(model, Val(parsed.name), parsed.argument)
+        parsed.name === :submit && commanding(model) && replace!(writer(model), draft)
         send!(model, model.submit, Val(parsed.name), parsed.argument, draft)
-        parsed.name === :answer || push!(model.history, draft)
     end
-    model.historyindex = length(model.history) + 1
     clear!(model.input)
     model
 end

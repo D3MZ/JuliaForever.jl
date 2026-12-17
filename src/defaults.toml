@@ -344,7 +344,17 @@ description = "Next session"
 [[keybindings]]
 action = "history"
 keys = ["up", "down"]
-description = "Move up/down / browse sent prompts at the edges"
+description = "Move through the notebook / Shift to select"
+
+[[keybindings]]
+action = "undo"
+keys = ["ctrl+z"]
+description = "Undo my notebook edit"
+
+[[keybindings]]
+action = "redo"
+keys = ["ctrl+y"]
+description = "Redo my notebook edit"
 
 [[keybindings]]
 action = "scroll"

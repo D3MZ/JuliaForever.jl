@@ -118,137 +118,29 @@ end
 
 include("visual.jl")
 
-mutable struct TranscriptRows
-    lines::Vector{Vector{Span}}
-    figures::Vector{Pair{UnitRange{Int},Union{TerminalFigure,GalleryFigure}}}
-    buttons::Vector{Pair{Int,ActivityButton}}
-    committed::Int
-    streaming::Union{String,StreamText}
-    outbox::Vector{Pair{Symbol,String}}
-end
+include("paper.jl")
 
-mutable struct TerminalTranscript
-    key::Union{Nothing,Tuple{Symbol,Int,Theme,Tachikoma.GraphicsProtocol,Int,Int}}
-    layouts::Dict{Int,TranscriptRows}
-    slots::Dict{Symbol,Dict{Int,TranscriptRows}}
-    thumbnails::Dict{UUID,Union{Task,VisualThumbnail}}
-end
-TerminalTranscript() = TerminalTranscript(nothing, Dict{Int,TranscriptRows}(), Dict{Symbol,Dict{Int,TranscriptRows}}(), Dict{UUID,Union{Task,VisualThumbnail}}())
-Base.empty!(transcript::TerminalTranscript) = (empty!(transcript.slots); empty!(transcript.layouts); transcript)
-invalidate!(transcript, id) = (delete!(transcript.slots, id); empty!(transcript.layouts); transcript)
-
-function wrap!(visual, text, width, style)
-    append!(visual, wraprows(text, width, style))
-    visual
-end
-
-struct TranscriptContent
-    lines::Vector{String}
-    styles::Vector{Symbol}
-    cards::Dict{Int,ToolCard}
-    groups::Dict{Int,Vector{Int}}
-    labels::Dict{CardKey,String}
-    expanded::Set{ActivityKey}
-end
-
-TranscriptContent(view) = TranscriptContent(view.lines, view.styles, view.cards, view.groups, view.labels, view.expanded)
-
-function TranscriptRows(layout::ReplyLayout, snapshot::TranscriptContent, figures)
-    width = layout.width
-    activity = layout.activity
-    visual = Vector{Span}[]
-    positions = Pair{UnitRange{Int},Union{TerminalFigure,GalleryFigure}}[]
-    buttons = Pair{Int,ActivityButton}[]
-    insert(text, style) = wrap!(visual, text, width, jfstyle(style))
+function appendtools!(rows, snapshot, width, grouped)
+    insert(text, style) = append!(rows.lines, wraprows(text, width, jfstyle(style)))
     function insertbutton(button)
-        push!(visual, Span[])
-        push!(buttons, length(visual) => button)
+        push!(rows.lines, Span[])
+        push!(rows.buttons, length(rows.lines) => button)
     end
     function insertcard(card, inset)
         insertbutton(ActivityButton(snapshot, card.key, cardtext(snapshot, card), width; inset=min(inset, width - 1)))
-        card.key in snapshot.expanded && append!(visual, carddetails(card, width))
+        card.key in snapshot.expanded && append!(rows.lines, carddetails(card, width))
     end
-    function insertlines(rows)
-        for row in rows
-            card = get(snapshot.cards, row, nothing)
-            if card === nothing
-                style = snapshot.styles[row]
-                if style === :assistant
-                    appendreply!(visual, positions, layout, snapshot.lines[row])
-                elseif style !== :tool_gap || !activity.grouped
-                    insert(snapshot.lines[row], style)
-                end
-            elseif !activity.grouped
-                insertcard(card, 0)
-            elseif haskey(snapshot.groups, row)
-                calls = snapshot.groups[row]
-                button = ActivityButton(snapshot, calls, width)
-                insertbutton(button)
-                if button.key in snapshot.expanded
-                    foreach(callrow -> insertcard(snapshot.cards[callrow], 2), calls)
-                end
-                insert("", :text)
+    for row in sort!(collect(keys(snapshot.cards)))
+        if !grouped
+            insertcard(snapshot.cards[row], 0)
+        elseif haskey(snapshot.groups, row)
+            calls = snapshot.groups[row]
+            button = ActivityButton(snapshot, calls, width)
+            insertbutton(button)
+            if button.key in snapshot.expanded
+                foreach(callrow -> insertcard(snapshot.cards[callrow], 2), calls)
             end
-        end
-    end
-    position = 0
-    for figure in figures
-        anchor = clamp(figure.anchor, position, length(snapshot.lines))
-        insertlines((position + 1):anchor)
-        rows = (length(visual) + 1):(length(visual) + figure.rows)
-        push!(positions, rows => figure)
-        append!(visual, (Span[] for _ in rows))
-        position = anchor
-    end
-    insertlines((position + 1):length(snapshot.lines))
-    TranscriptRows(visual, positions, buttons, length(visual), "", Pair{Symbol,String}[])
-end
-
-function tail!(rows, streaming, outbox, layout)
-    if rows.streaming !== streaming || rows.outbox !== outbox
-        rows.streaming = streaming
-        rows.outbox = outbox
-        resize!(rows.lines, rows.committed)
-        while !isempty(rows.figures) && last(first(last(rows.figures))) > rows.committed
-            pop!(rows.figures)
-        end
-        isempty(streaming) || appendreply!(rows.lines, rows.figures, layout, streaming; live=true)
-        for (_, line) in outbox
-            wrap!(rows.lines, line, layout.width, tstyle(:primary))
-            wrap!(rows.lines, "", layout.width, tstyle(:text))
-        end
-    end
-    rows
-end
-
-function slotrows!(model, id, width)
-    layouts = get!(Dict{Int,TranscriptRows}, model.transcript.slots, id)
-    layout = ReplyLayout(model.activity, Fix1(thumbnail!, model), width, Tachikoma.graphics_protocol())
-    rows = get!(layouts, width) do
-        decoration = get(model.display.sessions, id, nothing)
-        figures = decoration === nothing ? () : decoration.scene.inline
-        TranscriptRows(layout, TranscriptContent(model.views[id]), figures)
-    end
-    snapshot = model.views[id]
-    tail!(rows, snapshot.streaming, snapshot.outbox, layout)
-    rows
-end
-
-function Base.append!(rows::TranscriptRows, part::TranscriptRows)
-    offset = length(rows.lines)
-    append!(rows.lines, part.lines)
-    append!(rows.figures, ((range .+ offset) => figure for (range, figure) in part.figures))
-    append!(rows.buttons, (row + offset => button for (row, button) in part.buttons))
-    rows
-end
-
-function transcriptrows!(model, width)
-    id = model.selected
-    if isempty(model.views[id].turns)
-        slotrows!(model, id, width)
-    else
-        get!(model.transcript.layouts, width) do
-            foldl((rows, slot) -> append!(rows, slotrows!(model, slot, width)), slots(model.views[id]); init=TranscriptRows([], [], [], 0, "", []))
+            insert("", :text)
         end
     end
 end
@@ -315,20 +207,18 @@ function drawtranscriptrows!(model, snapshot, area, frame)
         empty!(cache)
         cache.key = key
     end
-
-    rows = transcriptrows!(model, area.width)
+    author = writer(model)
+    rows = typeset!(cache, model, author.page, max(1, area.width - 1))
     gutter = pane.show_scrollbar && length(rows.lines) > area.height && area.width > 1
-    gutter && (rows = transcriptrows!(model, area.width - 1))
     set_content!(pane, rows.lines)
     pane.scrollbar_style = tstyle(:text_dim; dim=true)
     pane.scrollbar_thumb_style = tstyle(:primary)
-
-    pane.following && pane.last_area.height != area.height && (pane.offset = max(0, length(rows.lines) - area.height))
+    reveal!(pane, author, rows, area)
     render(pane, area, frame.buffer)
     rect = margin(area; right=Int(gutter))
     paint!(pointer, pane, TerminalViewport(snapshot.session, rect, pane.offset))
     drawactivity!(pointer, frame.buffer, rows.buttons, model.views)
-    highlight!(frame.buffer, rect, selection(pointer.gesture))
     drawfigures!(model.performance, frame, rect, pane.offset, rows.figures)
+    drawcursors!(model, frame.buffer, rows, pointer.viewport)
     pointer.viewport
 end

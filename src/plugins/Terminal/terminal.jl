@@ -24,16 +24,14 @@ include("decisions.jl")
 
 abstract type TerminalInterface <: Tachikoma.Model end
 
-mutable struct Terminal{F,B,E,A,P} <: TerminalInterface
+mutable struct Terminal{F,B,E,A,P,C} <: TerminalInterface
     submit::F
     views::Dict{Symbol,NamedTuple}
     chat::TerminalChat
     selected::Symbol
     panes::Dict{Symbol,ScrollPane}
     input::TextArea
-    history::Vector{String}
-    historyindex::Int
-    unsent::String
+    client::C
     lastclear::UInt64
     hotkeys::Union{Nothing,ScrollPane}
     terminal::Union{Nothing,Tachikoma.Terminal}
@@ -63,20 +61,24 @@ end
 
 const TerminalModel = Terminal
 component(::Type{Terminal}, options) = launchterminal
-dependencies(::Type{Terminal}) = (:keybindings,)
+dependencies(::Type{Terminal}) = (:keybindings, :notebook)
 componentcategory(::Type{Terminal}) = "Interfaces"
 
 function Terminal(submit, snapshot::NamedTuple; bindings=DEFAULTKEYBINDINGS, events=nothing, describe=nothing, activity_style=Symbol(DEFAULTS.terminal.activity_style), mouse::Bool=DEFAULTS.terminal.mouse, web=nothing, slice_events=DEFAULTS.terminal.slice_events)
     snapshot = merge(terminalview(Session(snapshot.session)), (; styles=fill(:text, length(snapshot.lines))), snapshot)
     keys = voicekeys(bindingmap(bindings), terminalplugins(submit))
-    Terminal(submit, Dict{Symbol,NamedTuple}(snapshot.session => snapshot), TerminalChat(snapshot.session), snapshot.session,
-        Dict{Symbol,ScrollPane}(), TextArea(text=snapshot.draft), String[], 1, "", UInt64(0),
+    model = Terminal(submit, Dict{Symbol,NamedTuple}(snapshot.session => snapshot), TerminalChat(snapshot.session), snapshot.session,
+        Dict{Symbol,ScrollPane}(), TextArea(), NotebookClient(agenthost(submit)), UInt64(0),
         nothing, nothing, nothing, mouse, false, nothing, keys, keyhints(keys), Channel{Notice}(Inf), nothing, events,
         Lockable(Ref{Function}(Returns(false))), TerminalDisplay(), Performance(slice_events), TerminalActivity(describe, activity_style), TerminalPointer(), TerminalTranscript(), terminaltheme(submit), nothing, ModelCatalogues(), nothing, web, Requests(), false)
+    author = openpage!(model)
+    isempty(snapshot.draft) || replace!(author, snapshot.draft)
+    model
 end
 
 Terminal(submit, session::Session; options...) = Terminal(submit, terminalview(session); options...)
 
+include("notebook.jl")
 include("loop.jl")
 include("capabilities.jl")
 include("input.jl")
@@ -89,6 +91,8 @@ function cleanup!(model::Terminal)
     restoreinput!(model)
     model.picker isa LoginPicker && close(model.picker.kind.login)
     stopvoice!(model)
+    publish!(model)
+    close(model.client)
     drain(model.submission)
     model.display.open[] = false
     model.submit isa HostSubmission && model.events isa Channel && unsubscribe!(model.submit.x, model.events)
@@ -116,7 +120,7 @@ function attach!(model::Terminal, handle::RunHandle)
     chat = terminalowner(model.submit, handle.session)
     register!(model, chat)
     project!(model.views, handle.initial, chat)
-    empty!(model.transcript.layouts)
+    model.transcript.refresh = true
     select!(model, chat)
     (chat !== handle.session || handle.input isa UserMessage) && handle_key!(transcriptpane(model), KeyEvent(:end_key))
     attach!(model, handle, model.events)
@@ -131,15 +135,20 @@ function attach!(model::Terminal, session::Session)
     model.views[session.id] = snapshot === nothing ? terminalview(session) : refreshview(snapshot, session, snapshot.status; usage=nothing)
     reset!(model.pointer)
     empty!(model.transcript)
+    model.transcript.refresh = true
     select!(model, session.id)
 end
 
 function select!(model, session)
     if model.selected !== session
+        publish!(model)
+        clear!(model.input)
         reset!(model.pointer)
         pane = get(model.panes, model.selected, nothing)
         pane === nothing || set_content!(pane, String[])
         model.selected = session
+        openpage!(model).reveal = true
+        model.transcript.refresh = true
     end
     model
 end
@@ -207,9 +216,11 @@ function receive!(model, notice, kind)
     register!(model, updated.chat)
     if updated.chat === model.selected
         if updated.lines !== snapshot.lines || updated.labels !== snapshot.labels
+            model.transcript.refresh |= updated.source !== snapshot.source
             invalidate!(model.transcript, notice.session)
         elseif kind isa Union{Val{:started},Val{:snapshot}} || updated.streaming !== snapshot.streaming || updated.outbox !== snapshot.outbox
-            empty!(model.transcript.layouts)
+            invalidate!(model.transcript, notice.session)
+            model.transcript.refresh |= kind isa Union{Val{:started},Val{:snapshot}}
         end
         prepare!(model, notice, kind)
     end
@@ -242,6 +253,7 @@ function Tachikoma.view(model::TerminalInterface, frame::Frame)
 end
 
 function drawterminal!(model, frame)
+    sync!(model)
     model.requests.composer = Rect()
     resettabs!(model.chat)
     resetweb!(model.web)
@@ -262,25 +274,15 @@ drawsurface(model, frame, decoration, picker::SettingsPicker) = drawsettings!(pi
 drawsurface(model, frame, decoration, picker::ChoicePicker) = drawchoice!(picker, frame.area, frame.buffer)
 drawsurface(model, frame, decoration, panel::AgentsPanel) = drawagents!(model, panel, frame)
 
-function drawdivider!(buffer, area, label, style)
-    render(Separator(; style), area, buffer)
-    caption = truncate_to_width(sanitize(label, isprint), area.width - 4; ellipsis="")
-    if !isempty(caption)
-        padded = " $caption "
-        slot = center(area, textwidth(padded), 1)
-        set_string!(buffer, slot.x, slot.y, padded, style, slot)
-    end
-    buffer
-end
-
 function drawterminalchat(model, frame, area)
     snapshot = model.views[model.selected]
-    header, footer, separator = area.height > 3, area.height > 2, area.height > 1
     banner = model.requests.banner
     voice = model.voice !== nothing && isempty(banner)
-    height = !voice ? clamp(length(model.input.lines), 1, min(5, max(1, area.height - 4))) : 1
-    parts = [Fixed(Int(header)), Fill(), Fixed(Int(separator)), Fixed(min(length(banner), max(0, area.height - height - 3))), Fixed(height), Fixed(Int(footer))]
-    title, transcript, divider, decision, inputarea, foot = split_layout(Layout(Vertical, parts), area)
+    command = commanding(model)
+    height = voice || command ? 1 : 0
+    header, footer = area.height > height+2, area.height > height+1
+    parts = [Fixed(Int(header)), Fill(), Fixed(min(length(banner), max(0, area.height - height - 3))), Fixed(height), Fixed(Int(footer))]
+    title, transcript, decision, inputarea, foot = split_layout(Layout(Vertical, parts), area)
     decoration = get(model.display.sessions, model.selected, nothing)
     accent, muted = tstyle(:primary), tstyle(:text_dim)
     if header
@@ -301,9 +303,8 @@ function drawterminalchat(model, frame, area)
         drawworkspace!(model, decoration, panel, frame, transcript)
     end
     status = terminalstatus(snapshot)
-    separator && divider.width >= 4 && drawdivider!(frame.buffer, divider, status, muted)
     isempty(banner) || drawscreenlines!(frame.buffer, decision, banner, tstyle(:accent))
-    if !voice
+    if command && !voice
         if inputarea.width >= 2
             set_string!(frame.buffer, inputarea.x, inputarea.y, "❯ ", accent, inputarea)
             inputarea = margin(inputarea; left=min(2, inputarea.width - 1))
@@ -312,13 +313,14 @@ function drawterminalchat(model, frame, area)
         model.input.cursor_style = Style(; fg=theme().bg, bg=accent.fg)
         model.requests.composer = inputarea
         render(model.input, inputarea, frame.buffer)
-    else
+    elseif voice
         drawvoice!(model.voice, frame.buffer, inputarea)
     end
     if footer
         stats = terminalfooter(latestview(model, snapshot), terminalsettings(model.submit))
         mouse = model.terminal !== nothing && model.terminal.mouse_enabled
-        selecting = selection(model.pointer.gesture) !== nothing
+        selecting = isselected(writer(model))
+        stats = isempty(status) || status == "Complete" ? stats : "$status  $stats"
         shortcuts = fit(model.hints[1 + mouse + 2selecting], foot.width - textwidth(stats) - 2)
         render(StatusBar(left=[Span(stats, muted)], right=[Span(shortcuts, muted)]), foot, frame.buffer)
     end
