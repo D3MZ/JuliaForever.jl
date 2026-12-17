@@ -16,7 +16,8 @@ export const comment = text => text.trim().replace(/^<\s+/, '');
 
 export function prompt(row) {
   const agent = row.chars.findLast(atom => atom.agent);
-  return agent ? comment(row.text.slice(agent.position - row.start)) : row.text.split('\n\n').at(-1).trim();
+  const paragraph = row.text.lastIndexOf('\n\n');
+  return agent ? comment(row.text.slice(agent.position - row.start)) : row.text.slice(paragraph < 0 ? 0 : paragraph + 2).trim();
 }
 
 // Replicated growable array. Journal text has stable character addresses too, so
@@ -28,6 +29,7 @@ export class Page {
   pending = [];
   revisions = new WeakMap();
   turns = new Map();
+  journalBreaks = new Map();
   starting = new Map();
   boundaries = new Map();
   entries = new Map();
@@ -49,20 +51,26 @@ export class Page {
     if (!Object.keys(command).length) {
       this.snapshot = crypto.randomUUID();
       return { snapshot: this.snapshot, rows: this.lines.map(row => [row.order, row.text]) };
-    }
-    if (command.undo) {
+    } else if (Object.hasOwn(command, 'undo')) {
       const prior = this.inverse;
-      if (command.undo !== prior?.id) throw new Error('Undo unavailable after intervening changes.');
-      this.record(prior.after, prior.erase, '', prior.restore);
-      this.layout();
-      return { restored: true };
+      const restored = Boolean(prior && command.undo === prior.id);
+      if (restored) {
+        this.record(prior.after, prior.erase, '', prior.restore);
+        this.layout();
+      }
+      return { restored };
+    } else {
+      const { snapshot, start, count, rows } = command;
+      const current = Boolean(this.snapshot && snapshot === this.snapshot);
+      const range = Number.isSafeInteger(start) && Number.isSafeInteger(count) &&
+        start >= 1 && count >= 0 && start - 1 + count <= this.lines.length;
+      const valid = Array.isArray(rows) && rows.every(text => typeof text === 'string' && !/[\r\u2029]/.test(text));
+      return current && range && valid ? this.replaceRows(start - 1, count, rows) : { current, range, valid };
     }
-    const { snapshot, start, count, rows } = command;
-    if (!snapshot || snapshot !== this.snapshot) throw new Error('Read a fresh notebook snapshot.');
-    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(count) || start < 1 || count < 0 ||
-        start - 1 + count > this.lines.length || !Array.isArray(rows) ||
-        rows.some(text => typeof text !== 'string' || /[\r\u2029]/.test(text))) throw new Error('Invalid notebook range or rows.');
-    const i = start - 1, end = i + count;
+  }
+
+  replaceRows(i, count, rows) {
+    const end = i + count;
     const removed = this.lines.slice(i, end);
     if (count === rows.length && removed.every((row, j) => row.text === rows[j])) return { unchanged: true };
     const erase = removed.flatMap((row, j) => [...(j ? [row.id] : []), ...row.chars.map(atom => atom.id)]);
@@ -95,6 +103,7 @@ export class Page {
     });
     const entry = { turn, agent, atoms, text };
     this.entries.set(id, entry);
+    if (!this.journalBreaks.has(turn)) this.journalBreaks.set(turn, atoms.at(-1));
     return entry;
   }
 
@@ -251,12 +260,12 @@ export class Page {
     const inserted = next.slice(start, stop).join('');
     // A native undo can restore a turn boundary or agent text, not just its spelling.
     const prior = this.history.at(-1);
-    const restore = history && prior?.after === after.id && prior.text === inserted ? this.history.pop().id : null;
+    const restore = history && prior?.after.position === after.position && prior.text === inserted ? this.history.pop() : null;
     const paragraph = row.text.lastIndexOf('\n\n');
     const agent = row.prompt && row.chars.findLast(atom => atom.agent);
     const revise = local && row.prompt && after.position >= (agent?.position ?? row.start + (paragraph < 0 ? 0 : paragraph + 2));
-    const added = this.record(after.id, erase, restore ? '' : inserted, restore);
-    if (erase.length) this.history.push({ id: this.pending.at(-1).id, after: after.id,
+    const added = restore ? this.record(restore.after.id, erase, '', restore.id) : this.record(after.id, erase, inserted);
+    if (erase.length) this.history.push({ id: this.pending.at(-1).id, after,
       text: chars.slice(start, end).map(a => a.char === boundary ? '\n' : a.char).join('') });
 
     // Structural edits can reunite turns and change their anchors. A text edit

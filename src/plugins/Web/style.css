@@ -89,8 +89,10 @@
 .activity-toggle:disabled:before{animation:pulse 1.2s ease infinite}
 #messages>div:has(> .message .reply-gallery:only-child){margin-top:.78em}
 .measure{visibility:hidden;position:absolute;inset:0 auto auto 0;pointer-events:none;white-space:pre-wrap;overflow-wrap:anywhere}
-.peer{position:absolute;pointer-events:none;z-index:2;border-left:2px solid hsl(var(--hue) 52% 46%);font-size:0}
-.peer:before{content:"";position:absolute;border-radius:50%;width:5px;height:5px;background:hsl(var(--hue) 52% 46%);top:-2px;left:-3.5px}
+@keyframes peer-blink{50%{opacity:0}}
+.peer.local-caret{background:currentColor;width:1px}
+.peer{position:absolute;pointer-events:none;z-index:2;width:2px;background:hsl(var(--hue) 85% 55%);animation:peer-blink 1s steps(1,end) infinite}
+@media(prefers-reduced-motion:reduce){.peer{animation:none}}
 #suggestions{position:absolute;z-index:5;left:0;top:calc(100% + 6px);padding:6px;border:1px solid var(--line);border-radius:14px;background:var(--bg);box-shadow:0 10px 38px -10px color-mix(in srgb,var(--shadow) 26%,transparent);max-height:min(322px,round(down,45dvh - 14px,44px) + 14px);overflow:auto;overscroll-behavior:contain;width:min(360px,100%);font:15px/1.3 var(--sans);letter-spacing:-.01em;scrollbar-width:thin}
 #suggestions.above{bottom:calc(100% + 6px);top:auto}
 #suggestions:not([hidden])~.composer-toolbar{visibility:hidden}

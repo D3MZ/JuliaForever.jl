@@ -217,6 +217,11 @@ port = 0
 standalone_port = 0
 device_seconds = 2592000
 invitation_seconds = 600
+guest_adjectives = "mint plum sunny peach cozy honey"
+guest_animals = "otter finch panda fox bee puffin"
+heartbeat_seconds = 12
+caret_seconds = 35
+poll_seconds = 25
 https_origin = ""
 proxy_port = 8081
 

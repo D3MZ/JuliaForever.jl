@@ -21,12 +21,15 @@ function (control::Controls)(request)
     operate(control, context, request, Val(Symbol(action)), something(value, ""))
 end
 
+hasnotebook(context) = startswith(context.client, "web:")
+
 function operate(control, context, request, ::Val{:help}, value)
     tools = request.run.agent.capabilities
     commands = Tuple(commandsyntax(name) for name in (NAVIGATION..., PREFERENCES...))
     schedules = haskey(tools, :schedule) ? ("schedules",) : ()
     repairs = isnothing(context.host.repair) ? () : ("repairs",)
-    (; actions=("help", "screen", "notebook", "conversations", "settings", repairs..., schedules..., commands...), notebook="Web tab only. Empty value reads numbered rows (including saved drafts; ask before reading). JSON value {snapshot,start,count,rows} replaces count rows from 1-based start with Markdown strings; count 0 inserts, [] removes. {undo:token} reverses the last edit. Re-read after edits or timeout. Journal unchanged.", usage="Use the command name without / as action and its argument as value.", tools=keys(tools))
+    notebooks = hasnotebook(context) ? ("notebook",) : ()
+    (; actions=("help", "screen", notebooks..., "conversations", "settings", repairs..., schedules..., commands...), notebook="Web tab only. Empty value reads numbered rows (including saved drafts; ask before reading). JSON value {snapshot,start,count,rows} replaces count rows from 1-based start with Markdown strings; count 0 inserts, [] removes. {undo:token} reverses the last edit. Re-read after edits or timeout. Journal unchanged.", usage="Use the command name without / as action and its argument as value.", tools=keys(tools))
 end
 
 function operate(control, context, request, ::Val{:repairs}, value)
@@ -100,7 +103,11 @@ function projectagent(host, state, chat)
 end
 
 function operate(control, context, request, ::Val{:notebook}, value)
-    startswith(context.client, "web:") || return "Notebook requires an originating web tab."
-    result = inquire(context, request.run, :screen, isempty(value) ? "{}" : value, String[]; client=context.client)
-    isempty(result) ? "Tab did not confirm; inspect notebook before retrying." : result
+    if hasnotebook(context)
+        command = isempty(value) ? "{}" : JSON.json(JSON.parse(value))
+        result = inquire(context, request.run, :screen, command, String[]; client=context.client)
+        isempty(result) ? (; confirmed=false) : result
+    else
+        (; available=false)
+    end
 end

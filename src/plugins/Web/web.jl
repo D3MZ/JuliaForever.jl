@@ -1,5 +1,8 @@
 using CodecZlib: GzipCompressor
 
+@settings WebSettings web(enabled, port, standalone_port, device_seconds, invitation_seconds, guest_adjectives, guest_animals, heartbeat_seconds, caret_seconds, poll_seconds, https_origin, proxy_port)
+
+include("presence.jl")
 include("workspace.jl")
 include("notebook.jl")
 include("assets.jl")
@@ -44,6 +47,8 @@ struct Web{F,E,S,C,U,T,P,I}
     feed::Vector{NamedTuple}
     projections::Dict{Symbol,NamedTuple}
     books::Dict{String,Notebook}
+    presence::Presence
+    settings::WebSettings
     logins::Lockable{Dict{Tuple{String,UUID},Login},ReentrantLock}
     condition::Threads.Condition
     instance::UUID
@@ -53,10 +58,10 @@ const WebInterface = Web
 websnapshot() = (active="main", sessions=(), model=(id="", protocol=""), tools=())
 webcatalogue() = (components=(), generation=0)
 
-function Web(submit; events=nothing, snapshot=websnapshot, catalogue=webcatalogue, configure=nothing, targeted=nothing, service=Returns(nothing), on_incident=nothing)
+function Web(submit; events=nothing, snapshot=websnapshot, catalogue=webcatalogue, configure=nothing, targeted=nothing, service=Returns(nothing), on_incident=nothing, settings=WebSettings())
     fallback = (; voice=(open, session, client) -> open(), submit=(session, text) -> submit(text), snapshot=session -> snapshot(), asset=(session, id) -> nothing, exists=Returns(true), chat=identity)
     scoped = merge(fallback, something(targeted, (;)))
-    Web(submit, events, snapshot, catalogue, configure, scoped, service, on_incident, Dict{String,NamedTuple}(), NamedTuple[], Dict{Symbol,NamedTuple}(), Dict{String,Notebook}(), Lockable(Dict{Tuple{String,UUID},Login}()), Threads.Condition(), uuid4())
+    Web(submit, events, snapshot, catalogue, configure, scoped, service, on_incident, Dict{String,NamedTuple}(), NamedTuple[], Dict{Symbol,NamedTuple}(), Dict{String,Notebook}(), Presence(), settings, Lockable(Dict{Tuple{String,UUID},Login}()), Threads.Condition(), uuid4())
 end
 
 function webappend(interface, event, source=nothing)
@@ -117,12 +122,12 @@ webheaders(mime, cache="no-store", extra...) = ["Content-Type" => mime, "Cache-C
 webjson(status, value) = HTTP.Response(status, webheaders("application/json"), JSON.json(value))
 webmissing() = HTTP.Response(404)
 
-function webasset(name, request; remote=false, sockets="ws: wss:", theme=DEFAULT_THEME)
+function webasset(name, request; remote=false, sockets="ws: wss:", theme=DEFAULT_THEME, settings=WebSettings())
     if name in ("index", "index.html")
         headers = webheaders("text/html; charset=utf-8", "no-store",
             "Content-Security-Policy" => "default-src 'self'; connect-src 'self' $sockets; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
             "Permissions-Policy" => "microphone=(self)", "Referrer-Policy" => "no-referrer")
-        HTTP.Response(200, headers, webpage(remote; theme))
+        HTTP.Response(200, headers, webpage(remote; theme, settings))
     elseif name == "worker.js"
         assets = sort!([key for key in keys(WEBASSETS) if key != name && haskey(WEBMIMES, splitext(key)[2])])
         version = bytes2hex(sha256(join(WEBASSETS[key].etag for key in sort!(collect(keys(WEBASSETS))))))
@@ -141,7 +146,7 @@ end
 respond(interface, ::Val, ::Val, request, path) = webmissing()
 @nospecializeinfer respond(interface, ::Val{:GET}, @nospecialize(::Val), request, path) = length(path) <= 1 ? webasset(get(path, 1, "index"), request) : webmissing()
 respond(interface, ::Val{:GET}, ::Union{Val{:index},Val{Symbol("index.html")}}, request, path) =
-    length(path) <= 1 ? webasset(get(path, 1, "index"), request; theme=webtheme(interface)) : webmissing()
+    length(path) <= 1 ? webasset(get(path, 1, "index"), request; theme=webtheme(interface), interface.settings) : webmissing()
 respond(interface, ::Val{:GET}, ::Val{:components}, request, path) = webjson(200, interface.catalogue())
 
 websessionid(request) = HTTP.unescapeuri(HTTP.header(request, "X-JuliaForever-Session", ""))
@@ -226,14 +231,15 @@ end
 
 function webwait(interface, offset, waiting)
     if waiting && offset == length(interface.feed)
-        timer = Timer(_ -> lock(() -> notify(interface.condition; all=true), interface.condition), 25)
+        timer = Timer(_ -> lock(() -> notify(interface.condition; all=true), interface.condition), interface.settings.poll_seconds)
         try wait(interface.condition) finally close(timer) end
     end
 end
 
-function webbatch(interface, offset::Int, waiting, session="", revision=0)
+function webbatch(interface, offset::Int, waiting, session="", revision=0, presence=nothing)
     lock(interface.condition) do
         changed = haskey(interface.books, session) && length(interface.books[session].edits) != revision
+        changed |= presence !== nothing && expire!(interface.presence) != presence
         webwait(interface, offset, waiting && !changed)
         (; cursor=length(interface.feed), events=interface.feed[offset + 1:end])
     end
@@ -252,12 +258,19 @@ function respond(interface, ::Val{:GET}, route::Union{Val{:view},Val{:notebook}}
     offset = current && length(path) > 1 ? parse(Int, path[2]) : lock(() -> length(interface.feed), interface.condition)
     revision = current ? parse(Int, get(query, "revision", "0")) : 0
     waiting = current && get(query, "wait", "false") == "true"
-    batch = webbatch(interface, offset, waiting, selected, revision)
+    presence = haskey(query, "presence") ? parse(Int, query["presence"]) : nothing
+    batch = webbatch(interface, offset, waiting, selected, revision, presence)
     started = time_ns()
     view = if (route === Val(:notebook) || haskey(query, "notebook")) && haskey(interface.targeted, :host)
         fetch(Threads.@spawn notebook(interface, selected))
     else
         webviewresponse(interface, batch, selected, query, offset, waiting, revision)
+    end
+    if !isnothing(presence)
+        peers = lock(interface.condition) do
+            cursors!(interface.presence, view.active, waiting, presence)
+        end
+        view = merge(view, peers)
     end
     response = if !waiting && HTTP.headercontains(request, "Accept-Encoding", "gzip")
         headers = webheaders("application/json", "no-store", "Content-Encoding" => "gzip")
@@ -372,8 +385,6 @@ end
 
 include("access.jl")
 
-@settings WebSettings web(enabled, port, standalone_port, device_seconds, invitation_seconds, https_origin, proxy_port)
-
 webgate(interface, ::Nothing, handler) = handler
 
 function weblisten(interface, host, port; access=nothing, max_body_bytes=nothing, options...)
@@ -447,8 +458,8 @@ function webpublish(interface, server, publish, announce; options...)
     PublishedWeb(server, origin, tunnel, access)
 end
 
-function serveweb(submit; host="127.0.0.1", port=DEFAULTS.web.standalone_port, events=nothing, snapshot=websnapshot, catalogue=webcatalogue, configure=nothing, targeted=nothing, service=Returns(nothing), on_incident=nothing, publisher=nothing, announce=(kind, link) -> link, options...)
-    interface = Web(submit; events, snapshot, catalogue, configure, targeted, service, on_incident)
+function serveweb(submit; host="127.0.0.1", port=DEFAULTS.web.standalone_port, events=nothing, snapshot=websnapshot, catalogue=webcatalogue, configure=nothing, targeted=nothing, service=Returns(nothing), on_incident=nothing, settings=WebSettings(), publisher=nothing, announce=(kind, link) -> link, options...)
+    interface = Web(submit; events, snapshot, catalogue, configure, targeted, service, on_incident, settings)
     server = weblisten(interface, host, port; options...)
     webobserve(interface, events)
     announce(Val(:local), WebLink(weburl(server, host)))

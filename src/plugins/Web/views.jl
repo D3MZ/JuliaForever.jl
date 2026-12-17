@@ -119,9 +119,23 @@ end
 
 richstream(text) = occursin(r"(?m)^[ \t]*(?:[-+>#]|\d+[.)])\s|[\n*`_\[|]", text)
 
+# Julia Markdown treats an unfinished fence as a paragraph. Close it only
+# in the display copy; replyparts already withholds partial visual payloads.
+function streammarkdown(text)
+    opener = nothing
+    for fence in eachmatch(REPLY_FENCES, text)
+        if isnothing(opener)
+            opener = fence
+        elseif closes(fence, opener)
+            opener = nothing
+        end
+    end
+    webmarkdown(isnothing(opener) ? text : string(text, "\n", opener.captures[1]))
+end
+
 function webstreambody(text, session)
     prefix, tail = webreply(text, session; live=true)
-    richstream(tail) ? ((prefix, webmarkdown(tail)), "") : (prefix, tail)
+    richstream(tail) ? ((prefix, streammarkdown(tail)), "") : (prefix, tail)
 end
 
 function webstreamcontent(text, session)
@@ -186,6 +200,8 @@ end
 end
 
 webmessage(event::ToolsCompleted, index, session) = nothing
+# Nested tool receipts belong to the journal, not the inline output stream.
+webmessage(::ActionResult{<:ToolExecution}, index, session) = nothing
 function webmessage(event::Event, index, session)
     label = event isa ContextSelection ? "Context updated" : eventlabel(event)
     body = @htl("<pre>$(eventtext(event))</pre>")
@@ -368,12 +384,12 @@ function webthemegroup(light, current)
     @htl("<optgroup label=$(themegroup(light))>$options</optgroup>")
 end
 
-function webpage(remote=false; theme=DEFAULT_THEME)
+function webpage(remote=false; theme=DEFAULT_THEME, settings=WebSettings())
     replace(WEBASSETS["index.html"].content,
         "{{theme}}" => html(@htl("<html lang='en' data-theme=$(theme.name)>")),
         "{{color}}" => html(@htl("<meta name='theme-color' content=$(webcolor(theme, :bg))>")),
         "{{icon}}" => html(@htl("<link rel='icon' href=$(webfavicon(theme))>")),
-        "{{body}}" => html(@htl("<body data-remote=$(remote ? "true" : nothing)>")),
+        "{{body}}" => html(@htl("<body data-remote=$(remote ? "true" : nothing) data-heartbeat=$(settings.heartbeat_seconds)>")),
         "{{stream}}" => html(webstream("streaming", nothing, "", true)),
         "{{themes}}" => html((webthemegroup(false, theme), webthemegroup(true, theme))))
 end

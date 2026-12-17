@@ -24,7 +24,7 @@ const drafts = composer(find('#composer'), message, controls, notify, open, (eve
 const screen = workspace(transcript);
 const client = crypto.randomUUID();
 let expires, instance, expiryTimer;
-const book = notebook(message, client, request, notify, controls);
+const book = notebook(message, client, request, controls);
 const sound = audio(request, book, notify, controls, client);
 const pick = quickPick(open);
 const login = accounts(request, pick, open, notify, refresh);
@@ -35,10 +35,7 @@ drafts.select(selected);
 
 async function request(path, options = {}, target = selected) {
   const response = await fetch(path, { ...options, headers: { 'X-JuliaForever': 'web', 'X-JF-Client': client, ...(instance && path.startsWith('/view') ? { 'X-JF-Instance': instance } : {}), ...(target ? { 'X-JuliaForever-Session': encodeURIComponent(target) } : {}), ...options.headers } });
-  if (remote && response.status === 401) {
-    await lock();
-    throw new DOMException('Access ended', 'AbortError');
-  }
+  if (remote && response.status === 401) await lock();
   else if (remote && response.ok) {
     const expiry = Number(response.headers.get('X-JF-Expires'));
     if (expires !== expiry) expireAt(expiry);
@@ -170,6 +167,7 @@ function cachePage(switched) {
 function viewpath(waiting = false, bootstrap = false) {
   const query = new URLSearchParams({ components: find('#component-search').value, filter });
   query.set('revision', book.revision(selected));
+  query.set('presence', book.presence(selected));
   if (waiting) query.set('wait', 'true');
   return `/view${bootstrap ? '' : `/${cursor}`}?${query}`;
 }
@@ -391,8 +389,8 @@ function guests(action, body = '', session = selected) {
 }
 
 async function invite(label) {
-  const { name, expires, url, unavailable } = await guests('invite', label);
-  if (unavailable) return notify('Enable remote HTTPS access before inviting.', true);
+  const { name, expires, url, available } = await guests('invite', label);
+  if (!available) return panel.show('/devices');
   const dialog = find('#invite-dialog');
   find('#invite-title').textContent = `Invite ${name}`;
   find('#invite-expiry').textContent = `Full workspace access · One use · Expires ${new Date(expires).toLocaleString()}`;
@@ -416,7 +414,7 @@ async function drop(label) {
   const session = selected;
   async function remove(name) {
     const { dropped } = await guests('drop', name, session);
-    notify(dropped ? `Dropped ${name}.` : `No guest named ${name}.`, !dropped);
+    if (dropped) notify(`Dropped ${name}.`);
   }
   if (label) return remove(label);
   return pick('Drop guest', async () => ({
@@ -513,7 +511,6 @@ message.onkeydown = event => {
       if (session !== selected || book.text !== text) return;
       const matches = items.filter(item => item.name.toLowerCase().startsWith(prefix));
       if (matches.length === 1) book.command(`/drop ${matches[0].name}`);
-      else if (!matches.length) notify('No matching guests.');
       else palette.completeGuest(matches, name => book.command(`/drop ${name}`));
     });
     return;
@@ -634,18 +631,20 @@ async function cached(id) {
     else scrolldown();
   });
 }
-async function initialSession() {
-  const invited = await claim();
+async function initialSession(access) {
+  const invited = access && (await access.json()).session;
   return invited || selected || await lastChat() || '';
 }
 
-function start() {
-  if (!navigator.onLine) {
+async function start() {
+  if (navigator.onLine) {
+    const access = await claim();
+    if (access?.status === 401) showLocked();
+    else navigate(initialSession(access));
+  } else {
     connect(false);
     cached(selected);
     window.addEventListener('online', start, { once: true });
-    return;
   }
-  navigate(initialSession());
 }
 start();

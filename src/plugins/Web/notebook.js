@@ -3,9 +3,10 @@ import { Page, boundary, comment, prompt } from './page.js';
 const find = selector => document.querySelector(selector);
 const directive = text => /^[/@][^\s/@]*(?:[ \t].*)?$/.exec(text.slice(text.lastIndexOf('\n') + 1))?.[0];
 const key = session => 'jf-pending:' + session;
+const parsed = new WeakMap();
 function original(book, row) {
   const entry = book.entries.get(row.chars[0]?.entry) ?? row.prompt;
-  if (entry?.text === row.text) return entry.body;
+  return (entry?.text === row.text && entry.body) || parsed.get(row.chars);
 }
 
 function rows(book, format) {
@@ -87,7 +88,7 @@ export function clearRecovery() {
   for (const id of Object.keys(sessionStorage)) if (id.startsWith('jf-pending:')) sessionStorage.removeItem(id);
 }
 
-export function notebook(input, client, request, notify, changed) {
+export function notebook(input, client, request, changed) {
   const pages = new Map(), lines = find('#lines'), editor = find('.composer-area');
   const peers = new Map(), mirror = document.createElement('div');
   mirror.className = 'measure';
@@ -112,12 +113,12 @@ export function notebook(input, client, request, notify, changed) {
     try {
       while (book.pending.length) {
         const batch = book.pending.slice();
-        const revisions = new Map();
+        const revisions = Object.create(null);
         for (const edit of batch) {
           const revision = book.revisions.get(edit);
-          if (revision) revisions.set(revision.turn, revision.text);
+          if (revision) revisions[revision.turn] = revision.text;
         }
-        const body = JSON.stringify({ edits: batch, revisions: Object.fromEntries(revisions) });
+        const body = JSON.stringify({ edits: batch, revisions });
         await request('/notebook', { method: 'POST', body, keepalive: document.hidden }, book.session);
         acknowledge(book, batch);
       }
@@ -132,6 +133,8 @@ export function notebook(input, client, request, notify, changed) {
   let first, last, draft = '', offset = 0, stacking;
 
   function caret() {
+    share();
+    drawPeers();
     ink.toggleAttribute('data-tail', input.selectionStart === input.selectionEnd && input.selectionEnd === ink.end);
   }
 
@@ -181,6 +184,7 @@ export function notebook(input, client, request, notify, changed) {
   const markers = new Map();
   let alignment;
   function align() {
+    drawPeers();
     if (alignment || !markers.size) return;
     alignment = requestAnimationFrame(() => {
       alignment = null;
@@ -247,11 +251,11 @@ export function notebook(input, client, request, notify, changed) {
     else request('/markdown', { method: 'POST', body: text }).then(({ html }) => {
       const template = document.createElement('template');
       template.innerHTML = html;
-      format(template.content);
-    }).catch(error => {
+      // Reuse edited Markdown when moving between the line and the editor.
+      // A new character array automatically invalidates the parsed fragment.
       if (el.chars !== chars) return;
-      el.chars = null;
-      if (online && navigator.onLine) notify(error.message, true);
+      parsed.set(chars, template.content);
+      format(template.content.cloneNode(true));
     });
   }
 
@@ -264,10 +268,18 @@ export function notebook(input, client, request, notify, changed) {
     };
   }
 
-  function frame() {
+  // Keep the complete parsed document under a collapsed caret. Only expose
+  // source lines when a native selection or an actual edit needs them.
+  const local = document.createElement('span');
+  local.className = 'peer local-caret';
+  local.setAttribute('aria-hidden', 'true');
+  let formattedCaret = false;
+  function frame(editing = false) {
     ink.start = first.start;
     after.length = 0;
-    if (first === last && first.chars.some(atom => atom.agent)) {
+    formattedCaret = !editing && !draft && first === last && input.selectionStart === input.selectionEnd &&
+      Boolean(original(page, first)?.querySelector(':not(p)'));
+    if (!formattedCaret && first === last && first.chars.some(atom => atom.agent)) {
       const start = position(input.selectionStart), end = position(input.selectionEnd);
       ink.start = Math.max(first.start, page.text.lastIndexOf('\n', start - 1) + 1);
       const stop = page.text.indexOf('\n', end);
@@ -284,7 +296,7 @@ export function notebook(input, client, request, notify, changed) {
     if (!preview.hidden) render(preview, before.hidden && after.hidden ? first : excerpt(first, ink.start, ink.end));
   }
   input.addEventListener('blur', () => { read(); align(); });
-  input.addEventListener('focus', () => { preview.hidden = true; stack(); align(); });
+  input.addEventListener('focus', () => { preview.hidden = !formattedCaret; stack(); align(); });
   input.addEventListener('selectionchange', () => {
     if (!page || composing || document.activeElement !== input) return;
     caret();
@@ -293,7 +305,7 @@ export function notebook(input, client, request, notify, changed) {
       const a = position(input.selectionStart), b = position(input.selectionEnd);
       draft = '';
       display(a, b, input.selectionDirection);
-    } else if (start !== first || end !== last || input.selectionStart < ink.start || input.selectionEnd > ink.end) arrange();
+    } else if ((formattedCaret && input.selectionStart !== input.selectionEnd) || start !== first || end !== last || input.selectionStart < ink.start || input.selectionEnd > ink.end) arrange();
     else changed();
   });
 
@@ -357,7 +369,8 @@ export function notebook(input, client, request, notify, changed) {
     const rows = before.hidden && after.hidden ? active : [excerpt(first, ink.start, ink.end)];
     literal(content, ink.source, authors(rows));
     caret();
-    if (document.activeElement !== input) read();
+    if (formattedCaret || document.activeElement !== input) read();
+    else preview.hidden = true;
     stack();
     changed();
   }
@@ -365,12 +378,6 @@ export function notebook(input, client, request, notify, changed) {
   // Turn IDs reference the original, immutable journal entries, not their current wording.
   function place() {
     const prompts = new Map(), running = new Map(), complete = new Set(), activity = new Map();
-    // Inline outputs and uploads live outside the editor. Follow the turn break
-    // through deletion and undo, including journal turns without a submission.
-    const breaks = new Map(page.turns);
-    for (const entry of page.entries.values()) {
-      if (!breaks.has(entry.turn)) breaks.set(entry.turn, entry.atoms.at(-1));
-    }
     const origins = new Map();
     for (const el of messages.children) {
       const { id, turn } = el.dataset;
@@ -381,7 +388,7 @@ export function notebook(input, client, request, notify, changed) {
       const origin = origins.get(turn) ?? row;
       el.style.order = origin ? origin.order * 2 + 1 : '';
       indent(el, anchor);
-      el.hidden = Boolean(breaks.get(el.dataset.turn)?.deleted?.size);
+      el.hidden = Boolean((anchor ?? page.journalBreaks.get(turn))?.deleted?.size);
       if (el.hidden) continue;
       const tools = el.querySelector(':scope > .tool-message');
       if (row) {
@@ -477,8 +484,11 @@ export function notebook(input, client, request, notify, changed) {
       start.setEnd(node, range?.offset ?? caret.startOffset);
       pos = start.toString().length;
       if (el.textContent !== text && node.nodeType === Node.TEXT_NODE) {
-        const source = text.indexOf(node.data, pos - (range?.offset ?? caret.startOffset));
-        if (source >= 0) pos = source + (range?.offset ?? caret.startOffset);
+        for (const part of fragments(el, text)) {
+          if (part.node !== node) continue;
+          pos = part.start + (range?.offset ?? caret.startOffset);
+          break;
+        }
       }
     }
     const start = el.dataset.row === undefined ? el.start : page.rows.get(el.dataset.row).start;
@@ -486,11 +496,20 @@ export function notebook(input, client, request, notify, changed) {
   }
 
   let insertion;
+  function exposeSource() {
+    if (!formattedCaret) return;
+    frame(true);
+    write([first]);
+    resize();
+  }
+  input.addEventListener('compositionstart', exposeSource);
   input.addEventListener('beforeinput', event => {
+    exposeSource();
     insertion = event.inputType.startsWith('insert') ? input.selectionStart : undefined;
   });
 
   function edit(event) {
+    if (formattedCaret) { formattedCaret = false; preview.hidden = true; }
     if (composing) {
       content.textContent = input.value.slice(ink.start, ink.end + input.value.length - page.text.length);
       ink.removeAttribute('data-tail');
@@ -510,40 +529,102 @@ export function notebook(input, client, request, notify, changed) {
     flush(page);
   }
 
-  function peer(edit, atom) {
-    let cursor = peers.get(edit.client);
-    if (!cursor) {
-      cursor = document.createElement('span');
-      cursor.className = 'peer';
-      cursor.setAttribute('aria-hidden', 'true');
-      cursor.textContent = edit.mobile ? 'Mobile' : 'Desktop';
-      cursor.style.setProperty('--hue', parseInt(edit.client.slice(0, 4), 16) % 360);
-      peers.set(edit.client, cursor);
+  // Publish stable character addresses, including the empty notebook's root.
+  let sent, publishing, pendingCaret, drawing;
+  function share() {
+    if (!online || !page?.session || composing || document.hidden) return;
+    if (publishing) { pendingCaret = true; return; }
+    const index = input.selectionDirection === 'backward' ? input.selectionStart : input.selectionEnd;
+    const anchor = page.anchor(position(index)).id;
+    if (sent?.page === page && sent.anchor === anchor) return;
+    sent = { page, anchor };
+    publishing = request('/caret', { method: 'POST', body: JSON.stringify(anchor) }, page.session)
+      .finally(() => {
+        publishing = null;
+        if (pendingCaret) { pendingCaret = false; share(); }
+      });
+  }
+  function heartbeat() { sent = null; share(); }
+  setInterval(heartbeat, Number(document.body.dataset.heartbeat) * 1000);
+  document.addEventListener('visibilitychange', heartbeat);
+  window.addEventListener('pagehide', () => {
+    if (online && page?.session) request('/caret', { method: 'POST', body: 'null', keepalive: true }, page.session);
+  });
+
+  function drawPeers() {
+    if (drawing || (!peers.size && !formattedCaret && !local.parentNode)) return;
+    drawing = requestAnimationFrame(() => {
+      drawing = null;
+      const showLocal = formattedCaret && !preview.hidden && document.activeElement === input;
+      if (!showLocal) local.remove();
+      for (const cursor of showLocal ? [local, ...peers.values()] : peers.values()) {
+        const atom = cursor === local ? { row: first, position: input.selectionStart } : page.atoms.get(cursor.anchor);
+        if (!atom?.row) { cursor.remove(); continue; }
+        const pos = atom.position;
+        let el;
+        if (atom.row.order < first.order || atom.row.order > last.order) {
+          el = [...lines.children].find(row => row.dataset.row === atom.row.id);
+        } else if (pos < ink.start) el = before;
+        else if (pos > position(ink.end)) el = after;
+        else el = preview.hidden ? ink : preview;
+        if (!el) { cursor.remove(); continue; }
+        const index = pos - el.start + (el === ink && pos > offset ? draft.length : 0);
+        // Measure the actual painted text so wrapping and Markdown use the same layout.
+        let rect;
+        if (el === ink && index === ink.source.length) rect = tail.getBoundingClientRect();
+        else {
+          let target;
+          for (const part of fragments(el, el.source)) {
+            target = part;
+            if (index <= part.end) break;
+          }
+          if (target) {
+            const { node, start, end } = target;
+            const range = document.createRange();
+            range.setStart(node, Math.max(0, Math.min(index, end) - start));
+            range.collapse(true);
+            rect = range.getBoundingClientRect();
+          }
+        }
+        const box = el.getBoundingClientRect();
+        const height = rect?.height || parseFloat(getComputedStyle(el).fontSize);
+        // Leave the native caret visible when both writers are at the same offset.
+        const shared = el === ink && input === document.activeElement &&
+          input.selectionStart === input.selectionEnd && input.selectionStart === ink.start + index;
+        const left = rect?.height ? rect.left - box.left : 0;
+        cursor.style.left = `${left + (shared ? 3 : 0)}px`;
+        cursor.style.top = `${rect?.height ? rect.top - box.top : 0}px`;
+        cursor.style.height = `${height}px`;
+        if (cursor.parentNode !== el) el.append(cursor);
+      }
+    });
+  }
+
+  function syncPeers(carets) {
+    for (const [id, cursor] of peers) if (!Object.hasOwn(carets, id)) {
+      cursor.remove();
+      peers.delete(id);
     }
-    const active = atom.row === first;
-    const el = active ? editor : [...lines.children].find(el => el.dataset.row === atom.row.id);
-    if (!el) return;
-    const style = getComputedStyle(active ? input : el);
-    Object.assign(mirror.style, { font: style.font, letterSpacing: style.letterSpacing, width: style.width, paddingRight: style.paddingRight });
-    const marker = document.createElement('span');
-    marker.textContent = '\u200b';
-    mirror.replaceChildren(atom.row.text.slice(0, atom.position - atom.row.start), marker);
-    cursor.style.left = `${marker.offsetLeft}px`;
-    cursor.style.top = `${marker.offsetTop}px`;
-    cursor.style.height = `${marker.offsetHeight}px`;
-    el.append(cursor);
-    clearTimeout(cursor.timer);
-    cursor.timer = setTimeout(() => cursor.remove(), 2000);
+    for (const [id, anchor] of Object.entries(carets)) {
+      if (id === client) continue;
+      if (!peers.has(id)) {
+        const cursor = document.createElement('span');
+        cursor.className = 'peer';
+        cursor.setAttribute('aria-hidden', 'true');
+        cursor.style.setProperty('--hue', parseInt(id.slice(0, 4), 16) % 360);
+        peers.set(id, cursor);
+      }
+      peers.get(id).anchor = anchor;
+    }
+    drawPeers();
   }
 
   function merge(edits, initial, registered = false, bookmark) {
     const a = page.anchor(position(input.selectionStart)), b = page.anchor(position(input.selectionEnd));
     const slash = page.anchor(offset);
-    const latest = new Map();
     for (const edit of edits) {
       if (!page.apply(edit)) continue;
       registered = true;
-      if (edit.client !== client && !edit.turn) latest.set(edit.client, [edit, page.atoms.get(page.caret)]);
     }
     if (initial || registered) {
       page.layout();
@@ -554,7 +635,6 @@ export function notebook(input, client, request, notify, changed) {
         if (bookmark.focused) input.focus({ preventScroll: true });
       } else if (initial) display(page.text.length);
       else display(a.position + draft.length, b.position + draft.length, input.selectionDirection);
-      if (!initial) for (const [edit, atom] of latest.values()) peer(edit, atom);
     }
   }
 
@@ -593,20 +673,13 @@ export function notebook(input, client, request, notify, changed) {
     merge(edits, false, registered);
   };
   input.addEventListener('input', edit);
-  function preserve(event) {
+  function preserve() {
     for (const book of pages.values()) {
-      if (!book.pending.length) continue;
-      try {
-        sessionStorage.setItem(key(book.session), JSON.stringify({ edits: book.pending, rows: rows(book), expires: book.expires }));
-      } catch (error) {
-        event.preventDefault();
-        event.returnValue = true;
-        notify(error.message, true);
-      }
+      if (book.pending.length) sessionStorage.setItem(key(book.session), JSON.stringify({ edits: book.pending, rows: rows(book), expires: book.expires }));
     }
   }
   window.addEventListener('beforeunload', preserve);
-  document.addEventListener('visibilitychange', event => { if (document.hidden) preserve(event); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) preserve(); });
 
   return {
     drop(event, row) {
@@ -625,20 +698,24 @@ export function notebook(input, client, request, notify, changed) {
       if (at < input.selectionStart || at > input.selectionEnd) focus(at);
     },
     async control(session, value) {
-      if (!online || page.session !== session || composing || draft || page.starting.size || page.pending.length)
-        throw new Error('Notebook inactive or busy; retry after sync.');
-      const book = page, a = page.anchor(input.selectionStart), b = page.anchor(input.selectionEnd);
-      const result = book.control(JSON.parse(value));
-      if (book.pending.length) {
-        display(a.position, b.position, input.selectionDirection);
-        place();
-        changed();
-        await flush(book);
-        if (book.pending.length) throw new Error('Save not confirmed; inspect before retrying.');
+      const active = page.session === session;
+      const pending = page.starting.size + page.pending.length;
+      if (online && active && !composing && !draft && !pending) {
+        const book = page, a = page.anchor(input.selectionStart), b = page.anchor(input.selectionEnd);
+        const result = book.control(JSON.parse(value));
+        if (book.pending.length) {
+          display(a.position, b.position, input.selectionDirection);
+          place();
+          changed();
+          await flush(book);
+        }
+        return result;
+      } else {
+        return { online, active, pending, composing: Boolean(composing), draft: Boolean(draft) };
       }
-      return result;
     },
     begin() {
+      syncPeers({});
       online = rich = false;
       page = new Page('', client);
       lines.replaceChildren();
@@ -657,7 +734,7 @@ export function notebook(input, client, request, notify, changed) {
         frame();
         if (document.activeElement !== input) read();
       }
-      if (value) pages.forEach(flush);
+      if (value) { pages.forEach(flush); share(); }
     },
     async submit(session, anchor, payload) {
       const book = pages.get(session);
@@ -681,6 +758,7 @@ export function notebook(input, client, request, notify, changed) {
     },
     forget() { pages.clear(); },
     rows(format) { return rows(page, format); },
+    presence(session) { return pages.get(session)?.presence ?? 0; },
     revision(session) { return pages.get(session)?.revision ?? 0; },
     apply(view, expires, bookmark) {
       const initial = page?.session !== view.active;
@@ -697,7 +775,7 @@ export function notebook(input, client, request, notify, changed) {
           pages.set(view.active, page);
         }
         for (const entry of view.entries ?? []) if (!page.entries.has(entry.id)) page.add(entry);
-        peers.forEach(cursor => cursor.remove());
+        syncPeers({});
         lines.replaceChildren();
         composing = null;
         draft = '';
@@ -715,6 +793,10 @@ export function notebook(input, client, request, notify, changed) {
         this.command(typed);
         if (queued) queued.end += start;
         input.setSelectionRange(start + selectionStart, start + selectionEnd, selectionDirection);
+      }
+      if (view.carets) {
+        page.presence = view.presence;
+        syncPeers(view.carets);
       }
       page.revision = view.revision;
       if (initial && !input.value && !document.querySelector('dialog[open]') && !matchMedia('(pointer: coarse)').matches) input.focus({ preventScroll: true });

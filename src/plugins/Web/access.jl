@@ -88,19 +88,20 @@ webunauthorized() = HTTP.Response(401)
 const WEB_GUEST = ScopedValues.ScopedValue(false)
 
 function devices(access)
-    WEB_GUEST[] && return NamedTuple[]
     lock(access.invitation) do _
-        [(; device.id, device.label, device.origin, expires=instant(device.expires)) for device in access.devices if device.expires > epoch()]
+        now = epoch()
+        [(; device.id, device.label, device.origin, expires=instant(device.expires)) for device in access.devices if !WEB_GUEST[] && device.expires > now]
     end
 end
 
 function revoke!(access, id)
-    WEB_GUEST[] && return "Guests cannot revoke paired devices."
     lock(access.invitation) do _
-        index = findfirst(device -> device.id == id, access.devices)
-        deleteat!(access.devices, index)
-        save!(access.path, access.devices)
-        "Revoked."
+        revoked = !WEB_GUEST[] && any(device -> device.id == id, access.devices)
+        if revoked
+            filter!(device -> device.id != id, access.devices)
+            save!(access.path, access.devices)
+        end
+        (; revoked)
     end
 end
 
@@ -160,11 +161,13 @@ function webdevice(access, request)
         tokens = (chopprefix(cookie, prefix) for cookie in cookies if startswith(cookie, prefix))
         digest = bytes2hex(sha256(join(Iterators.take(tokens, 1))))
         guest = get(access.guests, digest, nothing)
-        if guest !== nothing && guest.joined > 0 && guest.expires > epoch()
-            return guest
+        now = epoch()
+        if guest !== nothing && guest.joined > 0 && guest.expires > now
+            guest
+        else
+            index = findfirst(d -> d.expires > now && d.origin == invite.origin && sametoken(d.digest, digest), access.devices)
+            isnothing(index) ? nothing : access.devices[index]
         end
-        index = findfirst(d -> d.expires > epoch() && d.origin == invite.origin && sametoken(d.digest, digest), access.devices)
-        isnothing(index) ? nothing : access.devices[index]
     end
 end
 
@@ -179,8 +182,11 @@ function webwrite(stream, response)
     HTTP.setstatus(stream, response.status)
     foreach(header -> HTTP.setheader(stream, header), response.headers)
     HTTP.startwrite(stream)
-    write(stream, response.body)
+    webbody(stream, response.body)
 end
+
+webbody(stream, ::HTTP.EmptyBody) = nothing
+webbody(stream, body) = write(stream, body)
 
 function webgate(interface, access::WebAccess, handler)
     redeem = HTTP.streamhandler(request -> webredeem(access, request); max_body_bytes=ncodeunits(websecret()))
@@ -199,7 +205,7 @@ function webgate(interface, stream, access, handler, redeem)
         webwrite(stream, HTTP.Response(403))
     elseif reading && (name in ("", "index", "index.html") || (haskey(WEBASSETS, name) && !endswith(name, ".jl")))
         asset = isempty(name) ? "index" : name
-        webwrite(stream, webasset(asset, request; remote=true, sockets="wss://$authority", theme=webtheme(interface)))
+        webwrite(stream, webasset(asset, request; remote=true, sockets="wss://$authority", theme=webtheme(interface), interface.settings))
     elseif request.method == "POST" && request.target == "/access"
         redeem(stream)
     elseif get(split(name, '/'; keepempty=false), 1, "") == "invitation"

@@ -79,7 +79,22 @@ export function workspace(transcript) {
     const changed = body.html !== html || tail(row).textContent !== text;
     if (body.html !== html) {
       body.html = html;
-      body.innerHTML = html;
+      // Preserve completed blocks (and their scroll state) across frames.
+      row.cursor?.remove();
+      const template = document.createElement('template');
+      template.innerHTML = html;
+      const next = template.content;
+      let old = body.firstChild;
+      while (old && old.isEqualNode(next.firstChild)) {
+        old = old.nextSibling;
+        next.firstChild.remove();
+      }
+      while (old) {
+        const sibling = old.nextSibling;
+        old.remove();
+        old = sibling;
+      }
+      body.append(next);
     }
     tail(row).textContent = text;
     if (changed) positionCursor(row);
