@@ -3,10 +3,13 @@ struct RepairRuntime
     depots::Vector{String}
 end
 
+# PackageCompiler exports the app's private load path and depot to every child.
+# Use the external Julia installation for both probing and instantiation.
+external(command) = addenv(command, "JULIA_LOAD_PATH" => "@:@stdlib", "JULIA_DEPOT_PATH" => nothing)
+
 function RepairRuntime(settings)
-    # PackageCompiler's Julia already has the running build in its sysimage. It cannot load a patch.
     probe = "print(first(Base.julia_cmd().exec)); foreach(path -> print('\\n', path), DEPOT_PATH)"
-    paths = readlines(`$(settings.julia) --startup-file=no -e $probe`)
+    paths = readlines(external(`$(settings.julia) --startup-file=no -e $probe`))
     RepairRuntime(first(paths), paths[2:end])
 end
 

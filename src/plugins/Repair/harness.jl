@@ -88,10 +88,14 @@ function consult!(attempt, source, role)
     settings = repairoptions(attempt)
     current = attempt.worker.agent.settings
     token = repairtoken(Val(current.model.protocol), current.authentication)
-    mktempdir() do work
-        prepare!(attempt, role, snapshot(source, work))
+    mktempdir() do root
+        # Run this installation's agent. Only its workspace comes from the target revision.
+        snapshot(buildsource(), root)
+        work = snapshot(source, mkdir(joinpath(root, "workspace")))
+        prepare!(attempt, role, work)
         log = artifact(attempt, "$role.log")
-        process = runisolated(attempt.worker.runtime, work, "using JuliaForever; JuliaForever.repairrun()", settings.repair_seconds, log; credentials=Dict("JF_REPAIR_TOKEN" => token))
+        code = """using JuliaForever; cd("workspace"); JuliaForever.repairrun()"""
+        process = runisolated(attempt.worker.runtime, root, code, settings.repair_seconds, log; credentials=Dict("JF_REPAIR_TOKEN" => token))
         events = joinpath(work, "events.jsonl")
         isfile(events) && cp(events, artifact(attempt, "$role.jsonl"))
         if success(process)

@@ -74,8 +74,8 @@ end
 
 function process!(attempt::RepairAttempt)
     decision = artifact(attempt, "decision.json")
-    if !isfile(decision)
-        decision!(attempt, :started, true, (; attempt.number))
+    isfile(decision) || decision!(attempt, :started, true, (; attempt.number))
+    if readjson(decision).stage == "started"
         mktempdir() do source
             checkout!(attempt, source)
             verify!(attempt, source)

@@ -82,7 +82,7 @@ function checkout!(attempt, source)
     revision = readchomp(`git -C $source rev-parse HEAD`)
     base = readchomp(`git -C $source branch --show-current`)
     save!(artifact(attempt, "base.json"), (; revision, base))
-    run(`$(attempt.worker.runtime.julia) --startup-file=no --project=$source -e 'using Pkg; Pkg.instantiate()'`)
+    run(external(`$(attempt.worker.runtime.julia) --startup-file=no --project=$source -e 'using Pkg; Pkg.instantiate()'`))
 end
 
 function commit!(repo, attempt, revision, title)
