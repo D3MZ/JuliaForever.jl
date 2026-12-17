@@ -305,7 +305,9 @@ end
 function webchanges(interface, selected, events, revision, turns)
     if all(event -> event.kind in ("delta", "account"), events)
         text = [event for event in events if event.kind == "delta" && event.chat == selected && event.value.kind == "text"]
-        drafts = Dict(id => draft for id in unique(event.session for event in text) for draft in (interface.projections[Symbol(id)].streaming,) if richstream(draft))
+        ids = unique!(String[event.session for event in text])
+        projections = interface.projections
+        drafts = Dict(id => draft for id in ids for draft in (projections[Symbol(id)].streaming,) if richstream(draft))
         page = pagechanges(interface, selected, revision)
         (id, cursor) -> webdeltaview(id, cursor, text, drafts, page)
     elseif turns && haskey(interface.targeted, :workspace) && all(event -> isturn(event, selected), events)
