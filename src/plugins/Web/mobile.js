@@ -126,6 +126,5 @@ export function preview(entry, chats, select) {
   find('#cached')?.remove();
   find('#message').disabled = !navigator.onLine;
   find('#conversation-content').hidden = true;
-  find('#screen-panels').hidden = true;
   find('#transcript').prepend(reader);
 }

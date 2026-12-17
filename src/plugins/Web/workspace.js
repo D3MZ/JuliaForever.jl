@@ -8,12 +8,11 @@ export function plainMessage(text, user) {
 
 export function workspace(transcript) {
   const messages = transcript.querySelector('#messages');
-  const panels = transcript.querySelector('#screen-panels');
   const stream = transcript.querySelector('#streaming');
   const prefix = row => row.querySelector('[data-stream-prefix]');
   const tail = row => row.querySelector('[data-stream-tail]');
   const conversation = transcript.querySelector('#conversation-content');
-  let session, clockFrame, timeline = [], panelViews = [];
+  let session, clockFrame;
 
   window.addEventListener('message', event => {
     const height = event.data?.jfViewHeight;
@@ -22,28 +21,31 @@ export function workspace(transcript) {
     frame?.style.setProperty('--view-height', `${height}px`);
   });
 
-  function reconcile(target, items) {
-    const old = new Map([...target.children].map(child => [child.dataset.id, child]));
-    let position = target.firstElementChild;
-    for (const { id, html, name, turn } of items) {
-      let node = old.get(id);
-      if (node) old.delete(id);
-      else {
+  function reconcile(items) {
+    // Retire stale rows first: reinserting the following iframes restarts playback.
+    const rows = new Map(items.map(({ id }) => [id, null]));
+    for (const child of [...messages.children]) {
+      const { id } = child.dataset;
+      if (rows.has(id)) rows.set(id, child);
+      else child.remove();
+    }
+    let position = messages.firstElementChild;
+    for (const { id, html, turn } of items) {
+      let node = rows.get(id);
+      if (!node) {
         node = document.createElement('div');
         node.dataset.id = id;
-        if (name) node.dataset.panel = name;
       }
-      if (turn) node.dataset.turn = turn;
+      node.dataset.turn = turn;
       if (node.html !== html) {
         const expanded = new Set([...node.querySelectorAll('[data-tool][open]')].map(row => row.dataset.tool));
         node.html = html;
         node.innerHTML = html;
         for (const row of node.querySelectorAll('[data-tool]')) row.open = expanded.has(row.dataset.tool);
       }
-      if (node !== position) target.insertBefore(node, position);
+      if (node !== position) messages.insertBefore(node, position);
       position = node.nextElementSibling;
     }
-    for (const node of old.values()) node.remove();
   }
 
   function clocks(now) {
@@ -75,22 +77,11 @@ export function workspace(transcript) {
     return changed;
   }
 
-  function visibility() {
-    const takeover = panelViews.some(view => view.name === 'workspace');
-    const streaming = Boolean(prefix(stream).childElementCount || tail(stream).textContent);
-    const populated = Boolean(timeline.length || streaming);
-    panels.hidden = !panelViews.length;
-    panels.dataset.takeover = String(takeover);
-    conversation.hidden = takeover || !populated;
-    stream.hidden = !streaming;
-  }
-
   return {
     clear() {
       cancelAnimationFrame(clockFrame);
       messages.replaceChildren();
-      panels.replaceChildren();
-      panels.hidden = conversation.hidden = true;
+      conversation.hidden = true;
     },
     show(view) {
       if (session !== view.active) {
@@ -98,13 +89,11 @@ export function workspace(transcript) {
         this.clear();
       }
       const streamed = streamContent(stream, view.streaming);
-      const moved = timeline.length !== view.timeline.length || streamed;
-      timeline = view.timeline;
-      panelViews = view.panels;
-      reconcile(messages, timeline);
+      const moved = messages.childElementCount !== view.timeline.length || streamed;
+      reconcile(view.timeline);
       clocks(view.now_ms);
-      reconcile(panels, panelViews);
-      visibility();
+      stream.hidden = !prefix(stream).childElementCount && !tail(stream).textContent;
+      conversation.hidden = !view.timeline.length && stream.hidden;
       return moved;
     },
     append(delta, id) {
@@ -112,8 +101,7 @@ export function workspace(transcript) {
       if (row) {
         if (typeof delta === 'string') tail(row).append(document.createTextNode(delta));
         else streamContent(row, delta);
-        row.hidden = false;
-        conversation.hidden = panels.dataset.takeover === 'true';
+        row.hidden = conversation.hidden = false;
       }
     },
   };

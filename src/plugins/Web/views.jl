@@ -184,19 +184,27 @@ end
 
 asseturl(session, id) = "/assets/$(HTTP.escapeuri(session))/$id"
 
-webfiles(files, session) = isempty(files) ? nothing : @htl("<div class='sent-files'>$([webfile(file, session) for file in files])</div>")
+webfiles(files, session) = isempty(files) ? nothing : @htl("<div class='sent-files'>$([webattachment(file, session) for file in files])</div>")
+webattachment(asset, session) = mediatype(asset.mime) in ("video", "audio") ? weboutput(asset, session) : webfile(asset, session)
 
 function webfile(asset, session)
     url = asseturl(session, asset.id)
-    preview = isimage(asset) ? @htl("<img src=$url alt=$(asset.name) loading='lazy' decoding='async'>") : nothing
+    preview = mediatype(asset.mime) == "image" ? @htl("<img src=$url alt=$(asset.name) loading='lazy' decoding='async'>") : nothing
     @htl("<a class='sent-file' href=$url target='_blank' rel='noopener'>$preview<span>$(asset.name)</span></a>")
 end
 
 function weboutput(asset::Asset, session)
-    if asset.mime == "text/html"
-        @htl("<iframe class='agent-view' sandbox='allow-scripts' src=$(asseturl(session, asset.id)) loading='lazy' referrerpolicy='no-referrer' title='Agent view'></iframe>")
-    elseif isimage(asset)
-        @htl("<img class='agent-image' src=$(asseturl(session, asset.id)) alt=$(asset.name) loading='lazy' decoding='async'>")
+    url, kind = asseturl(session, asset.id), mediatype(asset.mime)
+    if kind == "text/html"
+        @htl("<iframe class='agent-view' sandbox='allow-scripts' src=$url loading='lazy' referrerpolicy='no-referrer' title=$(asset.name)></iframe>")
+    elseif kind == "application/pdf"
+        @htl("<iframe class='agent-view' src=$url loading='lazy' referrerpolicy='no-referrer' title=$(asset.name)></iframe>")
+    elseif kind == "image"
+        @htl("<img class='agent-image' src=$url alt=$(asset.name) loading='lazy' decoding='async'>")
+    elseif kind == "video"
+        @htl("<video class='agent-media' src=$url controls playsinline preload='metadata' aria-label=$(asset.name)></video>")
+    elseif kind == "audio"
+        @htl("<audio class='agent-media' src=$url controls preload='metadata' aria-label=$(asset.name)></audio>")
     else
         webfile(asset, session)
     end
@@ -341,7 +349,7 @@ function webviews(snapshot; componentquery="", componentfilter="All")
         "component-count" => length(snapshot.components), "session-count" => length(snapshot.sessions), "catalogue-total" => length(snapshot.components),
         "enabled-count" => "$(count(component -> component.enabled, snapshot.components)) enabled",
     )
-    (; active=selected.id, running=webisrunning(selected.status), usage=webusage(get(selected, :usage, nothing)), title, model=snapshot.model, timeline, panels=(), streaming, commands, targets=get(selected, :targets, ()), now_ms=time_ns() ÷ 10^6,
+    (; active=selected.id, running=webisrunning(selected.status), usage=webusage(get(selected, :usage, nothing)), title, model=snapshot.model, timeline, streaming, commands, targets=get(selected, :targets, ()), now_ms=time_ns() ÷ 10^6,
         screen=get(snapshot, :screen, false), assets=get(snapshot, :assets, false), interactions=get(snapshot, :interactions, ()), patches=Dict(id => html(content) for (id, content) in patches))
 end
 

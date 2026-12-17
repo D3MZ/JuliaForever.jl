@@ -51,18 +51,33 @@ browsercontent(::Nothing, value) = sprint(show, MIME"text/plain"(), value)
 browsercontent(::Nothing, text::AbstractString) = String(text)
 
 function browsercontent(assets::Assets, value)
-    if showable(MIME"image/png"(), value)
-        store(assets, "view.png", "image/png", repr(MIME"image/png"(), value))
-    elseif showable(MIME"text/html"(), value)
-        store(assets, "view.html", "text/html", WEBASSETS["frame.html"].content * repr(MIME"text/html"(), value))
-    else
-        "```\n" * sprint(show, MIME"text/plain"(), value) * "\n```"
-    end
+    types = (MIME"image/png"(), MIME"image/svg+xml"(), MIME"text/html"(), MIME"text/plain"())
+    browsercontent(assets, first(mime for mime in types if showable(mime, value)), value)
+end
+
+representation(mime, value) = repr(mime, value)
+representation(mime, text::AbstractString) = text
+representation(mime, bytes::AbstractVector{UInt8}) = istextmime(mime) ? String(copy(bytes)) : bytes
+
+browsercontent(assets::Assets, bytes::Vector{UInt8}) = browsercontent(assets, MIME(first(eachsplit(HTTP.sniff(bytes), ';'))), bytes)
+browsercontent(::Assets, mime::MIME"text/plain", value) = "```\n" * representation(mime, value) * "\n```"
+browsercontent(::Assets, mime::MIME"text/markdown", value) = String(representation(mime, value))
+
+function browsercontent(assets::Assets, mime::MIME, value)
+    type = string(mime)
+    extension = first(eachsplit(last(split(type, '/')), ('+', ';')))
+    store(assets, "view.$extension", type, representation(mime, value))
+end
+
+function browsercontent(assets::Assets, mime::MIME"text/html", value)
+    store(assets, "view.html", string(mime), WEBASSETS["frame.html"].content * representation(mime, value))
 end
 
 output(screen::WebScreen, value) = ScreenOutput(screen, browsercontent(screen.assets, value))
 output(screen::WebScreen, asset::Asset) = ScreenOutput(screen, asset)
 Base.display(screen::WebScreen, value) = publishscreen(screen, output(screen, value))
+Base.display(screen::WebScreen, mime::MIME, value) = display(screen, browsercontent(screen.assets, mime, value))
+Base.display(screen::WebScreen, mime::MIME, (name, value)::Pair{Symbol}) = display(screen, name => browsercontent(screen.assets, mime, value))
 Base.display(screen::WebScreen, (name, value)::Pair{Symbol}) = publishscreen(screen, name => output(screen, value))
 Base.display(screen::WebScreen, entry::Pair{Symbol,Nothing}) = publishscreen(screen, entry)
 

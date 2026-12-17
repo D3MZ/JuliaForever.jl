@@ -3,6 +3,7 @@ struct Screen <: AbstractDisplay end
 const SCREEN_TARGET = ScopedValues.ScopedValue{Union{Nothing,AbstractDisplay}}(nothing)
 
 Base.display(::Screen, value) = display(SCREEN_TARGET[], value)
+Base.display(::Screen, mime::MIME, value) = display(SCREEN_TARGET[], mime, value)
 
 struct Scene{I,P}
     inline::Vector{I}

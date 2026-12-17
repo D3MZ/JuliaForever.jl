@@ -308,13 +308,15 @@ export function notebook(input, client, request, notify, changed) {
   // Turn IDs reference the original, immutable journal entries, not their current wording.
   function place() {
     const prompts = new Map(), running = new Map(), complete = new Set(), activity = new Map();
+    let journal;
     for (const el of messages.children) {
-      const anchor = page.turns.get(el.dataset.turn);
-      const row = anchor?.prompt;
-      el.style.order = row ? row.order * 2 + 1 : '';
+      const entry = page.entries.get(el.dataset.id);
+      if (entry) journal = entry.atoms[0].row;
+      const row = page.turns.get(el.dataset.turn)?.prompt;
+      const origin = row ?? journal;
+      el.style.order = origin ? origin.order * 2 + 1 : '';
       const tools = el.querySelector(':scope > .tool-message');
       if (row) {
-        const entry = page.entries.get(el.dataset.id);
         if (entry && !entry.agent) prompts.set(row.id, entry.text.trim());
         if (el.dataset.id.startsWith('message-stream-') || el.querySelector('[data-start-ms]')) running.set(row.id, 'Running');
         if (el.querySelector(':scope > [data-message-type="FinalResponse"]')) complete.add(row.id);

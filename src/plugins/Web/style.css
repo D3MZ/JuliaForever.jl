@@ -173,8 +173,9 @@ dialog{color:var(--text);background:var(--bg);border:1px solid var(--border);pad
 #outbox .message{opacity:.7}
 .transcript[data-switching]>*{visibility:hidden}
 .inline-output{margin-top:.5em}
-.agent-view{display:block;width:100%;height:var(--view-height,50dvh);border:0;border-radius:7px;background:var(--bg)}
-.agent-image{display:block;width:100%;height:auto;border-radius:4px}
+.agent-view{display:block;width:100%;height:min(var(--view-height,50dvh),100dvh);border:0;border-radius:7px;background:var(--bg)}
+.agent-image,.agent-media{display:block;width:100%;border-radius:4px}
+.agent-media{max-height:100dvh}
 .live-call{margin:.5em 0;display:flex;flex-direction:column-reverse}
 .live-header{display:flex;align-items:center;gap:8px}
 .live-symbol{display:grid;place-content:center;width:30px;height:34px;color:var(--primary);flex:none}

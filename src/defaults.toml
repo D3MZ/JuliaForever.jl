@@ -228,9 +228,10 @@ codex_instructions = "You are Julia Forever. Keep spoken replies concise. Delega
 [instructions]
 web_display = '''
 Use `screen` in Julia:
-- `display(screen, value)` appends Markdown strings or rich PNG/HTML show output.
+- `display(screen, value)` appends Markdown strings, HTML, images or attachments inline. Prefer this for animations and media.
+- `display(screen, "video/mp4", read("clip.mp4"))` accepts any MIME type and its bytes or Julia showable value. Images, video, audio and PDFs use the browser's viewers; other files are downloads.
 - `display(screen, :name => value)` replaces a named inline view at this turn. `:name => nothing` removes it.
-- `HTML(...)` permits isolated scripts and styles, without network or host APIs.
+- `HTML(...)` permits isolated scripts and styles, without network or host APIs. Start animation timing from the first requestAnimationFrame timestamp.
 - `attachments()` lists this turn's submitted files; `attachment(uuid)` reads their bytes.
 '''
 terminal_display = '''
