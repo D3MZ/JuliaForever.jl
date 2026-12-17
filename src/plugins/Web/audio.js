@@ -160,8 +160,11 @@ export function audio(request, drafts, notify, changed, client) {
       state.stage = 'Listening';
       render();
     } else if (packet.kind === 'caption') {
-      if (captions.ariaLabel !== packet.role) trace(`Speaker: ${packet.role}`);
-      captions.ariaLabel = packet.role;
+      if (captions.ariaLabel !== packet.role) {
+        trace(`Speaker: ${packet.role}`);
+        captions.ariaLabel = packet.role;
+        captions.firstElementChild.classList.toggle('agent', packet.role === 'Julia');
+      }
       captions.firstElementChild.textContent = packet.text;
     } else if (packet.kind === 'error') end(packet.text);
   }

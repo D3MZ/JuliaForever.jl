@@ -195,11 +195,9 @@ dialog{color:var(--text);background:var(--bg);border:1px solid var(--border);pad
 #end-call{color:var(--bg);background:var(--error)}
 #mute-call[aria-pressed=true]{color:var(--primary)}
 #mute-call[aria-pressed=true]>svg:first-child,#mute-call[aria-pressed=false]>svg:last-child{display:none}
-.call-captions{position:absolute;bottom:calc(100% + 12px);left:50%;translate:-50%;display:flex;align-items:center;gap:.7em;width:max-content;max-width:min(44em,94vw);border-radius:.65em;padding:.5em .85em;background:color-mix(in srgb,var(--bg) 94%,var(--text));box-shadow:0 3px 22px #0002;color:var(--text-bright);font:600 clamp(17px,2vw,21px)/1.4 var(--sans)}
+.call-captions{position:absolute;bottom:calc(100% + 12px);left:50%;translate:-50%;width:max-content;max-width:min(44em,94vw);border-radius:.65em;padding:.5em .85em;background:color-mix(in srgb,var(--bg) 94%,var(--text));box-shadow:0 3px 22px #0002;font:600 clamp(17px,2vw,21px)/1.4 var(--sans)}
 .call-captions:has(span:empty){display:none}
-.call-captions:before{content:attr(aria-label);font:600 .75em var(--mono);color:var(--accent)}
-.call-captions[aria-label=Julia]:before{color:var(--primary)}
-.call-captions span{min-width:0;overflow:clip;overflow-wrap:anywhere;display:flex;flex-direction:column;justify-content:flex-end;max-height:2lh}
+.call-captions span{overflow:clip;display:flex;flex-direction:column;justify-content:flex-end;max-height:2lh}
 
 .toast{bottom:max(12px,env(safe-area-inset-bottom));width:max-content;pointer-events:none}
 [data-remote]:not([data-authorized]) :is(.app-shell,.skip-link){display:none}

@@ -198,12 +198,9 @@ function drawvoice!(voice, buffer, area)
 end
 
 function subtitle!(buffer, area, line::Subtitle)
-    label = "● $(line.speaker)  "
-    text = Base.ltruncate(line.text, max(0, area.width - textwidth(label)))
-    left = area.x + max(0, area.width - textwidth(label) - textwidth(text)) ÷ 2
-    style = tstyle(line.speaker == "You" ? :accent : :primary; bold=true)
-    x = set_string!(buffer, left, area.y, label, style, area)
-    set_string!(buffer, x, area.y, text, tstyle(:text_bright; bold=true), area)
+    text = Base.ltruncate(line.text, area.width)
+    slot = center(area, textwidth(text), 1)
+    set_string!(buffer, slot.x, slot.y, text, writing(line.speaker == "Julia"), slot)
 end
 
 function drawvoicecontent!(voice, buffer, area)

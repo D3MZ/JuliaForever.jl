@@ -53,6 +53,8 @@ function wordwidth(row, column, width)
     cells
 end
 
+writing(agent) = tstyle(agent ? :text_bright : :text)
+
 function literal!(block, row, width, column=0)
     indent = min(max(0, width - 2), 2row.depth + 2)
     inset = repeat(" ", indent)
@@ -64,7 +66,7 @@ function literal!(block, row, width, column=0)
     end
     start!(column)
     output = IOBuffer()
-    style = tstyle(agent ? :text_bright : :text)
+    style = writing(agent)
     function finish!()
         iszero(position(output)) || push!(last(block.lines), Span(String(take!(output)), style))
     end
@@ -84,7 +86,7 @@ function literal!(block, row, width, column=0)
             if current != agent
                 finish!()
                 agent = current
-                style = tstyle(agent ? :text_bright : :text)
+                style = writing(agent)
             end
             write(output, glyph)
             offsets = last(block.offsets)
