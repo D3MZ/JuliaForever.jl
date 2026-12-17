@@ -49,8 +49,19 @@ end
 
 callback(::ChatGPT) = (CHATGPT_CALLBACK_PORT, CHATGPT_CALLBACK_PATH)
 callback(route) = (oauth(route).port, oauth(route).path)
-redirect(::Anthropic, port, path) = "http://localhost:$port$path"
+redirect(::Union{Anthropic,OpenRouter}, port, path) = "http://localhost:$port$path"
 redirect(route, port, path) = "http://127.0.0.1:$port$path"
+
+function authorize(route::OpenRouter, fields, verifier, state, nonce, callback_url)
+    query = HTTP.escapeuri((; callback_url, state, code_challenge=base64url(sha256(verifier)), code_challenge_method="S256"))
+    "$(oauth(route).authorize)?$query"
+end
+
+function redeem(route::OpenRouter, grant, fields, nonce, state)
+    body = (; grant.code, grant.code_verifier, code_challenge_method="S256")
+    response = exchange(oauth(route).token, body; form=false)
+    Access(JSON.parse(response.body)["key"], fields)
+end
 
 function authorize(::ChatGPT, fields, verifier, state, nonce, redirect_uri)
     chatgptauthorize(chatgptdevice(chatgptauthpath()), verifier, state, nonce, redirect_uri)
