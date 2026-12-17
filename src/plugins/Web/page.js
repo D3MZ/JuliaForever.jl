@@ -313,8 +313,12 @@ export class Page {
     this.text = value;
     row.end += delta;
     row.text = value.slice(row.start, row.end);
-    row.chars = row.chars.slice(0, start).concat(added, row.chars.slice(end));
     let offset = row.chars[start - 1]?.offset ?? 0;
+    if (start < end) {
+      const at = delta + row.chars[end - 1].offset;
+      for (let i = start; i < end; ++i) row.chars[i].offset = at;
+    }
+    row.chars = row.chars.slice(0, start).concat(added, row.chars.slice(end));
     for (let i = start; i < row.chars.length; ++i) {
       const atom = row.chars[i];
       offset += atom.char.length;

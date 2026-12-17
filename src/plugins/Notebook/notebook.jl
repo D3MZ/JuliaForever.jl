@@ -34,6 +34,17 @@ Notebook() = Notebook(Dict{String,Manuscript}(), Presence(), Threads.Condition()
 component(::Type{Notebook}, options) = Notebook()
 dependencies(::Type{Notebook}) = (:journal,)
 
+function changed!(notebook::Notebook, session, revision, presence)
+    edits = haskey(notebook.books, session) && length(notebook.books[session].edits) != revision
+    edits || !isnothing(presence) && expire!(notebook.presence) != presence
+end
+
+function cursors!(notebook::Notebook, session, waiting, revision)
+    lock(notebook.condition) do
+        cursors!(notebook.presence, session, waiting, revision)
+    end
+end
+
 function manuscript!(notebook, journal, session)
     get!(notebook.books, session) do
         Manuscript(journal, session)

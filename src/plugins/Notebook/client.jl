@@ -5,15 +5,15 @@ mutable struct NotebookClient{J}
     const writers::Dict{Symbol,Writer}
     const heartbeat::Int
     const lifetime::Int
-    const peers::Dict{UUID,Address}
+    const peers::Dict{UUID,Mark{Address}}
     presence::Int
-    sent::Union{Nothing,Letter}
+    sent::Union{Nothing,Mark{Letter}}
     renew::Int
 end
 
 function NotebookClient(notebook, journal, settings)
     NotebookClient(notebook, journal, uuid4(), Dict{Symbol,Writer}(), settings.heartbeat_seconds, settings.caret_seconds,
-        Dict{UUID,Address}(), 0, nothing, 0)
+        Dict{UUID,Mark{Address}}(), 0, nothing, 0)
 end
 
 function writer!(entries, client::NotebookClient, session)
@@ -37,9 +37,10 @@ end
 function sync!(entries, client::NotebookClient, writer, refresh)
     notebook = client.notebook
     now = epoch()
-    if client.sent !== writer.caret || now >= client.renew
-        move!(notebook, client.id, writer.session, string(writer.caret.address), client.lifetime)
-        client.sent = writer.caret
+    mark = Mark(writer.anchor, writer.caret)
+    if client.sent !== mark || now >= client.renew
+        move!(notebook, client.id, writer.session, map(letter -> string(letter.address), mark), client.lifetime)
+        client.sent = mark
         client.renew = now + client.heartbeat
     end
     edits = lock(notebook.condition) do
@@ -48,7 +49,7 @@ function sync!(entries, client::NotebookClient, writer, refresh)
             empty!(client.peers)
             for (id, caret) in presence.clients
                 if id != client.id && caret.session == writer.session
-                    client.peers[id] = parse(Address, caret.anchor)
+                    client.peers[id] = map(id -> parse(Address, id), caret.mark)
                 end
             end
             client.presence = presence.revision
@@ -64,6 +65,8 @@ function sync!(entries, client::NotebookClient, writer, refresh)
         batch = something(edits, ())
         fresh = refresh || any(edit -> requiresentry(writer.page, edit), batch)
         mergepage!(writer.page, fresh ? entries() : (), batch)
+        writer.anchor = visible(writer.page, writer.anchor)
+        writer.caret = visible(writer.page, writer.caret)
     end
     writer
 end

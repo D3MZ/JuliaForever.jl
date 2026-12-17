@@ -252,8 +252,7 @@ end
 
 function webbatch(f, interface, offset::Int, waiting, session="", revision=0, presence=nothing)
     lock(interface.condition) do
-        changed = haskey(interface.notebook.books, session) && length(interface.notebook.books[session].edits) != revision
-        changed |= presence !== nothing && expire!(interface.notebook.presence) != presence
+        changed = changed!(interface.notebook, session, revision, presence)
         webwait(interface, offset, waiting && !changed)
         feed = interface.feed
         f(feed.sequence, replay(feed, offset), max(0, discarded(feed) - offset))
@@ -290,9 +289,7 @@ function respond(interface, ::Val{:GET}, route::Union{Val{:view},Val{:notebook}}
         changes(selected, cursor)
     end
     if !isnothing(presence)
-        peers = lock(interface.condition) do
-            cursors!(interface.notebook.presence, view.active, waiting, presence)
-        end
+        peers = cursors!(interface.notebook, view.active, waiting, presence)
         view = merge(view, peers)
     end
     response = if !waiting && HTTP.headercontains(request, "Accept-Encoding", "gzip")

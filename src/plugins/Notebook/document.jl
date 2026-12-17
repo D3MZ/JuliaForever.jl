@@ -83,6 +83,8 @@ function Base.get(page::Page, a::Address, default)
     isnothing(run) ? default : run.added[a.index]
 end
 
+visible(page::Page, letter::Letter) = iszero(letter.deleted) ? letter : anchored(page, location(letter)...)
+
 function anchored(page, row, column)
     passage = page.rows[row]
     letter = passage[column]
@@ -239,6 +241,9 @@ function record!(page::Page, edit, left, right)
     # Local edits have the highest observed Lamport time. Their entire run
     # occupies the selected interval; only this paragraph's suffix moves.
     if left.row == right.row && isnothing(edit.restore) && !occursin(PARAGRAPH, edit.text) && iszero(left.deleted) && isempty(edit.turn) && all(a -> iszero(a.column), row.anchors)
+        for i in left.column+1:right.column
+            row[i].column = left.column + length(added)
+        end
         splice!(row.chars, left.column+1:right.column, added)
         for i in left.column+1:length(row)
             letter = row.chars[i]

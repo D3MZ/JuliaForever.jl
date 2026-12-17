@@ -55,7 +55,8 @@ end
 function respond(interface, ::Val{:POST}, ::Val{:caret}, request, path)
     client = UUID(HTTP.header(request, "X-JF-Client"))
     session = websessionid(request)
-    anchor = JSON.parse(String(request.body), Union{Nothing,String})
-    move!(interface.notebook, client, session, anchor, interface.settings.caret_seconds)
+    caret = JSON.parse(String(request.body), Union{Nothing,String})
+    mark = isnothing(caret) ? nothing : Mark(HTTP.unescapeuri(HTTP.header(request, "X-JF-Anchor", caret)), caret)
+    move!(interface.notebook, client, session, mark, interface.settings.caret_seconds)
     webjson(200, (;))
 end

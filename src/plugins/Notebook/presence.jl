@@ -1,6 +1,13 @@
+struct Mark{T}
+    anchor::T
+    caret::T
+end
+
+Base.map(f, mark::Mark) = Mark(f(mark.anchor), f(mark.caret))
+
 struct Caret
     session::String
-    anchor::String
+    mark::Mark{String}
     expires::Int
 end
 
@@ -24,21 +31,23 @@ function cursors!(presence, session, waiting, revision)
     if waiting && current == revision
         (;)
     else
-        carets = Dict(id => caret.anchor for (id, caret) in presence.clients if caret.session == session)
-        (; carets, presence=current)
+        marks = (id => caret.mark for (id, caret) in presence.clients if caret.session == session)
+        carets = Dict(id => mark.caret for (id, mark) in marks)
+        selections = Dict(id => mark.anchor for (id, mark) in marks if mark.anchor != mark.caret)
+        (; carets, selections, presence=current)
     end
 end
 
-function move!(notebook, client, session, anchor, lifetime)
+function move!(notebook, client, session, mark, lifetime)
     lock(notebook.condition) do
         presence = notebook.presence
         previous = get(presence.clients, client, nothing)
-        moved = if isnothing(anchor)
+        moved = if isnothing(mark)
             delete!(presence.clients, client)
             !isnothing(previous)
         else
-            presence.clients[client] = Caret(session, anchor, epoch() + lifetime)
-            isnothing(previous) || previous.session != session || previous.anchor != anchor
+            presence.clients[client] = Caret(session, mark, epoch() + lifetime)
+            isnothing(previous) || previous.session != session || previous.mark !== mark
         end
         if moved
             presence.revision += 1

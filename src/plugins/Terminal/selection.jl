@@ -139,15 +139,25 @@ function reveal!(pane, writer, paper, area)
     pane.offset = min(pane.offset, max(0, length(paper.lines) - area.height))
 end
 
-function shade!(buffer, viewport, line, left, stop, color)
+function shade!(buffer, viewport, line, left, stop, color; underline=false)
     (; area, offset) = viewport
     y = area.y + line - offset - 1
     if area.y <= y <= bottom(area)
         for x in area.x+left:min(area.x+stop-1, Tachikoma.right(area))
             index = buf_index(buffer, x, y)
             cell = buffer.content[index]
-            buffer.content[index] = Cell(cell.char, restyle(cell.style; fg=theme().bg, bg=color), cell.suffix)
+            style = underline ? restyle(cell.style; fg=color, underline) : restyle(cell.style; fg=theme().bg, bg=color)
+            buffer.content[index] = Cell(cell.char, style, cell.suffix)
         end
+    end
+end
+
+function shade!(buffer, viewport, paper, a::Letter, b::Letter, color; underline=false)
+    left, right = location(a) <= location(b) ? (a, b) : (b, a)
+    start, from = coordinate(paper, left)
+    stop, to = coordinate(paper, right)
+    for line in max(start, viewport.offset+1):min(stop, viewport.offset+viewport.area.height)
+        shade!(buffer, viewport, line, line == start ? from : 0, line == stop ? to : length(paper.offsets[line])-1, color; underline)
     end
 end
 
@@ -163,20 +173,19 @@ function drawcursors!(model, buffer, paper, viewport)
         end
     end
     if isselected(author)
-        left, right = selection(author)
-        start, a = coordinate(paper, left)
-        stop, b = coordinate(paper, right)
-        for line in max(start, viewport.offset+1):min(stop, viewport.offset+viewport.area.height)
-            shade!(buffer, viewport, line, line == start ? a : 0, line == stop ? b : length(paper.offsets[line])-1, palette.secondary)
-        end
+        shade!(buffer, viewport, paper, author.anchor, author.caret, palette.secondary)
     end
     colors = (palette.accent, palette.warning, palette.success, palette.secondary)
     localpos = coordinate(paper, author.caret)
-    for (id, anchor) in model.client.peers
-        letter = get(author.page, anchor, nothing)
+    for (id, mark) in model.client.peers
+        letter = get(author.page, mark.caret, nothing)
         if !isnothing(letter)
             line, x = coordinate(paper, letter)
             color = colors[1 + Int(id.value % length(colors))]
+            if mark.anchor != mark.caret
+                anchor = get(author.page, mark.anchor, nothing)
+                isnothing(anchor) || shade!(buffer, viewport, paper, anchor, letter, color; underline=true)
+            end
             x += (line, x) == localpos
             shade!(buffer, viewport, line, x, x+1, color)
         end

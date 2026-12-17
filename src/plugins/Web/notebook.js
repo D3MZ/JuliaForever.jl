@@ -1,4 +1,5 @@
 import { Page, boundary, comment, prompt } from './page.js';
+import { presence } from './presence.js';
 
 const find = selector => document.querySelector(selector);
 const directive = text => /^[/@][^\s/@]*(?:[ \t].*)?$/.exec(text.slice(text.lastIndexOf('\n') + 1))?.[0];
@@ -90,7 +91,8 @@ export function clearRecovery() {
 
 export function notebook(input, client, request, changed) {
   const pages = new Map(), lines = find('#lines'), editor = find('.composer-area');
-  const peers = new Map(), mirror = document.createElement('div');
+  const { share, syncPeers, peers, ranges } = presence(client, request, mark, drawPeers);
+  const mirror = document.createElement('div');
   mirror.className = 'measure';
   editor.querySelector('.editing').append(mirror);
   const preview = find('#reading'), expanded = new WeakSet();
@@ -588,37 +590,55 @@ export function notebook(input, client, request, changed) {
     flush(page);
   }
 
-  // Publish stable character addresses, including the empty notebook's root.
-  let sent, publishing, pendingCaret, drawing;
-  function share() {
-    if (!online || !page?.session || composing || document.hidden) return;
-    if (publishing) { pendingCaret = true; return; }
-    const index = input.selectionDirection === 'backward' ? input.selectionStart : input.selectionEnd;
-    const anchor = page.anchor(position(index)).id;
-    if (sent?.page === page && sent.anchor === anchor) return;
-    sent = { page, anchor };
-    publishing = request('/caret', { method: 'POST', body: JSON.stringify(anchor) }, page.session)
-      .finally(() => {
-        publishing = null;
-        if (pendingCaret) { pendingCaret = false; share(); }
-      });
+  function mark() {
+    if (!online || !page?.session || composing) return;
+    const start = page.anchor(position(input.selectionStart)).id;
+    const end = page.anchor(position(input.selectionEnd)).id;
+    const backward = input.selectionDirection === 'backward';
+    return { session: page.session, anchor: backward ? end : start, caret: backward ? start : end };
   }
-  function heartbeat() { sent = null; share(); }
-  setInterval(heartbeat, Number(document.body.dataset.heartbeat) * 1000);
-  document.addEventListener('visibilitychange', heartbeat);
-  window.addEventListener('pagehide', () => {
-    if (online && page?.session) request('/caret', { method: 'POST', body: 'null', keepalive: true }, page.session);
-  });
 
+  // The DOM is grouped by viewport, not document order. Highlight each painted
+  // fragment independently without disturbing the native textarea selection.
+  function highlight(a, b) {
+    const [left, right] = a.position < b.position ? [a, b] : [b, a];
+    function shade(el) {
+      const index = pos => pos - el.start + (el === ink && pos > offset ? draft.length : 0);
+      const from = index(left.position), to = index(right.position);
+      for (const { node, start, end } of fragments(el, el.source)) {
+        if (start >= to) break;
+        if (end > from) {
+          const range = document.createRange();
+          range.setStart(node, Math.max(0, from - start));
+          range.setEnd(node, Math.min(to, end) - start);
+          ranges.add(range);
+        }
+      }
+    }
+    for (let i = left.row.order; i <= right.row.order; ++i) {
+      if (i < first.order || i > last.order) shade(hosts.get(page.lines[i - 1].id));
+      else {
+        if (!before.hidden) shade(before);
+        shade(preview.hidden ? ink : preview);
+        if (!after.hidden) shade(after);
+        i = last.order;
+      }
+    }
+  }
+
+  let drawing;
   function drawPeers() {
     if (drawing || (!peers.size && !formattedCaret && !local.parentNode)) return;
     drawing = requestAnimationFrame(() => {
       drawing = null;
+      ranges.clear();
       const showLocal = formattedCaret && !preview.hidden && document.activeElement === input;
       if (!showLocal) local.remove();
       for (const cursor of showLocal ? [local, ...peers.values()] : peers.values()) {
-        const atom = cursor === local ? { row: first, position: input.selectionStart } : page.atom(cursor.anchor);
+        const atom = cursor === local ? { row: first, position: input.selectionStart } : page.atom(cursor.caret);
         if (!atom?.row) { cursor.remove(); continue; }
+        const anchor = cursor.anchor !== undefined && page.atom(cursor.anchor);
+        if (anchor?.row && anchor.position !== atom.position) highlight(anchor, atom);
         const pos = atom.position;
         let el;
         if (atom.row.order < first.order || atom.row.order > last.order) {
@@ -657,25 +677,6 @@ export function notebook(input, client, request, changed) {
         if (cursor.parentNode !== el) el.append(cursor);
       }
     });
-  }
-
-  function syncPeers(carets) {
-    for (const [id, cursor] of peers) if (!Object.hasOwn(carets, id)) {
-      cursor.remove();
-      peers.delete(id);
-    }
-    for (const [id, anchor] of Object.entries(carets)) {
-      if (id === client) continue;
-      if (!peers.has(id)) {
-        const cursor = document.createElement('span');
-        cursor.className = 'peer';
-        cursor.setAttribute('aria-hidden', 'true');
-        cursor.style.setProperty('--hue', parseInt(id.slice(0, 4), 16) % 360);
-        peers.set(id, cursor);
-      }
-      peers.get(id).anchor = anchor;
-    }
-    drawPeers();
   }
 
   function merge(edits, initial, registered = false, bookmark) {
@@ -855,7 +856,7 @@ export function notebook(input, client, request, changed) {
       }
       if (view.carets) {
         page.presence = view.presence;
-        syncPeers(view.carets);
+        syncPeers(view.carets, view.selections);
       }
       page.revision = view.revision;
       if (initial && !input.value && !document.querySelector('dialog[open]') && !matchMedia('(pointer: coarse)').matches) input.focus({ preventScroll: true });
