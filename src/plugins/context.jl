@@ -43,6 +43,7 @@ select(history, index::Int, event::Union{ToolRequests,ToolsCompleted}) = (index,
 recent(history, predicate) = Iterators.take(Iterators.filter(i -> predicate(history[i]), Iterators.reverse(eachindex(history))), 1)
 
 contextstep!(history::Vector{Event}, event::Event) = push!(history, event)
+contextstep!(history::Vector{Event}, edit::PromptRevision) = push!(history, edit.value)
 contextstep!(history::Vector{Event}, event::ToolsCompleted) = insert!(history, something(findlast(!isreceipt, history), 0) + 1, event)
 
 @nospecializeinfer contexthistory(@nospecialize(history::Tuple), bytes=nothing) = contexthistory(collect(Event, history), bytes)
@@ -85,7 +86,7 @@ function select(::Context, session::Session, indices, summary)
     history = collect(Event, session.history)
     pending = Tuple(i for i in recent(history, !isreceipt) if history[i] isa ToolRequests)
     retained = Iterators.flatmap(i -> select(history, i, history[i]), setdiff(indices, pending))
-    users = recent(history, event -> event isa UserMessage)
+    users = recent(history, event -> event isa Union{UserMessage,PromptRevision})
     selected = union!(Int[], retained, pending, users)
     ContextSelection(sort!(selected), String(summary), length(history))
 end

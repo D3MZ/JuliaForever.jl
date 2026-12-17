@@ -91,7 +91,7 @@ mktempdir() do directory
                 JuliaForever.HTTP.get(url * "/app.js")
                 JuliaForever.HTTP.get(url * "/notebook", ["Accept-Encoding" => "gzip"])
                 headers = ["X-JuliaForever-Session" => string(hoststate(host).active)]
-                JuliaForever.HTTP.post(url * "/notebook", headers, "[]")
+                JuliaForever.HTTP.post(url * "/notebook", headers, """{"edits":[],"revisions":{}}""")
                 JuliaForever.HTTP.post(url * "/runs", headers, "/new")
                 JuliaForever.HTTP.get(url * "/view?revision=0", ["Accept-Encoding" => "gzip"])
                 JuliaForever.HTTP.get(url * "/view", headers)

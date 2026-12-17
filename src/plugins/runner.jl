@@ -22,21 +22,28 @@ struct RunWake end
 struct ActionInbox
     events::Channel{Union{ActionResult,PendingReply,RunWake}}
     pending::Set{Symbol}
+    results::Vector{ActionResult}
     waits::Lockable{Set{Base.Event},ReentrantLock}
 end
 
-ActionInbox() = ActionInbox(Channel{Union{ActionResult,PendingReply,RunWake}}(Inf), Set{Symbol}(), Lockable(Set{Base.Event}()))
+ActionInbox() = ActionInbox(Channel{Union{ActionResult,PendingReply,RunWake}}(Inf), Set{Symbol}(), ActionResult[], Lockable(Set{Base.Event}()))
 Base.isempty(inbox::ActionInbox) = !isready(inbox.events)
 Base.put!(inbox::ActionInbox, event) = put!(inbox.events, event)
-receive!(inbox::ActionInbox, event::ActionResult) = (event,)
-receive!(inbox::ActionInbox, event::PendingReply) = (push!(inbox.pending, event.id); ())
-receive!(inbox::ActionInbox, ::RunWake) = ()
+receive!(inbox::ActionInbox, event::ActionResult) = push!(inbox.results, event)
+receive!(inbox::ActionInbox, event::PendingReply) = push!(inbox.pending, event.id)
+receive!(inbox::ActionInbox, ::RunWake) = nothing
+
+function receive!(inbox::ActionInbox, edit::PromptRevision)
+    filter!(event -> !(event isa PromptRevision), inbox.results)
+    push!(inbox.results, edit)
+end
 
 function Base.take!(inbox::ActionInbox)
-    messages = (take!(inbox.events) for _ in Iterators.takewhile(_ -> isready(inbox.events), Iterators.repeated(inbox)))
-    events = collect(Iterators.flatmap(event -> receive!(inbox, event), messages))
-    lastedit = findlast(event -> event isa PromptRevision, events)
-    Tuple(event for (i, event) in enumerate(events) if !(event isa PromptRevision) || i == lastedit)
+    empty!(inbox.results)
+    while isready(inbox.events)
+        receive!(inbox, take!(inbox.events))
+    end
+    Tuple(inbox.results)
 end
 
 struct Reply
@@ -156,10 +163,9 @@ Base.isdone(::Run) = false
 Base.isdone(run::Run, session::Session) = isempty(run.handle.inbox) && plan(run, session) === ()
 Base.iterate(run::Run) = beginrun!(run, run.handle.input)
 # Keep tool requests adjacent to their results before delivering user edits.
-function Base.iterate(run::Run, session::Session)
-    events = step(session.history) isa ToolRequests ? () : take!(run.handle.inbox)
-    receive!(run, session, events)
-end
+Base.iterate(run::Run, session::Session) = receive!(run, session, step(session.history))
+receive!(run::Run, session, ::ToolRequests) = receive!(run, session, ())
+receive!(run::Run, session, ::Union{Event,Nothing}) = receive!(run, session, take!(run.handle.inbox))
 
 beginrun!(run, input::Event) = commit!(run, run.initial, (input,))
 beginrun!(run, ::Nothing) = (run.initial, run.initial)

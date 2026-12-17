@@ -73,17 +73,26 @@ function inscribe!(result, interface, session, edits)
     end
 end
 
+struct NotebookBatch
+    edits::Vector{Inscription}
+    revisions::Dict{String,String}
+end
+
+function revise!(state, chat, turn, text)
+    session = Symbol(first(eachsplit(turn, ':')))
+    for handle in pending(state, session)
+        if owner(state, session) === chat && handle.id === Symbol(turn)
+            put!(handle, PromptRevision(:revision, UserMessage(text)))
+        end
+    end
+end
+
 function respond(interface, ::Val{:POST}, ::Val{:notebook}, request, path)
-    body = String(request.body)
-    batch = startswith(body, "[") ? (; edits=JSON.parse(body, Vector{Inscription}), revisions=Dict{String,String}()) :
-        JSON.parse(body, @NamedTuple{edits::Vector{Inscription}, revisions::Dict{String,String}})
+    batch = JSON.parse(String(request.body), NotebookBatch)
     chat = websessionid(request)
     inscribe!(interface, chat, batch.edits) do revision
-        state = hoststate(interface.targeted.host)
-        for (turn, text) in batch.revisions, handle in pending(state, Symbol(turn))
-            if owner(state, handle.session) === Symbol(chat) && string(handle.id) == turn
-                put!(handle, ActionResult(:revision, UserMessage(text)))
-            end
+        for (turn, text) in batch.revisions
+            revise!(hoststate(interface.targeted.host), Symbol(chat), turn, text)
         end
         webjson(200, (; revision))
     end
