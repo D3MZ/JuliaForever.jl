@@ -14,22 +14,12 @@ slots(session::Session) = Iterators.flatten(((session.id,), messageids(session))
 slots(view::NamedTuple) = Iterators.flatten(((view.session,), view.turns))
 visible(session::Session) = visible(session, latest(event -> event isa MessageRef, session.history))
 visible(session::Session, ::Nothing) = session
-visible(session::Session, ::MessageRef) = Session(session.id, visible(session.history))
-
-Base.@nospecializeinfer function visible(@nospecialize(history::Tuple))
-    events = Event[]
-    sizehint!(events, length(history))
-    for index in 1:length(history)
-        event = history[index]
-        event isa MessageRef || push!(events, event)
-    end
-    Tuple(events)
-end
+visible(session::Session, ::MessageRef) = Session(session.id, History(filter(event -> !(event isa MessageRef), session.history)))
 
 iscontext(::MessageRef) = false
 isreceipt(::MessageRef) = true
 
-@nospecializeinfer function latest(predicate, @nospecialize(history::Tuple))
+function latest(predicate, history::Union{Tuple,AbstractVector})
     index = findlast(predicate, history)
     isnothing(index) ? nothing : history[index]
 end
@@ -124,9 +114,9 @@ function fork!(turns, state, ref::MessageRef)
 end
 
 function fork!(turns, state, source::Session)
-    chat = Session(source.id, Tuple(fork!(turns, state, event) for event in events(source)))
+    chat = Session(source.id, History(collect(Event, fork!(turns, state, event) for event in events(source))))
     for slot in Iterators.flatten((turns, (chat,)))
-        state.agent.journal(:append, Commit(slot.id, Session(slot.id), slot.history))
+        state.agent.journal(:append, Commit(slot.id, Session(slot.id), Tuple(slot.history)))
     end
     remember(state, chat, turns)
 end

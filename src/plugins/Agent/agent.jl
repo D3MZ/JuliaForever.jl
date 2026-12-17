@@ -15,8 +15,8 @@ function Agent(plugins, settings; scheduler::Scheduler{Local}=Scheduler(Local())
     Agent(plugins.context, capabilities, plugins.journal.objects, scheduler, plugins.journal, plugins, settings)
 end
 
-struct InferenceRequest{M,T,K,H,O,C,R,W}
-    history::Vector{Event}
+struct InferenceRequest{M,T,K,H,O,C,R,W,E}
+    history::E
     model::M
     system::String
     tools::T

@@ -15,7 +15,7 @@ meshencode(value::Union{MESHNUMBERS...}, assets) = Dict("type" => "Number", "kin
 meshencode(value::BigFloat, assets) = Dict("type" => "BigFloat", "precision" => precision(value), "value" => string(value))
 meshencode(value::Rational, assets) = Dict("type" => "Rational", "numerator" => meshencode(numerator(value), assets), "denominator" => meshencode(denominator(value), assets))
 meshencode(value::Complex, assets) = Dict("type" => "Complex", "real" => meshencode(real(value), assets), "imag" => meshencode(imag(value), assets))
-meshencode(value::Tuple, assets) = Dict("type" => "Tuple", "values" => [meshencode(entry, assets) for entry in value])
+meshencode(value::Union{Tuple,History}, assets) = Dict("type" => "Tuple", "values" => [meshencode(entry, assets) for entry in value])
 meshencode(value::Vector{UInt8}, assets) = Dict("type" => "Bytes", "value" => base64encode(value))
 meshencode(value::AbstractVector, assets) = Dict("type" => "Vector", "values" => [meshencode(entry, assets) for entry in value])
 meshencode(value::Pair, assets) = Dict("type" => "Pair", "first" => meshencode(first(value), assets), "second" => meshencode(last(value), assets))

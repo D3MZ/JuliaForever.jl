@@ -170,7 +170,7 @@ function dispatchcommand(host, selected, ::Val{:fork}, argument)
         state = value[]
         parent = state.sessions[target(state, selected)]
         through = length(arguments) == 1 ? length(parent.history) : parse(Int, arguments[2])
-        child = fork(parent, Symbol(first(arguments)); select=history -> Tuple(Iterators.take(history, through)))
+        child = fork(parent, Symbol(first(arguments)); select=history -> History(history.log, length(Iterators.take(history, through))))
         turns = Session[]
         chat = addsession!(value, selected, child, chatsettings(state.desk, parent.id); create=Fix1(fork!, turns))
         snapshots!(host, chat, turns)

@@ -2,10 +2,10 @@ isreceipt(::Event) = false
 isreceipt(::ActionResult) = true
 isaction(event::Event) = !isreceipt(event)
 
-@nospecializeinfer step(@nospecialize(history::Tuple)) = latest(!isreceipt, history)
+@nospecializeinfer step(@nospecialize(history::Union{Tuple,History})) = latest(!isreceipt, history)
 nextactions(session::Session) = nextactions(session.history)
-@nospecializeinfer nextactions(@nospecialize(history::Tuple)) = nextactions(step(history), history)
-@nospecializeinfer nextactions(event::FinalResponse, @nospecialize(history::Tuple)) = nextactions(event, latest(isaction, history))
+@nospecializeinfer nextactions(@nospecialize(history::Union{Tuple,History})) = nextactions(step(history), history)
+@nospecializeinfer nextactions(event::FinalResponse, @nospecialize(history::Union{Tuple,History})) = nextactions(event, latest(isaction, history))
 nextactions(event, history) = nextactions(event)
 nextactions(::Union{Nothing,Failure,FinalResponse}) = ()
 nextactions(event::FinalResponse{T,U,<:NamedTuple}) where {T,U} = get(event.native, :stop_reason, nothing) == "pause_turn" ? (Infer(),) : ()

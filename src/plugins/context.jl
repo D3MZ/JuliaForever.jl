@@ -24,14 +24,14 @@ struct ContextRecord{E<:Event}
     event::E
 end
 
-select(selection::ContextSelection, event::Event) = selection
-select(selection::ContextSelection, event::ContextSelection) = event
-select(selection::ContextSelection, event::ActionResult{ContextSelection}) = event.value
+isselection(event) = event isa Union{ContextSelection,ActionResult{ContextSelection}}
+selection(history) = chosen(latest(isselection, history))
+chosen(event::ContextSelection) = event
+chosen(event::ActionResult{ContextSelection}) = event.value
+chosen(::Nothing) = ContextSelection(Int[], "", 0)
 
 iscontext(::Event) = true
 iscontext(::Union{ContextSelection,ActionResult{ContextSelection},ActionResult{<:ToolExecution}}) = false
-selection(history) = foldl(select, history; init=ContextSelection(Int[], "", 0))
-selected(history, selection) = Iterators.filter(index -> iscontext(history[index]), Iterators.flatten((selection.indices, (selection.through + 1):length(history))))
 
 ispaired(::Event, ::Event) = false
 ispaired(request::ToolRequests, completed::ToolsCompleted) = issetequal((call.id for call in request.calls), (result.id for result in completed.results))
@@ -50,13 +50,11 @@ contextstep!(history::Vector{Event}, event::ToolsCompleted) = insert!(history, s
 
 function contexthistory(history::AbstractVector{<:Event}, bytes=nothing)
     chosen = selection(history)
-    projected = Event[]
-    sizehint!(projected, length(chosen.indices) + length(history) - chosen.through + 1)
+    indices = (chosen.indices, (chosen.through + 1):length(history))
+    projected = sizehint!(Event[], sum(length, indices) + 1)
     foreach(content -> push!(projected, UserMessage(content)), Iterators.filter(!isempty, (chosen.summary,)))
-    for index in selected(history, chosen)
-        contextstep!(projected, history[index])
-    end
-    projected
+    events = (history[i] for i in Iterators.flatten(indices))
+    foldl(contextstep!, Iterators.filter(iscontext, events); init=projected)
 end
 
 replyvalue(value) = value
@@ -83,7 +81,7 @@ Context() = Context(contexthistory)
 (projection::Context)(request::InferenceRequest) = context(request, projection.project)
 
 function select(::Context, session::Session, indices, summary)
-    history = collect(Event, session.history)
+    history = session.history
     pending = Tuple(i for i in recent(history, !isreceipt) if history[i] isa ToolRequests)
     retained = Iterators.flatmap(i -> select(history, i, history[i]), setdiff(indices, pending))
     users = recent(history, event -> event isa Union{UserMessage,PromptRevision})

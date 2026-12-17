@@ -59,28 +59,20 @@ Base.read(stream::IO, ::Type{Object{T}}) where T = Object{T}(ntuple(_ -> read(st
 journalentries(stream, ::Type{T}) where T = (read(stream, Object{T}) for _ in Iterators.takewhile(!eof, Iterators.repeated(stream)))
 
 function restore!(tail::JournalTail, objects, stream::IO)
-    history = collect(Event, tail.session.history)
     for object in journalentries(stream, JournalRecord)
-        restore!(tail, objects, object, read(objects, object), history)
+        record = read(objects, object)
+        tail.previous = base(tail, objects, record, tail.head)
+        tail.events = read(objects, record.events)
+        tail.session = Session(tail.previous.id, extend!(tail.previous.history, tail.events))
+        tail.head = object
+        tail.base = record.base
     end
-    id = tail.session.id
-    tail.previous = Session(id, Tuple(Iterators.take(history, length(history) - length(tail.events))))
-    tail.session = Session(id, Tuple(history))
     tail.offset = position(stream)
     tail
 end
 
-restore!(history::Vector{Event}, objects, record::JournalRecord, ::Nothing) = append!(history, read(objects, record.base))
-restore!(history::Vector{Event}, objects, record::JournalRecord, ::Object{JournalRecord}) = history
-
-function restore!(tail::JournalTail, objects, object, record::JournalRecord, history)
-    restore!(history, objects, record, tail.head)
-    tail.events = read(objects, record.events)
-    append!(history, tail.events)
-    tail.head = object
-    tail.base = record.base
-    tail
-end
+base(tail, objects, record, ::Nothing) = Session(tail.session.id, History(read(objects, record.base)))
+base(tail, objects, record, ::Object{JournalRecord}) = tail.session
 
 function checkpoint(journal::Journal, tail::JournalTail)
     record = read(journal.objects, tail.head)

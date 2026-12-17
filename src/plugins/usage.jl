@@ -46,7 +46,7 @@ addcost(total, ::Nothing) = total
 addcost(::Nothing, amount) = amount
 addcost(::Nothing, ::Nothing) = nothing
 
-@nospecializeinfer function recordedcost(prices, @nospecialize(events::Tuple))
+@nospecializeinfer function recordedcost(prices, @nospecialize(events::Union{Tuple,History}))
     total = nothing
     for i in 1:length(events)
         total = addcost(total, prices, events[i])

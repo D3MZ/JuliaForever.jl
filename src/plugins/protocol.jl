@@ -71,15 +71,57 @@ struct StreamDelta
     text::String
 end
 
-struct Session
-    id::Symbol
-    history::Tuple{Vararg{Event}}
+# A reader owns a fixed prefix. Growth publishes a new backing store only after
+# copying that prefix; published slots never change, even when a run forks.
+mutable struct EventLog
+    @atomic entries::Memory{Event}
 end
 
-Session(id::Symbol) = Session(id, ())
-events(session::Session) = (session.history[i] for i in 1:length(session.history))
+struct History <: AbstractVector{Event}
+    log::Lockable{EventLog,ReentrantLock}
+    count::Int
+end
 
-@nospecializeinfer appendhistory(session::Session, @nospecialize(events::Tuple{Vararg{Event}})) = Session(session.id, (session.history..., events...))
+History(entries::Vector{Event}) = History(Lockable(EventLog(Memory{Event}(entries))), length(entries))
+Base.size(history::History) = (history.count,)
+Base.IndexStyle(::Type{History}) = IndexLinear()
+function Base.getindex(history::History, i::Int)
+    @boundscheck checkbounds(history, i)
+    entries = @atomic :acquire history.log.value.entries
+    @inbounds entries[i]
+end
+
+function extend!(history::History, events)
+    lock(history.log) do log
+        entries = @atomic log.entries
+        n = length(history)
+        stop = n + length(events)
+        if isassigned(entries, n + 1)
+            # Replaying a commit shares its original slots. A divergent branch
+            # owns its prefix from the first write onward.
+            same = isassigned(entries, stop) && all(i -> entries[n+i] === events[i], eachindex(events))
+            same ? History(history.log, stop) : History(append!(collect(history), events))
+        else
+            destination = stop > length(entries) ? copyto!(Memory{Event}(undef, nextpow(2, stop)), entries) : entries
+            for i in eachindex(events)
+                destination[n+i] = events[i]
+            end
+            destination === entries || (@atomic :release log.entries = destination)
+            History(history.log, stop)
+        end
+    end
+end
+
+struct Session
+    id::Symbol
+    history::History
+end
+
+Session(id::Symbol) = Session(id, History(Event[]))
+@nospecializeinfer Session(id::Symbol, @nospecialize(history::Union{Tuple,AbstractVector})) = Session(id, History(collect(Event, history)))
+events(session::Session) = session.history
+
+@nospecializeinfer appendhistory(session::Session, @nospecialize(events::Tuple{Vararg{Event}})) = Session(session.id, extend!(session.history, events))
 
 fork(session::Session, id::Symbol; select=identity) = Session(id, select(session.history))
 
