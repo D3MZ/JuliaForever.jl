@@ -1,11 +1,3 @@
-export function plainMessage(text, user) {
-  const row = document.createElement('article');
-  row.className = user ? 'message plain user' : 'message plain assistant';
-  row.setAttribute('aria-label', user ? 'Your message' : 'Assistant response');
-  row.textContent = text;
-  return row;
-}
-
 export function workspace(transcript) {
   const messages = transcript.querySelector('#messages');
   const stream = transcript.querySelector('#streaming');

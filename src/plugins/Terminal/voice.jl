@@ -8,10 +8,10 @@ mutable struct TerminalVoice
     send::Threads.Atomic{Bool}
     listening::Bool
     levels::Vector{UInt8}
-    caption::String
+    caption::Subtitle
 end
 TerminalVoice(mode, session) = TerminalVoice(mode, session, time_ns(), Threads.Atomic{Bool}(false), Threads.Atomic{Bool}(false),
-    false, sizehint!(UInt8[], DICTATION_COLUMNS), "")
+    false, sizehint!(UInt8[], DICTATION_COLUMNS), Subtitle("", ""))
 
 terminalplugins(callback) = (;)
 voiceplugin(::Val{:dictate}) = :dictation
@@ -71,7 +71,7 @@ function readaudio(mic, voice)
     resize!(audio, length(audio) & ~1)
 end
 
-voicecaption(update) = (role, text) -> update(:caption, "$role: $text")
+voicecaption(update) = (role, text) -> update(:caption, Subtitle(role, sanitize(text, isprint)))
 
 function recordlivevoice(voice, plugin, update)
     speaker = mic = nothing
@@ -187,8 +187,23 @@ function drawenvelope!(levels, buffer, area, style, muted)
 end
 
 function drawvoice!(voice, buffer, area)
-    Tachikoma.area(area) > 0 && drawvoicecontent!(voice, buffer, area)
+    if Tachikoma.area(area) > 0
+        if isempty(voice.caption.text)
+            drawvoicecontent!(voice, buffer, area)
+        else
+            subtitle!(buffer, area, voice.caption)
+        end
+    end
     buffer
+end
+
+function subtitle!(buffer, area, line::Subtitle)
+    label = "● $(line.speaker)  "
+    text = Base.ltruncate(line.text, max(0, area.width - textwidth(label)))
+    left = area.x + max(0, area.width - textwidth(label) - textwidth(text)) ÷ 2
+    style = tstyle(line.speaker == "You" ? :accent : :primary; bold=true)
+    x = set_string!(buffer, left, area.y, label, style, area)
+    set_string!(buffer, x, area.y, text, tstyle(:text_bright; bold=true), area)
 end
 
 function drawvoicecontent!(voice, buffer, area)
@@ -208,10 +223,6 @@ function drawvoicecontent!(voice, buffer, area)
         set_string!(buffer, slot.x, slot.y, hint, muted, slot)
         content = margin(content; right=columns + 1)
     end
-    if voice.mode === :voice
-        set_string!(buffer, content.x, content.y, sanitize(voice.caption), muted, content)
-    elseif recording
-        drawenvelope!(voice.levels, buffer, content, tstyle(:primary), muted)
-    end
+    recording && drawenvelope!(voice.levels, buffer, content, tstyle(:primary), muted)
     buffer
 end

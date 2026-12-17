@@ -1,8 +1,9 @@
 struct CodexVoice
     instructions::String
+    caption_seconds::Int
 end
 
-CodexVoice(env::AbstractDict; settings=DEFAULTS.live_voice) = CodexVoice(get(env, "JULIAFOREVER_REALTIME_INSTRUCTIONS", settings.codex_instructions))
+CodexVoice(env::AbstractDict; settings=DEFAULTS.live_voice) = CodexVoice(get(env, "JULIAFOREVER_REALTIME_INSTRUCTIONS", settings.codex_instructions), settings.caption_seconds)
 interaction(name, service::SessionLauncher{CodexVoice}) = ((; id=string(name), kind="session", service.label, transport="webrtc"),)
 
 const CODEX_CALL_URL = "$CODEX_MEDIA_ROOT/codex/realtime/calls?intent=quicksilver&architecture=avas"
@@ -32,27 +33,27 @@ function codexcall(voice::CodexVoice, sdp; credential=codexcredential, post=HTTP
     (; id, answer, headers=voiceheaders(token))
 end
 
-function codexvoiceevent(event, send, caption, active=Returns(true))
-    kind = get(event, :type, "")
-    if kind == "turn.done"
-        turn = get(event, :turn, (;))
-        role, text = get(turn, :role, ""), get(turn, :transcript, "")
-        role in ("user", "assistant") && text isa String && !isempty(text) && transcript!(role == "user" ? "You" : "Julia", text, caption)
-    elseif kind == "delegation.created"
-        item = get(event, :item, (;))
-        id = get(item, :id, nothing)
-        if get(item, :target, "") == "client" && id isa String
-            prompt = join(part.text for part in get(item, :content, ()) if get(part, :type, "") == "input_text" && get(part, :text, nothing) isa String)
-            delegatevoice!(id, prompt, active) do text
-                send((type="delegation.context.append", delegation_item_id=id, channel="speakable", content=((; type="input_text", text),)))
-            end
-        end
+function codexvoiceevent!(turns, event, active)
+    kind = event.type
+    if kind == "turn.created"
+        turn = event.turn
+        subtitle!(turns, turn.id, turn.role == "user" ? "You" : "Julia", turn.transcript)
+    elseif kind == "turn.delta"
+        subtitle!(turns, event.turn_id, turns.partial[event.turn_id].speaker, event.delta)
+    elseif kind == "turn.done"
+        turn = event.turn
+        transcript!(turns, turn.id, turn.role == "user" ? "You" : "Julia", turn.transcript, active)
+    elseif kind == "delegation.created" && event.item.target == "client"
+        handoff!(turns, event.item.user_bidi_turn_id, [event.item.id], active)
     end
-    event
 end
 
-function codexvoicestream(socket, caption, ready, active)
+function codexvoicestream(socket, voice, caption, ready, active)
     send = voicesender(socket)
+    function respond(calls, text)
+        send((type="delegation.context.append", delegation_item_id=only(calls), channel="speakable", content=((; type="input_text", text),)))
+    end
+    turns = VoiceTurns(; caption, respond, voice.caption_seconds)
     function stop(socket)
         try
             HTTP.WebSockets.isclosed(socket) || send((type="session.close",))
@@ -61,7 +62,7 @@ function codexvoicestream(socket, caption, ready, active)
         end
     end
     voiceevents(socket, active, ready; starts=("session.started", "session.updated"), deadline=time() + 20, stop) do event, connected
-        codexvoiceevent(event, send, caption, connected)
+        codexvoiceevent!(turns, event, connected)
     end
     socket
 end
@@ -73,7 +74,7 @@ function (voice::CodexVoice)(sdp, answer, caption, ready, active; call=codexcall
             connect_timeout=10, response_header_timeout=15, write_idle_timeout=5) do socket
             if active()
                 answer(session.answer)
-                codexvoicestream(socket, caption, ready, active)
+                codexvoicestream(socket, voice, caption, ready, active)
             end
             socket
         end

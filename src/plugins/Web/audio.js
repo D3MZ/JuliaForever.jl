@@ -1,5 +1,3 @@
-import { plainMessage } from './workspace.js';
-
 const formats = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus'];
 const Audio = window.AudioContext ?? window.webkitAudioContext;
 const microphone = () => navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
@@ -108,6 +106,8 @@ export function audio(request, drafts, notify, changed, client) {
     const state = call;
     call = null;
     if (state) {
+      captions.firstElementChild.textContent = '';
+      captions.removeAttribute('aria-label');
       release(state.stream);
       state.capture?.disconnect();
       state.socket?.close();
@@ -160,9 +160,9 @@ export function audio(request, drafts, notify, changed, client) {
       state.stage = 'Listening';
       render();
     } else if (packet.kind === 'caption') {
-      captions.append(plainMessage(packet.text, packet.role === 'You'));
-      trace(`Caption ${captions.childElementCount}: ${packet.role}`);
-      captions.scrollTop = captions.scrollHeight;
+      if (captions.ariaLabel !== packet.role) trace(`Speaker: ${packet.role}`);
+      captions.ariaLabel = packet.role;
+      captions.firstElementChild.textContent = packet.text;
     } else if (packet.kind === 'error') end(packet.text);
   }
 
@@ -251,7 +251,6 @@ export function audio(request, drafts, notify, changed, client) {
     if (call) { end(); return; }
     const webrtc = liveVoice()?.transport === 'webrtc';
     const state = call = { stage: 'Opening microphone…', playedUntil: 0 };
-    captions.replaceChildren();
     state.session = session;
     render();
     try {

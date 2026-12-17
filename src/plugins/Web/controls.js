@@ -24,7 +24,8 @@ function visible(sound) {
       return r.width && r.height && parent.contains(document.elementFromPoint(x, y));
     });
     if (!rendered.length) continue;
-    if (parent.closest('#call-captions')) lines.push(`[Live caption: ${parent.getAttribute('aria-label')}]`);
+    const caption = parent.closest('#call-captions');
+    if (caption) lines.push(`[Live caption: ${caption.ariaLabel}]`);
     if (rendered.length === rects.length) lines.push(text.data.trim());
     else for (const rect of rendered) {
       const y = rect.y + rect.height / 2;

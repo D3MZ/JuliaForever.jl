@@ -66,15 +66,6 @@
       <section class="transcript" id="transcript" aria-label="Notebook" tabindex="-1">
         <div class="messages" id="conversation-content" hidden><div id="messages"></div>{{stream}}</div>
         <div id="lines"></div>
-        <section class="live-call" id="live-call" aria-label="Live voice" hidden>
-        <div class="live-header">
-          <span class="live-symbol"><svg viewBox='0 0 18 18' aria-hidden='true'><use href="/icons.svg#voice"></use></svg></span><span id="call-status" role="status"></span>
-          <button id='enable-audio' type='button' aria-label='Enable audio' title='Enable audio' hidden=''><svg viewBox='0 0 18 18' aria-hidden='true'><use href="/icons.svg#speaker"></use></svg></button>
-          <button id='mute-call' type='button' aria-label='Mute microphone' title='Mute microphone' disabled='' aria-pressed='false'><svg viewBox='0 0 18 18' aria-hidden='true'><use href="/icons.svg#mic"></use></svg><svg viewBox='0 0 18 18' aria-hidden='true'><use href="/icons.svg#muted"></use></svg></button>
-          <button id='end-call' type='button' aria-label='End call' title='End call'><svg viewBox='0 0 18 18' aria-hidden='true'><use href="/icons.svg#hangup"></use></svg></button>
-        </div>
-        <div id="call-captions" class="call-captions" role="log" aria-live="polite"></div>
-      </section>
       <div class="composer-area">
         <div class="excerpt writing content-body" id="before" hidden></div>
         <form class="composer" id="composer">
@@ -100,6 +91,15 @@
       </div>
       </section>
       <button id="jump-bottom" class="jump-bottom" aria-label="Jump to latest message" title="Jump to latest message" hidden><svg viewBox="0 0 18 18" aria-hidden="true"><use href="/icons.svg#down"></use></svg></button>
+      <section class="live-call" id="live-call" aria-label="Live voice" hidden>
+        <div class="live-header">
+          <span class="live-symbol"><svg viewBox='0 0 18 18' aria-hidden='true'><use href="/icons.svg#voice"></use></svg></span><span id="call-status" role="status"></span>
+          <button id='enable-audio' type='button' aria-label='Enable audio' title='Enable audio' hidden=''><svg viewBox='0 0 18 18' aria-hidden='true'><use href="/icons.svg#speaker"></use></svg></button>
+          <button id='mute-call' type='button' aria-label='Mute microphone' title='Mute microphone' disabled='' aria-pressed='false'><svg viewBox='0 0 18 18' aria-hidden='true'><use href="/icons.svg#mic"></use></svg><svg viewBox='0 0 18 18' aria-hidden='true'><use href="/icons.svg#muted"></use></svg></button>
+          <button id='end-call' type='button' aria-label='End call' title='End call'><svg viewBox='0 0 18 18' aria-hidden='true'><use href="/icons.svg#hangup"></use></svg></button>
+        </div>
+        <div id="call-captions" class="call-captions" role="status" aria-live="polite"><span></span></div>
+      </section>
       <section id="questions" aria-live="polite" aria-label="Pending decisions" hidden></section>
     </main>
   </div>

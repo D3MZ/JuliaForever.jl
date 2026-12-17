@@ -398,7 +398,6 @@ export function notebook(input, client, request, changed) {
     for (const el of prior.values()) el.remove();
     indent(editor, origin(first));
     editor.style.order = first.order * 2;
-    find('#live-call').style.order = editor.style.order;
     frame();
     write(active);
     resize();

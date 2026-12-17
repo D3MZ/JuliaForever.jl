@@ -1,56 +1,67 @@
 mutable struct VoiceBridge{F}
     context::Conversation
     adapt::F
-    requests::Set{String}
-    transcript::String
-    delegated::String
+    routing::ReentrantLock
+    lasttask::String
 end
 
 const VOICE_BRIDGE = ScopedValues.ScopedValue{Union{Nothing,VoiceBridge}}(nothing)
 function withvoice(operation, host::Host, session, client, adapt)
-    bridge = VoiceBridge(Conversation(host, session, client), adapt, Set{String}(), "", "")
+    bridge = VoiceBridge(Conversation(host, session, client), adapt, ReentrantLock(), "")
     ScopedValues.with(operation, VOICE_BRIDGE => bridge)
 end
 withvoice(operation, ::Nothing, session, client, adapt) = operation()
 
-function transcript!(role, text, caption)
-    caption(role, text)
-    bridge = VOICE_BRIDGE[]
-    if bridge !== nothing
-        if role == "You"
-            # Codex can delegate before turn.done. The agent journals that turn, not the spoken acknowledgement.
-            bridge.transcript = strip(text) == bridge.delegated ? "" : text
-            bridge.delegated = ""
-        elseif !isempty(bridge.transcript)
-            (; host, chat) = bridge.context
-            message = ChatMessage(UserMessage(bridge.transcript))
-            bridge.transcript = ""
-            lock(host.state) do state
-                turn = recordmessage!(host, state[].sessions[chat], state[].agent, message, (message.input, FinalResponse(text)))
-                publishhost!(host, routed(Notice(turn.id, turn.id, :snapshot, turn), chat))
-            end
-        end
-    end
+struct VoiceIntent
+    task::Bool
+    text::String
+    message::Union{Nothing,Int}
 end
 
-function voiceanswer(bridge, prompt)
+function submit(bridge::VoiceBridge, text, ::Nothing)
     (; host, chat, client) = bridge.context
-    handle = submit(host, chat, UserMessage(prompt); client, adapt=bridge.adapt)
-    result = fetch(handle.result)
-    string(replyvalue(result))
+    submit(host, chat, UserMessage(text); client, adapt=bridge.adapt)
 end
 
-function delegatevoice!(respond, id, prompt, active)
-    bridge = VOICE_BRIDGE[]
-    if id ∉ bridge.requests
-        push!(bridge.requests, id)
-        bridge.delegated = isempty(bridge.transcript) ? strip(prompt) : ""
-        bridge.transcript = ""
-        errormonitor(Threads.@spawn begin
-            answer = voiceanswer(bridge, prompt)
-            active() && respond(answer)
-        end)
+function submit(bridge::VoiceBridge, text, index::Int)
+    (; host, chat, client) = bridge.context
+    name = messageid(index)
+    id = recipients(hoststate(host), chat)[name]
+    reply = ThreadReply(id, UserMessage("@$name $text"))
+    enqueue!(host, chat, reply, bridge.adapt; client).input
+end
+
+function route!(bridge::VoiceBridge, turn, active)
+    (; host, chat) = bridge.context
+    agent = hoststate(host).agent
+    settings = agent.settings
+    selection = fastenabled(settings) ? fastsettings(settings) : settings.model
+    input = JSON.json((; turn.previous, bridge.lasttask, turn.speech))
+    instructions = settings.live_voice.intent * JSON.json(schema(VoiceIntent))
+    intent = parse(VoiceIntent, requestreply(agent, selection, instructions, input))
+    launch = intent.task && !isempty(strip(intent.text)) && active()
+    rundiagnostic(logging(agent), chat, :live_voice, :voice_intent, (; turn=turn.id, task=launch))
+    if launch
+        handle = submit(bridge, intent.text, intent.message)
+        ids = messageids(hoststate(host).sessions[chat])
+        index = only(i for (i, id) in enumerate(ids) if id === handle.session)
+        bridge.lasttask = "@$(messageid(index)): $(intent.text)"
+        handle
+    else
+        intent.text
     end
+end
+
+voiceanswer(text::String) = text
+voiceanswer(handle::RunHandle) = string(replyvalue(fetch(handle.result)))
+
+function delegatevoice!(respond, turn, calls, active)
+    bridge = VOICE_BRIDGE[]
+    errormonitor(Threads.@spawn begin
+        work = lock(() -> route!(bridge, turn, active), bridge.routing)
+        answer = voiceanswer(work)
+        active() && respond(calls, answer)
+    end)
 end
 
 function voicesender(socket)

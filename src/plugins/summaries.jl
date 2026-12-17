@@ -1,15 +1,14 @@
 fastsettings(settings) = get(settings, :fast, DEFAULTS.fast)
 fastenabled(settings) = !isempty(fastsettings(settings).model)
 
-fastreply(agent, instructions, input) = fastenabled(agent.settings) ? requestfastreply(agent, instructions, input) : ""
+fastreply(agent, instructions, input) = fastenabled(agent.settings) ? fasttext(requestreply(agent, fastsettings(agent.settings), instructions, input)) : ""
 
-function requestfastreply(agent, instructions, input)
+function requestreply(agent, selection, instructions, input)
     settings, plugins = agent.settings, agent.plugins
-    fast = fastsettings(settings)
-    model = Model(; settingsfields(settings.model)..., fast.model, fast.thinking, options=(;), cache_affinity=false)
+    model = Model(; settingsfields(settings.model)..., selection.model, selection.thinking, options=(;), cache_affinity=false)
     headers = plugins.authentication(settings.authentication)
     request = (; model, history=(UserMessage(input),), system=instructions, tools=(), headers, options=(;), responses=get(settings, :responses, ResponseSettings()))
-    fasttext(plugins.provider(request, identity))
+    plugins.provider(request, identity)
 end
 
 fasttext(response) = ""
