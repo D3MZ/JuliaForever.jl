@@ -175,23 +175,25 @@ function observe!(attempt::RepairAttempt, dispatch)
     runs = api(repo, "GET", "$path/jobs").jobs
     jobs = [(; job.name, job.conclusion, job.html_url) for job in runs]
     released = run.conclusion == "success" && any(job -> job.name == "Release" && job.conclusion == "success", jobs)
-    pull = api(repo, "GET", "/pulls/$(dispatch.pull.number)")
-    unchanged = pull.head.sha == dispatch.pull.sha
-    held = pull.state == "open" && unchanged && any(job -> job.name == "merge" && job.conclusion == "failure" &&
+    number = dispatch.pull.number
+    pull = jsoninput(repo.run(`$(repo.gh) pr view $number --repo github.com/$(repo.slug) --json url,state,headRefOid,mergeCommit`))
+    unchanged = pull.headRefOid == dispatch.pull.sha
+    open = pull.state == "OPEN" && unchanged
+    held = open && any(job -> job.name == "merge" && job.conclusion == "failure" &&
         any(step -> step.name == "Merge verified repair" && step.conclusion == "failure", job.steps), runs)
-    if !held && pull.state == "open" && unchanged
-        api(repo, "PATCH", "/pulls/$(pull.number)"; body=(; state="closed"))
+    if open && !held
+        api(repo, "PATCH", "/pulls/$number"; body=(; state="closed"))
     end
     logs = if any(job -> job.conclusion == "failure", jobs)
         output = repo.run(`$(repo.gh) run view $id --repo github.com/$(repo.slug) --log-failed`)
         write(artifact(attempt, "workflow.log"), output)
         last(output, repairoptions(attempt).diagnosis_bytes)
     end
-    evidence = (; pull.html_url, dispatch, run.conclusion, jobs, logs, pull.merged, pull.merge_commit_sha)
+    evidence = (; html_url=pull.url, dispatch, run.conclusion, jobs, logs, merged=pull.state == "MERGED", pull.mergeCommit)
     if held
         decision!(attempt, :pull, true, (; route=:pull, evidence...))
     else
-        decision!(attempt, :release, released && pull.merged && unchanged, (; route=:merge, evidence...))
+        decision!(attempt, :release, released && evidence.merged && unchanged, (; route=:merge, evidence...))
     end
 end
 
@@ -204,10 +206,11 @@ end
 function slowissue(repo, title)
     url = "repos/$(repo.slug)/issues?state=open&sort=created&direction=asc"
     pages = JSON.parse(repo.run(`$(repo.gh) api --hostname github.com --paginate --slurp $url`))
-    matches = (issue["number"] for issue in Iterators.flatten(pages) if
-        !haskey(issue, "pull_request") && issue["title"] == title &&
-        occursin(r"<!-- jf:[a-f0-9]{64} -->", something(issue["body"], "")))
-    first(Iterators.flatten((matches, (nothing,))))
+    issues = Iterators.flatten(pages)
+    matches = (issue["number"] for issue in issues if !haskey(issue, "pull_request") &&
+        issue["title"] == title && !isnothing(issue["body"]) && occursin(r"<!-- jf:[a-f0-9]{64} -->", issue["body"]))
+    match = iterate(matches)
+    isnothing(match) ? nothing : first(match)
 end
 
 function issue!(repo, trace, id, summary, rights)

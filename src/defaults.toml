@@ -180,6 +180,7 @@ request_seconds = 120
 repair_turns = 24
 repair_seconds = 600
 repair_attempts = 3
+repair_concurrency = 1
 background_repair = true
 issue_label = "jf-repair"
 poll_seconds = 60

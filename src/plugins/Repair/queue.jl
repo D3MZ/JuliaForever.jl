@@ -109,9 +109,14 @@ end
 function drain!(worker)
     service = worker.service
     ingest!(service, worker.repository)
+    slots = Base.Semaphore(service.settings.repair_concurrency)
     jobs = pending(service)
     while !isempty(jobs)
-        foreach(directory -> process!(worker, directory), jobs)
+        @sync for directory in jobs
+            Threads.@spawn Base.acquire(slots) do
+                process!(worker, directory)
+            end
+        end
         jobs = pending(service)
     end
 end
