@@ -1,4 +1,4 @@
-eventtext(event::Union{UserMessage,FinalResponse}) = string(event.content)
+@nospecializeinfer eventtext(@nospecialize(event::Union{UserMessage,FinalResponse})) = string(getfield(event, :content))
 eventtext(event::UserMessage{AttachedMessage}) = event.content.text
 eventtext(event::ActionResult) = tooloutput(replyvalue(event.value))
 eventtext(event::Failure) = event.message

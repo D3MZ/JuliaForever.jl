@@ -154,7 +154,8 @@ function webmessage(event; files=(), session="")
     @htl("<article class=$("message $role") aria-label=$speaker data-message-type=$(event.type)><div class='content-body'>$body$(webfiles(files, session))</div>$copy</article>")
 end
 
-webmessage(event::Union{UserMessage,FinalResponse}, index, session) = webmessage(jsonevent(event); files=attachments(event), session=session.id)
+webmessage(event::UserMessage, index, session) = webmessage(jsonevent(event); files=attachments(event), session=session.id)
+@nospecializeinfer webmessage(@nospecialize(event::FinalResponse), index, session) = webmessage((; type="FinalResponse", content=eventtext(event)); session=session.id)
 webmessage(event::Followup, index, session) = webmessage(event.input, index, session)
 webmessage(event::ActionResult, index, session) = webpanel(eventtext(event), session.id)
 webmessage(::ActionResult{<:Contribution}, index, session) = nothing
@@ -199,7 +200,8 @@ end
 
 @nospecializeinfer function webmessage(@nospecialize(event::ToolRequests), index, session)
     view = session.activity
-    message = isempty(event.content) ? nothing : webmessage((; type="ToolRequests", event.content); session=session.id)
+    content = getfield(event, :content)
+    message = isempty(content) ? nothing : webmessage((; type="ToolRequests", content); session=session.id)
     rows = view.rows[index]
     cards = session.grouped ? [webgroup(view, row, session.deferred) for row in rows if haskey(view.groups, row)] : [webcard(view, row, session.deferred) for row in rows]
     activity = isempty(cards) ? nothing : @htl("<div class='tool-message'>$cards</div>")
@@ -258,10 +260,16 @@ function weboutputs(session, named)
     isempty(panels) ? display.inline : foldl(push!, panels; init=copy(display)).inline
 end
 
+webactivity(events) = nothing
+function webactivity(events::SessionEvents)
+    source = events.source
+    (; source, session=source.id, transcript(source)..., activity()...)
+end
+
 function webtimeline(session, named, chat, grouped, deferred=false)
     items = @NamedTuple{id::String, html::String, turn::String}[]
     inherited = get(session, :inherited, 0)
-    activity = get(() -> session.events isa SessionEvents ? conversationview(session.events.source) : nothing, session, :activity)
+    activity = get(() -> webactivity(session.events), session, :activity)
     source = (; id=chat, activity, grouped, deferred, threads=get(session, :threads, ()))
     history = activity === nothing ? session.events : activity.source.history
     outputs = weboutputs(session, named)

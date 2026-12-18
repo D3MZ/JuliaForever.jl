@@ -20,20 +20,22 @@ end
 
 @nospecializeinfer responseusage(@nospecialize(event)) = nativeusage(getfield(event, :native))
 nativeusage(native) = (; cache_write=0, usd=nothing, model_id=nothing, context_window=nothing)
-nativeusage(native::NamedTuple) = nativeusage(native, Val(get(native, :protocol, nothing)))
-function nativeusage(native, ::Val{:chatgpt})
-    block = first(native.blocks)
+# The blocks field is a different tuple type for every sequence of provider items.
+@nospecializeinfer field(@nospecialize(record::NamedTuple), key, default) = Base.@invoke get(record::NamedTuple, key, default)
+@nospecializeinfer nativeusage(@nospecialize(native::NamedTuple)) = nativeusage(native, Val(field(native, :protocol, nothing)))
+@nospecializeinfer function nativeusage(@nospecialize(native), ::Val{:chatgpt})
+    block = first(getfield(native, :blocks))
     reported = get(block, :usage, (;))
     (; cache_write=get(reported, :cacheWrite, 0), usd=rate(get(asobject(get(reported, :cost, nothing)), :total, nothing)),
-        model_id=get(native, :model_id, get(block, :model, nothing)), context_window=get(native, :context_window, nothing))
+        model_id=field(native, :model_id, get(block, :model, nothing)), context_window=field(native, :context_window, nothing))
 end
 
-function nativeusage(native, protocol)
-    cache_write = get(native, :cache_write, 0)
-    model_id = get(native, :model_id, nothing)
-    reported = rate(get(native, :usd, nothing))
-    usd = reported === nothing ? get(native, :estimate, nothing) : reported
-    (; cache_write, usd, model_id, context_window=get(native, :context_window, nothing))
+@nospecializeinfer function nativeusage(@nospecialize(native), protocol)
+    cache_write = field(native, :cache_write, 0)
+    model_id = field(native, :model_id, nothing)
+    reported = rate(field(native, :usd, nothing))
+    usd = reported === nothing ? field(native, :estimate, nothing) : reported
+    (; cache_write, usd, model_id, context_window=field(native, :context_window, nothing))
 end
 
 @nospecializeinfer responsecost(::Nothing, @nospecialize(event::Union{FinalResponse,ToolRequests})) = responseusage(event).usd

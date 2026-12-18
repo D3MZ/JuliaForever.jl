@@ -68,7 +68,20 @@ function warmarchive!(host)
     state = hoststate(host)
     journal = state.agent.journal
     child = Session(Symbol(JuliaForever.uuid4()))
-    answer = FinalResponse("~~Draft~~ **Result**"; native=(; usd=one(JuliaForever.USD)))
+    answer = FinalResponse("""
+    ## ~~Draft~~ **Result**
+
+    | File | Size |
+    | --- | --- |
+    | `sample` | < 2 KB |
+
+    ```visual
+    {"type":"bars","title":"Files","max":2,"unit":"","rows":[["Read",1]]}
+    ```
+    ```visual
+    {"type":"bars","title":"Size","max":2,"unit":"KB","rows":[["Read",1.5]]}
+    ```
+    """; native=(; usd=one(JuliaForever.USD)))
     journal(:append, Commit(child.id, child, (UserMessage("Read the directory"), answer)))
     worker = JuliaForever.runresult(child.id, child.id, true, answer)
     call = ToolCall(:listing, :shell, (; command="pwd", timeout=1, image=nothing, images=nothing))
