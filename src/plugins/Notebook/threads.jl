@@ -41,7 +41,7 @@ function entries!(entries, session, inherited=nothing)
     passages(id, session.history, something(inherited, 0)) do event, index, turn
         @nospecialize event
         if (isnothing(inherited) || turn != id) && event isa Union{UserMessage,Followup,FinalResponse,ToolRequests}
-            text = event isa ToolRequests ? event.content : eventtext(event)
+            text = event isa ToolRequests ? getfield(event, :content) : eventtext(event)
             isempty(text) || push!(entries, NotebookEntry("message-$id-$index", turn, event isa Union{FinalResponse,ToolRequests}, text))
         end
     end

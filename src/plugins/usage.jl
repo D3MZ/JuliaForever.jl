@@ -3,8 +3,8 @@ cost(::Nothing, totals) = nothing
 cost(prices, totals) = ((totals.input - totals.cached) * prices.input + totals.cached * prices.cached + totals.output * prices.output) / 1_000_000
 
 addusage(totals, ::Event) = totals
-addusage(totals, event::Union{FinalResponse,ToolRequests}) =
-    NamedTuple{keys(EMPTYUSAGE)}(map(name -> totals[name] + get(event.usage, name, 0), keys(EMPTYUSAGE)))
+@nospecializeinfer addusage(totals, @nospecialize(event::Union{FinalResponse,ToolRequests})) = addtokens(totals, getfield(event, :usage))
+addtokens(totals, usage) = NamedTuple{keys(EMPTYUSAGE)}(map(name -> totals[name] + get(usage, name, 0), keys(EMPTYUSAGE)))
 
 @nospecializeinfer usage(@nospecialize(request)) = meter(getfield(request, :history), getfield(request, :prices))
 
@@ -18,17 +18,17 @@ addusage(totals, event::Union{FinalResponse,ToolRequests}) =
     (; totals..., cost=prices === nothing ? amount : cost(prices, totals))
 end
 
-responseusage(event) = responseusage(event, event.native)
-responseusage(event, native) = (; cache_write=0, usd=nothing, model_id=nothing, context_window=nothing)
-responseusage(event, native::NamedTuple) = responseusage(event, native, Val(get(native, :protocol, nothing)))
-function responseusage(event, native, ::Val{:chatgpt})
+@nospecializeinfer responseusage(@nospecialize(event)) = nativeusage(getfield(event, :native))
+nativeusage(native) = (; cache_write=0, usd=nothing, model_id=nothing, context_window=nothing)
+nativeusage(native::NamedTuple) = nativeusage(native, Val(get(native, :protocol, nothing)))
+function nativeusage(native, ::Val{:chatgpt})
     block = first(native.blocks)
     reported = get(block, :usage, (;))
     (; cache_write=get(reported, :cacheWrite, 0), usd=rate(get(asobject(get(reported, :cost, nothing)), :total, nothing)),
         model_id=get(native, :model_id, get(block, :model, nothing)), context_window=get(native, :context_window, nothing))
 end
 
-function responseusage(event, native, protocol)
+function nativeusage(native, protocol)
     cache_write = get(native, :cache_write, 0)
     model_id = get(native, :model_id, nothing)
     reported = rate(get(native, :usd, nothing))

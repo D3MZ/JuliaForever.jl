@@ -26,23 +26,32 @@ function transcript(session)
     end
     for (index, event) in enumerate(events(session))
         if event isa ToolRequests
-            isempty(event.content) || line(event.content, :assistant)
-            rows[index] = (length(lines) + 1):(length(lines) + length(event.calls))
-            for call in event.calls
-                line(string(call.name), :card)
+            content = getfield(event, :content)
+            isempty(content) || line(content, :assistant)
+            calls = getfield(event, :calls)
+            rows[index] = (length(lines) + 1):(length(lines) + length(calls))
+            for i in 1:length(calls)
+                call = getfield(calls, i)
+                id = getfield(call, :id)
+                line(string(getfield(call, :name)), :card)
                 row = length(lines)
                 isempty(group) && (groups[row] = group)
                 push!(group, row)
-                cards[row] = ToolCard((session.id, index, call.id), call, nothing)
-                pending[call.id] = row
+                cards[row] = ToolCard((session.id, index, id), call, nothing)
+                pending[id] = row
             end
         elseif event isa ToolsCompleted
-            for result in Iterators.filter(result -> haskey(pending, result.id), event.results)
-                row = pop!(pending, result.id)
-                card = cards[row]
-                cards[row] = ToolCard(card.key, card.call, result)
+            results = getfield(event, :results)
+            for i in 1:length(results)
+                result = getfield(results, i)
+                id = getfield(result, :id)
+                if haskey(pending, id)
+                    row = pop!(pending, id)
+                    card = cards[row]
+                    cards[row] = ToolCard(card.key, card.call, result)
+                end
             end
-            isempty(event.results) || line("", :tool_gap)
+            isempty(results) || line("", :tool_gap)
         elseif event isa UserMessage
             group = Int[]
             empty!(pending)
@@ -60,7 +69,7 @@ function transcript(session)
             line(join(eventparts(event), ": "), :muted)
         end
     end
-    (; lines, styles, cards, groups, rows, assets=collect(Asset, visualassets(session)))
+    (; lines, styles, cards, groups, rows, assets=visualassets(session))
 end
 
 groupkey(snapshot, row) = GroupKey(snapshot.cards[row].key)
@@ -87,7 +96,7 @@ iscode(call::ToolCall) = call.name === :julia && call.arguments isa NamedTuple &
 payload(card::ToolCard) = iscode(card.call) ? card.call.arguments.code : tooloutput(card.call.arguments)
 resulttext(result::ToolResult) = "$(result.id) = $(tooloutput(result.value))"
 
-cardlabel(snapshot, card) = get(() -> string(card.call.name), snapshot.labels, card.key)
+cardlabel(snapshot, card) = get(() -> string(getfield(card.call, :name)), snapshot.labels, card.key)
 cardtext(snapshot, card) = (card.result === nothing ? "· " : "• ") * cardlabel(snapshot, card)
 
 function grouplabel(snapshot, rows)

@@ -85,9 +85,32 @@ function visual(::Val{:gallery}, value)
     Gallery(title, GalleryImage[galleryimage(row) for row in value["images"]])
 end
 
-visualassets(session::Session) = Iterators.flatmap(visualassets, events(session))
+function visualassets(session::Session)
+    assets = Asset[]
+    for event in events(session)
+        if event isa ToolsCompleted
+            images!(assets, getfield(event, :results))
+        elseif event isa Union{UserMessage,Followup}
+            append!(assets, visualassets(event))
+        end
+    end
+    assets
+end
+
+# Journal batches have a different tuple type for every combination of tool results.
+@nospecializeinfer function images!(assets, @nospecialize(results::Tuple))
+    for i in 1:length(results)
+        result = getfield(results, i)
+        value = getfield(getfield(result, :value), :preview)
+        if value isa Union{Asset,ImagePage,ShellImage}
+            append!(assets, visualassets(value))
+        end
+    end
+    assets
+end
+
 visualassets(event) = Iterators.filter(isimage, attachments(event))
-visualassets(event::ToolsCompleted) = Iterators.flatten(visualassets(result.value.preview) for result in event.results)
+@nospecializeinfer visualassets(@nospecialize(event::ToolsCompleted)) = images!(Asset[], getfield(event, :results))
 visualassets(asset::Asset) = isimage(asset) ? (asset,) : ()
 visualassets(page::ImagePage) = visualassets(page.data)
 visualassets(result::ShellImage) = Iterators.flatten(visualassets(page) for page in imagepages(result))
