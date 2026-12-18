@@ -1,0 +1,6 @@
+trials = 10
+probe = "ζabcdefghijklmnopqrstuvwx"
+active_turns = 128
+inactive_mib = 128
+launch_ms = 300
+regression_percent = 10

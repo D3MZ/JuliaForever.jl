@@ -1,21 +1,16 @@
 # Julia Forever
 
 [![CI](https://github.com/D3MZ/JuliaForever.jl/actions/workflows/ci.yml/badge.svg)](https://github.com/D3MZ/JuliaForever.jl/actions/workflows/ci.yml)
+[![Usability](https://github.com/D3MZ/JuliaForever.jl/actions/workflows/benchmark.yml/badge.svg?branch=main)](https://github.com/D3MZ/JuliaForever.jl/actions/workflows/benchmark.yml)
 [![Julia source tokens](https://raw.githubusercontent.com/D3MZ/JuliaForever.jl/refs/heads/generated/source-tokens/source-tokens.svg)](https://github.com/D3MZ/JuliaForever.jl/actions/workflows/source-tokens.yml)
 
 A [Cordis.jl](https://github.com/D3MZ/Cordis.jl)-backed Julia agent harness with event histories, threaded runs, and built-in terminal and web interfaces. Its plugin design draws on [information hiding](https://en.wikipedia.org/wiki/Information_hiding) and [axiomatic design](https://en.wikipedia.org/wiki/Axiomatic_design). Requires Julia 1.14.0-beta2 or later.
 
 One agent per prompt. Agents run concurrently in the same chat and can look up other prompts and finished replies with `messages`.
 
-<!-- harness-benchmark:start -->
-| Agent | Commit | Cold start | First TUI paint | Session RSS |
-|---|---|---:|---:|---:|
-| **[Julia Forever](https://github.com/D3MZ/JuliaForever.jl/actions/runs/49713127087 "Benchmark run")** | [`94cdc32`](https://github.com/D3MZ/JuliaForever.jl/commit/94cdc321743d3e0d6027d6d6c70f293b59644ff4) | 338.21 ms | 519.88 ms | 493.12 MiB |
-| [Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) | [`23b38e6`](https://github.com/earendil-works/pi/commit/23b38e60d3506a7fefc2b31db65e680f4d7a8350) | 184.68 ms | 345.99 ms | 136.29 MiB |
-| [DSH](https://www.npmjs.com/package/@deepseek-ai/dsh) | [`3c8592f`](https://github.com/deepseek-ai/deepseek-harness/commit/3c8592f5417a5cb74e52832ac656260f3a3b58ee) / [`6c1aaa8`](https://github.com/ccch1mneyyy/dsh-TUI/commit/6c1aaa8a280df5fa3b11d00245ea40f2767076a5) | 77.12 ms | 2,327.44 ms | 343.97 MiB |
-| [Claude Code](https://www.npmjs.com/package/@anthropic-ai/claude-code) | [`074abf5`](https://github.com/anthropics/claude-code/commit/074abf576a58922e3430bad3def0553dec5e4ae6) | 7.70 ms | 91.02 ms | 142.90 MiB |
-| [Codex](https://www.npmjs.com/package/@openai/codex) | [`1009efd`](https://github.com/openai/codex/commit/1009efd55b938f3e7c7e04d2ca19e4e54b2d389d) | 5.29 ms | 275.27 ms | 205.44 MiB |
-<!-- harness-benchmark:end -->
+[Usability budget](scripts/benchmark/usability.toml): first visible key ≤300 ms with the intro enabled, p95 input echo ≤1 frame, and ≤10% regression in first key or restored notebook readiness. CI reports startup RSS with and without 128 MiB of inactive history.
+
+Memory target: $M = M_{\mathrm{startup}} + O(V + A + W)$ for visible conversation content, active agents and the retained Julia workspace. CI checks how inactive history affects startup RSS.
 
 ### Task benchmark: GPT-6 Luna Max
 
