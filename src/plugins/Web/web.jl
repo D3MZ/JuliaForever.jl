@@ -54,6 +54,7 @@ struct Web{F,E,S,C,U,T,P,I}
     incidents::I
     feed::WebFeed
     projections::Dict{Symbol,NamedTuple}
+    titles::Dict{String,String}
     notebook::Notebook
     settings::WebSettings
     logins::Lockable{Dict{Tuple{String,UUID},Login},ReentrantLock}
@@ -68,7 +69,7 @@ webcatalogue() = (components=(), generation=0)
 function Web(submit; events=nothing, snapshot=websnapshot, catalogue=webcatalogue, configure=nothing, targeted=nothing, service=Returns(nothing), on_incident=nothing, settings=WebSettings(), notebook=Notebook())
     fallback = (; voice=(open, session, client) -> open(), submit=(session, text) -> submit(text), snapshot=session -> snapshot(), asset=(session, id) -> nothing, exists=Returns(true), chat=identity)
     scoped = merge(fallback, something(targeted, (;)))
-    Web(submit, events, snapshot, catalogue, configure, scoped, service, on_incident, WebFeed(), Dict{Symbol,NamedTuple}(), notebook, settings, Lockable(Dict{Tuple{String,UUID},Login}()), notebook.condition, uuid4())
+    Web(submit, events, snapshot, catalogue, configure, scoped, service, on_incident, WebFeed(), Dict{Symbol,NamedTuple}(), Dict{String,String}(), notebook, settings, Lockable(Dict{Tuple{String,UUID},Login}()), notebook.condition, uuid4())
 end
 
 function webappend(interface, event, source=nothing)
@@ -169,8 +170,12 @@ end
 function websnapshot(interface, selected="", revision=nothing, offset=0)
     render = !isnothing(revision)
     # The lazy conversations, edits and projections must share a cursor.
-    snapshot, active, projections, cursor, page = lock(interface.condition) do
-        source = isempty(selected) ? interface.snapshot() : interface.targeted.snapshot(Symbol(selected))
+    snapshot, active, projections, titles, cursor, page = lock(interface.condition) do
+        source = if render && haskey(interface.targeted, :render)
+            interface.targeted.render(isempty(selected) ? nothing : Symbol(selected))
+        else
+            isempty(selected) ? interface.snapshot() : interface.targeted.snapshot(Symbol(selected))
+        end
         id = isempty(selected) ? source.active : selected
         edits = if render
             signals = [event for event in replay(interface.feed, offset) if event.kind in ("status", "navigate")]
@@ -178,14 +183,25 @@ function websnapshot(interface, selected="", revision=nothing, offset=0)
         else
             (;)
         end
-        source, id, webprojections(interface.projections), interface.feed.sequence, edits
+        source, id, webprojections(interface.projections), copy(interface.titles), interface.feed.sequence, edits
     end
     sources = Dict{String,NamedTuple}(session.id => session for session in snapshot.sessions)
     for (id, view) in projections
         id === view.chat && get!(() -> webslot(projections, view), sources, string(id))
     end
-    sessions = map(session -> webmergeprojection(projections, session, render), sort!(collect(values(sources)); by=session -> session.id))
+    sessions = map(sort!(collect(values(sources)); by=session -> session.id)) do session
+        if render && session.id != active && haskey(titles, session.id)
+            merge(session, (; title=titles[session.id]))
+        else
+            webmergeprojection(projections, session, render)
+        end
+    end
     haskey(sources, active) || (active = isempty(sessions) ? snapshot.active : first(sessions).id)
+    lock(interface.condition) do
+        for session in sessions
+            session.title != session.id && (interface.titles[session.id] = session.title)
+        end
+    end
     merge(snapshot, interface.catalogue(), (; active, sessions, cursor), page)
 end
 
@@ -310,7 +326,7 @@ function webchanges(interface, selected, events, revision, turns)
         drafts = Dict(id => draft for id in ids for draft in (projections[Symbol(id)].streaming,) if richstream(draft))
         page = pagechanges(interface, selected, revision)
         (id, cursor) -> webdeltaview(id, cursor, text, drafts, page)
-    elseif turns && haskey(interface.targeted, :workspace) && all(event -> isturn(event, selected), events)
+    elseif turns && haskey(interface.targeted, :host) && all(event -> isturn(event, selected), events)
         turnchanges(interface, selected, events, revision)
     end
 end
@@ -354,12 +370,14 @@ end
 
 function webroute(interface, request)
     path = split(webpath(request), '/'; keepempty=false)
-    route = Symbol(get(path, 1, "index"))
+    name = get(path, 1, "index")
+    static = request.method == "GET" && length(path) == 1 && haskey(WEBASSETS, name) && name != "index.html"
+    route = static ? :request : Symbol(name)
     area = webarea(route)
     waiting = startswith(request.target, "/login/wait/") || area in (:events, :view) && occursin("wait=true", request.target)
     started = time_ns()
     response = ScopedValues.with(WEB_CLIENT => webclient(HTTP.header(request, "X-JF-Client", ""))) do
-        respond(interface, Val(Symbol(request.method)), Val(route), request, path)
+        static ? webasset(name, request) : respond(interface, Val(Symbol(request.method)), Val(route), request, path)
     end
     waiting || observeweb!(interface.incidents, area, response, time_ns() - started)
     response

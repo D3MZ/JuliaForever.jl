@@ -62,11 +62,17 @@ function webcomposer(agent)
     (; model=selection, assets=get(agent.plugins, :assets, nothing) isa Assets)
 end
 
-function webstate(controller::ComponentController, selected=nothing)
+function webstate(controller::ComponentController, selected=nothing; sidebar=false)
     state = hoststate(controller.host)
-    sessions = (webconversation(state, session) for session in conversations(state))
+    active = target(state, selected)
+    sessions = (sidebar && id !== active ? websummary(state, id) : webconversation(state, state.sessions[id]) for id in chatids(state))
     agent = state.agent
-    (; active=string(target(state, selected)), sessions, grouped=activitygrouped(Symbol(agent.settings.terminal.activity_style)), webcomposer(agent)..., tools=toolcatalog(agent.capabilities), screen=get(agent.plugins, :screen, nothing) isa Screen)
+    (; active=string(active), sessions, grouped=activitygrouped(Symbol(agent.settings.terminal.activity_style)), webcomposer(agent)..., tools=toolcatalog(agent.capabilities), screen=get(agent.plugins, :screen, nothing) isa Screen)
+end
+
+function websummary(state, chat)
+    running = any(id -> owner(state, id) === chat && !isempty(pending(state, id)), keys(state.runs))
+    merge(emptywebsession(string(chat)), (; status=running ? "Running" : "Ready"))
 end
 
 function webslot(state, session, workspace)
@@ -136,7 +142,9 @@ function turnchanges(interface, selected, events, revision)
         started = Set(Symbol(event.session) for event in events if event.kind == "started" && event.session == event.run)
         page = pagechanges(interface, selected, revision)
         running = interface.projections[chat].running
-        title = webtitle(SessionEvents(threadhistory(state, firstevent.id)), selected)
+        title = get!(interface.titles, selected) do
+            webtitle(SessionEvents(threadhistory(state, firstevent.id)), selected)
+        end
         workspace = scenes(root)
         panels = scene(workspace, chat).panels
         turns = [(; view, display=scene(workspace, view.session)) for view in views]
@@ -209,6 +217,7 @@ function serveweb(harness::Host; controller=ComponentController(harness), events
     send = (session, payload) -> submit(harness, session, payload, Val(:web))
     voice = (open, session, client) -> withvoice(open, harness, session, client, agent -> webagent(agent, harness, session))
     targeted = (; host=harness, voice, submit=send, snapshot=session -> webstate(controller, session),
+        render=session -> webstate(controller, session; sidebar=true),
         asset=(session, id) -> webfindasset(harness, session, id), exists=session -> haskey(hoststate(harness).sessions, session), chat=session -> owner(harness, session))
     adapter = hoststate(harness).agent.plugins.web
     service = name -> webservice(harness, Val(name))
