@@ -18,8 +18,9 @@ struct Manuscript
     ids::Set{UUID}
 end
 
+notebookpath(journal, session) = storage(journal, "notebook-$(bytes2hex(sha256(session))).jsonl")
 function Manuscript(journal, session)
-    path = journal === nothing ? nothing : storage(journal, "notebook-$(bytes2hex(sha256(session))).jsonl")
+    path = journal === nothing ? nothing : notebookpath(journal, session)
     edits = path !== nothing && isfile(path) ? [JSON.parse(line, Inscription) for line in eachline(path)] : Inscription[]
     Manuscript(path, edits, Set(edit.id for edit in edits))
 end

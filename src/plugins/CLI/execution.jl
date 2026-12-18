@@ -1,8 +1,23 @@
 const CLI_USAGE = """
 jf exec [--json] [OPTIONS] [--] [PROMPT...]   Print the final answer or stream JSONL events. Omit PROMPT or use - for stdin.
 jf rpc [OPTIONS]                              Read JSONL commands on stdin. Run jf rpc --help for the protocol.
+jf delete terminal|web NAME                   Delete a chat and its unshared assets while JF is closed.
 Options: --session ID (start or continue; otherwise fresh), --provider ID, --model ID, --thinking LEVEL.
 Aliases for exec: -p, --print."""
+
+function appcommand(::Val{:delete}, arguments::Tuple{AbstractString,AbstractString})
+    interface, name = arguments
+    namespace = (; terminal="", web="web")[Symbol(interface)]
+    host = apphost(; namespace, repair=nothing)
+    try
+        state = hoststate(host)
+        chat = only(session for session in conversations(state) if session.id === Symbol(name))
+        delete!(state.agent.journal, state.agent.plugins.assets, chat)
+    finally
+        close(host)
+    end
+    0
+end
 
 appcommand(::Union{Val{Symbol("-p")},Val{Symbol("--print")}}, args) = appcommand(Val(:exec), args)
 
@@ -40,8 +55,8 @@ function headless(mode, arguments, id, env)
     end
 end
 
-function clihost(id; root=pwd(), options...)
-    apphost(; session=id, root, directory=joinpath(root, ".juliaforever", "cli"), options...)
+function clihost(id; options...)
+    apphost(; session=id, namespace="cli", options...)
 end
 
 function execute!(rpc, mode::Union{Val{:exec},Val{:json}}, arguments, input, output)

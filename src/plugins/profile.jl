@@ -1,4 +1,24 @@
-function baseplugins(; root=pwd(), directory=joinpath(root, ".juliaforever"))
+function projectstorage(root, env=ENV, settings=DEFAULTS)
+    home = get(env, "XDG_DATA_HOME", joinpath(homedir(), ".local", "share"))
+    storage = mergesettings(DEFAULTS.storage, get(settings, :storage, (;)))
+    projects = joinpath(home, expanduser(storage.projects))
+    workspace = realpath(root)
+    path = joinpath(projects, bytes2hex(sha256(workspace)))
+    if !isdir(path)
+        mkpath(projects; mode=0o700)
+        mkpidlock(path * ".pid") do
+            legacy = joinpath(workspace, ".juliaforever")
+            if isdir(legacy) && !islink(legacy)
+                mv(legacy, path)
+                chmod(path, 0o700)
+            end
+            mkpath(path; mode=0o700)
+        end
+    end
+    path
+end
+
+function baseplugins(; root=pwd(), directory=projectstorage(root))
     instantiateplugins(DEFAULTENTRIES, (; root, directory))
 end
 
@@ -20,7 +40,7 @@ codexenabled(settings, enabled::Bool) = enabled
 codexenabled(settings, mode::AbstractString) = codexenabled(settings, Val(Symbol(mode)))
 codexenabled(settings, ::Val{:auto}) = Val(settings.model.protocol) isa Codex || Sys.which("codex") !== nothing
 
-function composeagent(plugins, values; env=ENV, root=pwd(), directory=joinpath(root, ".juliaforever"), pluginbase=root, registry=PluginRegistry())
+function composeagent(plugins, values; env=ENV, root=pwd(), directory=projectstorage(root, env, values), pluginbase=root, registry=PluginRegistry())
     selection = get(values, :plugins, (;))
     sources = discoverplugins(registry.loader, get(selection, :roots, ()), pluginbase, (; root, directory, env))
     entries = map(source -> declaration(registry.loader, registry.loader.cache, source), sources)
@@ -55,7 +75,7 @@ end
 
 defaultsettings(env=ENV) = resolvesettings(mergesettings(basesettings(env), environmentsettings(env)))
 
-function Agent(; env=ENV, plugins=baseplugins(), settings=defaultsettings(env), registry=PluginRegistry(), entries=get(settings, :pluginentries, (;)))
+function Agent(; env=ENV, settings=defaultsettings(env), plugins=baseplugins(; directory=projectstorage(pwd(), env, settings)), registry=PluginRegistry(), entries=get(settings, :pluginentries, (;)))
     services = searchservices(settings.web_search.services, env)
     pluginentries = merge(services, entries)
     plugins = merge(instantiateplugins(services, (; env)), plugins)
@@ -63,8 +83,7 @@ function Agent(; env=ENV, plugins=baseplugins(), settings=defaultsettings(env), 
     haskey(settings, :plugins) ? configure!(registry, plugins, settings) : Agent(plugins, settings)
 end
 
-function Agent(path::AbstractString; root=pwd(), directory=joinpath(root, ".juliaforever"), plugins=baseplugins(; root, directory), overrides=(;))
-    profile = loadsettings(path)
+function Agent(path::AbstractString; root=pwd(), overrides=(;), profile=loadsettings(path), directory=projectstorage(root, ENV, mergesettings(profile, overrides)), plugins=baseplugins(; root, directory))
     values = plugins.settings((defaults=mergesettings(basesettings(ENV), environmentsettings(ENV)), profile, overrides))
     composeagent(plugins, values; root, directory, pluginbase=dirname(abspath(path)))
 end

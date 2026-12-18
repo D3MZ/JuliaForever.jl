@@ -14,7 +14,7 @@ end
 
 struct GalleryImage
     asset::UUID
-    caption::String
+    caption::Union{Nothing,String}
     alt::String
     source::Union{Nothing,VisualSource}
 end
@@ -76,12 +76,12 @@ end
 
 barvalue(value, unit) = string(value, isempty(unit) || startswith(unit, '%') ? "" : " ", unit)
 
-galleryimage(row) = GalleryImage(UUID(row["asset"]), sanitize(row["caption"]), sanitize(row["alt"]), visualsource(get(row, "source", nothing)))
-gallerytitle(::Nothing) = nothing
-gallerytitle(title) = sanitize(title)
+galleryimage(row) = GalleryImage(UUID(row["asset"]), gallerytext(get(row, "caption", nothing)), sanitize(row["alt"]), visualsource(get(row, "source", nothing)))
+gallerytext(::Nothing) = nothing
+gallerytext(text) = sanitize(text)
 
 function visual(::Val{:gallery}, value)
-    title = gallerytitle(get(value, "title", nothing))
+    title = gallerytext(get(value, "title", nothing))
     Gallery(title, GalleryImage[galleryimage(row) for row in value["images"]])
 end
 

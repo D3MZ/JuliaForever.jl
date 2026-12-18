@@ -27,6 +27,34 @@ function registerchat!(desk, chat, options)
     options
 end
 
+references(value) = visualassets(value)
+references(asset::Asset) = (asset,)
+references(event::Union{UserMessage,Followup}) = attachments(event)
+references(event::ToolsCompleted) = Iterators.flatmap(references, event.results)
+references(event::ActionResult{<:ToolExecution}) = references(event.value.result)
+references(result::ToolResult) = references(result.value.preview)
+references(session::Session) = Iterators.flatmap(references, events(session))
+
+# Only collect files owned by the removed chat. Forks can share the same asset IDs.
+function Base.delete!(journal::Journal, assets::Assets, chat::Session)
+    removed = Set(slots(chat))
+    files = Dict(asset.id => asset for id in removed for asset in references(Session(journal, id)))
+    for id in setdiff(journal(:list, nothing), removed)
+        for asset in references(Session(journal, id))
+            delete!(files, asset.id)
+        end
+    end
+    desk = Desk(journal)
+    save!(desk.path, delete!(desk.chats, string(chat.id)))
+    rm(notebookpath(journal, string(chat.id)); force=true)
+    for id in removed
+        rm(journalpath(journal, id))
+        lock(tails -> delete!(tails, id), journal.tails)
+    end
+    foreach(asset -> rm(pathofasset(assets, asset)), values(files))
+    journal
+end
+
 restore(journal, chat::Session) = (restore(journal(:load, id)) for id in messageids(chat))
 
 function restore(journal::Journal, chat::Session)
@@ -66,9 +94,8 @@ events(state, event::Event) = (event,)
 events(state, ref::MessageRef) = events(state.sessions[ref.id])
 slots(session::Session) = Iterators.flatten(((session.id,), messageids(session)))
 slots(view::NamedTuple) = Iterators.flatten(((view.session,), view.turns))
-visible(session::Session) = visible(session, latest(event -> event isa MessageRef, session.history))
-visible(session::Session, ::Nothing) = session
-visible(session::Session, ::MessageRef) = Session(session.id, History(filter(event -> !(event isa MessageRef), session.history)))
+ischatentry(event) = event isa Union{MessageRef,ScreenEvent}
+visible(session::Session) = any(ischatentry, session.history) ? Session(session.id, History(filter(!ischatentry, session.history))) : session
 
 iscontext(::MessageRef) = false
 isreceipt(::MessageRef) = true
@@ -179,15 +206,13 @@ function snapshots!(host, chat, turns)
     end
 end
 
-fork!(turns, state, event::Event) = event
-function fork!(turns, state, ref::MessageRef)
-    turn = fork(state.sessions[ref.id], Symbol(uuid4()))
-    push!(turns, turn)
-    MessageRef(turn.id)
-end
+fork(event::Event, ids) = event
+fork(ref::MessageRef, ids) = MessageRef(ids[ref.id])
 
 function fork!(turns, state, source::Session)
-    chat = Session(source.id, History(collect(Event, fork!(turns, state, event) for event in events(source))))
+    ids = Dict(id => Symbol(uuid4()) for id in messageids(source))
+    append!(turns, (fork(state.sessions[id], ids[id]) for id in messageids(source)))
+    chat = Session(source.id, History(collect(Event, fork(event, ids) for event in events(source))))
     for slot in Iterators.flatten((turns, (chat,)))
         state.agent.journal(:append, Commit(slot.id, Session(slot.id), Tuple(slot.history)))
     end

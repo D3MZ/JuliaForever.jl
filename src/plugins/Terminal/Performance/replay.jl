@@ -55,7 +55,7 @@ end
 
 function replayintro(staged::Bool, size, fps)
     mktempdir() do root
-        load = () -> apphost(; path=nothing, root, repair=nothing, saved=(web=(enabled=false,), codex=(enabled=false,)))
+        load = () -> apphost(; path=nothing, root, directory=root, repair=nothing, saved=(web=(enabled=false,), codex=(enabled=false,)))
         replayintro(load, IntroSettings(; boot_after_animation=staged), size, fps)
     end
 end

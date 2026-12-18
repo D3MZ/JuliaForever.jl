@@ -128,7 +128,7 @@ end
 journaloperation(journal::AbstractJournal, ::Val{:load}, id::Symbol) = checkpoint(journalcheckpoint(journal, id))
 
 function journaloperation(journal::Journal, ::Val{:list}, _)
-    records = (open(stream -> collect(journalentries(stream, JournalRecord)), joinpath(journal.directory, file), "r") for file in readdir(journal.directory) if endswith(file, ".jls"))
+    records = (open(stream -> collect(journalentries(stream, JournalRecord)), joinpath(journal.directory, file), "r") for file in readdir(journal.directory) if occursin(r"^[0-9a-f]{64}\.jls$", file))
     Tuple(read(journal.objects, object).session for entries in records for object in Iterators.take(Iterators.reverse(entries), 1))
 end
 

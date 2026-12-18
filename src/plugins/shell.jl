@@ -36,6 +36,7 @@ Base.success(output::ShellImage) = success(output.output)
 function (shell::ShellTools)(request)
     settings = request.run.agent.settings.shell
     command = Cmd(Cmd([settings.executable, "-c", request.arguments.command]); dir=shell.root)
+    command = addenv(command, "JF_SCRATCH" => SCRATCH[])
     timeout = something(request.arguments.timeout, settings.timeout_seconds)
     paths = isnothing(request.arguments.images) ? request.arguments.image : request.arguments.images
     preview(capture(command, settings, timeout), shell, paths, request)
@@ -63,7 +64,7 @@ preview(output::ShellOutput, shell, paths::AbstractVector, request) = previews(o
 function imagefile(shell, path, request)
     settings = request.run.agent.settings.read
     files = FileTools(shell.root)
-    target = readpath(files, path)
+    target = readpath(files, replace(path, r"^\$JF_SCRATCH/" => SCRATCH[] * "/"))
     files(Val(:read); path=target, limit=0, settings, assets=assetsource(get(request.run.agent.plugins, :assets, nothing)))
 end
 

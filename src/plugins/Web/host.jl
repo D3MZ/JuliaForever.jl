@@ -62,9 +62,9 @@ function webcomposer(agent)
     (; model=selection, assets=get(agent.plugins, :assets, nothing) isa Assets)
 end
 
-function webstate(controller::ComponentController, selected=nothing; workspace=nothing)
+function webstate(controller::ComponentController, selected=nothing)
     state = hoststate(controller.host)
-    sessions = (webconversation(state, session, workspace) for session in conversations(state))
+    sessions = (webconversation(state, session) for session in conversations(state))
     agent = state.agent
     (; active=string(target(state, selected)), sessions, grouped=activitygrouped(Symbol(agent.settings.terminal.activity_style)), webcomposer(agent)..., tools=toolcatalog(agent.capabilities), screen=get(agent.plugins, :screen, nothing) isa Screen)
 end
@@ -76,7 +76,7 @@ function webslot(state, session, workspace)
     ids = [string(run.id) for run in active]
     id, entries = jsonview(session)
     files = Dict(index => attached for (index, event) in enumerate(events(session)) for attached in (attachments(event),) if !isempty(attached))
-    display = workspace === nothing ? nothing : scene(workspace, session.id)
+    display = scene(workspace, session.id)
     (; id, title=webtitle(entries, id), events=entries, files, display, status=sessionstatus(handle), run=sessionrun(handle), pending=ids, usage=usage(state.agent, session.history))
 end
 
@@ -105,7 +105,8 @@ function webtargets(turns, peers)
     collect(Iterators.flatten((threads, computers, messages)))
 end
 
-function webconversation(state, session, workspace)
+function webconversation(state, session)
+    workspace = scenes(session)
     view = webslot(state, session, workspace)
     prompts = messages(state, session)
     turns = [merge(webslot(state, message, workspace), (; threads=webthreads(state, message, workspace))) for message in prompts]
@@ -136,7 +137,7 @@ function turnchanges(interface, selected, events, revision)
         page = pagechanges(interface, selected, revision)
         running = interface.projections[chat].running
         title = webtitle(SessionEvents(state.sessions[firstevent.id]), selected)
-        workspace = interface.targeted.workspace
+        workspace = scenes(root)
         panels = scene(workspace, chat).panels
         turns = [(; view, display=scene(workspace, view.session)) for view in views]
         function render(active, cursor)
@@ -163,30 +164,34 @@ function turnchanges(interface, selected, events, revision)
     end
 end
 
-dispatchcommand(host, selected, action, argument, workspace::WebWorkspace, signal) = dispatchcommand(host, selected, action, argument)
-dispatchcommand(host, selected, ::Val{:submit}, text, workspace::WebWorkspace, signal) = webprompt(host, selected, text, workspace, signal)
-submit(host::Host, selected, message::AttachedMessage, workspace::WebWorkspace, signal) = webprompt(host, selected, message, workspace, signal)
+dispatchcommand(host, selected, action, argument, ::Val{:web}) = dispatchcommand(host, selected, action, argument)
+dispatchcommand(host, selected, ::Val{:submit}, text, ::Val{:web}) = webprompt(host, selected, text)
+submit(host::Host, selected, message::AttachedMessage, ::Val{:web}) = webprompt(host, selected, message)
 
 websubmission(interface, reply::ThreadReply) = (; session=string(reply.id), run=webtrack(interface, reply.input))
 
-function webprompt(host, selected, message, workspace, signal)
+function webprompt(host, selected, message)
     session = target(hoststate(host), selected)
-    adapt = agent -> webagent(agent, workspace, session, signal)
+    adapt = agent -> webagent(agent, host, session)
     dispatchprompt(host, session, ChatMessage(UserMessage(message)), adapt, WEB_CLIENT[])
 end
 
-function dispatchcommand(host, selected, ::Val{Symbol("reset-ui")}, argument, workspace::WebWorkspace, signal)
-    state = hoststate(host)
-    session = state.sessions[target(state, selected)]
-    reset!(workspace, session.id, messageids(session))
-    signal(session.id)
+function dispatchcommand(host, selected, ::Val{Symbol("reset-ui")}, argument, ::Val{:web})
+    chat = lock(host.state) do value
+        state = value[]
+        session = state.sessions[target(state, selected)]
+        record!(value, session, ScreenReset())
+        session.id
+    end
+    publishhost!(host, Notice(chat, :display, :workspace, nothing))
     "Workspace reset."
 end
 
-function webfindasset(harness, workspace, id, uuid)
+function webfindasset(harness, id, uuid)
     state = hoststate(harness)
     session = get(state.sessions, id, Session(id))
-    assets = Iterators.flatten(Iterators.flatten((visualassets(state.sessions[slot]), attachments(state.sessions[slot]), outputassets(scene(workspace, slot))) for slot in slots(session) if haskey(state.sessions, slot)))
+    files = Iterators.flatten(Iterators.flatten((visualassets(state.sessions[slot]), attachments(state.sessions[slot]))) for slot in slots(session) if haskey(state.sessions, slot))
+    assets = Iterators.flatten((files, Iterators.flatmap(outputassets, values(scenes(session)))))
     found = Iterators.filter(asset -> asset.id == uuid, assets)
     firstitem = iterate(found)
     firstitem === nothing ? nothing : first(firstitem)
@@ -199,17 +204,15 @@ webservice(harness, ::Val{:theme}) = palette(hoststate(harness).agent.settings)
 function serveweb(harness::Host; controller=ComponentController(harness), events=nothing, options...)
     activity!(harness)
     stream = events === nothing ? subscribe(harness) : events
-    workspace = WebWorkspace()
-    signal = session -> publishhost!(harness, Notice(session, :display, :workspace, nothing))
-    send = (session, payload) -> submit(harness, session, payload, workspace, signal)
-    voice = (open, session, client) -> withvoice(open, harness, session, client, agent -> webagent(agent, workspace, session, signal))
-    targeted = (; host=harness, workspace, voice, submit=send, snapshot=session -> webstate(controller, session; workspace),
-        asset=(session, id) -> webfindasset(harness, workspace, session, id), exists=session -> haskey(hoststate(harness).sessions, session), chat=session -> owner(harness, session))
+    send = (session, payload) -> submit(harness, session, payload, Val(:web))
+    voice = (open, session, client) -> withvoice(open, harness, session, client, agent -> webagent(agent, harness, session))
+    targeted = (; host=harness, voice, submit=send, snapshot=session -> webstate(controller, session),
+        asset=(session, id) -> webfindasset(harness, session, id), exists=session -> haskey(hoststate(harness).sessions, session), chat=session -> owner(harness, session))
     adapter = hoststate(harness).agent.plugins.web
     service = name -> webservice(harness, Val(name))
     monitoring = adapter === serveweb ? (; on_incident=repairsink(harness), settings=settings(harness).web, notebook=service(:notebook)) : (;)
     server = withincidents(repairsink(harness)) do
-        Base.invokelatest(adapter, Fix1(send, nothing); events=stream, snapshot=() -> webstate(controller; workspace), catalogue=() -> componentcatalog(controller), configure=(name, enabled) -> setcomponent!(controller, name, enabled), targeted, service, monitoring..., options...)
+        Base.invokelatest(adapter, Fix1(send, nothing); events=stream, snapshot=() -> webstate(controller), catalogue=() -> componentcatalog(controller), configure=(name, enabled) -> setcomponent!(controller, name, enabled), targeted, service, monitoring..., options...)
     end
     Threads.@spawn begin
         wait(server)

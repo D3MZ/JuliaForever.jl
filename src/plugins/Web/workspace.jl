@@ -9,41 +9,60 @@ const BrowserOutput = Union{ScreenOutput{String},ScreenOutput{Asset}}
 
 const WebScene = Scene{BrowserOutput,BrowserOutput}
 
-struct WebWorkspace
-    scenes::Lockable{Dict{Symbol,WebScene},ReentrantLock}
+struct WebScreen{H,A} <: AbstractDisplay
+    host::H
+    chat::Symbol
+    session::Symbol
+    generation::Int
+    anchor::Int
+    assets::A
 end
-WebWorkspace() = WebWorkspace(Lockable(Dict{Symbol,WebScene}()))
 
-scene(workspace, session) = lock(scenes -> copy(get(WebScene, scenes, session)), workspace.scenes)
+fork(change::ScreenChange, ids) = ScreenChange(fork(change.value, ids))
+fork(output::ScreenOutput, ids) = ScreenOutput(output.id, get(ids, output.session, output.session), output.anchor, output.content)
+fork(panel::Pair{Symbol,<:ScreenOutput}, ids) = first(panel) => fork(last(panel), ids)
+fork(panel::Pair{Symbol,Nothing}, ids) = panel
 
-function reset!(workspace::WebWorkspace, session, messages)
-    lock(workspace.scenes) do scenes
-        delete!(scenes, session)
-        foreach(id -> delete!(scenes, id), messages)
+references(output::ScreenOutput) = references(output.content)
+references(change::ScreenChange) = references(change.value)
+references(panel::Pair{Symbol}) = references(last(panel))
+
+generation(chat::Session) = something(findlast(event -> event isa ScreenReset, chat.history), 0)
+sceneslot(chat, output::ScreenOutput) = output.session
+sceneslot(chat, ::Pair) = chat.id
+scene(workspace, session) = get(WebScene, workspace, session)
+
+function scenes(chat::Session)
+    workspace = Dict{Symbol,WebScene}()
+    changes = Iterators.drop(events(chat), generation(chat))
+    for event in Iterators.filter(event -> event isa ScreenChange, changes)
+        output = event.value
+        push!(get!(WebScene, workspace, sceneslot(chat, output)), output)
     end
     workspace
 end
 
-struct WebScreen{A,F} <: AbstractDisplay
-    workspace::WebWorkspace
-    session::Symbol
-    chat::Symbol
-    root::WebScene
-    anchor::Int
-    assets::A
-    notify::F
+# The chat journal orders named replacements and resets across concurrent turns.
+function record!(value, chat, change::ScreenEvent)
+    state = value[]
+    commit = Commit(chat.id, chat, (change,))
+    state.agent.journal(:append, commit)
+    value[] = remember(state, restore(commit))
 end
 
-sceneslot(screen, ::ScreenOutput) = screen.session
-sceneslot(screen, ::Pair) = screen.chat
-
 function publishscreen(screen::WebScreen, output)
-    updated = lock(screen.workspace.scenes) do scenes
-        attached = get(scenes, screen.chat, nothing) === screen.root
-        attached && push!(get!(WebScene, scenes, sceneslot(screen, output)), output)
+    updated = lock(screen.host.state) do value
+        chat = value[].sessions[screen.chat]
+        attached = generation(chat) == screen.generation
+        attached && record!(value, chat, ScreenChange(output))
         attached
     end
-    updated ? (screen.notify(screen.session); "Updated workspace.") : :detached
+    if updated
+        publishhost!(screen.host, Notice(screen.session, :display, :workspace, nothing))
+        "Updated workspace."
+    else
+        :detached
+    end
 end
 
 browsercontent(::Assets, text::AbstractString) = String(text)
@@ -93,14 +112,17 @@ end
 
 const SCREEN_ATTACHMENTS = ScopedValues.ScopedValue{Union{Nothing,Session}}(nothing)
 
-function webagent(agent, workspace, session, signal)
+resource(mime, bytes) = "data:$mime;base64,$(base64encode(bytes))"
+resource(asset::Asset) = resource(asset.mime, read(ASSET_SOURCE[], asset))
+
+function webagent(agent, host, session)
     assets = assetsource(get(agent.plugins, :assets, nothing))
-    root = lock(scenes -> get!(WebScene, scenes, session), workspace.scenes)
+    version = generation(hoststate(host).sessions[session])
     adapter = (operation, current) -> begin
-        scope = WebScreen(workspace, current.id, session, root, length(current.history), assets, signal)
+        scope = WebScreen(host, session, current.id, version, length(current.history), assets)
         ScopedValues.with(operation, SCREEN_TARGET => scope, SCREEN_ATTACHMENTS => current, ASSET_SOURCE => assets)
     end
-    screenagent(agent, adapter, :web_display; bindings=(attachments=scopedattachments, attachment=readattachment))
+    screenagent(agent, adapter, :web_display; bindings=(; attachments=scopedattachments, attachment=readattachment, resource))
 end
 
 outputassets(scene) = (item.content for item in Iterators.flatten((scene.inline, (last(panel) for panel in scene.panels))) if item.content isa Asset)

@@ -336,6 +336,14 @@ function initialsession(restoration::Restoration, agent, account)
     restore(checkpoint(record)), costaccount(restoration.journal, record, agent.settings.prices)
 end
 
+const SCRATCH = ScopedValues.ScopedValue{String}()
+
+function withscratch(operation)
+    mktempdir() do path
+        ScopedValues.with(operation, SCRATCH => path)
+    end
+end
+
 function execute!(handle::RunHandle, agent, source, funding, observe, driver)
     (; id, session, clock) = handle
     previous = origin(source)
@@ -348,7 +356,7 @@ function execute!(handle::RunHandle, agent, source, funding, observe, driver)
     rundiagnostic(logger, session, id, :run_active, (; queued_ms=elapsedms(clock.scheduled), predecessor(previous)...))
     run = Run(agent, initial, account, handle, observe, skills(agent))
     publish!(run, initial, :account, account)
-    handle.checkpoint[] = driver(run)
+    handle.checkpoint[] = withscratch(() -> driver(run))
 end
 
 function complete!(handle, agent, observe, onresult)

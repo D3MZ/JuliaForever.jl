@@ -164,13 +164,18 @@ function dispatchcommand(host, selected, ::Val{:new}, name)
     lock(value -> addsession!(value, selected, Session(id)), host.state)
 end
 
+function through(history::History, count)
+    positions = findall(event -> !(event isa ScreenEvent), history)
+    History(history.log, get(positions, count + 1, length(history) + 1) - 1)
+end
+
 function dispatchcommand(host, selected, ::Val{:fork}, argument)
     arguments = split(argument)
     lock(host.state) do value
         state = value[]
         parent = state.sessions[target(state, selected)]
-        through = length(arguments) == 1 ? length(parent.history) : parse(Int, arguments[2])
-        child = fork(parent, Symbol(first(arguments)); select=history -> History(history.log, length(Iterators.take(history, through))))
+        select = length(arguments) == 1 ? identity : Base.Fix2(through, parse(Int, arguments[2]))
+        child = fork(parent, Symbol(first(arguments)); select)
         turns = Session[]
         chat = addsession!(value, selected, child, chatsettings(state.desk, parent.id); create=Fix1(fork!, turns))
         snapshots!(host, chat, turns)

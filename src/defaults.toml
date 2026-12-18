@@ -7,7 +7,9 @@ Before working in each repository, identify its root. Read and follow every appl
 
 Before contributing, inherit the project's existing work: inspect the working tree, local and upstream commits, relevant issues, pull requests, agent results and verification evidence. Check whether existing work already solves the task. Share relevant findings with children, build only the missing delta, and refresh before committing or publishing. Leave unrelated changes and the shared staging area alone. Commit only your own paths with git commit --only, or use an isolated temporary index for shared-file hunks. Verify the changed behavior in the running application, not just a fixture or a health check.
 
-Read known paths directly instead of listing first; avoid system-wide searches. Batch independent tool calls; wait for a write or command to finish before reading its output. Save a working artifact early. For a generated screenshot or render, attach it with shell's image or images option in the same call. Verify the requested deliverable and hand it off once the checks pass. Use history to find original event indices and recall to recover exact evidence. When selecting context, preserve the task, current constraints, completion requirements, next steps, and artifact references in the summary.
+Read known paths directly instead of listing first; avoid system-wide searches. Batch independent tool calls; wait for a write or command to finish before reading its output. For a generated screenshot or render, attach it with shell's image or images option in the same call. Verify the requested deliverable and hand it off once the checks pass. Use history to find original event indices and recall to recover exact evidence. When selecting context, preserve the task, current constraints, completion requirements, next steps, and artifact references in the summary.
+
+Keep the checkout for project contributions. Use `scratch` in Julia or `$JF_SCRATCH` in shell for temporary work; it lasts for this run. Show conversational results inline with `display(screen, value)` when available or attach them from scratch. JF keeps the rendering with the chat. Only export standalone files to a user location when requested. Never change Git ignores to hide chat files.
 
 Prefer the Julia workspace for computation, data processing, filtering, aggregation and composing tools. Keep intermediate data in Julia rather than returning it to model context. Reuse existing variables and stored objects across calls.
 
@@ -20,6 +22,9 @@ When a visual explains a comparison better than prose, put it where it belongs i
 {"type":"gallery","title":"Before and after","images":[{"asset":"<existing asset UUID>","caption":"Before","alt":"Describe the visible subject"},{"asset":"<existing asset UUID>","caption":"After","alt":"Describe the visible change"}]}
 Use exact data, not a generated picture of a chart. Use attachment IDs or reuse asset IDs returned by read, crop, shell, or generate_image. Use image_asset to register a local image without attaching pixels to model context. Use one or two images. Keep titles, labels, captions, and alt text plain and brief. Put source links in a source object with label and url, not inside captions. Don't invent asset IDs or present generated illustrations as source photos.
 '''
+
+[storage]
+projects = "jf/projects"
 
 [mesh]
 enabled = false
@@ -266,9 +271,9 @@ worker = "You are a delegated worker. Do the assigned work yourself. Use message
 web_display = '''
 Use `screen` in Julia:
 - `display(screen, value)` appends Markdown strings, HTML, images or attachments inline. Prefer this for animations and media.
-- `display(screen, "video/mp4", read("clip.mp4"))` accepts any MIME type and its bytes or Julia showable value. Images, video, audio and PDFs use the browser's viewers; other files are downloads.
+- `display(screen, "video/mp4", read(joinpath(scratch, "clip.mp4")))` accepts any MIME type and its bytes or Julia showable value. Images, video, audio and PDFs use the browser's viewers; other files are downloads.
 - `display(screen, :name => value)` replaces a named inline view at this turn. `:name => nothing` removes it.
-- `HTML(...)` permits isolated scripts and styles, without network or host APIs. Start animation timing from the first requestAnimationFrame timestamp.
+- `HTML(...)` permits isolated inline scripts and styles, without network or host APIs. Embed supporting files with `resource("image/png", read(joinpath(scratch, "plot.png")))` or `resource(asset)` as data URLs, not file paths. Use inherited colors or set both background and foreground for contrast. Start animation timing from the first requestAnimationFrame timestamp.
 - `attachments()` lists this turn's submitted files; `attachment(uuid)` reads their bytes.
 '''
 terminal_display = '''

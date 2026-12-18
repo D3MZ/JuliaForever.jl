@@ -28,7 +28,7 @@ end
 preferences(save, settings) = settings
 preferences(save::Fix1{typeof(saveapppreferences)}, settings) = loadpreferences(save.x)
 
-function appagent(; registry=PluginRegistry(), path=apppreferences(), saved=loadpreferences(path), env=ENV, root=pwd(), directory=joinpath(root, ".juliaforever"),
+function appagent(; registry=PluginRegistry(), env=ENV, path=apppreferences(env), saved=loadpreferences(path), root=pwd(), namespace="", directory=joinpath(projectstorage(root, env, saved), namespace),
                   plugins=merge(baseplugins(; root, directory), (; logging=RunLog(joinpath(directory, "events.jsonl")))))
     overrides = environmentsettings(env)
     globalmodel = get(saved, :model, (;))
@@ -51,7 +51,7 @@ function appagent(; registry=PluginRegistry(), path=apppreferences(), saved=load
     composeagent(merge(cloudflareplugins(cloudflare, env), plugins), merge(values, (; cloudflare)); env, root, directory, pluginbase, registry)
 end
 
-function apphost(; path=apppreferences(), env=ENV, session=:main, repair=haskey(env, "JF_REPAIR") ? nothing : true, options...)
+function apphost(; env=ENV, path=apppreferences(env), session=:main, repair=haskey(env, "JF_REPAIR") ? nothing : true, options...)
     save = path === nothing ? lastargument : Fix1(saveapppreferences, abspath(path))
     registry = PluginRegistry()
     agent = appagent(; path, env, registry, options...)
@@ -78,7 +78,7 @@ function settingsdescription(settings)
     fastlabel = fastenabled(settings) ? "$(fast.model) • $(thinkingcaption(fast.thinking))" : "Off"
     bytes = resultbudget(settings)
     results = bytes === nothing ? "unlimited inline" : "up to $bytes bytes inline"
-    sections = (:web, :cloudflare, :read, :shell, :limits, :intro, :responses, :web_search, :pricing, :model_catalogue, :terminal, :performance, :codex, :live_voice, :controls, :automations, :keychain, :mesh)
+    sections = (:storage, :web, :cloudflare, :read, :shell, :limits, :intro, :responses, :web_search, :pricing, :model_catalogue, :terminal, :performance, :codex, :live_voice, :controls, :automations, :keychain, :mesh)
     fields = (; (name => settingsfields(get(settings, name, get(DEFAULTS, name, (;)))) for name in sections)...)
     model = settings.model
     fields = merge(fields, (model=(; protocol=string(model.protocol), model.endpoint, model.cache_affinity),
@@ -113,7 +113,7 @@ function announceweb(output, ::Val{:remote}, publication::WebPublication)
     publication
 end
 
-function appweb(harness=apphost(; directory=joinpath(pwd(), ".juliaforever", "web")); port=settings(harness).web.standalone_port, output=stdout)
+function appweb(harness=apphost(; namespace="web"); port=settings(harness).web.standalone_port, output=stdout)
     startweb(harness, port, Fix1(announceweb, output))
 end
 

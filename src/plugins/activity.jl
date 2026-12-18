@@ -119,7 +119,7 @@ queuelabels!(send, ::Nothing, slots, notice) = nothing
 function queuelabels!(send, describe, slots, notice)
     commit = notice.value
     index = length(visible(commit.previous).history)
-    for event in Iterators.filter(event -> !(event isa MessageRef), commit.events)
+    for event in Iterators.filter(!ischatentry, commit.events)
         index += 1
         for call in eventcalls(event)
             task = Threads.@spawn let index = $index

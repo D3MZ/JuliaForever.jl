@@ -24,11 +24,15 @@ const WORKSPACE_CSP = "sandbox allow-scripts; default-src 'none'; script-src 'un
 
 function assetresponse(request, assets, asset)
     kind = mediatype(asset.mime)
-    inline = kind in ("image", "audio", "video", "text/html", "application/pdf")
+    inline = !endswith(request.target, "?download") && kind in ("image", "audio", "video", "text/html", "application/pdf")
     disposition = (inline ? "inline" : "attachment") * "; filename*=UTF-8''$(HTTP.escapeuri(asset.name))"
     mime = kind == "text/html" ? "text/html; charset=utf-8" : asset.mime
     policy = kind == "application/pdf" ? "default-src 'none'; frame-ancestors 'self'" : WORKSPACE_CSP
-    response = HTTP.servefile(request, pathofasset(assets, asset))
+    response = if kind == "text/html" && !inline
+        HTTP.Response(200, String(chopprefix(String(read(assets, asset)), WEBASSETS["frame.html"].content)))
+    else
+        HTTP.servefile(request, pathofasset(assets, asset))
+    end
     for header in webheaders(mime, "private, no-store", "Content-Disposition" => disposition, "Content-Security-Policy" => policy)
         HTTP.setheader(response, header)
     end

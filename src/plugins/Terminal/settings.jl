@@ -15,6 +15,9 @@ const PREFERENCE_FIELDS = (
         (:image_width, "image width in pixels"), (:image_height, "image height in pixels"),
         (:image_base64_bytes, "base64 image bytes"),
     )),
+    :storage => (
+        (:projects, "Chat storage", "Absolute or relative to the XDG data home. Existing chats stay put."),
+    ),
     :intro => (
         (:enabled, "Startup intro", "JF title before chat."),
         (:motion, "Intro motion", "Animated title and blinking prompt."),

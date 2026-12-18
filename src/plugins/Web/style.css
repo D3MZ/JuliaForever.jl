@@ -182,7 +182,9 @@ dialog{color:var(--text);background:var(--bg);border:1px solid var(--border);pad
 .visual-source a{color:var(--primary);text-underline-offset:.2em}
 #outbox .message{opacity:.7}
 .transcript[data-switching]>*{visibility:hidden}
-.inline-output{margin-top:.5em}
+.inline-output{position:relative;margin-top:.5em}
+.output-download{position:absolute;right:100%;top:0;display:grid;place-items:center;width:var(--edge);max-width:40px;height:2em;color:var(--text-dim)}
+.output-download:is(:hover,:focus-visible){color:var(--text)}
 .agent-view{display:block;width:100%;height:min(var(--view-height,50dvh),100dvh);border:0;border-radius:7px;background:var(--bg)}
 .agent-image,.agent-media{display:block;width:100%;border-radius:4px}
 .agent-media{max-height:100dvh}

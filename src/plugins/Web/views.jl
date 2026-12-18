@@ -98,7 +98,7 @@ end
 
 function webphoto(image, session)
     url = asseturl(session, image.asset)
-    label = "Open full-size image: " * image.caption
+    label = "Open full-size image: " * image.alt
     @htl("<a class='visual-photo' href=$url target='_blank' rel='noopener' aria-label=$label><img src=$url alt=$(image.alt) decoding='async'></a>")
 end
 
@@ -238,7 +238,14 @@ function weboutput(asset::Asset, session)
     end
 end
 weboutput(text::String, session) = webmarkdown(text)
-webpanel(content, session) = @htl("<section class='inline-output content-body' aria-label='Output'>$(weboutput(content, session))</section>")
+webdownload(::String, session) = nothing
+function webdownload(asset::Asset, session)
+    url = asseturl(session, asset.id) * "?download"
+    label = "Download $(asset.name)"
+    @htl("<a class='output-download' href=$url download=$(asset.name) title=$label aria-label=$label>$(icon(:download))</a>")
+end
+
+webpanel(content, session) = @htl("<section class='inline-output content-body' aria-label='Output'>$(webdownload(content, session))$(weboutput(content, session))</section>")
 
 function weboutputs(session, named)
     display = webdisplay(session)

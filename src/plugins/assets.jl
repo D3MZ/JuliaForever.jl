@@ -25,8 +25,7 @@ Base.read(assets::Assets, asset::Asset) = read(pathofasset(assets, asset))
 
 function store(assets, name, mime, bytes)
     asset = Asset(uuid4(), String(name), String(mime))
-    mkpath(assets.directory; mode=0o700)
-    write(pathofasset(assets, asset), bytes)
+    atomicwrite(io -> write(io, bytes), pathofasset(assets, asset))
     asset
 end
 

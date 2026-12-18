@@ -47,7 +47,7 @@ printf 'jf: compiling %s (log: %s)\n' "$(git rev-parse --short "$commit")" "$log
     printf '%s\n' "$root" > "$stage/app/share/source/checkout"
     cp scripts/run-jf "$stage/app/bin/jf"
     "$stage/app/bin/jf" --version
-    JF_CONFIG="$stage/preferences.toml" "$stage/app/bin/jf" --settings
+    XDG_DATA_HOME="$stage" JF_CONFIG="$stage/preferences.toml" "$stage/app/bin/jf" --settings
 ) >"$log"
 [ "$commit" = "$(git rev-parse HEAD)" ]
 if [ ! -d "$release" ]; then

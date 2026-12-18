@@ -145,8 +145,11 @@ function drawphoto!(frame, area, rows, image)
     nothing
 end
 
+captionrows(::Nothing, width) = Vector{Span}[]
+captionrows(text, width) = wraprows(text, width, tstyle(:text_bright; bold=true))
+
 function imagecaption(image, width, alt)
-    rows = wraprows(image.caption, width, tstyle(:text_bright; bold=true))
+    rows = captionrows(image.caption, width)
     isempty(alt) || append!(rows, wraprows(alt, width, tstyle(:text_dim)))
     image.source === nothing || append!(rows, wraprows([sourceline(image.source)], width))
     rows
@@ -197,7 +200,7 @@ function appendvisual!(lines, figures, layout, gallery::Gallery)
     isnothing(gallery.title) || visualrow!(lines, width, [Span(gallery.title, tstyle(:text_bright; bold=true))])
     inset = min(2, width - 1)
     gap = 2
-    if length(gallery.images) == 2 && 2 * maximum(image -> textwidth(image.caption), gallery.images) + inset + gap <= width
+    if length(gallery.images) == 2 && 2 * maximum(textwidth, (image.caption for image in gallery.images if !isnothing(image.caption)); init=0) + inset + gap <= width
         appendgallery!(lines, figures, layout, gallery.images, inset, gap)
     else
         for image in gallery.images

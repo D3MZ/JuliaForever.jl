@@ -52,6 +52,7 @@ end
 function evaluatecode(scope, request)
     agent = request.run.agent
     ScopedValues.with(TOOL_SCOPE => ToolScope(request.run, request.session, request.call_id)) do
+        Core.eval(scope, Expr(:(=), :scratch, SCRATCH[]))
         Core.eval(scope, Expr(:(=), :agent, QuoteNode(agent)))
         Core.eval(scope, Expr(:(=), :objects, QuoteNode(agent.objects)))
         value = withincidents(TOOL_SCOPE[]) do

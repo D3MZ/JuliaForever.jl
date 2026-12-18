@@ -161,7 +161,7 @@ function meshexecute(agent, node, ::Val{:tool}, payload)
     role, operation = Symbol(payload["role"]), Symbol(payload["operation"])
     capability = only(tool for tool in values(run.agent.capabilities) if tool.owner === role && tool.operation === operation)
     invocation = parse(capability, meshdecode(payload["arguments"]; assets=agent))
-    result = performlocal(run, session, invocation, Symbol(payload["call_id"]))
+    result = withscratch(() -> performlocal(run, session, invocation, Symbol(payload["call_id"])))
     meshvalue(result; assets=agent)
 end
 

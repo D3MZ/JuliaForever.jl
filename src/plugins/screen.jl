@@ -1,5 +1,15 @@
 struct Screen <: AbstractDisplay end
 
+struct ScreenChange{T} <: Event
+    value::T
+end
+
+struct ScreenReset <: Event end
+
+const ScreenEvent = Union{ScreenChange,ScreenReset}
+isreceipt(::ScreenEvent) = true
+iscontext(::ScreenEvent) = false
+
 const SCREEN_TARGET = ScopedValues.ScopedValue{Union{Nothing,AbstractDisplay}}(nothing)
 
 Base.display(::Screen, value) = display(SCREEN_TARGET[], value)

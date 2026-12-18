@@ -14,7 +14,7 @@ function warmcli(root)
     {"id":2,"type":"prompt","message":"Precompile submission"}
     """
     for mode in (:exec, :json, :rpc)
-        host = JuliaForever.clihost(mode; root, path=nothing, env=Dict{String,String}(), plugins)
+        host = JuliaForever.clihost(mode; root, path=nothing, env=Dict("XDG_DATA_HOME" => ENV["XDG_DATA_HOME"]), plugins)
         launchcli(host, Val(mode), mode === :rpc ? () : ("Precompile submission",); input=IOBuffer(commands), output=devnull)
     end
 end
@@ -22,7 +22,7 @@ end
 function warmterminal(root; web)
     plugins = merge(baseplugins(; root), (; provider=warmreply, authentication=Returns(())))
     saved = (; web=(; enabled=web), fast=(; model=""))
-    load = () -> JuliaForever.apphost(; path=joinpath(root, "preferences.toml"), env=Dict{String,String}(), root, plugins, saved, repair=nothing)
+    load = () -> JuliaForever.apphost(; path=joinpath(root, "preferences.toml"), env=Dict("XDG_DATA_HOME" => ENV["XDG_DATA_HOME"]), root, plugins, saved, repair=nothing)
     intro = JuliaForever.appintro(load, JuliaForever.IntroSettings())
     intro.performance.enabled = false
     output, input = IOBuffer(), Base.BufferStream()
@@ -108,7 +108,7 @@ function warmstart()
 end
 
 mktempdir() do directory
-    withenv("XDG_STATE_HOME" => directory, "TACHIKOMA_WIN_CONSOLE_INPUT" => "0") do
+    withenv("XDG_STATE_HOME" => directory, "XDG_DATA_HOME" => directory, "TACHIKOMA_WIN_CONSOLE_INPUT" => "0") do
         cd(warmstart, mktempdir(directory))
         JuliaForever.warmnotebooks(directory)
         warmcli(mktempdir(directory))

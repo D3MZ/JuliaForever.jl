@@ -26,6 +26,9 @@
   <symbol id="chat" viewBox="0 0 18 18">
     <path d="M3 3h12v9H7l-4 3V3Z"/>
   </symbol>
+  <symbol id="download" viewBox="0 0 18 18">
+    <path d="M9 2v9m-4-4 4 4 4-4M3 12v3h12v-3"/>
+  </symbol>
   <symbol id="copy" viewBox="0 0 18 18">
     <path d="M6 6h9v9H6zM12 6V3H3v9h3"/>
   </symbol>
