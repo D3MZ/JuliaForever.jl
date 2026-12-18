@@ -101,17 +101,15 @@ function startweb(harness, port, announce)
 end
 
 function announceweb(output, ::Val{:local}, link)
-    println(output, "Listening at ", link.url, " (Ctrl+C to stop).")
+    println(output, "Open on this device: ", link.url, " (Ctrl+C to stop).")
     flush(output)
     link
 end
 
 function announceweb(output, ::Val{:remote}, publication::WebPublication)
     link = publication.link
-    if link !== nothing
-        println(output, "HTTPS sign-in: ", link.url)
-        flush(output)
-    end
+    println(output, link === nothing ? publication.status : "Pair another device (one use): $(link.url)")
+    flush(output)
     publication
 end
 

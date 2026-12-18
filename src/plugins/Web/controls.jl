@@ -53,7 +53,8 @@ function respond(interface, ::Val{:GET}, ::Val{:controls}, request, path)
     jobs = agenda(get(plugins, :automations, nothing))
     saved = collect(values(connections(get(plugins, :keychain, nothing))))
     access = interface.service(:access)
-    webjson(200, (; jobs, saved, devices=devices(access)))
+    pairing = lock(invite -> invite.published, access.invitation)
+    webjson(200, (; jobs, saved, devices=devices(access), pairing))
 end
 
 function respond(interface, ::Val{:POST}, ::Val{:screen}, request, path)
@@ -67,7 +68,7 @@ end
 function respond(interface, ::Val{:POST}, ::Val{:invitation}, request, path)
     access = interface.service(:access)
     link = weblink(issue!(access))
-    webjson(200, (; link.url))
+    webjson(200, (; url=link === nothing ? nothing : link.url))
 end
 
 function guestname(members, label, settings)
@@ -79,7 +80,7 @@ function guestname(members, label, settings)
 end
 
 function guests!(interface, access, invite, ::Val{:invite}, request)
-    if isempty(invite.origin)
+    if !invite.published
         (; available=false)
     else
         name = guestname(access.guests, strip(String(request.body)), interface.settings)

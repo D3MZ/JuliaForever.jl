@@ -235,6 +235,8 @@ proxy_port = 8081
 [cloudflare]
 enabled = true
 executable = "cloudflared"
+resolver = "https://cloudflare-dns.com/dns-query"
+request_timeout_seconds = 15
 
 [codex]
 enabled = "auto"

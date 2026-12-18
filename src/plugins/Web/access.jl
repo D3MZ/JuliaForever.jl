@@ -21,6 +21,7 @@ end
 
 mutable struct WebInvitation
     origin::String
+    published::Bool
     token::String
     expires::Int
 end
@@ -51,7 +52,7 @@ end
 
 websecret() = base64url(rand(RandomDevice(), UInt8, 24))
 function WebAccess(path=nothing, settings=DEFAULTS.web)
-    WebAccess(Dict{String,Guest}(), Lockable(WebInvitation("", "", 0)), path, stored(path, Vector{Device}), settings.device_seconds, settings.invitation_seconds)
+    WebAccess(Dict{String,Guest}(), Lockable(WebInvitation("", false, "", 0)), path, stored(path, Vector{Device}), settings.device_seconds, settings.invitation_seconds)
 end
 
 valid(invite) = !isempty(invite.token) && invite.expires > epoch()
@@ -63,7 +64,7 @@ end
 
 function issue!(access::WebAccess)
     lock(access.invitation) do invite
-        if !isempty(invite.origin) && !valid(invite)
+        if invite.published && !valid(invite)
             invite.token = websecret()
             invite.expires = epoch() + access.validity
         end
@@ -71,11 +72,17 @@ function issue!(access::WebAccess)
     access
 end
 
-function publish!(access::WebAccess, origin)
+function publish!(verify, access::WebAccess, origin)
     lock(access.invitation) do invite
         empty!(access.guests)
         invite.origin = origin
+        invite.published = false
         invite.token = ""
+    end
+    # The HTTPS request must pass the Host check without holding the invitation lock.
+    published = verify(origin)
+    lock(access.invitation) do invite
+        invite.published = published
         issue!(access)
     end
 end

@@ -72,21 +72,23 @@ export function controlsPanel(request, send, open, select, notify, refresh, book
   }
   async function load() {
     const revision = ++generation;
-    const { jobs, devices, saved } = await request('/controls');
+    const { jobs, devices, saved, pairing } = await request('/controls');
     if (generation !== revision) return;
     find('#schedules').replaceChildren(...(jobs?.schedules.map(schedule) ?? []));
     find('#schedule-history').replaceChildren(...(jobs?.history.map(history) ?? []));
     find('#devices').replaceChildren(...devices.map(device => row(device.label, `Expires ${device.expires} · ${device.id}`,
       button('Revoke', () => change(`/devices revoke ${device.id}`)))));
     find('#connections').replaceChildren(...saved.map(item => row(item.name, `${item.method} ${item.url}`)));
-    find('#pair-device').hidden = remote;
+    find('#pair-device').hidden = remote || !pairing;
   }
   find('#pair-device').onclick = async () => {
     const { url } = await request('/invitation', { method: 'POST' });
-    const link = new URL(url);
-    link.searchParams.set('session', current.active);
-    await navigator.clipboard.writeText(link.href);
-    notify('Device link copied. Opens this notebook.');
+    if (url) {
+      const link = new URL(url);
+      link.searchParams.set('session', current.active);
+      await navigator.clipboard.writeText(link.href);
+      notify('Device link copied. Opens this notebook.');
+    }
   };
   function show(command) {
     const section = panel.querySelector(`[data-command="${command}"]`);
