@@ -74,13 +74,14 @@ function Web(submit; events=nothing, snapshot=websnapshot, catalogue=webcatalogu
 end
 
 # A delayed label can outlive the completion event in the replay window.
-isprojection(event) = haskey(event, :chat) && event.session != event.chat
+isprojection(interface, event) = haskey(event, :chat) && (event.session != event.chat || haskey(interface.targeted, :host))
 
-function expire!(views, feed, event)
-    if isprojection(event) && feed.latest[event.session] == discarded(feed)
+function expire!(interface::Web, event)
+    views, feed = interface.projections, interface.feed
+    if isprojection(interface, event) && feed.latest[event.session] == discarded(feed)
         delete!(feed.latest, event.session)
         view = views[Symbol(event.session)]
-        isempty(view.pending) && release!(views, view)
+        issettled(view) && release!(views, view)
     end
 end
 
@@ -92,9 +93,9 @@ function webappend(interface, event, source=nothing)
         event.kind in ("finished", "failed") && delete!(feed.active, event.run)
         feed.sequence += 1
         push!(feed.events, event)
-        isprojection(event) && (feed.latest[event.session] = feed.sequence)
+        isprojection(interface, event) && (feed.latest[event.session] = feed.sequence)
         if length(feed.events) > interface.settings.replay_events
-            expire!(interface.projections, feed, popfirst!(feed.events))
+            expire!(interface, popfirst!(feed.events))
         end
         notify(interface.condition; all=true)
     end

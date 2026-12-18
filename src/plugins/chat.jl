@@ -186,18 +186,25 @@ isfinished(run::RunHandle) = isready(run) && all(isfinished, branches(run))
 
 function archive!(state, journal::Journal, chat)
     index, runs, owners = state.sessions.index, state.runs, state.owners
+    resident = Set((state.active, chat))
     for (id, handles) in state.runs
-        if haskey(owners, id) && all(isfinished, handles)
-            index = Base.delete(index, id)
-            owners = Base.delete(owners, id)
+        if all(isfinished, handles)
             runs = Base.delete(runs, id)
-            lock(tails -> delete!(tails, id), journal.tails)
+        else
+            push!(resident, id, owner(state, id))
         end
     end
+    # Copied and restored turns have journal records but no run queue.
     for (id, source) in index
-        if source isa Session && id !== chat && id !== state.active && haskey(state.desk.chats, string(id)) && !any(slot -> owner(state, slot) === id, keys(runs))
-            index = PersistentDict(index, id, id)
-            lock(tails -> delete!(tails, id), journal.tails)
+        if source isa Session && id ∉ resident
+            if haskey(owners, id)
+                index = Base.delete(index, id)
+                owners = Base.delete(owners, id)
+                lock(tails -> delete!(tails, id), journal.tails)
+            elseif haskey(state.runs, id) || haskey(state.desk.chats, string(id))
+                index = PersistentDict(index, id, id)
+                lock(tails -> delete!(tails, id), journal.tails)
+            end
         end
     end
     merge(state, (; sessions=Sessions(journal, index), runs, owners))
@@ -241,7 +248,7 @@ function fork!(turns, state, source::Session)
     for slot in Iterators.flatten((turns, (chat,)))
         state.agent.journal(:append, Commit(slot.id, Session(slot.id), Tuple(slot.history)))
     end
-    remember(state, chat, turns)
+    archive!(remember(state, chat, turns), state.agent.journal, chat.id)
 end
 
 observechat(host, journal, notice, ::Val) = observehost!(host, notice)
@@ -255,7 +262,7 @@ function observechat(host, journal, notice, ::Val{:finished})
         state = value[]
         current = state.sessions[chat.id]
         chat = appendhistory(chat, Tuple(MessageRef(id) for id in messageids(current) if id ∉ ids))
-        value[] = remember(state, chat, restored)
+        value[] = archive!(remember(state, chat, restored), journal, chat.id)
         snapshots!(host, chat, restored)
         observehost!(host, Notice(chat.id, notice.run, :finished, chat, notice.at_ns))
     end

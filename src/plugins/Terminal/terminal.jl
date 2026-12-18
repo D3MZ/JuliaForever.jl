@@ -226,7 +226,7 @@ function receive!(model, notice, kind)
             model.transcript.refresh |= kind isa Union{Val{:started},Val{:snapshot}}
         end
         prepare!(model, notice, kind)
-    elseif !isnothing(model.client.journal) && updated.chat !== updated.session && isempty(updated.pending)
+    elseif !isnothing(model.client.journal) && issettled(updated)
         release!(model.views, updated)
     end
     model

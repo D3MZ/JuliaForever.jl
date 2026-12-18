@@ -12,6 +12,8 @@ function project!(views, source::Session, chat=source.id; status="")
     end
 end
 
+issettled(view) = isempty(view.pending) && isempty(view.turns)
+
 function release!(views, view)
     filter!(!=(view.session), views[view.chat].turns)
     delete!(views, view.session)
