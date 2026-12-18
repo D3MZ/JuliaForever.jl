@@ -64,7 +64,7 @@ function request!(host, ::Val{:get_state}, request)
     state = hoststate(host)
     model = state.agent.settings.model
     runs = [(; run=h.id, session=owner(state, h.session), status=runstate(h)) for h in agents(state)]
-    (; version=APP_VERSION, session=state.active, sessions=map(session -> session.id, conversations(state)),
+    (; version=APP_VERSION, session=state.active, sessions=chatids(state),
        provider=model.protocol, model.model, model.thinking, runs)
 end
 

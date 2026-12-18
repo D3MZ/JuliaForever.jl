@@ -55,43 +55,43 @@ function Base.delete!(journal::Journal, assets::Assets, chat::Session)
     journal
 end
 
-restore(journal, chat::Session) = (restore(journal(:load, id)) for id in messageids(chat))
-
-function restore(journal::Journal, chat::Session)
-    ids = collect(Symbol, messageids(chat))
-    turns = similar(ids, Session)
-    Threads.@threads for i in eachindex(ids)
-        turns[i] = Session(journal, ids[i])
-    end
-    turns
+struct Sessions{J}
+    journal::J
+    index::PersistentDict{Symbol,Union{Symbol,Session}}
 end
 
-function restorechats(journal, desk, initial)
-    sessions = PersistentDict{Symbol,Session}()
-    owners = PersistentDict{Symbol,Symbol}()
-    chats = (Session(journal, id) for id in Iterators.map(Symbol, keys(desk.chats)) if id !== initial.id)
-    for chat in Iterators.flatten(((initial,), chats))
-        sessions = PersistentDict(sessions, chat.id, chat)
-        for turn in restore(journal, chat)
-            sessions = PersistentDict(sessions, turn.id, turn)
-            owners = PersistentDict(owners, turn.id, chat.id)
-        end
+function Sessions(journal, desk, initial)
+    index = PersistentDict{Symbol,Union{Symbol,Session}}()
+    for name in keys(desk.chats)
+        id = Symbol(name)
+        index = PersistentDict(index, id, id)
     end
-    sessions, owners
+    Sessions(journal, PersistentDict(index, initial.id, initial))
 end
+
+Sessions(sessions::Sessions, session::Session) = Sessions(sessions.journal, PersistentDict(sessions.index, session.id, session))
+Base.keys(sessions::Sessions) = keys(sessions.index)
+Base.haskey(sessions::Sessions, id) = haskey(sessions.index, id)
+Base.getindex(sessions::Sessions, id) = resolve(sessions, sessions.index[id])
+Base.get(sessions::Sessions, id, default) = haskey(sessions, id) ? sessions[id] : default
+resolve(sessions::Sessions, session::Session) = session
+resolve(sessions::Sessions, id::Symbol) = Session(sessions.journal, id)
+
+threadhistory(state, id) = haskey(state.sessions, id) ? state.sessions[id] : Session(state.agent.journal, id)
 
 struct MessageRef <: Event
     id::Symbol
 end
 
-conversations(state) = sort!([session for session in values(state.sessions) if owner(state, session.id) === session.id]; by=session -> string(session.id))
+chatids(state) = sort!([id for id in keys(state.sessions) if owner(state, id) === id]; by=string)
+conversations(state) = (state.sessions[id] for id in chatids(state))
 
 runlabel(status, active) = active > 1 ? "$active running" : (active == 1 ? "Running" : status)
 messageids(session) = (event.id for event in events(session) if event isa MessageRef)
-messages(state, session::Session) = (state.sessions[id] for id in messageids(session))
+messages(state, session::Session) = (threadhistory(state, id) for id in messageids(session))
 events(state, session::Session) = Iterators.flatmap(event -> events(state, event), events(session))
 events(state, event::Event) = (event,)
-events(state, ref::MessageRef) = events(state.sessions[ref.id])
+events(state, ref::MessageRef) = events(threadhistory(state, ref.id))
 slots(session::Session) = Iterators.flatten(((session.id,), messageids(session)))
 slots(view::NamedTuple) = Iterators.flatten(((view.session,), view.turns))
 ischatentry(event) = event isa Union{MessageRef,ScreenEvent}
@@ -129,14 +129,14 @@ function referenced(context, name)
     state = hoststate(context.host)
     address = messageaddress(name)
     id = only(id for (index, id) in enumerate(messageids(state.sessions[context.chat])) if messageid(index) == address)
-    state.sessions[id]
+    threadhistory(state, id)
 end
 
 function messages(host, chat, request)
     state = hoststate(host)
     query = messageaddress(request.arguments.query)
     exact = occursin(r"^m\d+$", query)
-    records = (message(state.sessions[id], index) for (index, id) in enumerate(messageids(state.sessions[chat])) if !exact || messageid(index) == query)
+    records = (message(threadhistory(state, id), index) for (index, id) in enumerate(messageids(state.sessions[chat])) if !exact || messageid(index) == query)
     matches(record) = exact || occursin(query, lowercase(record.prompt)) || occursin(query, lowercase(something(record.reply, "")))
     Tuple(Iterators.filter(matches, records))
 end
@@ -191,10 +191,10 @@ function recordmessage!(host, chat, agent, message, events)
 end
 
 function remember(state, chat::Session, turns)
-    sessions = PersistentDict(state.sessions, chat.id, chat)
+    sessions = Sessions(state.sessions, chat)
     owners = state.owners
     for turn in turns
-        sessions = PersistentDict(sessions, turn.id, turn)
+        sessions = Sessions(sessions, turn)
         owners = PersistentDict(owners, turn.id, chat.id)
     end
     merge(state, (; sessions, owners))
@@ -211,7 +211,7 @@ fork(ref::MessageRef, ids) = MessageRef(ids[ref.id])
 
 function fork!(turns, state, source::Session)
     ids = Dict(id => Symbol(uuid4()) for id in messageids(source))
-    append!(turns, (fork(state.sessions[id], ids[id]) for id in messageids(source)))
+    append!(turns, (fork(threadhistory(state, id), ids[id]) for id in messageids(source)))
     chat = Session(source.id, History(collect(Event, fork(event, ids) for event in events(source))))
     for slot in Iterators.flatten((turns, (chat,)))
         state.agent.journal(:append, Commit(slot.id, Session(slot.id), Tuple(slot.history)))

@@ -136,7 +136,7 @@ function turnchanges(interface, selected, events, revision)
         started = Set(Symbol(event.session) for event in events if event.kind == "started" && event.session == event.run)
         page = pagechanges(interface, selected, revision)
         running = interface.projections[chat].running
-        title = webtitle(SessionEvents(state.sessions[firstevent.id]), selected)
+        title = webtitle(SessionEvents(threadhistory(state, firstevent.id)), selected)
         workspace = scenes(root)
         panels = scene(workspace, chat).panels
         turns = [(; view, display=scene(workspace, view.session)) for view in views]
@@ -190,7 +190,9 @@ end
 function webfindasset(harness, id, uuid)
     state = hoststate(harness)
     session = get(state.sessions, id, Session(id))
-    files = Iterators.flatten(Iterators.flatten((visualassets(state.sessions[slot]), attachments(state.sessions[slot]))) for slot in slots(session) if haskey(state.sessions, slot))
+    files = Iterators.flatmap(Iterators.flatten(((session,), messages(state, session)))) do source
+        Iterators.flatten((visualassets(source), attachments(source)))
+    end
     assets = Iterators.flatten((files, Iterators.flatmap(outputassets, values(scenes(session)))))
     found = Iterators.filter(asset -> asset.id == uuid, assets)
     firstitem = iterate(found)

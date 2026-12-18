@@ -85,20 +85,23 @@ checkpoint(commit::Commit, account::JournalAccount) = CostCheckpoint(commit, Tup
 
 journalcheckpoint(journal, id) = journal(:load, id)
 
-function withtail(f, journal, id)
+function withtail(f, journal, id, tail=JournalTail(id))
     path = journalpath(journal, id)
+    mkpidlock(path * ".pid") do
+        open(path, "a+") do stream
+            seek(stream, tail.offset)
+            eof(stream) || restore!(tail, journal.objects, stream)
+            f(tail, stream)
+        end
+    end
+end
+
+# Readers own a snapshot. Only appenders keep a cursor and its history alive.
+function appendtail!(f, journal, id)
     slot = lock(journal.tails) do tails
         get!(() -> Lockable(JournalTail(id)), tails, id)
     end
-    lock(slot) do tail
-        mkpidlock(path * ".pid") do
-            open(path, "a+") do stream
-                seek(stream, tail.offset)
-                eof(stream) || restore!(tail, journal.objects, stream)
-                f(tail, stream)
-            end
-        end
-    end
+    lock(tail -> withtail(f, journal, id, tail), slot)
 end
 
 journalcheckpoint(journal::Journal, id) = withtail((tail, _) -> checkpoint(journal, tail), journal, id)
@@ -111,7 +114,7 @@ base(journal, tail, previous::Session, ::Object{JournalRecord}) = tail.session, 
     run, previous = commit.run, commit.previous
     events, usage = collect(Event, commit.events), account(record)
     id = previous.id
-    withtail(journal, id) do tail, stream
+    appendtail!(journal, id) do tail, stream
         parent, inherited = base(journal, tail, previous, tail.head)
         entry = JournalRecord(run, id, tail.head, inherited, write(journal.objects, events), usage)
         object = write(journal.objects, entry)

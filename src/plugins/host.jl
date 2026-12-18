@@ -26,7 +26,8 @@ Session(id::Symbol, record::Union{Commit,CostCheckpoint}) = Session(id, restore(
 
 function Host(agent::Agent=Agent(); session=Session(agent.journal, :main), registry=get(PluginRegistry, agent.settings, :pluginregistry), savepreferences=(_, patch) -> patch, repair=nothing)
     desk = Desk(agent.journal)
-    sessions, owners = restorechats(agent.journal, desk, session)
+    sessions = Sessions(agent.journal, desk, session)
+    owners = PersistentDict{Symbol,Symbol}()
     access = WebAccess(storage(agent.journal, "devices.json"), agent.settings.web)
     screens = Dict{Tuple{String,UUID},ScreenRequest}()
     state = (; agent, active=session.id, sessions, runs=RunQueues(), owners, desk, access, screens)
@@ -69,11 +70,11 @@ function Base.close(host::Host)
     end
 end
 
-remember(state, session::Session) = merge(state, (; sessions=PersistentDict(state.sessions, session.id, session)))
+remember(state, session::Session) = merge(state, (; sessions=Sessions(state.sessions, session)))
 function remember(state, handle::RunHandle)
     id = handle.session
     runs = push!(collect(pending(state, id)), handle)
-    sessions = PersistentDict(state.sessions, id, get(state.sessions, id, handle.initial))
+    sessions = Sessions(state.sessions, get(state.sessions, id, handle.initial))
     merge(state, (; sessions, runs=PersistentDict(state.runs, id, runs)))
 end
 

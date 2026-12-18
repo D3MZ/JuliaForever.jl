@@ -55,7 +55,6 @@ end
 
 branches(::Nothing) = ()
 branches(run::RunHandle) = lock(entries -> Tuple(values(entries)), run.children)
-threadhistory(state, id) = get(() -> Session(state.agent.journal, id), state.sessions, id)
 
 struct Thread
     session::Session
@@ -116,8 +115,13 @@ function enqueue!(host, state, chat, agent, reply::ThreadReply)
         number += 1
     end
     id = Symbol(turnid(reply.id, number))
-    configured = chatagent(agent, host, state, state.sessions[chat])
-    recipient = owner(state, reply.id) === chat ? configured : worker(configured)
+    root = state.sessions[chat]
+    configured = chatagent(agent, host, state, root)
+    linked = reply.id in messageids(root)
+    if linked
+        updatehost!(host, state -> merge(state, (; owners=PersistentDict(state.owners, reply.id, chat))))
+    end
+    recipient = linked ? configured : worker(configured)
     handle = submit(recipient, source, reply.input; id,
         observe=notice -> observehost!(host, routed(notice, chat, reply.id)))
     ThreadReply(chat, handle)
@@ -150,7 +154,11 @@ function dispatchprompt(host, session, message::ChatMessage, adapt, client)
         peers = meshpeers(computer(state.agent))
         peer = findfirst(pair -> lowercase(first(pair)) == name, peers)
         if isnothing(peer)
-            recipient = recipients(state, session)[name]
+            recipient = if occursin(r"^m\d+$", name)
+                only(id for (i, id) in enumerate(messageids(state.sessions[session])) if messageid(i) == name)
+            else
+                recipients(state, session)[name]
+            end
             enqueue!(host, session, ThreadReply(recipient, message.input), adapt; client)
         else
             enqueue!(host, session, PeerMessage(first(peers[peer]), message), identity; client)
