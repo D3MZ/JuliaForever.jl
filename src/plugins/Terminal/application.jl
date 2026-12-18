@@ -18,12 +18,19 @@ function appterminal(host; launch=nothing, options...)
     frontend(Fix1(submit, host), initial; bindings, events=subscribe(host), localweb..., ui..., options...)
 end
 
-appintro(load, settings) = Intro(() -> appterminal(load(); launch=Terminal), settings)
+function appintro(load, settings)
+    Intro(settings) do viewport
+        model = appterminal(load(); launch=Terminal, viewport)
+        terminalbuffer(model; width=first(viewport), height=last(viewport))
+        model
+    end
+end
+
+appintro(path::Union{Nothing,AbstractString}, settings) = appintro(() -> apphost(; path), settings)
 
 function appterminal(; path=apppreferences(), options...)
     saved = loadpreferences(path)
     intro = introsettings(get(saved, :intro, (;)))
-    load = () -> apphost(; path, saved)
     fps = get(get(saved, :terminal, (;)), :fps, DEFAULTS.terminal.fps)
-    intro.enabled ? terminalapp(appintro(load, intro); fps, options...) : appterminal(load(); fps, options...)
+    intro.enabled ? terminalapp(appintro(path, intro); fps, options...) : appterminal(apphost(; path, saved); fps, options...)
 end

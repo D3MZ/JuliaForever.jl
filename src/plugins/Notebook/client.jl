@@ -19,7 +19,7 @@ end
 function writer!(entries, client::NotebookClient, session)
     get!(client.writers, session) do
         changes = pagechanges(client.notebook, client.journal, string(session), 0)
-        Writer(client.id, session, entries(), changes)
+        Writer(client.id, session, entries(changes.edits), changes)
     end
 end
 
@@ -64,7 +64,7 @@ function sync!(entries, client::NotebookClient, writer, refresh)
     if refresh || !isnothing(edits) && !isempty(edits)
         batch = something(edits, ())
         fresh = refresh || any(edit -> requiresentry(writer.page, edit), batch)
-        mergepage!(writer.page, fresh ? entries() : (), batch)
+        mergepage!(writer.page, fresh ? entries(batch) : (), batch)
         writer.anchor = visible(writer.page, writer.anchor)
         writer.caret = visible(writer.page, writer.caret)
     end

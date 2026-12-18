@@ -1,12 +1,14 @@
-struct TerminalChat
-    ids::Vector{Symbol}
-    tabs::TabBar{BracketTabs}
+mutable struct TerminalChat
+    const ids::Vector{Symbol}
+    const tabs::TabBar{BracketTabs}
+    window::UnitRange{Int}
+    total::Int
 end
 
 chatlabel(id) = [Span(sanitize(string(id), isprint), RESET)]
 chatlabel(id, ::Nothing) = chatlabel(id)
 chatlabel(id, host::Host) = chatlabel(sessionlabel(id, latest(hoststate(host), id)))
-TerminalChat(id::Symbol) = TerminalChat([id], TabBar([chatlabel(id)]; focused=true))
+TerminalChat(id::Symbol) = TerminalChat([id], TabBar([chatlabel(id)]; focused=true), 1:0, 0)
 terminalowner(submit, id) = id
 terminalowner(callback::HostSubmission, id) = owner(callback.x, id)
 terminalids(model) = model.chat.ids
@@ -25,14 +27,9 @@ end
 restoreturns!(model, ::Nothing) = model
 function restoreturns!(model, host::Host)
     state = hoststate(host)
-    for session in conversations(state)
-        register!(model, session.id)
-        project!(model.views, session)
-        for message in messages(state, session)
-            project!(model.views, message, session.id; status="Complete")
-        end
+    for id in chatids(state)
+        register!(model, id)
     end
-    model.transcript.refresh = true
     refreshscreens!(model, host)
 end
 

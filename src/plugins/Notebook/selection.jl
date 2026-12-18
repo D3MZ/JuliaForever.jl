@@ -116,7 +116,7 @@ function prompt(excerpt::Excerpt, turns, page::Page)
         text
     else
         source = Symbol(first(eachsplit(excerpt.source.turn, ':')))
-        index = findfirst(==(source), turns)
+        index = findfirst(==(source), collect(Symbol, turns))
         reference = if isnothing(index)
             ""
         else

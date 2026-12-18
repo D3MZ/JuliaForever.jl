@@ -65,13 +65,15 @@ component(::Type{Terminal}, options) = launchterminal
 dependencies(::Type{Terminal}) = (:keybindings, :notebook)
 componentcategory(::Type{Terminal}) = "Interfaces"
 
-function Terminal(submit, snapshot::NamedTuple; bindings=DEFAULTKEYBINDINGS, events=nothing, describe=nothing, activity_style=Symbol(DEFAULTS.terminal.activity_style), mouse::Bool=DEFAULTS.terminal.mouse, web=nothing, slice_events=DEFAULTS.terminal.slice_events)
+function Terminal(submit, snapshot::NamedTuple; viewport=reverse(Tuple(terminal_size())), bindings=DEFAULTKEYBINDINGS, events=nothing, describe=nothing, activity_style=Symbol(DEFAULTS.terminal.activity_style), mouse::Bool=DEFAULTS.terminal.mouse, web=nothing, slice_events=DEFAULTS.terminal.slice_events)
     snapshot = merge(terminalview(Session(snapshot.session)), (; styles=fill(:text, length(snapshot.lines))), snapshot)
     keys = voicekeys(bindingmap(bindings), terminalplugins(submit))
     model = Terminal(submit, Dict{Symbol,NamedTuple}(snapshot.session => snapshot), TerminalChat(snapshot.session), snapshot.session,
         Dict{Symbol,ScrollPane}(), TextArea(), NotebookClient(agenthost(submit)), UInt64(0),
         nothing, nothing, nothing, mouse, false, nothing, keys, keyhints(keys), Channel{Notice}(Inf), nothing, events,
         Lockable(Ref{Function}(Returns(false))), TerminalDisplay(), Performance(slice_events), TerminalActivity(describe, activity_style), TerminalPointer(), TerminalTranscript(), terminaltheme(submit), nothing, ModelCatalogues(), nothing, web, ScreenRequest[], Rect(), false)
+    model.performance.size = viewport
+    restoreturns!(model, agenthost(submit))
     author = openpage!(model)
     isempty(snapshot.draft) || replace!(author, snapshot.draft)
     model
@@ -143,13 +145,13 @@ end
 function select!(model, session)
     if model.selected !== session
         publish!(model)
+        releasepage!(model)
         clear!(model.input)
         reset!(model.pointer)
         pane = get(model.panes, model.selected, nothing)
         pane === nothing || set_content!(pane, String[])
         model.selected = session
-        openpage!(model).reveal = true
-        model.transcript.refresh = true
+        openpage!(model)
     end
     model
 end

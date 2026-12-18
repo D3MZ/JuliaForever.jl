@@ -14,8 +14,15 @@ end
 
 struct IntroStarted
     tick::Int
-    key::Union{Nothing,Tuple{Symbol,Char}}
 end
+
+mutable struct Typeahead
+    const input::TextArea
+    const events::Vector{Union{KeyEvent,String}}
+    paste::Union{Nothing,IOBuffer}
+end
+
+Typeahead() = Typeahead(TextArea(), Union{KeyEvent,String}[], nothing)
 
 mutable struct Intro{F,A} <: TerminalInterface
     load::F
@@ -29,12 +36,12 @@ mutable struct Intro{F,A} <: TerminalInterface
     terminal::Union{Nothing,Tachikoma.Terminal}
     reports::Union{Nothing,Set{Symbol}}
     rawcapture::Bool
-    pasting::Bool
+    pending::Typeahead
     quit::Bool
     wake::RefValue{Function}
 end
 
-Intro(load, settings::IntroSettings) = Intro(load, Overprint(settings), StartPrompt("PRESS ANY KEY TO START"), settings.motion && animations_enabled(), 0, Performance(), nothing, nothing, nothing, nothing, false, false, false, Ref{Function}(Returns(false)))
+Intro(load, settings::IntroSettings) = Intro(load, Overprint(settings), StartPrompt("PRESS ANY KEY TO START"), settings.motion && animations_enabled(), 0, Performance(), nothing, nothing, nothing, nothing, false, Typeahead(), false, Ref{Function}(Returns(false)))
 
 function init!(intro::Intro, terminal::Tachikoma.Terminal)
     captureinput!(intro, terminal)
@@ -104,7 +111,8 @@ function boot!(intro, ::Nothing)
     if starting(intro)
         probe!(intro.reports, intro.terminal)
         load = intro.load
-        intro.loading = Threads.@spawn invokelatest(load)
+        size = intro.performance.size
+        intro.loading = Threads.@spawn invokelatest(load, size)
     end
     intro
 end
@@ -125,6 +133,7 @@ function mount!(intro, model::Terminal)
     intro.terminal = nothing
     intro.phase = IntroReady(max(intro.tick, intro.motion ? settled(intro.art.settings) : 0))
     startweb!(model.web, model)
+    enter!(intro, model)
     intro
 end
 
@@ -141,45 +150,76 @@ terminaldriver(intro, ::Nothing) = intro.terminal
 terminaldriver(intro, state::IntroReady) = booted(intro, state).terminal
 startable(intro, ::Nothing) = false
 startable(intro, state::IntroReady) = intro.tick > state.tick
-keyid(event) = (event.key, event.char)
+
+function buffer!(pending, key::KeyEvent)
+    push!(pending.events, key)
+    handle_key!(pending.input, key)
+end
+
+function buffer!(pending, raw)
+    if raw == PASTE_END
+        text = String(take!(pending.paste))
+        pending.paste = nothing
+        push!(pending.events, text)
+        for char in text
+            isprint(char) && handle_key!(pending.input, KeyEvent(:char, char))
+        end
+    else
+        if isnothing(pending.paste)
+            pending.paste = IOBuffer()
+        else
+            write(pending.paste, raw)
+        end
+        paste!(pending.paste, Tachikoma._input_io())
+    end
+end
+
+replay!(model, key::KeyEvent) = dispatchkey!(model, key)
+replay!(model, text::String) = pasteinto!(model, model.picker, text)
+
+function enter!(intro, model)
+    pending = intro.pending
+    if isnothing(pending.paste) && !isempty(pending.events)
+        intro.phase = IntroStarted(intro.tick)
+        for event in pending.events
+            replay!(model, event)
+        end
+        empty!(pending.events)
+        clear!(pending.input)
+    end
+end
 
 function press!(intro, state::Union{Nothing,IntroReady}, event)
     terminal = terminaldriver(intro, state)
     raw = rawinput(terminal)
-    if intro.pasting || raw == PASTE_START
-        intro.pasting = raw != PASTE_END
+    pending = intro.pending
+    if !isnothing(pending.paste) || raw == PASTE_START
+        buffer!(pending, raw)
     elseif event.action !== key_release && !acceptreport!(intro.reports, terminal, raw)
         key = keyevent(event, raw)
         if key.key === :ctrl_c
             intro.quit = true
-        elseif !intro.quit && key.action === key_press && key.key !== :unknown && startable(intro, state)
-            intro.phase = IntroStarted(intro.tick, keyid(event))
+        elseif startable(intro, state) && (key.key === :enter || key.char == ' ')
+            intro.phase = IntroStarted(intro.tick)
+        elseif !intro.quit && key.key !== :unknown
+            buffer!(pending, key)
         end
     end
+    state isa IntroReady && enter!(intro, booted(intro, state))
     intro
 end
 
-function press!(intro, state::IntroStarted, event)
-    model = booted(intro, state)
-    if keyid(event) === state.key
-        key = keyevent(event, rawinput(model.terminal))
-        if key.action === key_release
-            intro.phase = IntroStarted(state.tick, nothing)
-        elseif key.action === key_press && intro.tick > state.tick
-            intro.phase = IntroStarted(state.tick, nothing)
-            update!(model, event)
-        end
-    elseif event.action !== key_release
-        if state.key !== nothing && !model.terminal.kitty_keyboard
-            intro.phase = IntroStarted(state.tick, nothing)
-        end
-        update!(model, event)
-    end
-    intro
-end
+press!(intro, state::IntroStarted, event) = update!(booted(intro, state), event)
 
 function drawterminal!(intro::Intro, frame)
     draw!(intro, frame, intro.phase)
+    if !isempty(intro.pending.events)
+        area = anchor(frame.area, frame.area.width, 1; v=:bottom)
+        for x in area.x:right(area)
+            set!(frame.buffer, x, area.y, Cell(' ', Style(bg=ink(0x140d22))))
+        end
+        render(intro.pending.input, area, frame.buffer)
+    end
     intro.tick += 1
 end
 

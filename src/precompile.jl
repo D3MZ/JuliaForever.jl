@@ -80,7 +80,7 @@ end
 
 function warmnotebook(root, endpoint, parts; path, repair, web)
     options = DEFAULTS.performance
-    performance = (; web_response_ms=options.request_seconds * 1000)
+    performance = (; background_repair=false, web_response_ms=options.request_seconds * 1000)
     provider = (; protocol=:openai, model="local", endpoint)
     saved = (; model=provider, performance, authentication=(; protocol=:none), web=(; enabled=web), cloudflare=(; enabled=false), codex=(; enabled=false))
     host = apphost(; path, root, env=Dict("XDG_STATE_HOME" => root, "XDG_DATA_HOME" => root), saved, repair)

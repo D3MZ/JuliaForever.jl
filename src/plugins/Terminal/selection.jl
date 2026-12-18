@@ -57,6 +57,8 @@ function mouse!(model, pane::ScrollPane, event)
     if event.alt || event.ctrl
         release!(pane)
         pointer.gesture = nothing
+    elseif model.hotkeys === nothing && contains(pane.last_area, event.x, event.y) && turnpage!(model, pane, event)
+        viewport!(pointer, nothing)
     elseif handle_mouse!(pane, event)
         viewport!(pointer, nothing)
     else

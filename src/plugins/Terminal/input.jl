@@ -12,7 +12,6 @@ function captureinput!(model, terminal)
 end
 
 function startterminal!(model, terminal)
-    restoreturns!(model, agenthost(model.submit))
     terminal.mouse_enabled == model.mouse || toggle_mouse!(terminal)
     flush(terminal.io)
     forward!(model, model.events)
@@ -198,6 +197,9 @@ function scrollkey!(model, event::KeyEvent)
     pane = activepane(model)
     offset = pane.offset
     handle_key!(pane, event)
+    if model.hotkeys === nothing && (pane.offset == offset || event.key in (:home, :end_key))
+        turnpage!(model, event.key)
+    end
     pane.offset == offset || viewport!(model.pointer, nothing)
     model
 end

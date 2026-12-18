@@ -73,15 +73,18 @@ function warmfrontend(path)
     precompile(merge, (typeof(launch), typeof(pairs(options))))
     precompile(Core.kwcall, (typeof(merge(launch, options)), typeof(JuliaForever.launchterminal), typeof(model.submit), typeof(initial)))
     precompile(Core.kwcall, (typeof(options), typeof(JuliaForever.appterminal), typeof(host)))
-    precompile(Core.kwcall, (typeof(options), typeof(JuliaForever.terminalapp), typeof(model)))
     size = @NamedTuple{rows::Int, cols::Int}
     tty = @NamedTuple{io::IOStream, input::Base.TTY, tty_size::size, on_terminal::Nothing, on_stdout::typeof(identity), on_stderr::typeof(identity), fps::typeof(options.fps)}
-    precompile(Core.kwcall, (tty, typeof(JuliaForever.runterminal), typeof(model)))
+    intro = JuliaForever.appintro(path, JuliaForever.IntroSettings())
+    for frontend in (model, intro)
+        precompile(Core.kwcall, (tty, typeof(JuliaForever.runterminal), typeof(frontend)))
+        precompile(JuliaForever.frames!, (typeof(frontend), JuliaForever.Tachikoma.Terminal, UInt64, Base.TTY, typeof(Ref(false))))
+        precompile(Core.kwcall, (typeof(options), typeof(JuliaForever.terminalapp), typeof(frontend)))
+    end
     precompile(Base.start_reading, (Base.TTY,))
     precompile(bytesavailable, (Base.TTY,))
     precompile(read, (Base.TTY, Type{UInt8}))
     precompile(JuliaForever.Tachikoma.set_size!, (JuliaForever.Tachikoma.Terminal, size))
-    precompile(JuliaForever.frames!, (typeof(model), JuliaForever.Tachikoma.Terminal, UInt64, Base.TTY, typeof(Ref(false))))
     close(host)
 end
 
@@ -94,6 +97,7 @@ function warmstart()
     # A fresh installation has no preferences or optional executables.
     withenv("PATH" => "") do
         run("\x03")
+        run("a\x7f\e[200~b\e[201~\x7f/quit\r")
         write(path, "[intro]\nenabled = false\n")
         warmfrontend(path)
         run("a\x7f/quit\r")
@@ -109,7 +113,9 @@ end
 
 mktempdir() do directory
     withenv("XDG_STATE_HOME" => directory, "XDG_DATA_HOME" => directory, "TACHIKOMA_WIN_CONSOLE_INPUT" => "0") do
-        cd(warmstart, mktempdir(directory))
+        withenv("JF_REPAIR" => "1") do
+            cd(warmstart, mktempdir(directory))
+        end
         JuliaForever.warmnotebooks(directory)
         warmcli(mktempdir(directory))
         close(warmterminal(mktempdir(directory); web=false))
@@ -128,7 +134,7 @@ mktempdir() do directory
         defaults = JuliaForever.DEFAULTS
         protocol = Symbol(defaults.app.protocol)
         path = joinpath(root, "preferences.toml")
-        performance = (; web_response_ms=defaults.performance.request_seconds * 1000)
+        performance = (; background_repair=false, web_response_ms=defaults.performance.request_seconds * 1000)
         # Exercise production submission and journaling without starting model inference.
         limits = (; turns=zero(defaults.limits.turns))
         programs = ENV["PATH"]
