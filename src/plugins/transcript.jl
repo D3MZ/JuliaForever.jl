@@ -12,6 +12,11 @@ function project!(views, source::Session, chat=source.id; status="")
     end
 end
 
+function release!(views, view)
+    filter!(!=(view.session), views[view.chat].turns)
+    delete!(views, view.session)
+end
+
 headline(view) = (view.status, view.lastreply, isempty(view.pending))
 
 function present!(views, previous, updated)

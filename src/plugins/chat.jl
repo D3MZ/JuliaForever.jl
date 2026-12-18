@@ -178,6 +178,31 @@ function enqueue!(host, state, session, agent, message::ChatMessage)
     submit(chatagent(agent, host, state, chat), initial; id, observe=notice -> observehost!(host, routed(notice, chat.id, id)))
 end
 
+archive!(state, journal, chat) = state
+
+# A completed turn can be reopened by its journal ID. Wait for its entire live
+# family: a coordinator can return before the subscriptions it owns finish.
+isfinished(run::RunHandle) = isready(run) && all(isfinished, branches(run))
+
+function archive!(state, journal::Journal, chat)
+    index, runs, owners = state.sessions.index, state.runs, state.owners
+    for (id, handles) in state.runs
+        if haskey(owners, id) && all(isfinished, handles)
+            index = Base.delete(index, id)
+            owners = Base.delete(owners, id)
+            runs = Base.delete(runs, id)
+            lock(tails -> delete!(tails, id), journal.tails)
+        end
+    end
+    for (id, source) in index
+        if source isa Session && id !== chat && id !== state.active && haskey(state.desk.chats, string(id)) && !any(slot -> owner(state, slot) === id, keys(runs))
+            index = PersistentDict(index, id, id)
+            lock(tails -> delete!(tails, id), journal.tails)
+        end
+    end
+    merge(state, (; sessions=Sessions(journal, index), runs, owners))
+end
+
 function recordmessage!(host, chat, agent, message, events)
     id = message.id
     prompt = Commit(id, Session(id), events)
@@ -186,7 +211,7 @@ function recordmessage!(host, chat, agent, message, events)
     journal(:append, prompt)
     journal(:append, link)
     initial = restore(prompt)
-    updatehost!(host, state -> remember(state, restore(link), (initial,)))
+    updatehost!(host, state -> remember(archive!(state, journal, chat.id), restore(link), (initial,)))
     initial
 end
 

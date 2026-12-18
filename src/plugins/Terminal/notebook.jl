@@ -43,6 +43,8 @@ end
 function indices(chat, key)
     if key === :home
         1:chat.total
+    elseif key === :current
+        first(chat.window):chat.total
     elseif key === :pageup
         first(chat.window)-1:-1:1
     elseif key === :pagedown
@@ -92,7 +94,7 @@ end
 
 function releasepage!(model)
     client = model.client
-    if client.journal isa Journal
+    if !isnothing(client.journal)
         delete!(client.writers, model.selected)
         filter!(model.views) do (_, view)
             view.chat !== model.selected || !isempty(view.pending) || view.running > 0
@@ -104,15 +106,23 @@ function releasepage!(model)
     model
 end
 
+function reopen!(model, key)
+    previous = writer(model)
+    releasepage!(model)
+    author = openpage!(model, key)
+    append!(author.undo, previous.undo)
+    append!(author.redo, previous.redo)
+    author
+end
+
 function turnpage!(model, key)
     chat = model.chat
     earlier = key in (:pageup, :home) && first(chat.window) > 1
     later = key in (:pagedown, :end_key) && last(chat.window) < chat.total
     if earlier || later
         publish!(model)
-        releasepage!(model)
-        author = openpage!(model, key)
-        key in (:home, :pagedown) && point!(author, author.page.root)
+        author = reopen!(model, key)
+        key in (:home, :pagedown) && point!(author, anchored(author.page, 1, 0))
         reset!(model.pointer)
     end
     earlier || later
@@ -127,6 +137,18 @@ end
 publish!(model::Terminal) = publish!(model.client, writer(model), agenthost(model.submit))
 function sync!(model::Terminal)
     publish!(model)
+    author = writer(model)
+    chat = model.chat
+    turns = model.views[model.selected].turns
+    if model.transcript.refresh && !isnothing(model.client.journal) && length(turns) > length(chat.window)
+        state = hoststate(agenthost(model.submit))
+        tail = last(chat.window) == chat.total
+        chat.total = count(Returns(true), messageids(state.sessions[model.selected]))
+        tail && (chat.window = first(chat.window):chat.total)
+        if length(turns) > last(model.performance.size) && !isselected(author) && author.caret.row == length(author.page.rows)
+            reopen!(model, tail ? :end_key : :current)
+        end
+    end
     sync!(model.client, writer(model), model.transcript.refresh) do edits
         entries(model, agenthost(model.submit), edits)
     end

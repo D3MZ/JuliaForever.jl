@@ -50,6 +50,13 @@ function move!(notebook, client, session, mark, lifetime)
             isnothing(previous) || previous.session != session || previous.mark !== mark
         end
         if moved
+            if !isnothing(previous) && (isnothing(mark) || previous.session != session)
+                viewing = any(caret -> caret.session == previous.session, values(presence.clients))
+                book = get(notebook.books, previous.session, nothing)
+                if !viewing && !isnothing(book) && !isnothing(book.path)
+                    delete!(notebook.books, previous.session)
+                end
+            end
             presence.revision += 1
             notify(notebook.condition; all=true)
         end

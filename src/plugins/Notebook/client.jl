@@ -54,7 +54,7 @@ function sync!(entries, client::NotebookClient, writer, refresh)
             end
             client.presence = presence.revision
         end
-        log = notebook.books[writer.session].edits
+        log = manuscript!(notebook, client.journal, writer.session).edits
         if length(log) != writer.revision
             batch = log[writer.revision+1:end]
             writer.revision = length(log)

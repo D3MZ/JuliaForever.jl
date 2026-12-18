@@ -37,9 +37,10 @@ mutable struct WebFeed
     sequence::Int
     events::Vector{NamedTuple}
     active::Set{String}
+    latest::Dict{String,Int}
 end
 
-WebFeed() = WebFeed(0, NamedTuple[], Set{String}())
+WebFeed() = WebFeed(0, NamedTuple[], Set{String}(), Dict{String,Int}())
 discarded(feed) = feed.sequence - length(feed.events)
 replay(feed, offset) = @view feed.events[clamp(offset - discarded(feed), 0, length(feed.events)) + 1:end]
 
@@ -72,6 +73,17 @@ function Web(submit; events=nothing, snapshot=websnapshot, catalogue=webcatalogu
     Web(submit, events, snapshot, catalogue, configure, scoped, service, on_incident, WebFeed(), Dict{Symbol,NamedTuple}(), Dict{String,String}(), notebook, settings, Lockable(Dict{Tuple{String,UUID},Login}()), notebook.condition, uuid4())
 end
 
+# A delayed label can outlive the completion event in the replay window.
+isprojection(event) = haskey(event, :chat) && event.session != event.chat
+
+function expire!(views, feed, event)
+    if isprojection(event) && feed.latest[event.session] == discarded(feed)
+        delete!(feed.latest, event.session)
+        view = views[Symbol(event.session)]
+        isempty(view.pending) && release!(views, view)
+    end
+end
+
 function webappend(interface, event, source=nothing)
     lock(interface.condition) do
         source === nothing || present!(interface.projections, source)
@@ -80,7 +92,10 @@ function webappend(interface, event, source=nothing)
         event.kind in ("finished", "failed") && delete!(feed.active, event.run)
         feed.sequence += 1
         push!(feed.events, event)
-        length(feed.events) > interface.settings.replay_events && popfirst!(feed.events)
+        isprojection(event) && (feed.latest[event.session] = feed.sequence)
+        if length(feed.events) > interface.settings.replay_events
+            expire!(interface.projections, feed, popfirst!(feed.events))
+        end
         notify(interface.condition; all=true)
     end
     event

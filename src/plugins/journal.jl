@@ -159,6 +159,9 @@ journaloperation(journal::MemoryJournal, ::Val{:list}, _) = lock(values -> Tuple
 
 @nospecializeinfer savecheckpoint(journal, @nospecialize(commit::Commit), account) = journal(:append, CostCheckpoint(commit, account.path, account.prior))
 costaccount(journal, path=(uuid4(),), prior=nothing) = CostAccount(costbook(journal, first(path)), path, prior)
+# A new family already shares its book through branch(account). Only reopened
+# ledgers need a journal lookup.
+costaccount(::Journal) = CostAccount(CostBook(), (uuid4(),))
 costbook(journal::Union{Journal,MemoryJournal}, root) = lock(books -> get!(() -> CostBook(journal, root), books, root), journal.books)
 CostBook(::MemoryJournal, root) = CostBook()
 
