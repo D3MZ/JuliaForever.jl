@@ -2,7 +2,7 @@ const EMPTYUSAGE = (; input=0, output=0, cached=0, reasoning=0)
 cost(::Nothing, totals) = nothing
 cost(prices, totals) = ((totals.input - totals.cached) * prices.input + totals.cached * prices.cached + totals.output * prices.output) / 1_000_000
 
-addusage(totals, ::Event) = totals
+@nospecializeinfer addusage(totals, @nospecialize(::Event)) = totals
 @nospecializeinfer addusage(totals, @nospecialize(event::Union{FinalResponse,ToolRequests})) = addtokens(totals, getfield(event, :usage))
 addtokens(totals, usage) = NamedTuple{keys(EMPTYUSAGE)}(map(name -> totals[name] + get(usage, name, 0), keys(EMPTYUSAGE)))
 
@@ -36,11 +36,11 @@ function nativeusage(native, protocol)
     (; cache_write, usd, model_id, context_window=get(native, :context_window, nothing))
 end
 
-responsecost(::Nothing, event::Union{FinalResponse,ToolRequests}) = responseusage(event).usd
-responsecost(prices, event::Union{FinalResponse,ToolRequests}) = cost(prices, addusage(EMPTYUSAGE, event))
-responsecost(prices, ::Event) = nothing
+@nospecializeinfer responsecost(::Nothing, @nospecialize(event::Union{FinalResponse,ToolRequests})) = responseusage(event).usd
+@nospecializeinfer responsecost(prices, @nospecialize(event::Union{FinalResponse,ToolRequests})) = cost(prices, addusage(EMPTYUSAGE, event))
+@nospecializeinfer responsecost(prices, @nospecialize(::Event)) = nothing
 
-addcost(total, prices, event) = addcost(total, responsecost(prices, event))
+@nospecializeinfer addcost(total, prices, @nospecialize(event)) = addcost(total, responsecost(prices, event))
 addcost(total, amount) = total + amount
 addcost(total, ::Nothing) = total
 addcost(::Nothing, amount) = amount

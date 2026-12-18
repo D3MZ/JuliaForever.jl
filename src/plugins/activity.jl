@@ -94,7 +94,7 @@ activitygrouped(style) = (; grouped=true, flat=false)[style]
 
 iscode(call::ToolCall) = call.name === :julia && call.arguments isa NamedTuple && get(call.arguments, :code, nothing) isa AbstractString
 payload(card::ToolCard) = iscode(card.call) ? card.call.arguments.code : tooloutput(card.call.arguments)
-resulttext(result::ToolResult) = "$(result.id) = $(tooloutput(result.value))"
+@nospecializeinfer resulttext(@nospecialize(result::ToolResult)) = string(getfield(result, :id), " = ", tooloutput(getfield(result, :value)))
 
 cardlabel(snapshot, card) = get(() -> string(getfield(card.call, :name)), snapshot.labels, card.key)
 cardtext(snapshot, card) = (card.result === nothing ? "· " : "• ") * cardlabel(snapshot, card)

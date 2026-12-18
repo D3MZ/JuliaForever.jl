@@ -61,6 +61,7 @@ inline(values::AbstractVector) = inline.(values)
 inline(value::Union{AbstractString,Symbol,Number}) = string(value)
 inline(value::Markdown.Bold) = @htl("<strong>$(inline(value.text))</strong>")
 inline(value::Markdown.Italic) = @htl("<em>$(inline(value.text))</em>")
+inline(value::Markdown.Strikethrough) = @htl("<del>$(inline(value.text))</del>")
 inline(value::Markdown.Code) = @htl("<code>$(value.code)</code>")
 inline(::Markdown.LineBreak) = @htl("<br>")
 inline(value::Markdown.LaTeX) = @htl("<code>$(value.formula)</code>")
@@ -172,12 +173,16 @@ end
 
 function webpayload(card)
     output = card.result === nothing ? "" : "\n\n" * resulttext(card.result)
-    @htl("<pre>$(card.call.name)\n$(payload(card))$output</pre>")
+    string(getfield(card.call, :name), '\n', payload(card), output)
 end
 
-function webcard(view, row)
+function webpayload(view, row, deferred)
+    deferred ? @htl("<pre data-payload=$("/tool/$(view.session)/$row")></pre>") : @htl("<pre>$(webpayload(view.cards[row]))</pre>")
+end
+
+function webcard(view, row, deferred)
     card = view.cards[row]
-    webdetails(card.call.id, cardtext(view, card), webpayload(card))
+    webdetails(getfield(card.call, :id), cardtext(view, card), webpayload(view, row, deferred))
 end
 
 webtime(::Nothing) = nothing
@@ -185,10 +190,10 @@ function webtime(clock)
     isnothing(clock.stopped) ? activityparts(@htl("<span data-start-ms=$(clock.started ÷ 10^6)></span>")) : activitytime(clock, clock.stopped)
 end
 
-function webgroup(view, row)
+function webgroup(view, row, deferred)
     rows = view.groups[row]
     clock = get(view.clocks, groupkey(view, row), nothing)
-    body = isone(length(rows)) ? webpayload(view.cards[only(rows)]) : [webcard(view, i) for i in rows]
+    body = isone(length(rows)) ? webpayload(view, only(rows), deferred) : [webcard(view, i, deferred) for i in rows]
     webdetails("group-$row", grouplabel(view, rows), body, (callcount(rows), webtime(clock)))
 end
 
@@ -196,7 +201,7 @@ end
     view = session.activity
     message = isempty(event.content) ? nothing : webmessage((; type="ToolRequests", event.content); session=session.id)
     rows = view.rows[index]
-    cards = session.grouped ? [webgroup(view, row) for row in rows if haskey(view.groups, row)] : [webcard(view, row) for row in rows]
+    cards = session.grouped ? [webgroup(view, row, session.deferred) for row in rows if haskey(view.groups, row)] : [webcard(view, row, session.deferred) for row in rows]
     activity = isempty(cards) ? nothing : @htl("<div class='tool-message'>$cards</div>")
     (message, activity)
 end
@@ -253,11 +258,11 @@ function weboutputs(session, named)
     isempty(panels) ? display.inline : foldl(push!, panels; init=copy(display)).inline
 end
 
-function webtimeline(session, named, chat, grouped)
+function webtimeline(session, named, chat, grouped, deferred=false)
     items = @NamedTuple{id::String, html::String, turn::String}[]
     inherited = get(session, :inherited, 0)
     activity = get(() -> session.events isa SessionEvents ? conversationview(session.events.source) : nothing, session, :activity)
-    source = (; id=chat, activity, grouped, threads=get(session, :threads, ()))
+    source = (; id=chat, activity, grouped, deferred, threads=get(session, :threads, ()))
     history = activity === nothing ? session.events : activity.source.history
     outputs = weboutputs(session, named)
     position = Ref(1)
@@ -353,7 +358,10 @@ function webviews(snapshot; componentquery="", componentfilter="All")
     grouped = get(snapshot, :grouped, activitygrouped(Symbol(DEFAULTS.terminal.activity_style)))
     timeline = webtimeline(selected, named, selected.id, grouped)
     for turn in get(selected, :turns, ())
-        append!(timeline, webtimeline(turn, named, selected.id, grouped))
+        # Live projections already have the result. Archived tools stay folded
+        # until the user asks to see one, without serializing historical payloads.
+        deferred = haskey(turn, :files) && isnothing(turn.run)
+        append!(timeline, webtimeline(turn, named, selected.id, grouped, deferred))
     end
     streaming = webstreamcontent(selected.streaming, selected.id)
     commands = webcommands(snapshot)

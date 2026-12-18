@@ -28,7 +28,7 @@ tooloutput(value::TextPage) = value.text
 tooloutput(value::ImagePage) = value.note
 assetresult(asset) = (; asset=string(asset.id), asset.name, asset.mime)
 tooloutput(asset::Asset) = JSON.json(assetresult(asset))
-tooloutput(value::Output) = tooloutput(value.preview)
+@nospecializeinfer tooloutput(@nospecialize(value::Output)) = tooloutput(getfield(value, :preview))
 tooloutput(value::Object{T}) where T = JSON.json((; ref=string(value), type=string(nameof(T)), bytes=value.bytes))
 tooloutput(value) = JSON.json(value)
 astext(::Nothing) = ""

@@ -258,6 +258,14 @@ function recipient(turn) {
   return current.targets?.find(item => !item.peer && (turn === item.id || turn.startsWith(`${item.id}:`)));
 }
 
+find('#messages').addEventListener('toggle', async ({ target }) => {
+  const body = target.open && target.querySelector(':scope > pre[data-payload]');
+  if (body) {
+    body.textContent = await request(body.dataset.payload);
+    delete body.dataset.payload;
+  }
+}, true);
+
 find('#messages').addEventListener('click', event => {
   const stream = event.target.closest('[data-id^="message-stream-"]');
   if (stream && !event.target.closest('a,button,summary') && getSelection().isCollapsed) {

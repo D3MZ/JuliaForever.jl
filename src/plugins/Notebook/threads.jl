@@ -65,7 +65,7 @@ end
 
 function threads(state, session, ancestors=())
     children = branches(state, session.id)
-    inherited = Dict(child.session => length(child.initial.history) for child in children)
+    inherited = Dict{Symbol,Int}(child.session => length(child.initial.history) for child in children)
     completed = Dict{Symbol,String}()
     for event in events(session)
         if event isa ActionResult{<:RunResult}

@@ -62,6 +62,24 @@ function warmterminal(root; web)
     host
 end
 
+# Reopen a priced turn with a finished worker: it has no live handle or
+# projection and must be reconstructed from the same records as a user chat.
+function warmarchive!(host)
+    state = hoststate(host)
+    journal = state.agent.journal
+    child = Session(Symbol(JuliaForever.uuid4()))
+    answer = FinalResponse("~~Draft~~ **Result**"; native=(; usd=one(JuliaForever.USD)))
+    journal(:append, Commit(child.id, child, (UserMessage("Read the directory"), answer)))
+    worker = JuliaForever.runresult(child.id, child.id, true, answer)
+    call = ToolCall(:listing, :shell, (; command="pwd", timeout=1, image=nothing, images=nothing))
+    listing = JuliaForever.ShellOutput("Workspace", nothing, 0, 0)
+    result = ToolResult(call.id, JuliaForever.Output(write(journal.objects, listing), listing))
+    prompt = JuliaForever.ChatMessage(UserMessage("Review this workspace"))
+    events = (prompt.input, ToolRequests((call,)), ToolsCompleted((result,)), JuliaForever.ActionResult(:worker, worker), answer)
+    turn = JuliaForever.recordmessage!(host, state.sessions[state.active], state.agent, prompt, events)
+    "/tool/$(turn.id)/$(only(keys(JuliaForever.transcript(turn).cards)))"
+end
+
 function warmfrontend(path)
     host = JuliaForever.apphost(; path)
     model = JuliaForever.appterminal(host; launch=JuliaForever.Terminal)
@@ -121,6 +139,7 @@ mktempdir() do directory
         close(warmterminal(mktempdir(directory); web=false))
         root = mktempdir(directory)
         host = warmterminal(root; web=true)
+        detail = warmarchive!(host)
         # Restore plain and attachment-only conversations separately; mixed turn arrays specialize differently.
         submit(host, "/new")
         icon = JuliaForever.store(hoststate(host).agent.plugins.assets, "icon.png", JuliaForever.WEBASSETS["icon-192.png"].content)
@@ -148,6 +167,7 @@ mktempdir() do directory
             try
                 url = JuliaForever.weburl(server)
                 headers = JuliaForever.warmweb(url, hoststate(host).active)
+                JuliaForever.HTTP.get(url * detail, headers)
                 updates = url * "/view/0?revision=0&presence=0&wait=true&turns=true"
                 response = JuliaForever.HTTP.post(url * "/runs", [headers; "Content-Type" => "application/json"], """{"text":"Precompile submission","edits":[]}""")
                 id = Symbol(JuliaForever.JSON.parse(response.body)["run"])

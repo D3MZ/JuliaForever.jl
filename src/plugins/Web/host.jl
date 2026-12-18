@@ -81,7 +81,11 @@ function webslot(state, session, workspace)
     handle = get(active, 1, latest(state, session.id))
     ids = [string(run.id) for run in active]
     id, entries = jsonview(session)
-    files = Dict(index => attached for (index, event) in enumerate(events(session)) for attached in (attachments(event),) if !isempty(attached))
+    files = Dict{Int,Vector{Asset}}()
+    for (index, event) in enumerate(events(session))
+        attached = attachments(event)
+        isempty(attached) || (files[index] = attached)
+    end
     display = scene(workspace, session.id)
     (; id, title=webtitle(entries, id), events=entries, files, display, status=sessionstatus(handle), run=sessionrun(handle), pending=ids, usage=usage(state.agent, session.history))
 end
@@ -108,14 +112,14 @@ function webtargets(turns, peers)
     messages = (webtarget(i, turn.id, turn.title, turn.usage) for (i, turn) in enumerate(turns))
     threads = ((; name=workername(child.id), description=child.status, value=workername(child.id), id=child.id, peer=false) for turn in turns for child in descendants(turn))
     computers = ((; name="@$id", description=endpoint, value="@$id", id, peer=true) for (id, endpoint) in peers)
-    collect(Iterators.flatten((threads, computers, messages)))
+    collect(NamedTuple, Iterators.flatten((threads, computers, messages)))
 end
 
 function webconversation(state, session)
     workspace = scenes(session)
     view = webslot(state, session, workspace)
     prompts = messages(state, session)
-    turns = [merge(webslot(state, message, workspace), (; threads=webthreads(state, message, workspace))) for message in prompts]
+    turns = NamedTuple[merge(webslot(state, message, workspace), (; threads=webthreads(state, message, workspace))) for message in prompts]
     targets = webtargets(turns, meshpeers(computer(state.agent)))
     slots = Iterators.flatten((turns, Iterators.flatmap(descendants, turns)))
     pending = collect(String, Iterators.flatten((view.pending, (id for slot in slots for id in slot.pending))))
@@ -193,6 +197,14 @@ function dispatchcommand(host, selected, ::Val{Symbol("reset-ui")}, argument, ::
     end
     publishhost!(host, Notice(chat, :display, :workspace, nothing))
     "Workspace reset."
+end
+
+function respond(interface, ::Val{:GET}, ::Val{:tool}, request, path)
+    state = hoststate(interface.targeted.host)
+    chat = state.sessions[Symbol(websessionid(request))]
+    id = only(id for id in messageids(chat) if string(id) == path[2])
+    cards = transcript(visible(threadhistory(state, id))).cards
+    webjson(200, webpayload(cards[parse(Int, path[3])]))
 end
 
 function webfindasset(harness, id, uuid)

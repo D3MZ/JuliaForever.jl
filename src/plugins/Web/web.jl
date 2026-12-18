@@ -204,7 +204,8 @@ function websnapshot(interface, selected="", revision=nothing, offset=0)
     for (id, view) in projections
         id === view.chat && get!(() -> webslot(projections, view), sources, string(id))
     end
-    sessions = map(sort!(collect(values(sources)); by=session -> session.id)) do session
+    sessions = sort!(collect(values(sources)); by=session -> session.id)
+    map!(sessions, sessions) do session
         if render && session.id != active && haskey(titles, session.id)
             merge(session, (; title=titles[session.id]))
         else
